@@ -85,6 +85,7 @@ type DiagnosticsService struct {
 	natServers   *natServerStore
 	latest       DiagnosticSnapshot
 	natLatest    NATDetectionResult
+	revision     uint64
 }
 
 func NewDiagnosticsService(
@@ -110,6 +111,18 @@ func (s *DiagnosticsService) Latest() DiagnosticSnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return cloneDiagnosticSnapshot(s.latest)
+}
+
+// Revision advances whenever diagnostics or NAT results change so event
+// pollers can skip cloning snapshots on unchanged ticks.
+func (s *DiagnosticsService) Revision() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.revision
+}
+
+func (s *DiagnosticsService) bumpLocked() {
+	s.revision++
 }
 
 func (s *DiagnosticsService) NATLatest() NATDetectionResult {
@@ -212,6 +225,7 @@ func (s *DiagnosticsService) RunNAT(adapterID string, serverID string) (NATDetec
 		State: "running", AdapterID: selected.ID, Name: selected.Name,
 		Address: selected.Address, StartedAt: started,
 	}
+	s.bumpLocked()
 	s.mu.Unlock()
 
 	detector := s.detectNAT
@@ -241,6 +255,7 @@ func (s *DiagnosticsService) RunNAT(adapterID string, serverID string) (NATDetec
 	s.natCancel = nil
 	s.natRunning = false
 	s.natLatest = result
+	s.bumpLocked()
 	s.mu.Unlock()
 	reserved = false
 	s.logs.RecordEvent("nat_detection", result.State, map[string]any{
@@ -274,6 +289,7 @@ func (s *DiagnosticsService) Run(adapterIDs []string) (DiagnosticSnapshot, error
 	// Reserve the run before adapter discovery, so concurrent callers cannot
 	// replace each other's cancellation handle or results.
 	s.latest.State = "running"
+	s.bumpLocked()
 	s.mu.Unlock()
 
 	available, err := s.listAdapters()
@@ -310,6 +326,7 @@ func (s *DiagnosticsService) Run(adapterIDs []string) (DiagnosticSnapshot, error
 		State: "running", RunID: runID, TargetIP: targetIP,
 		StartedAt: started, Total: len(selected), Results: []DiagnosticResult{},
 	}
+	s.bumpLocked()
 	s.mu.Unlock()
 
 	names := make([]string, 0, len(selected))
@@ -343,6 +360,7 @@ func (s *DiagnosticsService) Run(adapterIDs []string) (DiagnosticSnapshot, error
 		if s.latest.RunID == runID {
 			s.latest.Results = append(s.latest.Results, result)
 			s.latest.Completed = len(s.latest.Results)
+			s.bumpLocked()
 		}
 		s.mu.Unlock()
 		s.logs.RecordEvent("adapter_diagnostic", "result", map[string]any{
@@ -584,6 +602,7 @@ func (s *DiagnosticsService) completeRun(state string, message string, logOwned 
 	s.latest.Error = message
 	s.latest.CompletedAt = time.Now()
 	s.cancel = nil
+	s.bumpLocked()
 	snapshot := cloneDiagnosticSnapshot(s.latest)
 	s.mu.Unlock()
 	s.logs.RecordEvent("adapter_diagnostic", state, map[string]any{
@@ -602,6 +621,7 @@ func (s *DiagnosticsService) failRun(err error) (DiagnosticSnapshot, error) {
 		CompletedAt: time.Now(), Error: err.Error(), Results: []DiagnosticResult{},
 	}
 	s.cancel = nil
+	s.bumpLocked()
 	snapshot := cloneDiagnosticSnapshot(s.latest)
 	s.mu.Unlock()
 	return snapshot, err

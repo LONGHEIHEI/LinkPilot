@@ -13,6 +13,11 @@ import (
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
 )
 
+const (
+	eventPollInterval  = time.Second
+	enginePollInterval = 2 * time.Second
+)
+
 func hashJSON(value any) string {
 	data, err := json.Marshal(value)
 	if err != nil {
@@ -49,18 +54,53 @@ func updaterProgressKey(progress services.UpdateProgress) string {
 	return fmt.Sprintf("%s|%d|%d|%s", progress.State, progress.Downloaded, progress.Total, progress.Message)
 }
 
-func logFileState(directory string) (string, map[string]any) {
+// logFileState captures the cheap stat result for app.log. The JSON payload is
+// materialized only when the key actually changes, so unchanged poll ticks do
+// not allocate a map.
+type logFileState struct {
+	key      string
+	exists   bool
+	size     int64
+	modified time.Time
+}
+
+func statLogFile(directory string) logFileState {
 	path := filepath.Join(directory, "app.log")
 	info, err := os.Stat(path)
 	if err != nil {
-		return "absent", map[string]any{"exists": false}
+		return logFileState{key: "absent"}
 	}
-	key := fmt.Sprintf("%d|%d", info.Size(), info.ModTime().UnixNano())
-	return key, map[string]any{
+	return logFileState{
+		key:      fmt.Sprintf("%d|%d", info.Size(), info.ModTime().UnixNano()),
+		exists:   true,
+		size:     info.Size(),
+		modified: info.ModTime(),
+	}
+}
+
+func (s logFileState) payload() map[string]any {
+	if !s.exists {
+		return map[string]any{"exists": false}
+	}
+	return map[string]any{
 		"exists":      true,
-		"size":        info.Size(),
-		"modified_at": info.ModTime().UTC().Format(time.RFC3339Nano),
+		"size":        s.size,
+		"modified_at": s.modified.UTC().Format(time.RFC3339Nano),
 	}
+}
+
+// eventPollState stores the last revision/state seen by the event pump. Dirty
+// tracking keys off these cheap cursors so unchanged ticks avoid cloning
+// snapshots, hashing large settings graphs or reading the wallpaper file.
+type eventPollState struct {
+	settingsRevision    uint64
+	diagnosticsRevision uint64
+	appearanceState     string
+	updaterProgress     services.UpdateProgress
+	updaterSeeded       bool
+	enginePhase         string
+	engineMode          string
+	engineSeeded        bool
 }
 
 // seedEventBaselines records the current state of every tracked topic without
@@ -70,89 +110,166 @@ func (s *Server) seedEventBaselines() {
 		return
 	}
 	svc := s.services
-	s.trackMu.Lock()
-	defer s.trackMu.Unlock()
-	set := func(topic, key string) {
-		if _, exists := s.lastKeys[topic]; !exists {
-			s.lastKeys[topic] = key
-		}
+	type baseline struct {
+		topic string
+		key   string
 	}
+	baselines := make([]baseline, 0, 11)
+	add := func(topic, key string) {
+		baselines = append(baselines, baseline{topic: topic, key: key})
+	}
+
+	settingsRevision := svc.Settings.Revision()
 	settings := svc.Settings.Get()
-	set("settings.changed", hashJSON(settings))
-	set("routing.changed", routingSettingsKey(settings))
-	set("ruleSets.changed", hashJSON(settings.RuleSets))
+	add("settings.changed", hashJSON(settings))
+	add("routing.changed", routingSettingsKey(settings))
+	add("ruleSets.changed", hashJSON(settings.RuleSets))
+
+	var poll eventPollState
+	poll.settingsRevision = settingsRevision
+
 	if svc.Appearance != nil {
 		if payload, err := svc.Appearance.Load(); err == nil {
-			set("appearance.changed", hashString(payload))
+			add("appearance.changed", hashString(payload))
 		}
+		poll.appearanceState = svc.Appearance.StateKey()
 	}
 	if svc.Diagnostics != nil {
+		poll.diagnosticsRevision = svc.Diagnostics.Revision()
 		latest := svc.Diagnostics.Latest()
-		set("diagnostics.progress", diagnosticProgressKey(latest))
-		set("diagnostics.result", diagnosticResultKey(latest))
-		set("nat.changed", hashJSON(svc.Diagnostics.NATLatest()))
-		set("logs.changed", func() string {
-			key, _ := logFileState(svc.Diagnostics.LogDirectory())
-			return key
-		}())
+		add("diagnostics.progress", diagnosticProgressKey(latest))
+		add("diagnostics.result", diagnosticResultKey(latest))
+		add("nat.changed", hashJSON(svc.Diagnostics.NATLatest()))
+		add("logs.changed", statLogFile(svc.Diagnostics.LogDirectory()).key)
 	}
 	if svc.Updater != nil {
-		set("updater.progress", updaterProgressKey(svc.Updater.Progress()))
+		progress := svc.Updater.Progress()
+		add("updater.progress", updaterProgressKey(progress))
+		poll.updaterProgress = progress
+		poll.updaterSeeded = true
 	}
+
+	s.pollMu.Lock()
+	s.poll = poll
+	s.pollMu.Unlock()
+
+	s.trackMu.Lock()
+	if s.lastKeys == nil {
+		s.lastKeys = map[string]string{}
+	}
+	for _, entry := range baselines {
+		if _, exists := s.lastKeys[entry.topic]; !exists {
+			s.lastKeys[entry.topic] = entry.key
+		}
+	}
+	s.trackMu.Unlock()
 }
 
 // trackEvent emits topic with the payload from data() only when key changed
 // since the last recorded value. The first observation is a silent baseline.
+// The payload is built and written outside trackMu so a slow snapshot or a
+// blocked client pipe cannot stall unrelated handlers.
 func (s *Server) trackEvent(topic, key string, data func() any) {
 	if s == nil {
 		return
 	}
 	s.trackMu.Lock()
-	defer s.trackMu.Unlock()
 	if s.lastKeys == nil {
 		s.lastKeys = map[string]string{}
 	}
 	prev, exists := s.lastKeys[topic]
-	if !exists {
-		s.lastKeys[topic] = key
-		return
-	}
-	if prev == key {
+	if exists && prev == key {
+		s.trackMu.Unlock()
 		return
 	}
 	s.lastKeys[topic] = key
-	s.Emit(topic, data())
+	s.trackMu.Unlock()
+	if !exists {
+		return
+	}
+	var payload any
+	if data != nil {
+		payload = data()
+	}
+	s.Emit(topic, payload)
 }
 
-// startEventPump launches the background state pollers for one Serve session.
+// startEventPump launches one background state poller for one Serve session.
+// Event state is polled every second and engine status every second tick.
 func (s *Server) startEventPump(ctx context.Context) {
 	if s == nil || s.services == nil {
 		return
 	}
 	go func() {
-		ticker := time.NewTicker(400 * time.Millisecond)
+		ticker := time.NewTicker(eventPollInterval)
 		defer ticker.Stop()
+		ticks := 0
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
 				s.pollEventState()
+				ticks++
+				if ticks%2 == 0 {
+					s.pollEngineStatus()
+				}
 			}
 		}
 	}()
-	go func() {
-		ticker := time.NewTicker(2 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				s.pollEngineStatus()
-			}
-		}
-	}()
+}
+
+func (s *Server) consumeSettingsRevision(revision uint64) bool {
+	s.pollMu.Lock()
+	defer s.pollMu.Unlock()
+	if s.poll.settingsRevision == revision {
+		return false
+	}
+	s.poll.settingsRevision = revision
+	return true
+}
+
+func (s *Server) consumeDiagnosticsRevision(revision uint64) bool {
+	s.pollMu.Lock()
+	defer s.pollMu.Unlock()
+	if s.poll.diagnosticsRevision == revision {
+		return false
+	}
+	s.poll.diagnosticsRevision = revision
+	return true
+}
+
+func (s *Server) consumeAppearanceState(state string) bool {
+	s.pollMu.Lock()
+	defer s.pollMu.Unlock()
+	if s.poll.appearanceState == state && state != "" {
+		return false
+	}
+	s.poll.appearanceState = state
+	return true
+}
+
+func (s *Server) consumeUpdaterProgress(progress services.UpdateProgress) bool {
+	s.pollMu.Lock()
+	defer s.pollMu.Unlock()
+	if s.poll.updaterSeeded && s.poll.updaterProgress == progress {
+		return false
+	}
+	s.poll.updaterProgress = progress
+	s.poll.updaterSeeded = true
+	return true
+}
+
+func (s *Server) consumeEngineStatus(phase, mode string) bool {
+	s.pollMu.Lock()
+	defer s.pollMu.Unlock()
+	if s.poll.engineSeeded && s.poll.enginePhase == phase && s.poll.engineMode == mode {
+		return false
+	}
+	s.poll.enginePhase = phase
+	s.poll.engineMode = mode
+	s.poll.engineSeeded = true
+	return true
 }
 
 func (s *Server) pollEventState() {
@@ -163,10 +280,10 @@ func (s *Server) pollEventState() {
 	if svc == nil || svc.Settings == nil {
 		return
 	}
-	settings := svc.Settings.Get()
 
-	settingsKey := hashJSON(settings)
-	if settingsKey != s.trackedKey("settings.changed") {
+	if s.consumeSettingsRevision(svc.Settings.Revision()) {
+		settings := svc.Settings.Get()
+		settingsKey := hashJSON(settings)
 		s.trackEvent("settings.changed", settingsKey, func() any {
 			return map[string]any{
 				"config_path": svc.Settings.ConfigPath(),
@@ -174,31 +291,33 @@ func (s *Server) pollEventState() {
 				"migration":   svc.Settings.MigrationStatus(),
 			}
 		})
-	}
 
-	routingKey := routingSettingsKey(settings)
-	if routingKey != s.trackedKey("routing.changed") {
-		rules := append([]services.RoutingRule(nil), settings.RoutingRules...)
-		order := append([]string(nil), settings.RoutingMatchOrder...)
+		routingKey := routingSettingsKey(settings)
 		s.trackEvent("routing.changed", routingKey, func() any {
-			if snapshot, err := svc.Routing.Snapshot(); err == nil {
-				return snapshot
+			if svc.Routing != nil {
+				if snapshot, err := svc.Routing.Snapshot(); err == nil {
+					return snapshot
+				}
 			}
+			rules := append([]services.RoutingRule(nil), settings.RoutingRules...)
+			order := append([]string(nil), settings.RoutingMatchOrder...)
 			return map[string]any{"rules": rules, "match_order": order}
 		})
-	}
 
-	ruleSetsKey := hashJSON(settings.RuleSets)
-	if ruleSetsKey != s.trackedKey("ruleSets.changed") {
+		ruleSetsKey := hashJSON(settings.RuleSets)
 		s.trackEvent("ruleSets.changed", ruleSetsKey, func() any {
+			if svc.RuleSets == nil {
+				return []services.RuleSet{}
+			}
 			return svc.RuleSets.List()
 		})
 	}
 
 	if svc.Appearance != nil {
-		if payload, err := svc.Appearance.Load(); err == nil {
-			key := hashString(payload)
-			if key != s.trackedKey("appearance.changed") {
+		state := svc.Appearance.StateKey()
+		if s.consumeAppearanceState(state) {
+			if payload, err := svc.Appearance.Load(); err == nil {
+				key := hashString(payload)
 				s.trackEvent("appearance.changed", key, func() any {
 					return map[string]any{"payload": payload}
 				})
@@ -207,39 +326,29 @@ func (s *Server) pollEventState() {
 	}
 
 	if svc.Diagnostics != nil {
-		latest := svc.Diagnostics.Latest()
-		progressKey := diagnosticProgressKey(latest)
-		if progressKey != s.trackedKey("diagnostics.progress") {
+		if s.consumeDiagnosticsRevision(svc.Diagnostics.Revision()) {
+			latest := svc.Diagnostics.Latest()
+			progressKey := diagnosticProgressKey(latest)
 			s.trackEvent("diagnostics.progress", progressKey, func() any { return latest })
-		}
-		resultKey := diagnosticResultKey(latest)
-		if resultKey != "none" && resultKey != s.trackedKey("diagnostics.result") {
-			s.trackEvent("diagnostics.result", resultKey, func() any { return latest })
-		}
-		nat := svc.Diagnostics.NATLatest()
-		natKey := hashJSON(nat)
-		if natKey != s.trackedKey("nat.changed") {
+			resultKey := diagnosticResultKey(latest)
+			if resultKey != "none" {
+				s.trackEvent("diagnostics.result", resultKey, func() any { return latest })
+			}
+			nat := svc.Diagnostics.NATLatest()
+			natKey := hashJSON(nat)
 			s.trackEvent("nat.changed", natKey, func() any { return nat })
 		}
-		logKey, logData := logFileState(svc.Diagnostics.LogDirectory())
-		if logKey != s.trackedKey("logs.changed") {
-			s.trackEvent("logs.changed", logKey, func() any { return logData })
-		}
+		logState := statLogFile(svc.Diagnostics.LogDirectory())
+		s.trackEvent("logs.changed", logState.key, func() any { return logState.payload() })
 	}
 
 	if svc.Updater != nil {
 		progress := svc.Updater.Progress()
-		key := updaterProgressKey(progress)
-		if key != s.trackedKey("updater.progress") {
+		if s.consumeUpdaterProgress(progress) {
+			key := updaterProgressKey(progress)
 			s.trackEvent("updater.progress", key, func() any { return progress })
 		}
 	}
-}
-
-func (s *Server) trackedKey(topic string) string {
-	s.trackMu.Lock()
-	defer s.trackMu.Unlock()
-	return s.lastKeys[topic]
 }
 
 func (s *Server) pollEngineStatus() {
@@ -250,10 +359,10 @@ func (s *Server) pollEngineStatus() {
 	if err != nil {
 		return
 	}
-	key := status.Phase + "|" + status.Mode
-	if key == s.trackedKey("engine.status") {
+	if !s.consumeEngineStatus(status.Phase, status.Mode) {
 		return
 	}
+	key := status.Phase + "|" + status.Mode
 	s.trackEvent("engine.status", key, func() any { return status })
 }
 

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	desktopplatform "github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
 )
@@ -17,6 +19,12 @@ const (
 	AdapterWeightMax     = 100
 	AdapterWeightStep    = 1
 	AdapterWeightDefault = 1
+
+	// autostartCacheTTL bounds how often hot settings readers touch the
+	// Windows Run registry key. Mutations through SettingsService refresh the
+	// cache immediately; external registry edits become visible within this
+	// window and bump the settings revision when observed.
+	autostartCacheTTL = 5 * time.Second
 )
 
 type AppSettings struct {
@@ -98,6 +106,13 @@ type SettingsService struct {
 	loadErrorPath    string
 	setAutostart     func(bool) error
 	autostartEnabled func() (bool, error)
+	autostartMu      sync.Mutex
+	autostartKnown   bool
+	autostartCached  bool
+	autostartChecked time.Time
+	// revision advances whenever the effective settings snapshot can change.
+	// Pollers compare it before cloning or hashing the full settings graph.
+	revision uint64
 	// Called under mu after a successful commit; must not call settings methods.
 	aiEnabledChanged func(bool)
 }
@@ -164,14 +179,70 @@ func (s *SettingsService) Get() AppSettings {
 	s.mu.RLock()
 	result := cloneSettings(s.settings)
 	s.mu.RUnlock()
-	// 注册表查询可能因系统负载或安全软件变慢，放到锁外避免阻塞写入。
-	if enabled, err := s.autostartEnabled(); err == nil {
+	// The OS registration is authoritative for whether launch-at-startup is
+	// currently active. Keep the hot path off the registry with a short cache.
+	if enabled, err := s.autostartState(); err == nil {
 		result.Autostart = enabled
 		if !enabled {
 			result.AutoStartEngine = false
 		}
 	}
 	return result
+}
+
+// Revision returns a monotonically increasing counter for the effective
+// settings snapshot (persisted fields plus observed autostart registration).
+func (s *SettingsService) Revision() uint64 {
+	_, _ = s.autostartState()
+	return atomic.LoadUint64(&s.revision)
+}
+
+// Mode returns only the configured engine mode without cloning settings or
+// querying the autostart registry. Tray polling uses it on every tick.
+func (s *SettingsService) Mode() string {
+	s.mu.RLock()
+	mode := s.settings.Mode
+	s.mu.RUnlock()
+	return mode
+}
+
+func (s *SettingsService) bumpRevision() {
+	atomic.AddUint64(&s.revision, 1)
+}
+
+func (s *SettingsService) rememberAutostart(enabled bool) {
+	s.autostartMu.Lock()
+	changed := s.autostartKnown && s.autostartCached != enabled
+	s.autostartKnown = true
+	s.autostartCached = enabled
+	s.autostartChecked = time.Now()
+	s.autostartMu.Unlock()
+	if changed {
+		s.bumpRevision()
+	}
+}
+
+func (s *SettingsService) autostartState() (bool, error) {
+	s.autostartMu.Lock()
+	if s.autostartKnown && time.Since(s.autostartChecked) < autostartCacheTTL {
+		enabled := s.autostartCached
+		s.autostartMu.Unlock()
+		return enabled, nil
+	}
+	enabled, err := s.autostartEnabled()
+	if err != nil {
+		s.autostartMu.Unlock()
+		return false, err
+	}
+	changed := s.autostartKnown && s.autostartCached != enabled
+	s.autostartKnown = true
+	s.autostartCached = enabled
+	s.autostartChecked = time.Now()
+	s.autostartMu.Unlock()
+	if changed {
+		s.bumpRevision()
+	}
+	return enabled, nil
 }
 
 func (s *SettingsService) ConfigPath() string {
@@ -426,6 +497,7 @@ func (s *SettingsService) SetAutostart(enabled bool) (AppSettings, error) {
 		}
 		return AppSettings{}, err
 	}
+	s.rememberAutostart(enabled)
 	return cloneSettings(s.settings), nil
 }
 
@@ -448,6 +520,9 @@ func (s *SettingsService) SetAutoStartEngine(enabled bool) (AppSettings, error) 
 	next.AutoStartEngine = enabled
 	if err := s.commitLocked(next); err != nil {
 		return AppSettings{}, err
+	}
+	if enabled {
+		s.rememberAutostart(true)
 	}
 	return cloneSettings(s.settings), nil
 }
@@ -623,6 +698,7 @@ func (s *SettingsService) reload() error {
 		return fmt.Errorf("DNS 设置无效：%w", err)
 	}
 	s.settings = loaded
+	s.bumpRevision()
 	return nil
 }
 
@@ -820,6 +896,7 @@ func (s *SettingsService) commitLocked(next AppSettings) error {
 	}
 	aiChanged := s.settings.AIEnabled != next.AIEnabled
 	s.settings = next
+	s.bumpRevision()
 	if aiChanged && s.aiEnabledChanged != nil {
 		s.aiEnabledChanged(next.AIEnabled)
 	}

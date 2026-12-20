@@ -123,6 +123,9 @@ type Server struct {
 
 	trackMu  sync.Mutex
 	lastKeys map[string]string
+
+	pollMu sync.Mutex
+	poll   eventPollState
 }
 
 // NewServer creates a server around the given service graph.

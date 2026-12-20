@@ -32,9 +32,14 @@ type appearanceDocument struct {
 }
 
 type AppearanceService struct {
-	mu        sync.Mutex
-	path      string
-	writeFile func(string, []byte, os.FileMode) error
+	mu             sync.Mutex
+	path           string
+	writeFile      func(string, []byte, os.FileMode) error
+	revision       uint64
+	backgroundPath string
+	cachedKey      string
+	cachedPayload  string
+	cachedValid    bool
 }
 
 func (s *AppearanceService) write(path string, content []byte) error {
@@ -52,6 +57,31 @@ func (s *AppearanceService) Load() (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.loadLocked()
+}
+
+// StateKey cheaply identifies the current appearance inputs. Pollers compare
+// it before calling Load, which otherwise re-reads and hashes appearance.json
+// and the persisted wallpaper on every tick.
+func (s *AppearanceService) StateKey() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stateKeyLocked()
+}
+
+func fileStateKey(path string) string {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "absent"
+	}
+	return fmt.Sprintf("%d|%d", info.Size(), info.ModTime().UnixNano())
+}
+
+func (s *AppearanceService) stateKeyLocked() string {
+	key := fmt.Sprintf("%d|%s", s.revision, fileStateKey(s.path))
+	if s.backgroundPath != "" {
+		key += "|" + fileStateKey(s.backgroundPath)
+	}
+	return key
 }
 
 func (s *AppearanceService) Save(payload string) (string, error) {
@@ -122,6 +152,8 @@ func (s *AppearanceService) Save(payload string) (string, error) {
 	if current.BackgroundFile != "" && current.BackgroundFile != document.BackgroundFile {
 		_ = os.Remove(filepath.Join(settingsDirectory(), "appearance", filepath.Base(current.BackgroundFile)))
 	}
+	s.revision++
+	s.cachedValid = false
 	return s.loadLocked()
 }
 
@@ -180,16 +212,38 @@ func (s *AppearanceService) ImportBackground(path string, payload string) (strin
 }
 
 func (s *AppearanceService) loadLocked() (string, error) {
-	document, err := s.readDocumentLocked()
-	if os.IsNotExist(err) {
-		return "", nil
+	stateKey := s.stateKeyLocked()
+	if s.cachedValid && s.cachedKey == stateKey {
+		return s.cachedPayload, nil
 	}
+	payload, backgroundPath, err := s.loadUncachedLocked()
 	if err != nil {
+		s.cachedValid = false
 		return "", err
 	}
+	s.backgroundPath = backgroundPath
+	s.cachedKey = s.stateKeyLocked()
+	s.cachedPayload = payload
+	s.cachedValid = true
+	return payload, nil
+}
+
+func (s *AppearanceService) loadUncachedLocked() (string, string, error) {
+	document, err := s.readDocumentLocked()
+	if os.IsNotExist(err) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
 	settings := cloneAnyMap(document.Settings)
+	backgroundPath := ""
 	if document.BackgroundFile != "" {
 		path := filepath.Join(settingsDirectory(), "appearance", filepath.Base(document.BackgroundFile))
+		if absolute, absErr := filepath.Abs(path); absErr == nil {
+			path = absolute
+		}
+		backgroundPath = path
 		content, readErr := os.ReadFile(path)
 		if os.IsNotExist(readErr) {
 			settings["backgroundSource"] = "system"
@@ -197,32 +251,29 @@ func (s *AppearanceService) loadLocked() (string, error) {
 			delete(settings, "localBackgroundPath")
 			payload, marshalErr := json.Marshal(settings)
 			if marshalErr != nil {
-				return "", fmt.Errorf("读取外观设置失败：%w", marshalErr)
+				return "", "", fmt.Errorf("读取外观设置失败：%w", marshalErr)
 			}
-			return string(payload), nil
+			return string(payload), backgroundPath, nil
 		}
 		if readErr != nil {
-			return "", fmt.Errorf("读取背景图片失败：%w", readErr)
+			return "", "", fmt.Errorf("读取背景图片失败：%w", readErr)
 		}
 		mimeType, _, valid := detectBackgroundType(content)
 		if !valid {
-			return "", fmt.Errorf("保存的背景图片格式无效")
+			return "", "", fmt.Errorf("保存的背景图片格式无效")
 		}
 		settings["localBackgroundMime"] = mimeType
 		settings["localBackgroundUrl"] = AppearanceBackgroundPath + "?v=" + document.BackgroundSHA256
 		// Native shells (the Rust CPUI client) read the persisted image directly
 		// instead of pushing a multi-megabyte data URL through JSONL. This field
 		// is derived at load time and stripped by Save/ImportBackground.
-		if absolute, absErr := filepath.Abs(path); absErr == nil {
-			path = absolute
-		}
 		settings["localBackgroundPath"] = path
 	}
 	payload, err := json.Marshal(settings)
 	if err != nil {
-		return "", fmt.Errorf("读取外观设置失败：%w", err)
+		return "", "", fmt.Errorf("读取外观设置失败：%w", err)
 	}
-	return string(payload), nil
+	return string(payload), backgroundPath, nil
 }
 
 // NewAppearanceBackgroundHandler keeps the persisted image out of Wails
