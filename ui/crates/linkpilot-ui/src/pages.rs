@@ -10,8 +10,8 @@ use serde_json::{json, Value};
 
 use crate::design::{
     action_row, action_row_end, danger_button_theme, disabled_button_theme, empty_state,
-    group_surface, group_surface_with, meta_pair, notice, notice_with_detail, page_header_with,
-    stat_tile, status_text,
+    group_surface, group_surface_with, info_tip, meta_pair, notice, notice_with_detail,
+    page_header_with, stat_tile, status_text,
 };
 pub(crate) use crate::design::{alert_error, field_label, loading_row};
 use crate::models::*;
@@ -243,15 +243,17 @@ impl UiApp {
             });
             if let Some(error) = self.engine_err.clone() {
                 if self.engine_unavailable {
-                    notice(
+                    notice_with_detail(
                         ui,
+                        lang,
                         Tone::Warning,
                         None,
                         tr(
                             lang,
-                            "引擎服务当前不可用（可能正在切换模式）。",
-                            "Engine service unavailable (mode switch may be in progress).",
+                            "引擎服务暂不可用，可能正在切换模式。",
+                            "Engine service is temporarily unavailable; a mode switch may be in progress.",
                         ),
+                        &error,
                     );
                 } else {
                     alert_error(
@@ -414,7 +416,10 @@ impl UiApp {
                     }
                     if let Some(reason) = &engine.reason {
                         if !reason.is_empty() {
-                            kv(ui, tr(lang, "状态说明", "Reason"), reason.clone());
+                            ui.collapsible(tr(lang, "状态详情", "Status details"))
+                                .children(|ui| {
+                                    ui.text(reason.clone()).text_sm().muted().selectable();
+                                });
                         }
                     }
                     kv(
@@ -427,8 +432,17 @@ impl UiApp {
         });
 
         group_surface(ui, |ui| {
-            ui.row().w_fill().items_center().children(|ui| {
+            ui.row().w_fill().items_center().gap(8).children(|ui| {
                 ui.heading(tr(lang, "调度与网卡", "Scheduling & adapters"));
+                info_tip(
+                    ui,
+                    tr(lang, "调度说明", "Scheduling details"),
+                    tr(
+                        lang,
+                        "修改先保留为草稿，保存后写入后端。",
+                        "Edits stay in a local draft until saved.",
+                    ),
+                );
                 ui.spacer();
                 if ui
                     .button(tr(lang, "刷新网卡", "Refresh adapters"))
@@ -586,13 +600,6 @@ impl UiApp {
                             adapters,
                         });
                     }
-                    ui.text(tr(
-                        lang,
-                        "修改先保留为草稿，保存后写入后端。",
-                        "Edits stay in a local draft until saved.",
-                    ))
-                    .text_sm()
-                    .muted();
                 });
             }
         });

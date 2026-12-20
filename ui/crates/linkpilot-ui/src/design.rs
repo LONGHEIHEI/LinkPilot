@@ -26,8 +26,6 @@ pub(crate) const PAGE_HEADER_SUBTITLE: f32 = 13.0;
 pub(crate) const STAT_TILE_MIN_WIDTH: f32 = 156.0;
 pub(crate) const STAT_VALUE_SIZE: f32 = 24.0;
 pub(crate) const KV_LABEL_WIDTH: f32 = 190.0;
-pub(crate) const PREVIEW_WIDTH: f32 = 320.0;
-pub(crate) const PREVIEW_HEIGHT: f32 = 180.0;
 pub(crate) const NOTICE_RADIUS: f32 = 6.0;
 pub(crate) const GROUP_PADDING: f32 = 14.0;
 pub(crate) const CONTROL_HEIGHT: f32 = 30.0;
@@ -555,10 +553,10 @@ fn swatch(ui: &mut Ui<'_>, label: &str, color: Color, selected: bool) {
 }
 
 /// Approximate appearance preview driven by the unsaved draft settings.
-/// Native DWM compositing and wallpaper blur are not reproduced. Phase 5
-/// keeps the preview as one layered canvas with a restrained token palette
-/// and circular accent swatches (selected swatch keeps a ring), without
-/// nested mock cards or pill clutter.
+/// Native DWM compositing and wallpaper blur are not reproduced. The preview
+/// is a single-layer strip of control, status and swatch samples directly on
+/// the group surface; there is no nested mock card, and long notes or token
+/// values live behind the info tooltip and collapsible details.
 pub(crate) fn appearance_preview_card(
     ui: &mut Ui<'_>,
     lang: Lang,
@@ -571,11 +569,22 @@ pub(crate) fn appearance_preview_card(
         "近似预览：展示强调色、语义色、圆角与控件状态；DWM 材质合成与壁纸模糊仍以实际窗口为准。",
         "Approximate preview of accent, semantic tones, radii and control states; native DWM compositing and wallpaper blur still follow the real window.",
     );
+    let typography_sample = tr(
+        lang,
+        "界面字体 Aa · 正文与说明文字 · 等宽路径 C:\\LinkPilot",
+        "Interface Aa · body and caption text · mono path C:\\LinkPilot",
+    );
+    let radius_note = tr(lang, "圆角", "radius");
+    let spacing_note = tr(lang, "间距", "spacing");
+    let font_note = tr(lang, "字号", "font");
+    let primary_label = tr(lang, "主操作", "Primary");
+    let secondary_label = tr(lang, "次操作", "Secondary");
+    let details_label = tr(lang, "预览详情", "Preview details");
     group_surface(ui, |ui| {
         ui.row()
             .w_fill()
             .items_center()
-            .gap(10)
+            .gap(8)
             .flex_wrap()
             .children(|ui| {
                 ui.text(tr(lang, "外观预览", "Appearance preview"))
@@ -583,145 +592,83 @@ pub(crate) fn appearance_preview_card(
                     .font_semibold()
                     .text_color(t.foreground);
                 ui.text(format!(
-                    "{} · {} · {:.0}px · #{:06X}",
+                    "{} · {}",
                     if dark {
                         tr(lang, "深色", "Dark")
                     } else {
                         tr(lang, "浅色", "Light")
                     },
-                    visual.material.as_str(),
-                    visual.radius,
-                    visual.accent_rgb
+                    visual.material.as_str()
                 ))
                 .text_sm()
                 .mono()
                 .muted();
-                info_tip(ui, tr(lang, "预览说明", "Preview details"), preview_note);
+                info_tip(ui, details_label, preview_note);
             });
-        ui.text(tr(
-            lang,
-            "近似预览；实际效果以窗口为准。",
-            "Approximate preview; the real window is authoritative.",
-        ))
-        .text_sm()
-        .muted();
+        // Single-layer strip: control samples sit directly on the group surface.
         ui.row()
             .w_fill()
-            .gap(18)
-            .items_start()
+            .gap(10)
+            .items_center()
             .flex_wrap()
             .children(|ui| {
-                // Single-layer canvas: no nested sidebar/card mock surfaces.
-                ui.column()
-                    .w(PREVIEW_WIDTH)
-                    .h(PREVIEW_HEIGHT)
-                    .rounded(10)
-                    .bg(t.background)
-                    .border(1, surface_stroke(&t))
+                ui.row()
+                    .px(11)
+                    .py(5)
+                    .rounded_md()
+                    .bg(t.accent)
                     .children(|ui| {
-                        ui.row()
-                            .w_fill()
-                            .h(34)
-                            .px(12)
-                            .gap(7)
-                            .items_center()
-                            .children(|ui| {
-                                ui.column().w(12).h(12).rounded(4).bg(t.accent);
-                                ui.text("LinkPilot")
-                                    .text_size(12.0)
-                                    .font_semibold()
-                                    .text_color(t.foreground);
-                                ui.spacer();
-                                ui.text(tr(lang, "运行中", "Running"))
-                                    .text_size(11.0)
-                                    .text_color(t.success);
-                            });
-                        ui.separator();
-                        ui.column()
-                            .w_fill()
-                            .fill()
-                            .px(14)
-                            .py(10)
-                            .gap(7)
-                            .children(|ui| {
-                                ui.text(tr(lang, "引擎与连接", "Engine & connections"))
-                                    .text_size(13.0)
-                                    .font_semibold()
-                                    .text_color(t.foreground);
-                                for width in [180.0f32, 138.0] {
-                                    ui.column()
-                                        .w(width)
-                                        .h(6)
-                                        .rounded_full()
-                                        .bg(t.muted_foreground.alpha(0.28));
-                                }
-                                ui.row().gap(7).items_center().children(|ui| {
-                                    ui.row().px(11).py(5).rounded_md().bg(t.accent).children(
-                                        |ui| {
-                                            ui.text(tr(lang, "主操作", "Primary"))
-                                                .text_size(12.0)
-                                                .font_medium()
-                                                .text_color(t.accent_foreground);
-                                        },
-                                    );
-                                    ui.row().px(11).py(5).rounded_md().bg(t.secondary).children(
-                                        |ui| {
-                                            ui.text(tr(lang, "次操作", "Secondary"))
-                                                .text_size(12.0)
-                                                .text_color(t.secondary_foreground);
-                                        },
-                                    );
-                                });
-                            });
+                        ui.text(primary_label)
+                            .text_size(12.0)
+                            .font_medium()
+                            .text_color(t.accent_foreground);
                     });
-                ui.column().w_fill().min_w(260.0).gap(12).children(|ui| {
-                    ui.row()
-                        .w_fill()
-                        .gap(14)
-                        .items_center()
-                        .flex_wrap()
-                        .children(|ui| {
-                            swatch(ui, tr(lang, "强调色", "Accent"), t.accent, true);
-                            swatch(ui, tr(lang, "成功", "Success"), t.success, false);
-                            swatch(ui, tr(lang, "警告", "Warning"), t.warning, false);
-                            swatch(ui, tr(lang, "危险", "Danger"), t.danger, false);
-                            swatch(ui, tr(lang, "表面", "Surface"), t.surface, false);
-                            swatch(ui, tr(lang, "边框", "Border"), t.border_strong, false);
-                        });
-                    ui.separator();
-                    ui.column().w_fill().gap(5).children(|ui| {
-                        ui.text(tr(
-                            lang,
-                            "界面字体 Aa · 正文与说明文字 · 等宽路径 C:\\LinkPilot",
-                            "Interface Aa · body and caption text · mono path C:\\LinkPilot",
-                        ))
-                        .text_size(13.0)
-                        .text_color(t.foreground);
-                        ui.row()
-                            .w_fill()
-                            .gap(14)
-                            .items_center()
-                            .flex_wrap()
-                            .children(|ui| {
-                                status_text(ui, Tone::Success, tr(lang, "运行中", "Running"));
-                                status_text(ui, Tone::Warning, tr(lang, "注意", "Warning"));
-                                status_text(ui, Tone::Danger, tr(lang, "错误", "Error"));
-                            });
-                        ui.text(format!(
-                            "{} {:.0} · {} {:.1} · {} {:.0}",
-                            tr(lang, "圆角", "radius"),
-                            t.radius,
-                            tr(lang, "间距", "spacing"),
-                            t.spacing,
-                            tr(lang, "字号", "font"),
-                            t.font_size
-                        ))
-                        .text_sm()
-                        .mono()
-                        .muted();
+                ui.row()
+                    .px(11)
+                    .py(5)
+                    .rounded_md()
+                    .bg(t.secondary)
+                    .children(|ui| {
+                        ui.text(secondary_label)
+                            .text_size(12.0)
+                            .text_color(t.secondary_foreground);
                     });
-                });
+                status_text(ui, Tone::Success, tr(lang, "运行中", "Running"));
+                status_text(ui, Tone::Warning, tr(lang, "注意", "Warning"));
+                status_text(ui, Tone::Danger, tr(lang, "错误", "Error"));
             });
+        ui.row()
+            .w_fill()
+            .gap(14)
+            .items_center()
+            .flex_wrap()
+            .children(|ui| {
+                swatch(ui, tr(lang, "强调色", "Accent"), t.accent, true);
+                swatch(ui, tr(lang, "成功", "Success"), t.success, false);
+                swatch(ui, tr(lang, "警告", "Warning"), t.warning, false);
+                swatch(ui, tr(lang, "危险", "Danger"), t.danger, false);
+                swatch(ui, tr(lang, "表面", "Surface"), t.surface, false);
+                swatch(ui, tr(lang, "边框", "Border"), t.border_strong, false);
+            });
+        ui.collapsible(details_label).children(|ui| {
+            ui.text(preview_note).text_sm().muted();
+            ui.text(typography_sample)
+                .text_sm()
+                .text_color(t.foreground);
+            ui.text(format!(
+                "{} {:.0} · {} {:.1} · {} {:.0} · #{:06X}",
+                radius_note,
+                t.radius,
+                spacing_note,
+                t.spacing,
+                font_note,
+                t.font_size,
+                visual.accent_rgb
+            ))
+            .text_sm()
+            .mono()
+            .muted();
+        });
     });
 }
 
@@ -1047,6 +994,33 @@ mod tests {
         let dark = Color::hex(QR_DARK);
         assert!(light.r > 0.99 && light.g > 0.99 && light.b > 0.99);
         assert!(dark.r < 0.06 && dark.g < 0.06 && dark.b < 0.06);
+    }
+
+    #[test]
+    fn appearance_preview_is_single_layer_with_collapsed_details() {
+        let src = include_str!("design.rs");
+        let preview = src
+            .split(concat!("fn ", "appearance_preview_card"))
+            .nth(1)
+            .expect("appearance_preview_card exists")
+            .split("#[cfg(test)]")
+            .next()
+            .expect("tests follow preview");
+        assert!(preview.contains(concat!("ui.", "collapsible(")));
+        assert!(preview.contains(concat!("info_", "tip(")));
+        assert!(preview.contains(concat!("swatch(", "ui")));
+        assert!(
+            !preview.contains(concat!("Engine & ", "connections")),
+            "preview should not render a nested mock card"
+        );
+        assert!(
+            !preview.contains(concat!(".bg(t.", "background)")),
+            "preview should not paint a nested canvas card"
+        );
+        assert!(
+            !src.contains(concat!("PREVIEW_", "WIDTH")),
+            "nested preview canvas constants should be removed"
+        );
     }
 
     #[test]

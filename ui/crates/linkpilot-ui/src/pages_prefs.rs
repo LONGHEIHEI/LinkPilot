@@ -1739,15 +1739,7 @@ impl UiApp {
             background = "system".into();
         }
 
-        section_header(
-            ui,
-            tr(lang, "外观与材质", "Appearance & materials"),
-            Some(tr(
-                lang,
-                "窗口材质、面板、强调色、背景与壁纸",
-                "Window material, panel, accent, background and wallpaper",
-            )),
-        );
+        section_header(ui, tr(lang, "外观与材质", "Appearance & materials"), None);
         group_surface(ui, |ui| {
             ui.row()
                 .w_fill()
@@ -2021,15 +2013,19 @@ impl UiApp {
                         .w(360.0)
                         .gap(4)
                         .children(|ui| {
-                            ui.text(tr(lang, "壁纸预览占位", "Wallpaper preview placeholder"))
-                                .font_semibold();
-                            ui.text(tr(
-                                lang,
-                                "仅 PNG/BMP 可内联预览；其他格式由后端校验保存。",
-                                "Only PNG/BMP preview inline; other formats are validated and saved by the backend.",
-                            ))
-                            .text_sm()
-                            .muted();
+                            ui.row().items_center().gap(6).children(|ui| {
+                                ui.text(tr(lang, "壁纸预览占位", "Wallpaper preview placeholder"))
+                                    .font_semibold();
+                                info_tip(
+                                    ui,
+                                    tr(lang, "预览范围", "Preview scope"),
+                                    tr(
+                                        lang,
+                                        "仅 PNG/BMP 可内联预览；其他格式由后端校验保存。",
+                                        "Only PNG/BMP preview inline; other formats are validated and saved by the backend.",
+                                    ),
+                                );
+                            });
                             ui.collapsible(tr(lang, "预览详情", "Preview details")).children(|ui| {
                                 ui.text(format!("{}: {}", tr(lang, "图片类型", "MIME"), mime))
                                     .text_sm()
@@ -2065,25 +2061,33 @@ impl UiApp {
                         });
                 }
             }
-            if let Some(doc) = &document {
-                if let Some(sha) = &doc.background_sha256 {
-                    if !sha.is_empty() {
-                        kv_mono(
-                            ui,
-                            tr(lang, "背景 SHA-256", "Background SHA-256"),
-                            truncate_chars(sha, 64),
-                        );
-                    }
-                }
-            }
-            if let Some(path) = base.get("localBackgroundPath").and_then(Value::as_str) {
-                if !path.is_empty() {
-                    kv_mono(
-                        ui,
-                        tr(lang, "已存壁纸路径", "Stored wallpaper path"),
-                        truncate_chars(path, 72),
-                    );
-                }
+            let background_sha = document
+                .as_ref()
+                .and_then(|doc| doc.background_sha256.clone())
+                .filter(|sha| !sha.is_empty());
+            let stored_path = base
+                .get("localBackgroundPath")
+                .and_then(Value::as_str)
+                .filter(|path| !path.is_empty())
+                .map(str::to_string);
+            if background_sha.is_some() || stored_path.is_some() {
+                ui.collapsible(tr(lang, "壁纸详情", "Wallpaper details"))
+                    .children(|ui| {
+                        if let Some(sha) = background_sha {
+                            kv_mono(
+                                ui,
+                                tr(lang, "背景 SHA-256", "Background SHA-256"),
+                                truncate_chars(&sha, 64),
+                            );
+                        }
+                        if let Some(path) = stored_path {
+                            kv_mono(
+                                ui,
+                                tr(lang, "已存壁纸路径", "Stored wallpaper path"),
+                                truncate_chars(&path, 72),
+                            );
+                        }
+                    });
             }
         });
 
@@ -2095,11 +2099,7 @@ impl UiApp {
                 "DWM 材质与壁纸诊断",
                 "DWM material & wallpaper diagnostics",
             ),
-            Some(tr(
-                lang,
-                "生效材质与回退状态",
-                "Effective material and fallback state",
-            )),
+            None,
         );
         group_surface(ui, |ui| {
             let visual = AppearanceVisual::from_value(

@@ -8,8 +8,8 @@ use cpui::{IconName, TableColumn, Tone, Ui};
 
 use crate::design::{
     action_row_end, danger_button_theme, disabled_button_theme, empty_state, excerpt,
-    group_surface, meta_pair, notice, notice_auto, notice_with_detail, page_header_with,
-    section_header, status_text, SUMMARY_MAX_CHARS,
+    group_surface, info_tip, meta_pair, notice, notice_auto, notice_with_detail, page_header_with,
+    status_text, SUMMARY_MAX_CHARS,
 };
 use crate::pages::{alert_error, field_label, loading_row};
 use crate::util::*;
@@ -962,8 +962,8 @@ impl UiApp {
             alert_error(ui, lang, "TUN 预检失败", "TUN preflight failed", &error);
         }
 
-        if let Some(tun) = self.tun.clone() {
-            group_surface(ui, |ui| {
+        group_surface(ui, |ui| {
+            if let Some(tun) = self.tun.clone() {
                 ui.row()
                     .w_fill()
                     .items_center()
@@ -1131,36 +1131,54 @@ impl UiApp {
                                 .selectable();
                         });
                 }
-            });
-        } else {
-            loading_row(ui, lang);
-        }
-
-        section_header(
-            ui,
-            tr(lang, "WFP 修复", "WFP repair"),
-            Some(tr(
-                lang,
-                "需要管理员权限；可能短暂影响其他 WFP 网络软件。",
-                "Requires administrator rights; may briefly affect other WFP software.",
-            )),
-        );
-        group_surface(ui, |ui| {
+            } else {
+                loading_row(ui, lang);
+            }
+            ui.separator();
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(8)
+                .flex_wrap()
+                .children(|ui| {
+                    let t = ui.theme();
+                    ui.text(tr(lang, "WFP 修复", "WFP repair"))
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(t.foreground);
+                    ui.text(tr(lang, "需要管理员权限", "Requires administrator rights"))
+                        .text_sm()
+                        .muted();
+                    info_tip(
+                        ui,
+                        tr(lang, "修复说明", "Repair details"),
+                        tr(
+                            lang,
+                            "修复操作会尝试重新启动基础筛选引擎并安装/修复 LinkPilot 的 WFP 规则，可能短暂影响其他使用 WFP 的网络软件。",
+                            "Repair attempts to restart the Base Filtering Engine and install or repair LinkPilot WFP rules, which may briefly affect other WFP-based network software.",
+                        ),
+                    );
+                    ui.spacer();
+                    if ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
+                        ui.button(tr(lang, "修复 WFP", "Repair WFP"))
+                            .danger()
+                            .icon(IconName::Wrench)
+                            .clicked()
+                    }) {
+                        ui.open_dialog("confirm-wfp-repair");
+                    }
+                });
             if let Some(error) = self.wfp_err.clone() {
                 alert_error(ui, lang, "WFP 修复失败", "WFP repair failed", &error);
-            }
-            if ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
-                ui.button(tr(lang, "修复 WFP", "Repair WFP"))
-                    .danger()
-                    .icon(IconName::Wrench)
-                    .clicked()
-            }) {
-                ui.open_dialog("confirm-wfp-repair");
             }
             if ui
                 .alert_dialog(
                     "confirm-wfp-repair",
-                    tr(lang, "修复 Windows 过滤平台 (WFP)？", "Repair Windows Filtering Platform (WFP)?"),
+                    tr(
+                        lang,
+                        "修复 Windows 过滤平台 (WFP)？",
+                        "Repair Windows Filtering Platform (WFP)?",
+                    ),
                 )
                 .description(tr(
                     lang,
@@ -2229,11 +2247,20 @@ impl UiApp {
                                     }
                                     ui.text(tr(
                                         lang,
-                                        "需要管理员权限；仅放行 LinkPilot 入站流量。",
-                                        "Requires administrator rights; allows LinkPilot inbound traffic only.",
+                                        "需要管理员权限",
+                                        "Requires administrator rights",
                                     ))
                                     .text_sm()
                                     .muted();
+                                    info_tip(
+                                        ui,
+                                        tr(lang, "防火墙说明", "Firewall details"),
+                                        tr(
+                                            lang,
+                                            "仅放行 LinkPilot 入站流量，用于接收 NAT 检测的 STUN 响应。",
+                                            "Allows LinkPilot inbound traffic only, so NAT detection can receive STUN responses.",
+                                        ),
+                                    );
                                 });
                         }
                     }
