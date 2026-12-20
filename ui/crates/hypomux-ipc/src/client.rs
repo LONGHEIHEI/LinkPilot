@@ -1,0 +1,685 @@
+//! Spawning and talking to the HypoMux headless backend over stdio.
+
+use std::collections::{HashMap, VecDeque};
+use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use serde::de::DeserializeOwned;
+use serde_json::{json, Value};
+
+use crate::error::{timeout_error, IpcError, RpcError};
+use crate::types::*;
+
+/// Default per-request deadline; mirrors the backend's `DefaultTimeout`.
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);
+/// Upper bound the backend enforces on `timeout_ms`.
+pub const MAX_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// How a backend process is launched.
+#[derive(Debug, Clone)]
+pub struct BackendConfig {
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+    pub env: Vec<(OsString, OsString)>,
+    pub default_timeout: Duration,
+}
+
+impl BackendConfig {
+    pub fn new(program: impl Into<PathBuf>) -> Self {
+        Self {
+            program: program.into(),
+            args: Vec::new(),
+            env: Vec::new(),
+            default_timeout: DEFAULT_TIMEOUT,
+        }
+    }
+
+    /// Resolves the backend from `HYPOMUX_BACKEND` or the standard dev paths.
+    pub fn from_env() -> Result<Self, IpcError> {
+        Ok(Self::new(discover_backend()?))
+    }
+
+    pub fn arg(mut self, arg: impl Into<OsString>) -> Self {
+        self.args.push(arg.into());
+        self
+    }
+
+    pub fn env(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self {
+        self.env.push((key.into(), value.into()));
+        self
+    }
+
+    /// Sets `HYPOMUX_DATA_DIR` for the backend process.
+    pub fn data_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        let dir = dir.into();
+        self.env
+            .push((OsString::from("HYPOMUX_DATA_DIR"), dir.into_os_string()));
+        self
+    }
+
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.default_timeout = timeout.clamp(Duration::from_millis(1), MAX_TIMEOUT);
+        self
+    }
+}
+
+/// Locates the `hypomux-backend` executable.
+///
+/// Order: `HYPOMUX_BACKEND` (must exist), the directory of the running
+/// executable, the repository layout derived from where this crate was
+/// compiled, then the current working directory.
+pub fn discover_backend() -> Result<PathBuf, IpcError> {
+    if let Some(configured) = std::env::var_os("HYPOMUX_BACKEND") {
+        if !configured.is_empty() {
+            let path = PathBuf::from(configured);
+            if path.is_file() {
+                return Ok(path);
+            }
+            return Err(IpcError::BackendNotFound {
+                searched: vec![path.display().to_string()],
+            });
+        }
+    }
+
+    let exe_name = if cfg!(windows) {
+        "hypomux-backend.exe"
+    } else {
+        "hypomux-backend"
+    };
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let mut push = |path: PathBuf| {
+        if !candidates.contains(&path) {
+            candidates.push(path);
+        }
+    };
+
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            push(dir.join(exe_name));
+            push(dir.join("backend").join(exe_name));
+            if let Some(root) = dir.ancestors().nth(3) {
+                push(root.join("desktop").join("bin").join(exe_name));
+            }
+        }
+    }
+
+    if let Some(manifest) = option_env!("CARGO_MANIFEST_DIR") {
+        // <repo>/ui/crates/hypomux-ipc -> <repo>
+        if let Some(root) = PathBuf::from(manifest).ancestors().nth(3) {
+            push(root.join("desktop").join("bin").join(exe_name));
+            push(root.join("desktop").join(exe_name));
+            push(root.join("ui").join("target").join("release").join(exe_name));
+            push(root.join("ui").join("target").join("debug").join(exe_name));
+        }
+    }
+
+    if let Ok(cwd) = std::env::current_dir() {
+        push(cwd.join(exe_name));
+        push(cwd.join("desktop").join("bin").join(exe_name));
+        push(cwd.join("ui").join("target").join("release").join(exe_name));
+        push(cwd.join("ui").join("target").join("debug").join(exe_name));
+    }
+
+    for candidate in &candidates {
+        if candidate.is_file() {
+            return Ok(candidate.clone());
+        }
+    }
+    Err(IpcError::BackendNotFound {
+        searched: candidates
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect(),
+    })
+}
+
+#[cfg(windows)]
+fn configure_command(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(windows))]
+fn configure_command(_command: &mut Command) {}
+
+struct Pending {
+    tx: Sender<Result<Value, IpcError>>,
+}
+
+struct Inner {
+    child: Mutex<Option<Child>>,
+    stdin: Mutex<Option<ChildStdin>>,
+    pending: Mutex<HashMap<u64, Pending>>,
+    next_id: AtomicU64,
+    event_tx: Sender<BackendEvent>,
+    event_rx: Mutex<Option<Receiver<BackendEvent>>>,
+    stderr_tail: Mutex<VecDeque<String>>,
+    reader: Mutex<Option<JoinHandle<()>>>,
+    closing: AtomicBool,
+    shutdown_started: AtomicBool,
+    default_timeout: Duration,
+    pid: u32,
+}
+
+impl Inner {
+    fn handle_line(&self, line: &str) {
+        let value: Value = match serde_json::from_str(line) {
+            Ok(value) => value,
+            Err(error) => {
+                debug_log(format_args!("ignoring malformed backend line: {error}"));
+                return;
+            }
+        };
+        let Some(object) = value.as_object() else {
+            return;
+        };
+
+        if let Some(method) = object.get("method").and_then(Value::as_str) {
+            if method == "event" {
+                if let Some(params) = object.get("params") {
+                    match serde_json::from_value::<EventNotification>(params.clone()) {
+                        Ok(event) => {
+                            let _ = self.event_tx.send(BackendEvent::Event(event));
+                        }
+                        Err(error) => {
+                            debug_log(format_args!("ignoring malformed event: {error}"));
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
+        let Some(id) = object.get("id").and_then(Value::as_u64) else {
+            return;
+        };
+        let Some(pending) = self.pending.lock().unwrap().remove(&id) else {
+            // Late reply after timeout/cancel; the caller already gave up.
+            return;
+        };
+        let outcome = if let Some(error) = object.get("error") {
+            let rpc: RpcError = serde_json::from_value(error.clone()).unwrap_or_else(|_| RpcError {
+                code: -32603,
+                message: error.to_string(),
+                data: None,
+            });
+            Err(IpcError::Rpc(rpc))
+        } else {
+            Ok(object.get("result").cloned().unwrap_or(Value::Null))
+        };
+        let _ = pending.tx.send(outcome);
+    }
+
+    fn exit_code_and_reap(&self) -> Option<i32> {
+        let deadline = Instant::now() + Duration::from_millis(800);
+        loop {
+            {
+                let mut guard = self.child.lock().unwrap();
+                let Some(child) = guard.as_mut() else {
+                    return None;
+                };
+                match child.try_wait() {
+                    Ok(Some(status)) => return status.code(),
+                    Ok(None) => {}
+                    Err(_) => return None,
+                }
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    return child.wait().ok().and_then(|status| status.code());
+                }
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn on_eof(&self) {
+        let code = self.exit_code_and_reap();
+        let stderr_tail = self
+            .stderr_tail
+            .lock()
+            .unwrap()
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n");
+        let pending: Vec<Pending> = {
+            let mut map = self.pending.lock().unwrap();
+            map.drain().map(|(_, pending)| pending).collect()
+        };
+        for pending in pending {
+            let _ = pending.tx.send(Err(IpcError::BackendExited {
+                code,
+                stderr_tail: stderr_tail.clone(),
+            }));
+        }
+        let _ = self.event_tx.send(BackendEvent::Closed {
+            code,
+            stderr_tail,
+        });
+    }
+
+    fn write_frame(&self, value: &Value) -> Result<(), IpcError> {
+        let mut data =
+            serde_json::to_vec(value).map_err(|error| IpcError::Protocol(error.to_string()))?;
+        data.push(b'\n');
+        let mut guard = self.stdin.lock().unwrap();
+        let Some(stdin) = guard.as_mut() else {
+            return Err(IpcError::Closed);
+        };
+        stdin
+            .write_all(&data)
+            .and_then(|_| stdin.flush())
+            .map_err(|error| IpcError::Io(format!("write backend stdin: {error}")))
+    }
+
+    fn request_raw(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, IpcError> {
+        if self.closing.load(Ordering::SeqCst) {
+            return Err(IpcError::Closed);
+        }
+        let timeout = timeout.clamp(Duration::from_millis(1), MAX_TIMEOUT);
+        let timeout_ms = (timeout.as_millis() as u64).max(1);
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = mpsc::channel();
+        self.pending
+            .lock()
+            .unwrap()
+            .insert(id, Pending { tx });
+
+        let frame = if params.is_null() {
+            json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": method,
+                "timeout_ms": timeout_ms,
+            })
+        } else {
+            json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": method,
+                "params": params,
+                "timeout_ms": timeout_ms,
+            })
+        };
+        if let Err(error) = self.write_frame(&frame) {
+            self.pending.lock().unwrap().remove(&id);
+            return Err(error);
+        }
+
+        match rx.recv_timeout(timeout) {
+            Ok(outcome) => outcome,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                // Drop the pending entry first so a late reply is ignored, then
+                // notify the backend so it can release the handler promptly.
+                self.pending.lock().unwrap().remove(&id);
+                let _ = self.write_frame(&json!({
+                    "jsonrpc": "2.0",
+                    "method": "$/cancel",
+                    "params": {"id": id},
+                }));
+                Err(timeout_error(method, timeout))
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(IpcError::Closed),
+        }
+    }
+
+    fn force_stop_child(&self) {
+        let _ = self.stdin.lock().unwrap().take();
+        if let Some(mut child) = self.child.lock().unwrap().take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    fn shutdown(&self) {
+        if self.shutdown_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        // Ask politely; a dead or wedged backend falls through to the kill path.
+        let _ = self.request_raw("system.shutdown", Value::Null, Duration::from_millis(2000));
+        self.closing.store(true, Ordering::SeqCst);
+        let _ = self.stdin.lock().unwrap().take();
+
+        let deadline = Instant::now() + Duration::from_millis(2500);
+        loop {
+            let exited = {
+                let mut guard = self.child.lock().unwrap();
+                let Some(child) = guard.as_mut() else {
+                    break;
+                };
+                matches!(child.try_wait(), Ok(Some(_)) | Err(_))
+            };
+            if exited {
+                break;
+            }
+            if Instant::now() >= deadline {
+                let mut guard = self.child.lock().unwrap();
+                if let Some(mut child) = guard.take() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        if let Some(mut child) = self.child.lock().unwrap().take() {
+            let _ = child.try_wait();
+            let _ = child.wait();
+        }
+        if let Some(handle) = self.reader.lock().unwrap().take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn debug_log(args: std::fmt::Arguments<'_>) {
+    if std::env::var_os("HYPOMUX_IPC_DEBUG").is_some() {
+        eprintln!("[hypomux-ipc] {args}");
+    }
+}
+
+/// A cheaply cloneable client for one backend process.
+///
+/// Clones share the same pipes and event stream. Calls are thread-safe; slow
+/// calls should run on a worker thread so the UI thread never blocks.
+#[derive(Clone)]
+pub struct BackendClient {
+    inner: Arc<Inner>,
+    handshake: Arc<HandshakeResult>,
+}
+
+impl BackendClient {
+    /// Spawns the backend, starts reader threads and performs `system.handshake`.
+    ///
+    /// The returned receiver delivers backend events (`event` notifications)
+    /// and one final [`BackendEvent::Closed`] when stdout reaches EOF.
+    pub fn spawn(
+        config: BackendConfig,
+    ) -> Result<(Self, Receiver<BackendEvent>), IpcError> {
+        let mut command = Command::new(&config.program);
+        command
+            .args(&config.args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for (key, value) in &config.env {
+            command.env(key, value);
+        }
+        configure_command(&mut command);
+
+        let mut child = command.spawn().map_err(|error| {
+            IpcError::Io(format!(
+                "spawn {}: {error}",
+                config.program.display()
+            ))
+        })?;
+        let pid = child.id();
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| IpcError::Io("backend stdin pipe was not created".into()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| IpcError::Io("backend stdout pipe was not created".into()))?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| IpcError::Io("backend stderr pipe was not created".into()))?;
+
+        let (event_tx, event_rx) = mpsc::channel();
+        let inner = Arc::new(Inner {
+            child: Mutex::new(Some(child)),
+            stdin: Mutex::new(Some(stdin)),
+            pending: Mutex::new(HashMap::new()),
+            next_id: AtomicU64::new(1),
+            event_tx,
+            event_rx: Mutex::new(Some(event_rx)),
+            stderr_tail: Mutex::new(VecDeque::new()),
+            reader: Mutex::new(None),
+            closing: AtomicBool::new(false),
+            shutdown_started: AtomicBool::new(false),
+            default_timeout: config
+                .default_timeout
+                .clamp(Duration::from_millis(1), MAX_TIMEOUT),
+            pid,
+        });
+
+        {
+            let inner = Arc::clone(&inner);
+            thread::Builder::new()
+                .name("hypomux-ipc-stderr".into())
+                .spawn(move || {
+                    for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                        let line = line.trim_end().to_string();
+                        if line.is_empty() {
+                            continue;
+                        }
+                        debug_log(format_args!("{line}"));
+                        let mut tail = inner.stderr_tail.lock().unwrap();
+                        while tail.len() >= 40 {
+                            tail.pop_front();
+                        }
+                        tail.push_back(line);
+                    }
+                })
+                .map_err(|error| IpcError::Io(format!("spawn stderr reader: {error}")))?;
+        }
+
+        {
+            let reader_inner = Arc::clone(&inner);
+            let handle = thread::Builder::new()
+                .name("hypomux-ipc-stdout".into())
+                .spawn(move || {
+                    let reader = BufReader::new(stdout);
+                    for line in reader.lines() {
+                        match line {
+                            Ok(line) => {
+                                if !line.trim().is_empty() {
+                                    reader_inner.handle_line(&line);
+                                }
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    reader_inner.on_eof();
+                })
+                .map_err(|error| IpcError::Io(format!("spawn stdout reader: {error}")))?;
+            *inner.reader.lock().unwrap() = Some(handle);
+        }
+
+        let params = json!({
+            "protocol_version": PROTOCOL_VERSION,
+            "client_name": CLIENT_NAME,
+            "client_version": env!("CARGO_PKG_VERSION"),
+        });
+        let raw = match inner.request_raw(
+            "system.handshake",
+            params,
+            Duration::from_secs(5),
+        ) {
+            Ok(raw) => raw,
+            Err(error) => {
+                inner.force_stop_child();
+                return Err(error);
+            }
+        };
+        let handshake: HandshakeResult = match serde_json::from_value(raw) {
+            Ok(handshake) => handshake,
+            Err(error) => {
+                inner.force_stop_child();
+                return Err(IpcError::Protocol(format!(
+                    "invalid handshake result: {error}"
+                )));
+            }
+        };
+        if handshake.protocol_version != PROTOCOL_VERSION {
+            inner.force_stop_child();
+            return Err(IpcError::Protocol(format!(
+                "protocol mismatch: backend speaks {} but client speaks {}",
+                handshake.protocol_version, PROTOCOL_VERSION
+            )));
+        }
+
+        let events = inner
+            .event_rx
+            .lock()
+            .unwrap()
+            .take()
+            .expect("event receiver taken once");
+        Ok((
+            BackendClient {
+                inner,
+                handshake: Arc::new(handshake),
+            },
+            events,
+        ))
+    }
+
+    /// Convenience: resolve the backend executable and spawn it.
+    pub fn from_env() -> Result<(Self, Receiver<BackendEvent>), IpcError> {
+        let config = BackendConfig::from_env()?;
+        Self::spawn(config)
+    }
+
+    /// Handshake result negotiated with this backend.
+    pub fn handshake(&self) -> &HandshakeResult {
+        &self.handshake
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.inner.pid
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.inner.closing.load(Ordering::SeqCst)
+    }
+
+    /// Sends one request. `timeout` defaults to the configured timeout.
+    pub fn request(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Option<Duration>,
+    ) -> Result<Value, IpcError> {
+        let timeout = timeout.unwrap_or(self.inner.default_timeout);
+        self.inner.request_raw(method, params, timeout)
+    }
+
+    /// Sends `system.shutdown`, closes stdin and waits for the process to exit.
+    /// Kills it if it does not exit within about 2.5 seconds. Idempotent.
+    pub fn shutdown(&self) {
+        self.inner.shutdown();
+    }
+
+    // ---- typed helpers for the Phase 0 method surface -------------------
+
+    pub fn ping(&self) -> Result<PingResult, IpcError> {
+        parse_result(self.request("system.ping", Value::Null, None)?)
+    }
+
+    pub fn settings_snapshot(&self) -> Result<SettingsSnapshot, IpcError> {
+        parse_result(self.request("settings.snapshot", Value::Null, None)?)
+    }
+
+    pub fn engine_snapshot(&self) -> Result<EngineSnapshot, IpcError> {
+        parse_result(self.request("engine.snapshot", Value::Null, None)?)
+    }
+
+    pub fn engine_snapshot_timeout(&self, timeout: Duration) -> Result<EngineSnapshot, IpcError> {
+        parse_result(self.request("engine.snapshot", Value::Null, Some(timeout))?)
+    }
+
+    pub fn adapter_list(&self) -> Result<Vec<AdapterView>, IpcError> {
+        let result: AdapterListResult = parse_result(self.request("adapter.list", Value::Null, None)?)?;
+        Ok(result.adapters)
+    }
+
+    pub fn blocked_domains_list(&self) -> Result<BlockedDomainSnapshot, IpcError> {
+        parse_result(self.request("blockedDomains.list", Value::Null, None)?)
+    }
+
+    pub fn blocked_domains_remove(&self, adapter: &str, domain: &str) -> Result<(), IpcError> {
+        let _: Value = parse_result(self.request(
+            "blockedDomains.remove",
+            json!({"adapter": adapter, "domain": domain}),
+            None,
+        )?)?;
+        Ok(())
+    }
+
+    pub fn blocked_domains_clear(&self) -> Result<(), IpcError> {
+        let _: Value = parse_result(
+            self.request("blockedDomains.clear", Value::Null, None)?,
+        )?;
+        Ok(())
+    }
+
+    pub fn routing_snapshot(&self) -> Result<RoutingSnapshot, IpcError> {
+        parse_result(self.request("routing.snapshot", Value::Null, None)?)
+    }
+
+    pub fn appearance_load(&self) -> Result<AppearanceDocument, IpcError> {
+        let result: AppearanceLoadResult =
+            parse_result(self.request("appearance.load", Value::Null, None)?)?;
+        if result.payload.trim().is_empty() {
+            return Ok(AppearanceDocument::default());
+        }
+        // The backend returns the stored settings map itself as a JSON string.
+        // Tolerate a wrapped `{version, settings}` document as well.
+        let value: Value = serde_json::from_str(&result.payload)
+            .map_err(|error| IpcError::Protocol(format!("appearance payload: {error}")))?;
+        match value {
+            Value::Object(map) => {
+                if let (Some(Value::Object(settings)), Some(version)) =
+                    (map.get("settings"), map.get("version").and_then(Value::as_i64))
+                {
+                    Ok(AppearanceDocument {
+                        version: version as i32,
+                        settings: Value::Object(settings.clone()),
+                        background_file: map
+                            .get("background_file")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                        background_sha256: map
+                            .get("background_sha256")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                    })
+                } else {
+                    Ok(AppearanceDocument {
+                        version: 1,
+                        settings: Value::Object(map),
+                        background_file: None,
+                        background_sha256: None,
+                    })
+                }
+            }
+            other => Ok(AppearanceDocument {
+                version: 1,
+                settings: other,
+                background_file: None,
+                background_sha256: None,
+            }),
+        }
+    }
+}
+
+fn parse_result<T: DeserializeOwned>(value: Value) -> Result<T, IpcError> {
+    serde_json::from_value(value)
+        .map_err(|error| IpcError::Protocol(format!("decode result: {error}")))
+}

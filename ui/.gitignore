@@ -1,0 +1,3 @@
+# Build output of the CPUI workspace (Rust UI, IPC client and PoC binaries).
+target/
+**/*.rs.bk

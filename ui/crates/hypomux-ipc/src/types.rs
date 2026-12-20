@@ -1,0 +1,318 @@
+//! Wire types for the HypoMux Phase 0 JSONL protocol.
+//!
+//! Field names match the Go struct tags in `desktop/internal/services` and
+//! `desktop/internal/headless`. Unknown fields are ignored, and most fields
+//! default on deserialization so additive backend changes do not break the UI.
+
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Contract version negotiated by `system.handshake`.
+pub const PROTOCOL_VERSION: i32 = 1;
+/// Name this client sends in the handshake.
+pub const CLIENT_NAME: &str = "hypomux-ui";
+
+/// Deserializes a missing or JSON `null` collection as `T::default()`.
+/// Go marshals nil slices as `null`; the Rust UI treats them as empty.
+fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + serde::Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HandshakeResult {
+    pub protocol_version: i32,
+    #[serde(default)]
+    pub backend_version: String,
+    #[serde(default)]
+    pub go_version: String,
+    #[serde(default)]
+    pub os: String,
+    #[serde(default)]
+    pub arch: String,
+    #[serde(default)]
+    pub pid: u32,
+    #[serde(default)]
+    pub started_at: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub methods: Vec<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub events: Vec<String>,
+    #[serde(default)]
+    pub config_path: String,
+}
+
+/// A backend push notification: `{"method":"event","params":{...}}`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EventNotification {
+    pub topic: String,
+    #[serde(default)]
+    pub seq: u64,
+    #[serde(default)]
+    pub data: Value,
+    #[serde(default)]
+    pub emitted_at: String,
+}
+
+/// Messages produced by the reader thread.
+#[derive(Debug, Clone)]
+pub enum BackendEvent {
+    /// A server-pushed event notification.
+    Event(EventNotification),
+    /// The stdout stream closed (process exited or crashed).
+    Closed { code: Option<i32>, stderr_tail: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct WfpCompatibilityState {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub status: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub fingerprint: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct RoutingRule {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
+    #[serde(skip_serializing_if = "is_zero_i32")]
+    pub priority: i32,
+    pub match_type: String,
+    pub value: String,
+    pub outbound: String,
+}
+
+fn is_zero_i32(value: &i32) -> bool {
+    *value == 0
+}
+
+/// Mirrors `services.AppSettings` (all fields the UI reads; extras ignored).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct AppSettings {
+    pub ai_enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routing_match_order: Option<Vec<String>>,
+    pub default_outbound: String,
+    pub steam_cdn_enabled: bool,
+    pub mode: String,
+    pub language: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_channel: Option<String>,
+    pub socks_port: u16,
+    pub http_port: u16,
+    pub system_proxy_takeover: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub strategy: Option<String>,
+    pub weighted: bool,
+    pub strict_route: bool,
+    pub tun_stack: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wfp_compatibility_state: Option<WfpCompatibilityState>,
+    pub force_tun_connectivity_bypass: bool,
+    pub blocked_domain_bypass: bool,
+    pub blocked_domain_expiry: bool,
+    pub close_to_tray: bool,
+    pub hide_virtual_adapters: bool,
+    pub autostart: bool,
+    pub auto_start_engine: bool,
+    pub auto_connect_wifi: bool,
+    pub dns_server: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dns_servers: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doh_servers: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dot_servers: Option<Vec<String>>,
+    pub dns_policy: String,
+    pub dns_egress_mode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dns_adapter_id: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub selected_adapter_ids: Vec<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub adapter_weights: HashMap<String, i32>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub routing_rules: Vec<RoutingRule>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ConfigMigrationStatus {
+    pub legacy_found: bool,
+    pub applied: bool,
+    pub legacy_path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backup_path: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SettingsSnapshot {
+    #[serde(default)]
+    pub config_path: String,
+    #[serde(default)]
+    pub settings: AppSettings,
+    #[serde(default)]
+    pub migration: ConfigMigrationStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_error_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct BlockedDomainEntry {
+    pub adapter: String,
+    pub domain: String,
+    pub expires_at: String,
+    pub remaining_seconds: i64,
+    pub permanent: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct BlockedDomainSnapshot {
+    pub enabled: bool,
+    pub use_expiry: bool,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub entries: Vec<BlockedDomainEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct AdapterView {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub address: String,
+    pub prefix_length: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_ipv6: Option<String>,
+    pub if_index: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gateway: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub dns_servers: Vec<String>,
+    pub metric: i32,
+    pub automatic_metric: bool,
+    pub selected: bool,
+    pub weight: i32,
+    pub kind: String,
+    pub operational: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_virtual: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdapterListResult {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub adapters: Vec<AdapterView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Outbound {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RoutingSnapshot {
+    #[serde(default)]
+    pub revision: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub match_order: Vec<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub rules: Vec<RoutingRule>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub outbounds: Vec<Outbound>,
+    #[serde(default)]
+    pub restart_required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart_reason: Option<String>,
+}
+
+impl Default for RoutingSnapshot {
+    fn default() -> Self {
+        Self {
+            revision: String::new(),
+            match_order: Vec::new(),
+            rules: Vec::new(),
+            outbounds: Vec::new(),
+            restart_required: false,
+            restart_reason: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct EngineSnapshot {
+    pub phase: String,
+    pub mode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub strategy: Option<String>,
+    pub weighted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub core_connected: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub core_version: Option<String>,
+    pub core_elevated: bool,
+    pub download_bps: f64,
+    pub upload_bps: f64,
+    pub connections: i32,
+    pub session_bytes: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tcp_profile: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ipv4_only_fallback: bool,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub adapters: Vec<Value>,
+    #[serde(default)]
+    pub sampled_at: String,
+}
+
+/// Parsed appearance document from `appearance.load`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct AppearanceDocument {
+    pub version: i32,
+    pub settings: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AppearanceLoadResult {
+    #[serde(default)]
+    pub payload: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PingResult {
+    #[serde(default)]
+    pub pong: bool,
+    #[serde(default)]
+    pub timestamp: String,
+}
+
+impl HandshakeResult {
+    /// Whether the backend advertises a method in its handshake.
+    pub fn supports(&self, method: &str) -> bool {
+        self.methods.iter().any(|entry| entry == method)
+    }
+}
