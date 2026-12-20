@@ -1,5 +1,7 @@
 # LinkPilot CPUI 重构 Phase 3 报告（运行时资源优化与统一 Fluent 界面打磨）
 
+> 后续 Apple/macOS HIG 分组式改版（去除嵌套卡片/阴影、侧边栏胶囊与 Phase 4 资源/截图验证）见 [`docs/cpui-phase4.md`](cpui-phase4.md)；本报告保留 Phase 3 历史数据与结论。
+
 - 分支：`LONGHEIHEI/cpui-refactor`（基线提交 `ef93515`）
 - 范围：Go 无头后端轮询/快照开销优化、Rust UI 启动与渲染缓存优化、统一 Fluent 设计令牌与可复用组件、13 页浅/深色与中/英文排版打磨、可复用安全测量脚本、前后对比测量、验证与文档同步
 - 前置报告：[`docs/cpui-phase2b.md`](cpui-phase2b.md)、[`docs/cpui-phase2.md`](cpui-phase2.md)、[`docs/cpui-phase1.md`](cpui-phase1.md)、[`docs/cpui-phase0.md`](cpui-phase0.md)

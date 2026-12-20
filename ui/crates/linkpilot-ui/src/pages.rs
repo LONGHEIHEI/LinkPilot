@@ -9,7 +9,7 @@ use linkpilot_ipc::{BlockedDomainEntry, RoutingRule};
 use serde_json::{json, Value};
 
 pub(crate) use crate::design::{alert_error, field_label, loading_row};
-use crate::design::{empty_state, stat_tile};
+use crate::design::{empty_state, group_surface, group_surface_with, stat_tile};
 use crate::models::*;
 use crate::util::*;
 use crate::{LoadKind, OpTag, UiApp};
@@ -149,62 +149,64 @@ impl UiApp {
         } else {
             Tone::Neutral
         };
-        ui.flow().w_fill().gap(10).children(|ui| {
-            let connections = self.connections.as_ref().map(|c| c.connections.len());
-            let blocked = self.blocked.as_ref().map(|b| b.entries.len());
-            let selected = self
-                .adapters
-                .iter()
-                .filter(|adapter| adapter.selected)
-                .count();
-            stat_tile(
-                ui,
-                tr(lang, "引擎阶段", "Engine phase"),
-                phase.clone(),
-                phase_tone,
-                None,
-            );
-            stat_tile(
-                ui,
-                tr(lang, "运行模式", "Run mode"),
-                if mode == "tun" {
-                    "TUN".into()
-                } else {
-                    "Proxy".into()
-                },
-                Tone::Accent,
-                None,
-            );
-            stat_tile(
-                ui,
-                tr(lang, "已选网卡", "Selected adapters"),
-                format!("{selected}/{}", self.adapters.len()),
-                if selected > 0 {
-                    Tone::Success
-                } else {
-                    Tone::Neutral
-                },
-                None,
-            );
-            stat_tile(
-                ui,
-                tr(lang, "拦截域名", "Blocked domains"),
-                blocked.map(|n| n.to_string()).unwrap_or_else(|| "—".into()),
-                Tone::Neutral,
-                None,
-            );
-            stat_tile(
-                ui,
-                tr(lang, "连接", "Connections"),
-                connections
-                    .map(|n| n.to_string())
-                    .unwrap_or_else(|| "—".into()),
-                Tone::Neutral,
-                None,
-            );
+        group_surface(ui, |ui| {
+            ui.flow().w_fill().gap(10).children(|ui| {
+                let connections = self.connections.as_ref().map(|c| c.connections.len());
+                let blocked = self.blocked.as_ref().map(|b| b.entries.len());
+                let selected = self
+                    .adapters
+                    .iter()
+                    .filter(|adapter| adapter.selected)
+                    .count();
+                stat_tile(
+                    ui,
+                    tr(lang, "引擎阶段", "Engine phase"),
+                    phase.clone(),
+                    phase_tone,
+                    None,
+                );
+                stat_tile(
+                    ui,
+                    tr(lang, "运行模式", "Run mode"),
+                    if mode == "tun" {
+                        "TUN".into()
+                    } else {
+                        "Proxy".into()
+                    },
+                    Tone::Accent,
+                    None,
+                );
+                stat_tile(
+                    ui,
+                    tr(lang, "已选网卡", "Selected adapters"),
+                    format!("{selected}/{}", self.adapters.len()),
+                    if selected > 0 {
+                        Tone::Success
+                    } else {
+                        Tone::Neutral
+                    },
+                    None,
+                );
+                stat_tile(
+                    ui,
+                    tr(lang, "拦截域名", "Blocked domains"),
+                    blocked.map(|n| n.to_string()).unwrap_or_else(|| "—".into()),
+                    Tone::Neutral,
+                    None,
+                );
+                stat_tile(
+                    ui,
+                    tr(lang, "连接", "Connections"),
+                    connections
+                        .map(|n| n.to_string())
+                        .unwrap_or_else(|| "—".into()),
+                    Tone::Neutral,
+                    None,
+                );
+            });
         });
 
-        ui.card().children(|ui| {
+        group_surface(ui, |ui| {
             ui.row().w_fill().items_center().gap(8).children(|ui| {
                 ui.heading(tr(lang, "引擎", "Engine"));
                 let badge = ui.badge(phase.clone());
@@ -236,52 +238,87 @@ impl UiApp {
                     ))
                     .warning();
                 } else {
-                    alert_error(ui, lang, "引擎状态读取失败", "Engine snapshot failed", &error);
+                    alert_error(
+                        ui,
+                        lang,
+                        "引擎状态读取失败",
+                        "Engine snapshot failed",
+                        &error,
+                    );
                 }
             }
-            let mut start_mode = if mode == "proxy" { "proxy".to_string() } else { "tun".to_string() };
-            ui.row().w_fill().gap(10).items_end().flex_wrap().children(|ui| {
-                ui.column().gap(4).children(|ui| {
-                    field_label(ui, tr(lang, "启动模式", "Start mode"));
-                    let options = [
-                        ("tun".to_string(), tr(lang, "TUN 模式", "TUN mode").to_string()),
-                        ("proxy".to_string(), tr(lang, "系统代理模式", "Proxy mode").to_string()),
-                    ];
-                    let _ = ui.select(&mut start_mode, &options).w(190);
-                });
-                if ui
-                    .button(tr(lang, "启动引擎", "Start engine"))
-                    .primary()
-                    .icon(IconName::Play)
-                    .clicked()
-                {
-                    self.start_op(OpTag::EngineStart {
-                        mode: Some(start_mode.clone()),
+            let mut start_mode = if mode == "proxy" {
+                "proxy".to_string()
+            } else {
+                "tun".to_string()
+            };
+            ui.row()
+                .w_fill()
+                .gap(10)
+                .items_end()
+                .flex_wrap()
+                .children(|ui| {
+                    ui.column().gap(4).children(|ui| {
+                        field_label(ui, tr(lang, "启动模式", "Start mode"));
+                        let options = [
+                            (
+                                "tun".to_string(),
+                                tr(lang, "TUN 模式", "TUN mode").to_string(),
+                            ),
+                            (
+                                "proxy".to_string(),
+                                tr(lang, "系统代理模式", "Proxy mode").to_string(),
+                            ),
+                        ];
+                        let _ = ui.select(&mut start_mode, &options).w(190);
                     });
-                }
-                if ui
-                    .button(tr(lang, "停止引擎", "Stop engine"))
-                    .danger()
-                    .icon(IconName::Stop)
-                    .disabled(phase != "running")
-                    .clicked()
-                {
-                    ui.open_dialog("confirm-engine-stop");
-                }
-                ui.spacer();
-                if let Some(engine) = &self.engine {
-                    ui.badge(format!("core: {}", if engine.core_connected { "ok" } else { "offline" }))
-                        .tone(if engine.core_connected { Tone::Success } else { Tone::Neutral });
-                    if engine.core_elevated {
-                        ui.badge(tr(lang, "管理员", "elevated")).primary();
+                    if ui
+                        .button(tr(lang, "启动引擎", "Start engine"))
+                        .primary()
+                        .icon(IconName::Play)
+                        .clicked()
+                    {
+                        self.start_op(OpTag::EngineStart {
+                            mode: Some(start_mode.clone()),
+                        });
                     }
-                    if let Some(version) = &engine.core_version {
-                        ui.badge(version.clone()).tone(Tone::Neutral);
+                    if ui
+                        .button(tr(lang, "停止引擎", "Stop engine"))
+                        .danger()
+                        .icon(IconName::Stop)
+                        .disabled(phase != "running")
+                        .clicked()
+                    {
+                        ui.open_dialog("confirm-engine-stop");
                     }
-                }
-            });
+                    ui.spacer();
+                    if let Some(engine) = &self.engine {
+                        ui.badge(format!(
+                            "core: {}",
+                            if engine.core_connected {
+                                "ok"
+                            } else {
+                                "offline"
+                            }
+                        ))
+                        .tone(if engine.core_connected {
+                            Tone::Success
+                        } else {
+                            Tone::Neutral
+                        });
+                        if engine.core_elevated {
+                            ui.badge(tr(lang, "管理员", "elevated")).primary();
+                        }
+                        if let Some(version) = &engine.core_version {
+                            ui.badge(version.clone()).tone(Tone::Neutral);
+                        }
+                    }
+                });
             if ui
-                .alert_dialog("confirm-engine-stop", tr(lang, "停止引擎？", "Stop the engine?"))
+                .alert_dialog(
+                    "confirm-engine-stop",
+                    tr(lang, "停止引擎？", "Stop the engine?"),
+                )
                 .description(tr(
                     lang,
                     "正在进行的连接将通过引擎中断，系统代理与 TUN 路由会被还原。",
@@ -323,28 +360,40 @@ impl UiApp {
                         ))
                         .tone(Tone::Neutral);
                     });
-                    kv(ui, tr(lang, "策略", "Strategy"), engine.strategy.clone().unwrap_or(strategy.clone()));
+                    kv(
+                        ui,
+                        tr(lang, "策略", "Strategy"),
+                        engine.strategy.clone().unwrap_or(strategy.clone()),
+                    );
                     kv(
                         ui,
                         tr(lang, "TCP 配置", "TCP profile"),
                         engine.tcp_profile.clone().unwrap_or_else(|| "—".into()),
                     );
                     if engine.ipv4_only_fallback {
-                        ui.text(tr(lang, "IPv4-only 回退已启用", "IPv4-only fallback active"))
-                            .text_sm()
-                            .muted();
+                        ui.text(tr(
+                            lang,
+                            "IPv4-only 回退已启用",
+                            "IPv4-only fallback active",
+                        ))
+                        .text_sm()
+                        .muted();
                     }
                     if let Some(reason) = &engine.reason {
                         if !reason.is_empty() {
                             kv(ui, tr(lang, "状态说明", "Reason"), reason.clone());
                         }
                     }
-                    kv(ui, tr(lang, "采样时间", "Sampled at"), engine.sampled_at.clone());
+                    kv(
+                        ui,
+                        tr(lang, "采样时间", "Sampled at"),
+                        engine.sampled_at.clone(),
+                    );
                 });
             }
         });
 
-        ui.card().children(|ui| {
+        group_surface(ui, |ui| {
             ui.row().w_fill().items_center().children(|ui| {
                 ui.heading(tr(lang, "调度与网卡", "Scheduling & adapters"));
                 ui.spacer();
@@ -487,7 +536,7 @@ impl UiApp {
         });
 
         ui.row().w_fill().gap(12).items_start().flex_wrap().children(|ui| {
-            ui.card().w(360.0).children(|ui| {
+            group_surface_with(ui, |style| style.w(360.0), |ui| {
                 ui.heading(tr(lang, "托盘与关闭行为", "Tray & close behavior"));
                 let close_to_tray = self
                     .settings
@@ -524,14 +573,18 @@ impl UiApp {
                 .text_sm()
                 .muted();
             });
-            ui.card().w_fill().min_w(320.0).children(|ui| {
+            group_surface_with(ui, |style| style.min_w(320.0), |ui| {
                 ui.heading(tr(lang, "运行环境", "Runtime"));
                 if let Some(handshake) = &self.handshake {
                     kv(ui, tr(lang, "后端版本", "Backend"), handshake.backend_version.clone());
                     kv(ui, tr(lang, "协议版本", "Protocol"), handshake.protocol_version);
                     kv(ui, tr(lang, "Go 版本", "Go"), handshake.go_version.clone());
                     kv(ui, tr(lang, "平台", "Platform"), format!("{} / {}", handshake.os, handshake.arch));
-                    kv(ui, tr(lang, "配置路径", "Config path"), handshake.config_path.clone());
+                    kv(
+                        ui,
+                        tr(lang, "配置路径", "Config path"),
+                        truncate_chars(&handshake.config_path, 44),
+                    );
                     kv(ui, tr(lang, "PID", "PID"), handshake.pid);
                 } else {
                     loading_row(ui, lang);
@@ -664,7 +717,7 @@ impl UiApp {
             TableColumn::new(tr(lang, "网卡", "Adapter")).w(90),
             TableColumn::new(tr(lang, "流量", "Traffic")).w(120),
         ];
-        ui.card().w_fill().children(|ui| {
+        group_surface(ui, |ui| {
             let response = ui.table(&columns, rows.len()).h(430).show(|row, index| {
                 let conn = rows[index];
                 row.text(if conn.process.is_empty() {
@@ -820,52 +873,59 @@ impl UiApp {
                 self.blocked_adapter_draft = adapter.id.clone();
             }
         }
-        ui.card().children(|ui| {
+        group_surface(ui, |ui| {
             ui.heading(tr(lang, "添加拦截域名", "Add blocked domain"));
-            ui.row().w_fill().gap(10).items_end().flex_wrap().children(|ui| {
-                ui.column().gap(4).children(|ui| {
-                    field_label(ui, tr(lang, "网卡", "Adapter"));
-                    if adapter_choices.is_empty() {
-                        ui.text(tr(lang, "无可用网卡", "No adapters")).muted().w(220.0);
-                    } else {
-                        let options: Vec<(String, String)> = adapter_choices
-                            .iter()
-                            .map(|id| (id.clone(), id.clone()))
-                            .collect();
-                        let mut current = self.blocked_adapter_draft.clone();
-                        if ui.select(&mut current, &options).w(240).changed() {
-                            self.blocked_adapter_draft = current;
-                        }
-                    }
-                });
-                ui.column().gap(4).w(260.0).children(|ui| {
-                    field_label(ui, tr(lang, "域名", "Domain"));
-                    ui.text_input(&mut self.blocked_domain_draft)
-                        .placeholder("example.com")
-                        .icon(IconName::Globe)
-                        .clearable()
-                        .w_fill();
-                });
-                if ui
-                    .button(tr(lang, "添加", "Add"))
-                    .primary()
-                    .icon(IconName::Plus)
-                    .clicked()
-                {
-                    if self.blocked_adapter_draft.trim().is_empty() {
-                        self.toast_error(tr(lang, "请选择网卡", "Select an adapter first"));
-                    } else {
-                        match validate_domain_input(&self.blocked_domain_draft) {
-                            Ok(domain) => {
-                                let adapter = self.blocked_adapter_draft.clone();
-                                self.blocked_domain_draft.clear();
-                                self.start_op(OpTag::BlockedAdd { adapter, domain });
+            ui.row()
+                .w_fill()
+                .gap(10)
+                .items_end()
+                .flex_wrap()
+                .children(|ui| {
+                    ui.column().gap(4).children(|ui| {
+                        field_label(ui, tr(lang, "网卡", "Adapter"));
+                        if adapter_choices.is_empty() {
+                            ui.text(tr(lang, "无可用网卡", "No adapters"))
+                                .muted()
+                                .w(220.0);
+                        } else {
+                            let options: Vec<(String, String)> = adapter_choices
+                                .iter()
+                                .map(|id| (id.clone(), id.clone()))
+                                .collect();
+                            let mut current = self.blocked_adapter_draft.clone();
+                            if ui.select(&mut current, &options).w(240).changed() {
+                                self.blocked_adapter_draft = current;
                             }
-                            Err(error) => self.toast_error(error),
+                        }
+                    });
+                    ui.column().gap(4).w(260.0).children(|ui| {
+                        field_label(ui, tr(lang, "域名", "Domain"));
+                        ui.text_input(&mut self.blocked_domain_draft)
+                            .placeholder("example.com")
+                            .icon(IconName::Globe)
+                            .clearable()
+                            .w_fill();
+                    });
+                    if ui
+                        .button(tr(lang, "添加", "Add"))
+                        .primary()
+                        .icon(IconName::Plus)
+                        .clicked()
+                    {
+                        if self.blocked_adapter_draft.trim().is_empty() {
+                            self.toast_error(tr(lang, "请选择网卡", "Select an adapter first"));
+                        } else {
+                            match validate_domain_input(&self.blocked_domain_draft) {
+                                Ok(domain) => {
+                                    let adapter = self.blocked_adapter_draft.clone();
+                                    self.blocked_domain_draft.clear();
+                                    self.start_op(OpTag::BlockedAdd { adapter, domain });
+                                }
+                                Err(error) => self.toast_error(error),
+                            }
                         }
                     }
-                }
-            });
+                });
             ui.text(tr(
                 lang,
                 "仅接受裸主机名（例如 example.com），不接受协议、路径或空格。",
@@ -932,7 +992,7 @@ impl UiApp {
             TableColumn::new(tr(lang, "到期时间", "Expires")).w(150),
             TableColumn::new(tr(lang, "操作", "Actions")).w(90),
         ];
-        ui.card().w_fill().children(|ui| {
+        group_surface(ui, |ui| {
             let mut remove: Option<(String, String)> = None;
             ui.table(&columns, rows.len()).h(430).show(|row, index| {
                 let entry = &rows[index];
@@ -1080,7 +1140,7 @@ impl UiApp {
         let mut match_type_value = self.routing_new_match_type.clone();
         let mut outbound_value = self.routing_new_outbound.clone();
         let mut priority_value: i32 = self.routing_new_priority.trim().parse().unwrap_or(0);
-        ui.card().children(|ui| {
+        group_surface(ui, |ui| {
             ui.row().items_center().children(|ui| {
                 ui.heading(if editing.is_some() {
                     tr(lang, "编辑规则", "Edit rule")
@@ -1224,65 +1284,74 @@ impl UiApp {
         });
 
         // Import / export row.
-        ui.card().children(|ui| {
+        group_surface(ui, |ui| {
             ui.heading(tr(lang, "导入与导出", "Import & export"));
-            ui.row().w_fill().gap(10).items_end().flex_wrap().children(|ui| {
-                ui.column().gap(4).w(360.0).children(|ui| {
-                    field_label(ui, tr(lang, "导入路径", "Import path"));
-                    ui.text_input(&mut self.routing_import_path)
-                        .placeholder(tr(lang, "JSON 备份路径", "JSON backup path"))
-                        .mono()
-                        .w_fill();
-                });
-                if ui
-                    .button(tr(lang, "导入", "Import"))
-                    .icon(IconName::Upload)
-                    .clicked()
-                {
-                    match linkpilot_ipc::validate_path(self.routing_import_path.trim()) {
-                        Ok(()) => {
-                            if self.routing_draft_is_dirty() {
-                                ui.open_dialog("confirm-routing-import");
-                            } else {
-                                let path = self.routing_import_path.trim().to_string();
-                                self.start_op(OpTag::RoutingImport { path });
+            ui.row()
+                .w_fill()
+                .gap(10)
+                .items_end()
+                .flex_wrap()
+                .children(|ui| {
+                    ui.column().gap(4).w(360.0).children(|ui| {
+                        field_label(ui, tr(lang, "导入路径", "Import path"));
+                        ui.text_input(&mut self.routing_import_path)
+                            .placeholder(tr(lang, "JSON 备份路径", "JSON backup path"))
+                            .mono()
+                            .w_fill();
+                    });
+                    if ui
+                        .button(tr(lang, "导入", "Import"))
+                        .icon(IconName::Upload)
+                        .clicked()
+                    {
+                        match linkpilot_ipc::validate_path(self.routing_import_path.trim()) {
+                            Ok(()) => {
+                                if self.routing_draft_is_dirty() {
+                                    ui.open_dialog("confirm-routing-import");
+                                } else {
+                                    let path = self.routing_import_path.trim().to_string();
+                                    self.start_op(OpTag::RoutingImport { path });
+                                }
                             }
+                            Err(error) => self.toast_error(error),
                         }
-                        Err(error) => self.toast_error(error),
                     }
-                }
-                ui.column().gap(4).w(360.0).children(|ui| {
-                    field_label(ui, tr(lang, "导出路径", "Export path"));
-                    ui.text_input(&mut self.routing_export_path)
-                        .placeholder(tr(lang, "留空则由后端选择", "Leave empty for backend default"))
-                        .mono()
-                        .w_fill();
-                });
-                if ui
-                    .button(tr(lang, "导出", "Export"))
-                    .icon(IconName::Download)
-                    .clicked()
-                {
-                    let trimmed = self.routing_export_path.trim().to_string();
-                    if !trimmed.is_empty() {
-                        if let Err(error) = linkpilot_ipc::validate_path(&trimmed) {
-                            self.toast_error(error);
+                    ui.column().gap(4).w(360.0).children(|ui| {
+                        field_label(ui, tr(lang, "导出路径", "Export path"));
+                        ui.text_input(&mut self.routing_export_path)
+                            .placeholder(tr(
+                                lang,
+                                "留空则由后端选择",
+                                "Leave empty for backend default",
+                            ))
+                            .mono()
+                            .w_fill();
+                    });
+                    if ui
+                        .button(tr(lang, "导出", "Export"))
+                        .icon(IconName::Download)
+                        .clicked()
+                    {
+                        let trimmed = self.routing_export_path.trim().to_string();
+                        if !trimmed.is_empty() {
+                            if let Err(error) = linkpilot_ipc::validate_path(&trimmed) {
+                                self.toast_error(error);
+                            } else {
+                                self.start_op(OpTag::RoutingExport {
+                                    rules: self.routing_draft_rules.clone(),
+                                    order: self.routing_draft_order.clone(),
+                                    path: trimmed,
+                                });
+                            }
                         } else {
                             self.start_op(OpTag::RoutingExport {
                                 rules: self.routing_draft_rules.clone(),
                                 order: self.routing_draft_order.clone(),
-                                path: trimmed,
+                                path: String::new(),
                             });
                         }
-                    } else {
-                        self.start_op(OpTag::RoutingExport {
-                            rules: self.routing_draft_rules.clone(),
-                            order: self.routing_draft_order.clone(),
-                            path: String::new(),
-                        });
                     }
-                }
-            });
+                });
             if ui
                 .alert_dialog(
                     "confirm-routing-import",
@@ -1384,7 +1453,7 @@ impl UiApp {
             Toggle(usize),
         }
         let mut action: Option<RuleAction> = None;
-        ui.card().w_fill().children(|ui| {
+        group_surface(ui, |ui| {
             ui.table(&columns, rows.len()).h(430).show(|row, index| {
                 let (real_index, rule) = &rows[index];
                 let real_index = *real_index;
@@ -1523,79 +1592,92 @@ impl UiApp {
 
         // Add rule-set form.
         let mut priority_value: i32 = self.ruleset_new_priority.trim().parse().unwrap_or(0);
-        ui.card().children(|ui| {
+        group_surface(ui, |ui| {
             ui.heading(tr(lang, "添加规则集", "Add rule set"));
-            ui.row().w_fill().gap(10).items_end().flex_wrap().children(|ui| {
-                ui.column().gap(4).w(200.0).children(|ui| {
-                    field_label(ui, tr(lang, "名称", "Name"));
-                    ui.text_input(&mut self.ruleset_new_name)
-                        .placeholder(tr(lang, "例如：广告域名", "e.g. Ad domains"))
-                        .clearable()
-                        .w_fill();
-                });
-                ui.column().gap(4).w(360.0).children(|ui| {
-                    field_label(ui, tr(lang, "来源 URL（HTTPS）", "Source URL (HTTPS)"));
-                    ui.text_input(&mut self.ruleset_new_url)
-                        .placeholder("https://example.com/list.json")
-                        .mono()
-                        .clearable()
-                        .w_fill();
-                });
-                ui.column().gap(4).w(150.0).children(|ui| {
-                    field_label(ui, tr(lang, "出站", "Outbound"));
-                    ui.text_input(&mut self.ruleset_new_outbound)
-                        .placeholder("direct")
-                        .clearable()
-                        .w_fill();
-                });
-                ui.column().gap(4).children(|ui| {
-                    field_label(ui, tr(lang, "优先级", "Priority"));
-                    if ui.number_input(&mut priority_value, 0..=999).w(110).changed() {
-                        self.ruleset_new_priority = priority_value.to_string();
-                    }
-                });
-                let mut disabled = self.ruleset_new_disabled;
-                if ui.checkbox(&mut disabled, tr(lang, "停用", "Disabled")).changed() {
-                    self.ruleset_new_disabled = disabled;
-                }
-                if ui
-                    .button(tr(lang, "添加", "Add"))
-                    .primary()
-                    .icon(IconName::Plus)
-                    .clicked()
-                {
-                    match validate_ruleset_draft(
-                        &self.ruleset_new_name,
-                        &self.ruleset_new_url,
-                        &self.ruleset_new_outbound,
-                        priority_value,
-                    ) {
-                        Ok(()) => {
-                            let millis = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|d| d.as_millis())
-                                .unwrap_or(0);
-                            let set = RuleSet {
-                                id: format!("rs-{millis:x}"),
-                                name: self.ruleset_new_name.trim().to_string(),
-                                url: self.ruleset_new_url.trim().to_string(),
-                                outbound: self.ruleset_new_outbound.trim().to_string(),
-                                priority: priority_value,
-                                disabled: self.ruleset_new_disabled,
-                                ..RuleSet::default()
-                            };
-                            self.rulesets.push(set);
-                            let sets: Vec<Value> = self.rulesets.iter().map(ruleset_to_value).collect();
-                            self.ruleset_new_name.clear();
-                            self.ruleset_new_url.clear();
-                            self.ruleset_new_priority = "0".into();
-                            self.ruleset_new_disabled = false;
-                            self.start_op(OpTag::RuleSetsSave { sets });
+            ui.row()
+                .w_fill()
+                .gap(10)
+                .items_end()
+                .flex_wrap()
+                .children(|ui| {
+                    ui.column().gap(4).w(200.0).children(|ui| {
+                        field_label(ui, tr(lang, "名称", "Name"));
+                        ui.text_input(&mut self.ruleset_new_name)
+                            .placeholder(tr(lang, "例如：广告域名", "e.g. Ad domains"))
+                            .clearable()
+                            .w_fill();
+                    });
+                    ui.column().gap(4).w(360.0).children(|ui| {
+                        field_label(ui, tr(lang, "来源 URL（HTTPS）", "Source URL (HTTPS)"));
+                        ui.text_input(&mut self.ruleset_new_url)
+                            .placeholder("https://example.com/list.json")
+                            .mono()
+                            .clearable()
+                            .w_fill();
+                    });
+                    ui.column().gap(4).w(150.0).children(|ui| {
+                        field_label(ui, tr(lang, "出站", "Outbound"));
+                        ui.text_input(&mut self.ruleset_new_outbound)
+                            .placeholder("direct")
+                            .clearable()
+                            .w_fill();
+                    });
+                    ui.column().gap(4).children(|ui| {
+                        field_label(ui, tr(lang, "优先级", "Priority"));
+                        if ui
+                            .number_input(&mut priority_value, 0..=999)
+                            .w(110)
+                            .changed()
+                        {
+                            self.ruleset_new_priority = priority_value.to_string();
                         }
-                        Err(error) => self.toast_error(error),
+                    });
+                    let mut disabled = self.ruleset_new_disabled;
+                    if ui
+                        .checkbox(&mut disabled, tr(lang, "停用", "Disabled"))
+                        .changed()
+                    {
+                        self.ruleset_new_disabled = disabled;
                     }
-                }
-            });
+                    if ui
+                        .button(tr(lang, "添加", "Add"))
+                        .primary()
+                        .icon(IconName::Plus)
+                        .clicked()
+                    {
+                        match validate_ruleset_draft(
+                            &self.ruleset_new_name,
+                            &self.ruleset_new_url,
+                            &self.ruleset_new_outbound,
+                            priority_value,
+                        ) {
+                            Ok(()) => {
+                                let millis = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_millis())
+                                    .unwrap_or(0);
+                                let set = RuleSet {
+                                    id: format!("rs-{millis:x}"),
+                                    name: self.ruleset_new_name.trim().to_string(),
+                                    url: self.ruleset_new_url.trim().to_string(),
+                                    outbound: self.ruleset_new_outbound.trim().to_string(),
+                                    priority: priority_value,
+                                    disabled: self.ruleset_new_disabled,
+                                    ..RuleSet::default()
+                                };
+                                self.rulesets.push(set);
+                                let sets: Vec<Value> =
+                                    self.rulesets.iter().map(ruleset_to_value).collect();
+                                self.ruleset_new_name.clear();
+                                self.ruleset_new_url.clear();
+                                self.ruleset_new_priority = "0".into();
+                                self.ruleset_new_disabled = false;
+                                self.start_op(OpTag::RuleSetsSave { sets });
+                            }
+                            Err(error) => self.toast_error(error),
+                        }
+                    }
+                });
             ui.text(tr(
                 lang,
                 "最多 16 个规则集；仅支持 HTTPS 来源，出站需为后端已声明的 outbound id。",
@@ -1628,104 +1710,111 @@ impl UiApp {
         }
         let mut action: Option<RuleSetAction> = None;
         let count = self.rulesets.len();
-        for index in 0..count {
-            let id = self.rulesets[index].id.clone();
-            let mut name = self.rulesets[index].name.clone();
-            let mut url = self.rulesets[index].url.clone();
-            let mut outbound = self.rulesets[index].outbound.clone();
-            let mut priority = self.rulesets[index].priority;
-            let mut disabled = self.rulesets[index].disabled;
-            let updated_at = self.rulesets[index].updated_at;
-            let entry_count = self.rulesets[index].entry_count;
-            let ignored_count = self.rulesets[index].ignored_count;
-            let last_error = self.rulesets[index].last_error.clone();
-            let format = self.rulesets[index].format.clone();
-            let etag = self.rulesets[index].etag.clone();
-            let last_modified = self.rulesets[index].last_modified.clone();
-            let digest = self.rulesets[index].content_sha256.clone();
-            ui.card().w_fill().children(|ui| {
-                ui.row().w_fill().items_center().gap(8).flex_wrap().children(|ui| {
-                    ui.text(format!("#{id}")).text_sm().mono().muted();
-                    if disabled {
-                        ui.badge(tr(lang, "已停用", "disabled")).tone(Tone::Neutral);
-                    } else {
-                        ui.badge(tr(lang, "启用中", "enabled")).success();
-                    }
-                    if !format.is_empty() {
-                        ui.badge(format.clone()).tone(Tone::Neutral);
-                    }
-                    ui.badge(format!(
-                        "{}: {entry_count}",
-                        tr(lang, "条目", "entries")
-                    ))
-                    .tone(Tone::Neutral);
-                    if ignored_count > 0 {
-                        ui.badge(format!(
-                            "{}: {ignored_count}",
-                            tr(lang, "忽略", "ignored")
-                        ))
-                        .warning();
-                    }
-                    ui.spacer();
-                    if ui
-                        .button(tr(lang, "查看条目", "Entries"))
-                        .small()
-                        .icon(IconName::List)
-                        .clicked()
-                    {
-                        action = Some(RuleSetAction::ShowEntries(id.clone()));
-                    }
-                    if ui
-                        .button(tr(lang, "更新订阅", "Update"))
-                        .small()
-                        .icon(IconName::Refresh)
-                        .clicked()
-                    {
-                        action = Some(RuleSetAction::Update(id.clone()));
-                    }
-                    if ui
-                        .button(tr(lang, "删除", "Delete"))
-                        .small()
-                        .danger()
-                        .icon(IconName::Trash)
-                        .clicked()
-                    {
-                        ui.open_dialog(("confirm-ruleset-remove", id.clone()));
-                    }
-                    if ui
-                        .button(tr(lang, "保存", "Save"))
-                        .small()
-                        .primary()
-                        .icon(IconName::Save)
-                        .clicked()
-                    {
-                        action = Some(RuleSetAction::Save);
-                    }
-                });
+        group_surface(ui, |ui| {
+            for index in 0..count {
+                if index > 0 {
+                    ui.separator();
+                }
+                let id = self.rulesets[index].id.clone();
+                let mut name = self.rulesets[index].name.clone();
+                let mut url = self.rulesets[index].url.clone();
+                let mut outbound = self.rulesets[index].outbound.clone();
+                let mut priority = self.rulesets[index].priority;
+                let mut disabled = self.rulesets[index].disabled;
+                let updated_at = self.rulesets[index].updated_at;
+                let entry_count = self.rulesets[index].entry_count;
+                let ignored_count = self.rulesets[index].ignored_count;
+                let last_error = self.rulesets[index].last_error.clone();
+                let format = self.rulesets[index].format.clone();
+                let etag = self.rulesets[index].etag.clone();
+                let last_modified = self.rulesets[index].last_modified.clone();
+                let digest = self.rulesets[index].content_sha256.clone();
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .gap(8)
+                    .flex_wrap()
+                    .children(|ui| {
+                        ui.text(format!("#{id}")).text_sm().mono().muted();
+                        if disabled {
+                            ui.badge(tr(lang, "已停用", "disabled")).tone(Tone::Neutral);
+                        } else {
+                            ui.badge(tr(lang, "启用中", "enabled")).success();
+                        }
+                        if !format.is_empty() {
+                            ui.badge(format.clone()).tone(Tone::Neutral);
+                        }
+                        ui.badge(format!("{}: {entry_count}", tr(lang, "条目", "entries")))
+                            .tone(Tone::Neutral);
+                        if ignored_count > 0 {
+                            ui.badge(format!("{}: {ignored_count}", tr(lang, "忽略", "ignored")))
+                                .warning();
+                        }
+                        ui.spacer();
+                        if ui
+                            .button(tr(lang, "查看条目", "Entries"))
+                            .small()
+                            .icon(IconName::List)
+                            .clicked()
+                        {
+                            action = Some(RuleSetAction::ShowEntries(id.clone()));
+                        }
+                        if ui
+                            .button(tr(lang, "更新订阅", "Update"))
+                            .small()
+                            .icon(IconName::Refresh)
+                            .clicked()
+                        {
+                            action = Some(RuleSetAction::Update(id.clone()));
+                        }
+                        if ui
+                            .button(tr(lang, "删除", "Delete"))
+                            .small()
+                            .danger()
+                            .icon(IconName::Trash)
+                            .clicked()
+                        {
+                            ui.open_dialog(("confirm-ruleset-remove", id.clone()));
+                        }
+                        if ui
+                            .button(tr(lang, "保存", "Save"))
+                            .small()
+                            .primary()
+                            .icon(IconName::Save)
+                            .clicked()
+                        {
+                            action = Some(RuleSetAction::Save);
+                        }
+                    });
                 if !last_error.is_empty() {
                     ui.alert(last_error.clone())
                         .title(tr(lang, "最近一次更新失败", "Last update failed"))
                         .warning();
                 }
-                ui.row().w_fill().gap(10).items_end().flex_wrap().children(|ui| {
-                    ui.column().gap(4).w(220.0).children(|ui| {
-                        field_label(ui, tr(lang, "名称", "Name"));
-                        ui.text_input(&mut name).w_fill();
+                ui.row()
+                    .w_fill()
+                    .gap(10)
+                    .items_end()
+                    .flex_wrap()
+                    .children(|ui| {
+                        ui.column().gap(4).w(220.0).children(|ui| {
+                            field_label(ui, tr(lang, "名称", "Name"));
+                            ui.text_input(&mut name).w_fill();
+                        });
+                        ui.column().gap(4).w(400.0).children(|ui| {
+                            field_label(ui, tr(lang, "来源 URL", "Source URL"));
+                            ui.text_input(&mut url).mono().w_fill();
+                        });
+                        ui.column().gap(4).w(150.0).children(|ui| {
+                            field_label(ui, tr(lang, "出站", "Outbound"));
+                            ui.text_input(&mut outbound).w_fill();
+                        });
+                        ui.column().gap(4).children(|ui| {
+                            field_label(ui, tr(lang, "优先级", "Priority"));
+                            ui.number_input(&mut priority, 0..=999).w(110);
+                        });
+                        ui.checkbox(&mut disabled, tr(lang, "停用", "Disabled"));
                     });
-                    ui.column().gap(4).w(400.0).children(|ui| {
-                        field_label(ui, tr(lang, "来源 URL", "Source URL"));
-                        ui.text_input(&mut url).mono().w_fill();
-                    });
-                    ui.column().gap(4).w(150.0).children(|ui| {
-                        field_label(ui, tr(lang, "出站", "Outbound"));
-                        ui.text_input(&mut outbound).w_fill();
-                    });
-                    ui.column().gap(4).children(|ui| {
-                        field_label(ui, tr(lang, "优先级", "Priority"));
-                        ui.number_input(&mut priority, 0..=999).w(110);
-                    });
-                    ui.checkbox(&mut disabled, tr(lang, "停用", "Disabled"));
-                });
                 ui.row().w_fill().gap(6).flex_wrap().children(|ui| {
                     if updated_at > 0 {
                         ui.text(format!(
@@ -1743,10 +1832,13 @@ impl UiApp {
                             .muted();
                     }
                     if !last_modified.is_empty() {
-                        ui.text(format!("Last-Modified: {}", truncate_chars(&last_modified, 40)))
-                            .text_sm()
-                            .mono()
-                            .muted();
+                        ui.text(format!(
+                            "Last-Modified: {}",
+                            truncate_chars(&last_modified, 40)
+                        ))
+                        .text_sm()
+                        .mono()
+                        .muted();
                     }
                     if !digest.is_empty() {
                         ui.text(format!("sha256: {}", truncate_chars(&digest, 20)))
@@ -1779,8 +1871,8 @@ impl UiApp {
                     set.priority = priority;
                     set.disabled = disabled;
                 }
-            });
-        }
+            }
+        });
         match action {
             Some(RuleSetAction::Save) => {
                 let sets: Vec<Value> = self.rulesets.iter().map(ruleset_to_value).collect();
@@ -1816,7 +1908,7 @@ impl UiApp {
         // Entries browser for the selected rule set.
         if !self.rule_entries_id.is_empty() {
             let active_id = self.rule_entries_id.clone();
-            ui.card().w_fill().children(|ui| {
+            group_surface(ui, |ui| {
                 ui.row().w_fill().items_center().gap(8).children(|ui| {
                     ui.heading(format!(
                         "{}: {active_id}",

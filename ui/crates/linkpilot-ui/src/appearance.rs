@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use cpui::{BaseColor, Bitmap, Color, Theme};
+use cpui::{Bitmap, Color, Theme};
 use serde_json::Value;
 
 use crate::dwm::WindowMaterial;
@@ -419,6 +419,132 @@ pub fn effective_panel_alpha(
     }
 }
 
+/// Applies the Apple/macOS HIG grouped palette to a CPUI base theme while
+/// preserving the user's accent. Light mode uses a system-grouped background
+/// with white inset surfaces; dark mode uses elevated graphite surfaces.
+/// Semantic colors keep badge, alert and destructive controls readable.
+pub(crate) fn apple_palette(base: Theme, accent: Color) -> Theme {
+    let dark = base.is_dark();
+    let background = if dark {
+        Color::hex(0x1C1C1E)
+    } else {
+        Color::hex(0xF2F2F7)
+    };
+    let foreground = if dark {
+        Color::hex(0xF5F5F7)
+    } else {
+        Color::hex(0x1D1D1F)
+    };
+    let surface = if dark {
+        Color::hex(0x2C2C2E)
+    } else {
+        Color::hex(0xFFFFFF)
+    };
+    let muted = if dark {
+        Color::hex(0x3A3A3C)
+    } else {
+        Color::hex(0xE5E5EA)
+    };
+    let muted_foreground = if dark {
+        Color::hex(0x98989D)
+    } else {
+        Color::hex(0x6E6E73)
+    };
+    // Opaque near-hairlines keep the existing translucent-panel alpha rules
+    // exact while still reading as subtle separators on grouped surfaces.
+    let border = if dark {
+        Color::hex(0x3E3E42)
+    } else {
+        Color::hex(0xD8D8DD)
+    };
+    let border_strong = if dark {
+        Color::hex(0x58585D)
+    } else {
+        Color::hex(0xC6C6CC)
+    };
+    let secondary = if dark {
+        Color::hex(0x3A3A3C).mix(accent, 0.22)
+    } else {
+        Color::hex(0xE9E9EE).mix(accent, 0.12)
+    };
+    let danger = if dark {
+        Color::hex(0xFF453A)
+    } else {
+        Color::hex(0xD70015)
+    };
+    let danger_foreground = if dark {
+        Color::hex(0x000000)
+    } else {
+        Color::hex(0xFFFFFF)
+    };
+    let (danger_hover, danger_active) = if dark {
+        (
+            danger.mix(Color::hex(0xFFFFFF), 0.14),
+            danger.mix(Color::hex(0x000000), 0.14),
+        )
+    } else {
+        (
+            danger.mix(Color::hex(0x000000), 0.12),
+            danger.mix(Color::hex(0x000000), 0.24),
+        )
+    };
+    let success = if dark {
+        Color::hex(0x30D158)
+    } else {
+        Color::hex(0x1F7A34)
+    };
+    let success_foreground = if dark {
+        Color::hex(0x062E12)
+    } else {
+        Color::hex(0xFFFFFF)
+    };
+    let warning = if dark {
+        Color::hex(0xFF9F0A)
+    } else {
+        Color::hex(0xB25000)
+    };
+    let warning_foreground = if dark {
+        Color::hex(0x2E1B00)
+    } else {
+        Color::hex(0xFFFFFF)
+    };
+    let palette = Theme {
+        background,
+        foreground,
+        surface,
+        muted,
+        muted_foreground,
+        border,
+        border_strong,
+        secondary,
+        secondary_foreground: foreground,
+        danger,
+        danger_hover,
+        danger_active,
+        danger_foreground,
+        success,
+        success_foreground,
+        warning,
+        warning_foreground,
+        ring: accent.alpha(if dark { 0.48 } else { 0.32 }),
+        shadow: Color::hex(0x000000).alpha(if dark { 0.32 } else { 0.08 }),
+        scrim: Color::hex(0x000000).alpha(if dark { 0.55 } else { 0.28 }),
+        tooltip: if dark {
+            Color::hex(0xF5F5F7)
+        } else {
+            Color::hex(0x1D1D1F)
+        },
+        tooltip_foreground: if dark {
+            Color::hex(0x1D1D1F)
+        } else {
+            Color::hex(0xF5F5F7)
+        },
+        selection: accent.alpha(if dark { 0.36 } else { 0.22 }),
+        ..base
+    };
+    palette.with_accent(accent)
+}
+
 /// Builds the CPUI light/dark themes from the appearance settings.
 pub fn build_theme(
     visual: &AppearanceVisual,
@@ -428,11 +554,8 @@ pub fn build_theme(
 ) -> Theme {
     let base = if dark { Theme::dark() } else { Theme::light() };
     let accent = Color::hex(visual.accent_rgb);
-    let mut theme = base
-        .with_base_color(BaseColor::Slate)
-        .with_accent(accent)
-        .with_radius(visual.radius)
-        .with_font_size(14.0);
+    let palette = apple_palette(base, accent);
+    let mut theme = palette.with_radius(visual.radius).with_font_size(14.0);
     if matches!(visual.motion.as_str(), "off" | "reduced") {
         theme.motion = 0.0;
     }
@@ -440,9 +563,9 @@ pub fn build_theme(
     if translucent_dwm {
         // A tiny non-zero alpha keeps hit-testing on every pixel while DWM
         // paints the requested backdrop behind the client area.
-        theme.background = base.background.alpha(0.02);
+        theme.background = palette.background.alpha(0.02);
     } else {
-        theme.background = base.background;
+        theme.background = palette.background;
     }
     let alpha = effective_panel_alpha(
         visual.panel_material,
@@ -451,16 +574,13 @@ pub fn build_theme(
         translucent_dwm,
     );
     if visual.panel_material == PanelMaterial::Blur {
-        theme.surface = base.surface.alpha(alpha);
-        theme.muted = base.muted.alpha((alpha * 0.78).clamp(0.35, 0.9));
-        theme.border = base.border.alpha(0.58);
-        theme.border_strong = base.border_strong.alpha(0.72);
-        theme.secondary = base.secondary.alpha((alpha * 0.85).clamp(0.4, 0.95));
+        theme.surface = palette.surface.alpha(alpha);
+        theme.muted = palette.muted.alpha((alpha * 0.78).clamp(0.35, 0.9));
+        theme.border = palette.border.alpha(0.58);
+        theme.border_strong = palette.border_strong.alpha(0.72);
+        theme.secondary = palette.secondary.alpha((alpha * 0.85).clamp(0.4, 0.95));
         // Re-derive accent-derived colors after alpha adjustments.
         theme = theme.with_accent(accent);
-    } else {
-        theme.surface = base.surface;
-        theme.muted = base.muted;
     }
     theme
 }
@@ -469,9 +589,9 @@ pub fn build_theme(
 /// fallback gradients.
 pub fn theme_base_rgb(dark: bool) -> [u8; 3] {
     if dark {
-        [0x18, 0x18, 0x1b]
+        [0x1C, 0x1C, 0x1E]
     } else {
-        [0xf4, 0xf4, 0xf5]
+        [0xF2, 0xF2, 0xF7]
     }
 }
 
@@ -1008,6 +1128,33 @@ pub fn decode_data_url_bytes(url: &str) -> Result<Vec<u8>, String> {
 mod tests {
     use super::*;
 
+    fn assert_rgb(actual: Color, expected: u32) {
+        let expected = Color::hex(expected);
+        assert!(
+            (actual.r - expected.r).abs() < 1e-4
+                && (actual.g - expected.g).abs() < 1e-4
+                && (actual.b - expected.b).abs() < 1e-4,
+            "expected #{expected:?}, got #{actual:?}"
+        );
+    }
+
+    fn channel(value: f32) -> f32 {
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    fn luminance(color: Color) -> f32 {
+        0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+    }
+
+    fn contrast(a: Color, b: Color) -> f32 {
+        let (la, lb) = (luminance(a), luminance(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
     fn test_visual(update: impl FnOnce(&mut Value)) -> AppearanceVisual {
         let mut value = serde_json::json!({
             "presetId": "windows-mica",
@@ -1129,6 +1276,14 @@ mod tests {
         assert!((light.surface.a - 0.94).abs() < 1e-5);
         assert!((dark.surface.a - 0.94).abs() < 1e-5);
         assert!(light.background.a > 0.99);
+        // The blur-panel path keeps Apple HIG colors rather than reverting to
+        // CPUI's raw base palette.
+        assert_rgb(light.background, 0xF2F2F7);
+        assert_rgb(light.surface, 0xFFFFFF);
+        assert_rgb(light.muted, 0xE5E5EA);
+        assert_rgb(dark.background, 0x1C1C1E);
+        assert_rgb(dark.surface, 0x2C2C2E);
+        assert_rgb(dark.muted, 0x3A3A3C);
 
         let translucent = build_theme(&visual, false, WindowMaterial::Mica, false);
         assert!((translucent.background.a - 0.02).abs() < 1e-5);
@@ -1139,6 +1294,51 @@ mod tests {
         });
         let solid = build_theme(&solid_panel, false, WindowMaterial::Opaque, true);
         assert_eq!(solid.surface.a, 1.0);
+    }
+
+    #[test]
+    fn apple_palette_uses_grouped_surfaces_and_readable_semantic_tones() {
+        let accent = Color::hex(0x1677D2);
+        let light = apple_palette(Theme::light(), accent);
+        assert_rgb(light.background, 0xF2F2F7);
+        assert_rgb(light.surface, 0xFFFFFF);
+        assert_rgb(light.muted, 0xE5E5EA);
+        assert_rgb(light.muted_foreground, 0x6E6E73);
+        assert_rgb(light.foreground, 0x1D1D1F);
+        assert_rgb(light.border, 0xD8D8DD);
+        assert_eq!(light.accent, accent);
+        assert!(light.secondary.a > 0.99);
+        assert_ne!(light.secondary, light.surface);
+
+        let dark = apple_palette(Theme::dark(), accent);
+        assert_rgb(dark.background, 0x1C1C1E);
+        assert_rgb(dark.surface, 0x2C2C2E);
+        assert_rgb(dark.muted, 0x3A3A3C);
+        assert_rgb(dark.muted_foreground, 0x98989D);
+        assert_rgb(dark.foreground, 0xF5F5F7);
+        assert_rgb(dark.border, 0x3E3E42);
+        assert_eq!(dark.accent, accent);
+        assert!(dark.secondary.a > 0.99);
+        assert_ne!(dark.secondary, dark.surface);
+
+        for palette in [light, dark] {
+            assert!(contrast(palette.foreground, palette.background) >= 7.0);
+            for (fill, text) in [
+                (palette.accent, palette.accent_foreground),
+                (palette.success, palette.success_foreground),
+                (palette.warning, palette.warning_foreground),
+                (palette.danger, palette.danger_foreground),
+            ] {
+                assert!(
+                    contrast(fill, text) >= 4.5,
+                    "semantic color pair is not AA readable"
+                );
+            }
+            assert!(contrast(palette.muted_foreground, palette.surface) >= 4.5);
+        }
+
+        assert_eq!(theme_base_rgb(false), [0xF2, 0xF2, 0xF7]);
+        assert_eq!(theme_base_rgb(true), [0x1C, 0x1C, 0x1E]);
     }
 
     #[test]

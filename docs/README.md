@@ -21,6 +21,7 @@
 - [CPUI 重构 Phase 2 报告](cpui-phase2.md)：原生 DWM 材质与全窗口 CPU 壁纸、后端发现、CPUI 独立安装布局/NSIS 安装器/打包脚本、更新/卸载兼容、Windows CPUI CI 与验证差距。
 - [CPUI 重构 Phase 2b 报告](cpui-phase2b.md)：便携 NSIS 真实编译、CPUI 独立更新通道与资产选择、`LinkPilotCore` 服务策略/注册/自检、CPUI 标签发布工作流、测试结果与剩余签名/实机验证差距。
 - [CPUI 重构 Phase 3 报告](cpui-phase3.md)：后端轮询/快照与 UI 启动/渲染资源优化、统一 Fluent 设计令牌与 13 页打磨、安全测量脚本与前后对比、视觉/布局检查及未验证项。
+- [CPUI 重构 Phase 4 报告](cpui-phase4.md)：Apple/macOS HIG 分组内嵌列表、调色板/主题与半透明胶囊侧边栏、13 页嵌套卡片/阴影清理、同会话 HEAD 基线资源对比、104 张隔离窗口截图矩阵与本地桌面未验证项。
 - [IPv6 适配与验收](ipv6-adaptation-plan.md)：双栈、IPv6-only、DNS64/NAT64、测试证据与实机验收条件。
 - [算法与性能优化方案](algorithm-performance-plan.md)：分阶段路线、第一阶段实现与微基准结果。
 - [Steam 下载节点优选](steam-cdn-optimization.md)：双模式实现方案、开关行为和验证结果。

@@ -232,3 +232,20 @@
 - 详细优化热点、前后对比表、逐页改动、验证命令与剩余差距见 [`docs/cpui-phase3.md`](../cpui-phase3.md)。
 - 安全约束：本轮未执行真实引擎/TUN/WFP/防火墙/路由/网卡/DNS/系统代理/网络服务/RDP 变更，未运行安装器/卸载器/真实服务注册或真实更新下载安装；测量与视觉检查仅用隔离临时目录、无引擎副本、只读快照和普通窗口 `WM_CLOSE`。
 - 已知差距：DWM Mica/Acrylic/Mica Alt 与真实壁纸合成最终观感、多 DPI/输入法/托盘交互、真实引擎数据填充的表格页面与长时运行剖面仍待本地桌面/隔离实机人工验收；未在 GitHub Actions 实际运行。
+
+## CPUI 重构 Phase 4 补充映射
+
+> Phase 4 在 `LONGHEIHEI/cpui-refactor` 上按 Apple/macOS HIG 重做分组内嵌界面，移除页面内嵌套卡片与阴影。不修改上方 Wails/Phase 1/Phase 2/Phase 2b/Phase 3 表格的历史状态，也不将缺少真实引擎/本地桌面/实机验证的项目升级为 `Verified`。
+
+| CPUI Phase 4 功能 | 对应功能/接口 | 主要实现 | 当前状态 | 验收方式 |
+| --- | --- | --- | --- | --- |
+| Apple/macOS HIG 调色板与主题 | 浅/深色、系统强调色、材质/透明度/壁纸回退 | `appearance.rs` `apple_palette`（浅 `#F2F2F7`/`#FFFFFF`/`#E5E5EA`，深 `#1C1C1E`/`#2C2C2E`/`#3A3A3C`）、AA 语义色、Blur/半透明 DWM 路径保留调色板、`theme_base_rgb` | Implemented（单元测试 + 隔离截图） | 新增调色板/对比度/Blur 保留测试通过；13 页浅/深色隔离截图检查通过 |
+| 分组内嵌表面与胶囊侧边栏 | 标题栏/侧边栏/页头/分区/列表/表格/空/加载/错误/设置/外观/关于 | `design.rs` `group_radius` 10–12 px、`group_surface` 单层细边框无阴影、`sidebar_theme` 半透明 + 胶囊选中；`main.rs` 紧凑半透明标题栏（移除 CPUI 徽标块）与扁平底部状态；13 页去掉 `ui.card()`/`.shadow_*()`，列表用分隔线 | Implemented（单元测试 + 104 张截图） | 62 UI 单元含 Apple 令牌/胶囊/嵌套卡片源码扫描测试；13 页 × 4 主题语言 × 1280×820/940×620（104 张）`PrintWindow` 隔离窗口截图，全部正常关闭、退出码 0、无残留；修复概览长配置路径导致运行环境换行 |
+| 安全隔离资源测量与基线对比 | release UI/backend 空闲 CPU/内存/线程/句柄 | 复用 `ui/scripts/measure-resources.ps1`；同会话构建 `8651320` HEAD 基线 UI 对比，默认与壁纸+frost 各 3 次运行 | Implemented（实测） | 空闲 CPU 中位数均 0 s；UI 稳态内存较同会话 HEAD 约 +0.10–0.17 MiB（≤1.1%），backend 在噪声内；全部退出码 0、无残留；详见 [`docs/cpui-phase4.md`](../cpui-phase4.md) |
+| 兼容性与安全边界 | 13 页/写队列/托盘/主题/语言/无障碍/安全约束 | 仅改 `appearance.rs`/`design.rs`/`main.rs`/`pages*.rs`；CPUI `=0.4.0` 与 `ui/Cargo.lock` 未变；未改 Go/engine/安装器/旧前端 | Implemented（回归测试） | `cargo fmt --all -- --check`、`clippy --workspace --all-targets --locked -- -D warnings`、测试（12 IPC 单元 + 10 集成 + 62 UI）与 release 构建通过；未执行真实引擎/网络/安装/服务/更新操作 |
+
+补充说明：
+
+- 详细设计、逐页改动、资源对照表、同会话 HEAD 基线、截图位置与剩余差距见 [`docs/cpui-phase4.md`](../cpui-phase4.md)。
+- 安全约束：本轮仅使用隔离临时目录、无引擎副本、只读快照、普通窗口 `WM_CLOSE` 与 `PrintWindow` 截图；未执行真实引擎/TUN/WFP/防火墙/路由/网卡/DNS/系统代理/网络服务/RDP 变更，未运行安装器/卸载器/真实服务注册或真实更新下载安装。
+- 已知差距：DWM Mica/Acrylic/Mica Alt 与真实壁纸合成最终观感、多 DPI/中文输入法/托盘/高对比度读屏交互、真实引擎数据填充页面与长时运行剖面仍待本地桌面/隔离实机人工验收；未在 GitHub Actions 实际运行；本轮未改 Go 源码，未重跑 Go 全量测试。

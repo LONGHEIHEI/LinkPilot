@@ -24,7 +24,8 @@ use std::time::{Duration, Instant};
 
 use appearance::{AppearanceVisual, BackgroundSource};
 use cpui::{
-    App, AppControl, Appearance, Bitmap, IconName, Locale, Options, Theme, Ui, Waker, Window,
+    App, AppControl, Appearance, Bitmap, Color, IconName, Locale, Options, Style, Theme, Ui, Waker,
+    Window,
 };
 use cpui_desktop::{Acquired, SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu};
 use dwm::{DwmApplyReport, DwmPlan};
@@ -2855,19 +2856,22 @@ impl UiApp {
     fn title_bar(&mut self, ui: &mut Ui<'_>) {
         let maximized = ui.window_maximized();
         let lang = self.lang;
+        let chrome = design::sidebar_theme(&ui.theme());
         ui.row()
             .w_fill()
             .h(design::TITLE_BAR_HEIGHT)
             .px(12)
             .gap(8)
             .items_center()
-            .bg_surface()
+            .bg(chrome.surface)
             .drag_window()
             .children(|ui| {
-                ui.badge("CPUI").primary();
-                ui.text("LinkPilot").font_semibold();
+                ui.text("LinkPilot")
+                    .font_semibold()
+                    .text_size(13.0)
+                    .text_color(chrome.foreground);
                 ui.text("·").muted();
-                ui.text(self.page.label(lang)).muted();
+                ui.text(self.page.label(lang)).text_sm().muted();
                 let status = if self.connected() {
                     format!(
                         "{} · {}",
@@ -3010,95 +3014,106 @@ impl UiApp {
             design::SIDEBAR_WIDTH
         };
         let mut target = self.page;
-        ui.column()
-            .w(width)
-            .h_fill()
-            .p(design::SIDEBAR_PADDING)
-            .gap(2)
-            .bg_surface()
-            .children(|ui| {
-                if self.compact_nav {
-                    for page in Page::ALL {
-                        let button = ui
-                            .button("")
-                            .icon(page.icon())
-                            .icon_only()
-                            .ghost()
-                            .w_fill()
-                            .tab_stop(true)
-                            .tooltip(page.label(lang));
-                        if button.clicked() && target != page {
-                            target = page;
+        let chrome = design::sidebar_theme(&ui.theme());
+        ui.with_theme(chrome, |ui| {
+            ui.column()
+                .w(width)
+                .h_fill()
+                .p(design::SIDEBAR_PADDING)
+                .gap(2)
+                .bg_surface()
+                .children(|ui| {
+                    if self.compact_nav {
+                        let t = ui.theme();
+                        for page in Page::ALL {
+                            let selected = page == self.page;
+                            ui.container(
+                                Style::column()
+                                    .w_fill()
+                                    .items_center()
+                                    .rounded(t.radius_sm)
+                                    .bg(if selected {
+                                        t.selection
+                                    } else {
+                                        Color::hex(0).alpha(0.0)
+                                    }),
+                            )
+                            .children(|ui| {
+                                let button = ui
+                                    .button("")
+                                    .icon(page.icon())
+                                    .icon_only()
+                                    .ghost()
+                                    .w_fill()
+                                    .tab_stop(true)
+                                    .tooltip(page.label(lang));
+                                if button.clicked() && target != page {
+                                    target = page;
+                                }
+                            });
                         }
-                    }
-                } else {
-                    ui.sidebar_label(tr(lang, "工作台", "Workspace"));
-                    for page in [
-                        Page::Overview,
-                        Page::Connections,
-                        Page::Blocked,
-                        Page::Routing,
-                        Page::RuleSets,
-                    ] {
-                        let item = ui
-                            .sidebar_item(&mut target, page, page.label(lang))
-                            .icon(page.icon());
-                        if page == Page::Blocked {
-                            if let Some(snapshot) = &self.blocked {
-                                if !snapshot.entries.is_empty() {
-                                    item.badge(snapshot.entries.len());
+                    } else {
+                        ui.sidebar_label(tr(lang, "工作台", "Workspace"));
+                        for page in [
+                            Page::Overview,
+                            Page::Connections,
+                            Page::Blocked,
+                            Page::Routing,
+                            Page::RuleSets,
+                        ] {
+                            let item = ui
+                                .sidebar_item(&mut target, page, page.label(lang))
+                                .icon(page.icon());
+                            if page == Page::Blocked {
+                                if let Some(snapshot) = &self.blocked {
+                                    if !snapshot.entries.is_empty() {
+                                        item.badge(snapshot.entries.len());
+                                    }
                                 }
                             }
                         }
+                        ui.sidebar_label(tr(lang, "网络与工具", "Network & Tools"));
+                        for page in [
+                            Page::Diagnostics,
+                            Page::Health,
+                            Page::Mtu,
+                            Page::Nat,
+                            Page::Ai,
+                        ] {
+                            ui.sidebar_item(&mut target, page, page.label(lang))
+                                .icon(page.icon());
+                        }
+                        ui.sidebar_label(tr(lang, "应用", "Application"));
+                        for page in [Page::Settings, Page::Appearance, Page::About] {
+                            ui.sidebar_item(&mut target, page, page.label(lang))
+                                .icon(page.icon());
+                        }
                     }
-                    ui.sidebar_label(tr(lang, "网络与工具", "Network & Tools"));
-                    for page in [
-                        Page::Diagnostics,
-                        Page::Health,
-                        Page::Mtu,
-                        Page::Nat,
-                        Page::Ai,
-                    ] {
-                        ui.sidebar_item(&mut target, page, page.label(lang))
-                            .icon(page.icon());
-                    }
-                    ui.sidebar_label(tr(lang, "应用", "Application"));
-                    for page in [Page::Settings, Page::Appearance, Page::About] {
-                        ui.sidebar_item(&mut target, page, page.label(lang))
-                            .icon(page.icon());
-                    }
-                }
-                ui.spacer();
-                ui.separator();
-                if self.compact_nav {
-                    let t = ui.theme();
-                    ui.row()
-                        .w_fill()
-                        .h(28)
-                        .items_center()
-                        .justify_center()
-                        .rounded_md()
-                        .bg(t.accent.alpha(0.14))
-                        .children(|ui| {
-                            ui.text("H").font_bold().text_color(t.accent);
-                        });
-                } else {
-                    let phase = self.engine_phase().to_string();
-                    let t = ui.theme();
-                    let (phase_color, phase_icon) = if phase == "running" {
-                        (t.success, IconName::Success)
-                    } else if phase == "starting" || phase == "stopping" {
-                        (t.warning, IconName::Warning)
+                    ui.spacer();
+                    ui.separator();
+                    if self.compact_nav {
+                        let t = ui.theme();
+                        ui.row()
+                            .w_fill()
+                            .h(28)
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(t.accent.alpha(0.14))
+                            .children(|ui| {
+                                ui.text("H").font_bold().text_color(t.accent);
+                            });
                     } else {
-                        (t.muted_foreground, IconName::Info)
-                    };
-                    ui.column()
-                        .w_fill()
-                        .p(8)
-                        .gap(3)
-                        .rounded_md()
-                        .bg_muted()
-                        .children(|ui| {
+                        let phase = self.engine_phase().to_string();
+                        let t = ui.theme();
+                        let (phase_color, phase_icon) = if phase == "running" {
+                            (t.success, IconName::Success)
+                        } else if phase == "starting" || phase == "stopping" {
+                            (t.warning, IconName::Warning)
+                        } else {
+                            (t.muted_foreground, IconName::Info)
+                        };
+                        ui.column().w_fill().p(6).gap(2).children(|ui| {
                             ui.row().w_fill().items_center().gap(6).children(|ui| {
                                 ui.icon(phase_icon).size(13).text_color(phase_color);
                                 ui.text(format!("{}: {phase}", tr(lang, "引擎", "Engine")))
@@ -3122,8 +3137,9 @@ impl UiApp {
                                     .muted();
                             }
                         });
-                }
-            });
+                    }
+                });
+        });
         if target != self.page {
             self.page = target;
             self.last_loaded_page = None;

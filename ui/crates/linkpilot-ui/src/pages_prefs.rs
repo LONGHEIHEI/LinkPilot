@@ -16,7 +16,7 @@ use linkpilot_ipc::{
 use serde_json::{json, Value};
 
 use crate::appearance::AppearanceVisual;
-use crate::design::{appearance_preview_card, section_header};
+use crate::design::{appearance_preview_card, group_surface, section_header};
 use crate::dwm::WindowMaterial;
 use crate::pages::{alert_error, field_label, loading_row};
 use crate::util::*;
@@ -715,7 +715,7 @@ impl UiApp {
             .unwrap_or_default();
 
         // Config file & migration status.
-        ui.card().w_fill().children(|ui| {
+        group_surface(ui, |ui| {
             ui.row()
                 .w_fill()
                 .items_center()
@@ -865,16 +865,16 @@ impl UiApp {
         let mut channel_changed = false;
         let language_options = select_options(&LANGUAGE_OPTIONS, lang);
         let channel_options = select_options(&UPDATE_CHANNEL_OPTIONS, lang);
-        ui.card().w_fill().children(|ui| {
-            section_header(
-                ui,
-                tr(lang, "通用", "General"),
-                Some(tr(
-                    lang,
-                    "界面语言、更新渠道与默认出口",
-                    "Language, update channel and default outbound",
-                )),
-            );
+        section_header(
+            ui,
+            tr(lang, "通用", "General"),
+            Some(tr(
+                lang,
+                "界面语言、更新渠道与默认出口",
+                "Language, update channel and default outbound",
+            )),
+        );
+        group_surface(ui, |ui| {
             ui.row()
                 .w_fill()
                 .gap(10)
@@ -973,54 +973,73 @@ impl UiApp {
         let mut auto_connect_wifi = draft.auto_connect_wifi;
         let mut autostart_toggle = autostart_configured;
         let mut engine_toggle = auto_start_engine;
-        ui.card().w_fill().children(|ui| {
-            section_header(
-                ui,
-                tr(lang, "启动", "Startup"),
-                Some(tr(lang, "登录自启、托盘与关闭行为", "Sign-in autostart, tray and close behavior")),
-            );
+        section_header(
+            ui,
+            tr(lang, "启动", "Startup"),
+            Some(tr(
+                lang,
+                "登录自启、托盘与关闭行为",
+                "Sign-in autostart, tray and close behavior",
+            )),
+        );
+        group_surface(ui, |ui| {
             if let Some(error) = autostart_err.clone() {
                 alert_error(ui, lang, "启动项读取失败", "Startup status failed", &error);
             }
-            ui.row().w_fill().gap(8).items_center().flex_wrap().children(|ui| {
-                let enabled_badge = ui.badge(format!(
-                    "{}: {}",
-                    tr(lang, "系统自启", "System autostart"),
+            ui.row()
+                .w_fill()
+                .gap(8)
+                .items_center()
+                .flex_wrap()
+                .children(|ui| {
+                    let enabled_badge = ui.badge(format!(
+                        "{}: {}",
+                        tr(lang, "系统自启", "System autostart"),
+                        if autostart_enabled {
+                            tr(lang, "已启用", "enabled")
+                        } else {
+                            tr(lang, "已停用", "disabled")
+                        }
+                    ));
                     if autostart_enabled {
-                        tr(lang, "已启用", "enabled")
+                        enabled_badge.success();
                     } else {
-                        tr(lang, "已停用", "disabled")
+                        enabled_badge.tone(Tone::Neutral);
                     }
-                ));
-                if autostart_enabled {
-                    enabled_badge.success();
-                } else {
-                    enabled_badge.tone(Tone::Neutral);
-                }
-                let configured_badge = ui.badge(format!(
-                    "{}: {}",
-                    tr(lang, "配置值", "Configured"),
+                    let configured_badge = ui.badge(format!(
+                        "{}: {}",
+                        tr(lang, "配置值", "Configured"),
+                        if autostart_configured {
+                            tr(lang, "已启用", "enabled")
+                        } else {
+                            tr(lang, "已停用", "disabled")
+                        }
+                    ));
                     if autostart_configured {
-                        tr(lang, "已启用", "enabled")
+                        configured_badge.success();
                     } else {
-                        tr(lang, "已停用", "disabled")
+                        configured_badge.tone(Tone::Neutral);
                     }
-                ));
-                if autostart_configured {
-                    configured_badge.success();
-                } else {
-                    configured_badge.tone(Tone::Neutral);
-                }
-            });
+                });
             ui.column().gap(6).w_fill().children(|ui| {
                 if ui
-                    .switch(&mut autostart_toggle, tr(lang, "开机自动启动 LinkPilot", "Start LinkPilot at sign-in"))
+                    .switch(
+                        &mut autostart_toggle,
+                        tr(lang, "开机自动启动 LinkPilot", "Start LinkPilot at sign-in"),
+                    )
                     .changed()
                 {
                     actions.push(SettingsAction::SetAutostart(autostart_toggle));
                 }
                 if ui
-                    .switch(&mut engine_toggle, tr(lang, "开机后自动启动引擎", "Start engine automatically at sign-in"))
+                    .switch(
+                        &mut engine_toggle,
+                        tr(
+                            lang,
+                            "开机后自动启动引擎",
+                            "Start engine automatically at sign-in",
+                        ),
+                    )
                     .disabled(!autostart_configured && !autostart_toggle)
                     .changed()
                 {
@@ -1033,8 +1052,7 @@ impl UiApp {
                     )
                     .disabled(!auto_connect_allowed)
                     .changed()
-                {
-                }
+                {}
             });
             ui.text(tr(
                 lang,
@@ -1060,34 +1078,46 @@ impl UiApp {
         let mut blocked_domain_bypass = draft.blocked_domain_bypass;
         let mut blocked_domain_expiry = draft.blocked_domain_expiry;
         let tun_options = select_options(&TUN_STACK_OPTIONS, lang);
-        ui.card().w_fill().children(|ui| {
-            section_header(
-                ui,
-                tr(lang, "网络", "Network"),
-                Some(tr(lang, "本地代理端口与 TUN 协议栈", "Local proxy ports and TUN stack")),
-            );
-            ui.row().w_fill().gap(10).items_end().flex_wrap().children(|ui| {
-                ui.column().gap(4).w(170.0).children(|ui| {
-                    field_label(ui, tr(lang, "SOCKS5 端口 (1-65534)", "SOCKS5 port (1-65534)"));
-                    ui.text_input(&mut socks_text)
-                        .placeholder("10800")
-                        .mono()
-                        .clearable()
-                        .w_fill();
+        section_header(
+            ui,
+            tr(lang, "网络", "Network"),
+            Some(tr(
+                lang,
+                "本地代理端口与 TUN 协议栈",
+                "Local proxy ports and TUN stack",
+            )),
+        );
+        group_surface(ui, |ui| {
+            ui.row()
+                .w_fill()
+                .gap(10)
+                .items_end()
+                .flex_wrap()
+                .children(|ui| {
+                    ui.column().gap(4).w(170.0).children(|ui| {
+                        field_label(
+                            ui,
+                            tr(lang, "SOCKS5 端口 (1-65534)", "SOCKS5 port (1-65534)"),
+                        );
+                        ui.text_input(&mut socks_text)
+                            .placeholder("10800")
+                            .mono()
+                            .clearable()
+                            .w_fill();
+                    });
+                    ui.column().gap(4).w(170.0).children(|ui| {
+                        field_label(ui, tr(lang, "HTTP 端口 (1-65534)", "HTTP port (1-65534)"));
+                        ui.text_input(&mut http_text)
+                            .placeholder("10801")
+                            .mono()
+                            .clearable()
+                            .w_fill();
+                    });
+                    ui.column().gap(4).w(190.0).children(|ui| {
+                        field_label(ui, tr(lang, "TUN 协议栈", "TUN stack"));
+                        let _ = ui.select(&mut tun_stack, &tun_options).w_fill().changed();
+                    });
                 });
-                ui.column().gap(4).w(170.0).children(|ui| {
-                    field_label(ui, tr(lang, "HTTP 端口 (1-65534)", "HTTP port (1-65534)"));
-                    ui.text_input(&mut http_text)
-                        .placeholder("10801")
-                        .mono()
-                        .clearable()
-                        .w_fill();
-                });
-                ui.column().gap(4).w(190.0).children(|ui| {
-                    field_label(ui, tr(lang, "TUN 协议栈", "TUN stack"));
-                    let _ = ui.select(&mut tun_stack, &tun_options).w_fill().changed();
-                });
-            });
             ui.separator();
             ui.column().gap(6).w_fill().children(|ui| {
                 let _ = ui
@@ -1097,7 +1127,10 @@ impl UiApp {
                     )
                     .changed();
                 let _ = ui
-                    .switch(&mut strict_route, tr(lang, "启用严格路由", "Enable strict route"))
+                    .switch(
+                        &mut strict_route,
+                        tr(lang, "启用严格路由", "Enable strict route"),
+                    )
                     .changed();
                 let _ = ui
                     .switch(
@@ -1147,74 +1180,114 @@ impl UiApp {
         let mut dns_server = draft.dns_server.clone();
         let policy_options = select_options(&DNS_POLICY_OPTIONS, lang);
         let egress_options = select_options(&DNS_EGRESS_OPTIONS, lang);
-        ui.card().w_fill().children(|ui| {
-            section_header(
-                ui,
-                tr(lang, "DNS", "DNS"),
-                Some(tr(lang, "解析策略、服务器与出口模式", "Resolution policy, servers and egress mode")),
-            );
-            ui.row().w_fill().gap(10).items_end().flex_wrap().children(|ui| {
-                ui.column().gap(4).w(220.0).children(|ui| {
-                    field_label(ui, tr(lang, "解析策略", "Resolution policy"));
-                    if ui
-                        .select(&mut dns_policy, &policy_options)
-                        .w_fill()
-                        .changed()
-                    {
-                    }
+        section_header(
+            ui,
+            tr(lang, "DNS", "DNS"),
+            Some(tr(
+                lang,
+                "解析策略、服务器与出口模式",
+                "Resolution policy, servers and egress mode",
+            )),
+        );
+        group_surface(ui, |ui| {
+            ui.row()
+                .w_fill()
+                .gap(10)
+                .items_end()
+                .flex_wrap()
+                .children(|ui| {
+                    ui.column().gap(4).w(220.0).children(|ui| {
+                        field_label(ui, tr(lang, "解析策略", "Resolution policy"));
+                        if ui
+                            .select(&mut dns_policy, &policy_options)
+                            .w_fill()
+                            .changed()
+                        {}
+                    });
+                    ui.column().gap(4).w(240.0).children(|ui| {
+                        field_label(
+                            ui,
+                            tr(
+                                lang,
+                                "默认 DNS（列表为空时生效）",
+                                "Default DNS (when list is empty)",
+                            ),
+                        );
+                        ui.text_input(&mut dns_server)
+                            .placeholder("1.1.1.1")
+                            .mono()
+                            .clearable()
+                            .w_fill();
+                    });
+                    ui.column().gap(4).w(240.0).children(|ui| {
+                        field_label(ui, tr(lang, "DNS 出口模式", "DNS egress mode"));
+                        if ui
+                            .select(&mut dns_egress_mode, &egress_options)
+                            .w_fill()
+                            .changed()
+                        {}
+                    });
                 });
-                ui.column().gap(4).w(240.0).children(|ui| {
-                    field_label(ui, tr(lang, "默认 DNS（列表为空时生效）", "Default DNS (when list is empty)"));
-                    ui.text_input(&mut dns_server)
-                        .placeholder("1.1.1.1")
-                        .mono()
-                        .clearable()
-                        .w_fill();
-                });
-                ui.column().gap(4).w(240.0).children(|ui| {
-                    field_label(ui, tr(lang, "DNS 出口模式", "DNS egress mode"));
-                    if ui
-                        .select(&mut dns_egress_mode, &egress_options)
-                        .w_fill()
-                        .changed()
-                    {
-                    }
-                });
-            });
             ui.column().gap(4).w_fill().children(|ui| {
-                field_label(ui, tr(lang, "DNS 服务器列表（逗号分隔）", "DNS server list (comma separated)"));
+                field_label(
+                    ui,
+                    tr(
+                        lang,
+                        "DNS 服务器列表（逗号分隔）",
+                        "DNS server list (comma separated)",
+                    ),
+                );
                 ui.text_input(&mut dns_servers_text)
                     .placeholder("1.1.1.1, 8.8.8.8")
                     .mono()
                     .clearable()
                     .w_fill();
             });
-            ui.row().w_fill().gap(10).items_end().flex_wrap().children(|ui| {
-                ui.column().gap(4).w(300.0).children(|ui| {
-                    field_label(ui, tr(lang, "DoH 服务器列表（HTTPS，逗号分隔）", "DoH servers (HTTPS, comma separated)"));
-                    ui.text_input(&mut doh_servers_text)
-                        .placeholder("https://dns.google/dns-query")
-                        .mono()
-                        .clearable()
-                        .w_fill();
+            ui.row()
+                .w_fill()
+                .gap(10)
+                .items_end()
+                .flex_wrap()
+                .children(|ui| {
+                    ui.column().gap(4).w(300.0).children(|ui| {
+                        field_label(
+                            ui,
+                            tr(
+                                lang,
+                                "DoH 服务器列表（HTTPS，逗号分隔）",
+                                "DoH servers (HTTPS, comma separated)",
+                            ),
+                        );
+                        ui.text_input(&mut doh_servers_text)
+                            .placeholder("https://dns.google/dns-query")
+                            .mono()
+                            .clearable()
+                            .w_fill();
+                    });
+                    ui.column().gap(4).w(280.0).children(|ui| {
+                        field_label(
+                            ui,
+                            tr(
+                                lang,
+                                "DoT 服务器列表（tls://，逗号分隔）",
+                                "DoT servers (tls://, comma separated)",
+                            ),
+                        );
+                        ui.text_input(&mut dot_servers_text)
+                            .placeholder("tls://dns.google")
+                            .mono()
+                            .clearable()
+                            .w_fill();
+                    });
+                    ui.column().gap(4).w(240.0).children(|ui| {
+                        field_label(ui, tr(lang, "DNS 出口网卡 ID", "DNS egress adapter id"));
+                        ui.text_input(&mut dns_adapter_id_text)
+                            .placeholder("nic_ethernet")
+                            .mono()
+                            .clearable()
+                            .w_fill();
+                    });
                 });
-                ui.column().gap(4).w(280.0).children(|ui| {
-                    field_label(ui, tr(lang, "DoT 服务器列表（tls://，逗号分隔）", "DoT servers (tls://, comma separated)"));
-                    ui.text_input(&mut dot_servers_text)
-                        .placeholder("tls://dns.google")
-                        .mono()
-                        .clearable()
-                        .w_fill();
-                });
-                ui.column().gap(4).w(240.0).children(|ui| {
-                    field_label(ui, tr(lang, "DNS 出口网卡 ID", "DNS egress adapter id"));
-                    ui.text_input(&mut dns_adapter_id_text)
-                        .placeholder("nic_ethernet")
-                        .mono()
-                        .clearable()
-                        .w_fill();
-                });
-            });
             ui.text(tr(
                 lang,
                 "自定义 DoH 策略至少需要一个 HTTPS 地址，DoT 策略至少需要一个 tls:// 地址；指定网卡出口时需要填写网卡 ID。",
@@ -1605,260 +1678,269 @@ impl UiApp {
             background = "system".into();
         }
 
-        ui.card().w_fill().children(|ui| {
-            section_header(
-                ui,
-                tr(lang, "外观与材质", "Appearance & materials"),
-                Some(tr(
-                    lang,
-                    "窗口材质、面板、强调色、背景与壁纸",
-                    "Window material, panel, accent, background and wallpaper",
-                )),
-            );
-            ui.row().w_fill().gap(10).items_end().flex_wrap().children(|ui| {
-                ui.column().gap(4).w(210.0).children(|ui| {
-                    field_label(ui, tr(lang, "预设", "Preset"));
-                    if ui
-                        .select(&mut preset_value, &preset_options)
-                        .w_fill()
-                        .changed()
-                    {
-                        preset = preset_value.clone();
-                        if let Some((m, panel, bg)) = appearance_preset_fields(&preset) {
-                            material = m.to_string();
-                            panel_material = panel.to_string();
-                            background = bg.to_string();
-                        }
-                        apply_form_edit(
-                            &mut base,
-                            &preset,
-                            &material,
-                            &panel_material,
-                            &accent,
-                            &custom_accent,
-                            &background,
-                            &mut editor,
-                            editor_dirty,
-                            &mut dirty,
-                        );
-                    }
-                });
-                ui.column().gap(4).w(150.0).children(|ui| {
-                    field_label(ui, tr(lang, "窗口材质", "Window material"));
-                    if ui
-                        .select(&mut material, &material_options)
-                        .w_fill()
-                        .changed()
-                    {
-                        apply_form_edit(
-                            &mut base,
-                            &preset,
-                            &material,
-                            &panel_material,
-                            &accent,
-                            &custom_accent,
-                            &background,
-                            &mut editor,
-                            editor_dirty,
-                            &mut dirty,
-                        );
-                    }
-                });
-                ui.column().gap(4).w(150.0).children(|ui| {
-                    field_label(ui, tr(lang, "面板材质", "Panel material"));
-                    if ui
-                        .select(&mut panel_material, &panel_options)
-                        .w_fill()
-                        .changed()
-                    {
-                        apply_form_edit(
-                            &mut base,
-                            &preset,
-                            &material,
-                            &panel_material,
-                            &accent,
-                            &custom_accent,
-                            &background,
-                            &mut editor,
-                            editor_dirty,
-                            &mut dirty,
-                        );
-                    }
-                });
-                ui.column().gap(4).w(190.0).children(|ui| {
-                    field_label(ui, tr(lang, "强调色", "Accent color"));
-                    if ui
-                        .select(&mut accent, &accent_options)
-                        .w_fill()
-                        .changed()
-                    {
-                        apply_form_edit(
-                            &mut base,
-                            &preset,
-                            &material,
-                            &panel_material,
-                            &accent,
-                            &custom_accent,
-                            &background,
-                            &mut editor,
-                            editor_dirty,
-                            &mut dirty,
-                        );
-                    }
-                });
-                ui.column().gap(4).w(180.0).children(|ui| {
-                    field_label(ui, tr(lang, "自定义强调色 (#RRGGBB)", "Custom accent (#RRGGBB)"));
-                    if ui
-                        .text_input(&mut custom_accent)
-                        .placeholder("#1677D2")
-                        .mono()
-                        .clearable()
-                        .w_fill()
-                        .changed()
-                    {
-                        dirty = true;
-                        apply_form_edit(
-                            &mut base,
-                            &preset,
-                            &material,
-                            &panel_material,
-                            &accent,
-                            &custom_accent,
-                            &background,
-                            &mut editor,
-                            editor_dirty,
-                            &mut dirty,
-                        );
-                    }
-                    if accent == "custom" {
-                        match validate_hex_color(&custom_accent) {
-                            Ok(_) => {}
-                            Err(error) => {
-                                ui.text(error).text_sm().muted();
+        section_header(
+            ui,
+            tr(lang, "外观与材质", "Appearance & materials"),
+            Some(tr(
+                lang,
+                "窗口材质、面板、强调色、背景与壁纸",
+                "Window material, panel, accent, background and wallpaper",
+            )),
+        );
+        group_surface(ui, |ui| {
+            ui.row()
+                .w_fill()
+                .gap(10)
+                .items_end()
+                .flex_wrap()
+                .children(|ui| {
+                    ui.column().gap(4).w(210.0).children(|ui| {
+                        field_label(ui, tr(lang, "预设", "Preset"));
+                        if ui
+                            .select(&mut preset_value, &preset_options)
+                            .w_fill()
+                            .changed()
+                        {
+                            preset = preset_value.clone();
+                            if let Some((m, panel, bg)) = appearance_preset_fields(&preset) {
+                                material = m.to_string();
+                                panel_material = panel.to_string();
+                                background = bg.to_string();
                             }
+                            apply_form_edit(
+                                &mut base,
+                                &preset,
+                                &material,
+                                &panel_material,
+                                &accent,
+                                &custom_accent,
+                                &background,
+                                &mut editor,
+                                editor_dirty,
+                                &mut dirty,
+                            );
                         }
-                    }
-                });
-                ui.column().gap(6).w(190.0).children(|ui| {
-                    field_label(ui, tr(lang, "面板不透明度", "Panel opacity"));
-                    let changed = ui
-                        .slider(&mut panel_opacity, 0.0..=100.0)
-                        .step(1.0)
-                        .w_fill()
-                        .changed();
-                    ui.text(format!("{panel_opacity:.0}%"))
-                        .text_sm()
-                        .muted()
-                        .tabular_nums(true);
-                    if changed {
-                        set_appearance_number(
-                            &mut base,
-                            "panelOpacity",
-                            f64::from(panel_opacity.round()),
-                            Some("surfaceOpacity"),
-                        );
-                        if !editor_dirty {
-                            editor = pretty_appearance_json(&base);
+                    });
+                    ui.column().gap(4).w(150.0).children(|ui| {
+                        field_label(ui, tr(lang, "窗口材质", "Window material"));
+                        if ui
+                            .select(&mut material, &material_options)
+                            .w_fill()
+                            .changed()
+                        {
+                            apply_form_edit(
+                                &mut base,
+                                &preset,
+                                &material,
+                                &panel_material,
+                                &accent,
+                                &custom_accent,
+                                &background,
+                                &mut editor,
+                                editor_dirty,
+                                &mut dirty,
+                            );
                         }
-                        dirty = true;
-                    }
-                });
-                ui.column().gap(6).w(190.0).children(|ui| {
-                    field_label(ui, tr(lang, "面板模糊半径", "Panel blur radius"));
-                    let changed = ui
-                        .slider(&mut panel_blur, 0.0..=48.0)
-                        .step(1.0)
-                        .w_fill()
-                        .changed();
-                    ui.text(format!("{panel_blur:.0}px"))
-                        .text_sm()
-                        .muted()
-                        .tabular_nums(true);
-                    if changed {
-                        set_appearance_number(
-                            &mut base,
-                            "panelBlur",
-                            f64::from(panel_blur.round()),
-                            Some("blurRadius"),
-                        );
-                        if !editor_dirty {
-                            editor = pretty_appearance_json(&base);
+                    });
+                    ui.column().gap(4).w(150.0).children(|ui| {
+                        field_label(ui, tr(lang, "面板材质", "Panel material"));
+                        if ui
+                            .select(&mut panel_material, &panel_options)
+                            .w_fill()
+                            .changed()
+                        {
+                            apply_form_edit(
+                                &mut base,
+                                &preset,
+                                &material,
+                                &panel_material,
+                                &accent,
+                                &custom_accent,
+                                &background,
+                                &mut editor,
+                                editor_dirty,
+                                &mut dirty,
+                            );
                         }
-                        dirty = true;
-                    }
-                });
-            });
-            ui.row().w_fill().gap(10).items_end().flex_wrap().children(|ui| {
-                ui.column().gap(4).w(210.0).children(|ui| {
-                    field_label(ui, tr(lang, "背景来源", "Background source"));
-                    if ui
-                        .select(&mut background, &background_options)
-                        .w_fill()
-                        .changed()
-                    {
-                        apply_form_edit(
-                            &mut base,
-                            &preset,
-                            &material,
-                            &panel_material,
-                            &accent,
-                            &custom_accent,
-                            &background,
-                            &mut editor,
-                            editor_dirty,
-                            &mut dirty,
+                    });
+                    ui.column().gap(4).w(190.0).children(|ui| {
+                        field_label(ui, tr(lang, "强调色", "Accent color"));
+                        if ui.select(&mut accent, &accent_options).w_fill().changed() {
+                            apply_form_edit(
+                                &mut base,
+                                &preset,
+                                &material,
+                                &panel_material,
+                                &accent,
+                                &custom_accent,
+                                &background,
+                                &mut editor,
+                                editor_dirty,
+                                &mut dirty,
+                            );
+                        }
+                    });
+                    ui.column().gap(4).w(180.0).children(|ui| {
+                        field_label(
+                            ui,
+                            tr(lang, "自定义强调色 (#RRGGBB)", "Custom accent (#RRGGBB)"),
                         );
-                    }
-                });
-                if background == "local" {
-                    ui.column().gap(4).w(420.0).children(|ui| {
-                        field_label(ui, tr(lang, "壁纸文件路径", "Wallpaper file path"));
-                        ui.text_input(&mut wallpaper_path)
-                            .placeholder("C:\\Users\\me\\Pictures\\wallpaper.png")
+                        if ui
+                            .text_input(&mut custom_accent)
+                            .placeholder("#1677D2")
                             .mono()
                             .clearable()
-                            .w_fill();
-                    });
-                    if ui
-                        .button(tr(lang, "导入壁纸", "Import wallpaper"))
-                        .primary()
-                        .icon(IconName::Image)
-                        .clicked()
-                    {
-                        let payload = serde_json::to_string(&base)
-                            .unwrap_or_else(|_| "{}".to_string());
-                        actions.push(AppearanceAction::ImportWallpaper {
-                            path: wallpaper_path.trim().to_string(),
-                            payload,
-                        });
-                    }
-                    if ui
-                        .button(tr(lang, "清除壁纸", "Clear wallpaper"))
-                        .ghost()
-                        .icon(IconName::Eraser)
-                        .clicked()
-                    {
-                        background = "system".into();
-                        if let Some(map) = base.as_object_mut() {
-                            map.remove("localBackgroundUrl");
-                            map.remove("localBackgroundPath");
-                            map.remove("localBackgroundMime");
+                            .w_fill()
+                            .changed()
+                        {
+                            dirty = true;
+                            apply_form_edit(
+                                &mut base,
+                                &preset,
+                                &material,
+                                &panel_material,
+                                &accent,
+                                &custom_accent,
+                                &background,
+                                &mut editor,
+                                editor_dirty,
+                                &mut dirty,
+                            );
                         }
-                        apply_form_edit(
-                            &mut base,
-                            &preset,
-                            &material,
-                            &panel_material,
-                            &accent,
-                            &custom_accent,
-                            &background,
-                            &mut editor,
-                            editor_dirty,
-                            &mut dirty,
-                        );
+                        if accent == "custom" {
+                            match validate_hex_color(&custom_accent) {
+                                Ok(_) => {}
+                                Err(error) => {
+                                    ui.text(error).text_sm().muted();
+                                }
+                            }
+                        }
+                    });
+                    ui.column().gap(6).w(190.0).children(|ui| {
+                        field_label(ui, tr(lang, "面板不透明度", "Panel opacity"));
+                        let changed = ui
+                            .slider(&mut panel_opacity, 0.0..=100.0)
+                            .step(1.0)
+                            .w_fill()
+                            .changed();
+                        ui.text(format!("{panel_opacity:.0}%"))
+                            .text_sm()
+                            .muted()
+                            .tabular_nums(true);
+                        if changed {
+                            set_appearance_number(
+                                &mut base,
+                                "panelOpacity",
+                                f64::from(panel_opacity.round()),
+                                Some("surfaceOpacity"),
+                            );
+                            if !editor_dirty {
+                                editor = pretty_appearance_json(&base);
+                            }
+                            dirty = true;
+                        }
+                    });
+                    ui.column().gap(6).w(190.0).children(|ui| {
+                        field_label(ui, tr(lang, "面板模糊半径", "Panel blur radius"));
+                        let changed = ui
+                            .slider(&mut panel_blur, 0.0..=48.0)
+                            .step(1.0)
+                            .w_fill()
+                            .changed();
+                        ui.text(format!("{panel_blur:.0}px"))
+                            .text_sm()
+                            .muted()
+                            .tabular_nums(true);
+                        if changed {
+                            set_appearance_number(
+                                &mut base,
+                                "panelBlur",
+                                f64::from(panel_blur.round()),
+                                Some("blurRadius"),
+                            );
+                            if !editor_dirty {
+                                editor = pretty_appearance_json(&base);
+                            }
+                            dirty = true;
+                        }
+                    });
+                });
+            ui.row()
+                .w_fill()
+                .gap(10)
+                .items_end()
+                .flex_wrap()
+                .children(|ui| {
+                    ui.column().gap(4).w(210.0).children(|ui| {
+                        field_label(ui, tr(lang, "背景来源", "Background source"));
+                        if ui
+                            .select(&mut background, &background_options)
+                            .w_fill()
+                            .changed()
+                        {
+                            apply_form_edit(
+                                &mut base,
+                                &preset,
+                                &material,
+                                &panel_material,
+                                &accent,
+                                &custom_accent,
+                                &background,
+                                &mut editor,
+                                editor_dirty,
+                                &mut dirty,
+                            );
+                        }
+                    });
+                    if background == "local" {
+                        ui.column().gap(4).w(420.0).children(|ui| {
+                            field_label(ui, tr(lang, "壁纸文件路径", "Wallpaper file path"));
+                            ui.text_input(&mut wallpaper_path)
+                                .placeholder("C:\\Users\\me\\Pictures\\wallpaper.png")
+                                .mono()
+                                .clearable()
+                                .w_fill();
+                        });
+                        if ui
+                            .button(tr(lang, "导入壁纸", "Import wallpaper"))
+                            .primary()
+                            .icon(IconName::Image)
+                            .clicked()
+                        {
+                            let payload =
+                                serde_json::to_string(&base).unwrap_or_else(|_| "{}".to_string());
+                            actions.push(AppearanceAction::ImportWallpaper {
+                                path: wallpaper_path.trim().to_string(),
+                                payload,
+                            });
+                        }
+                        if ui
+                            .button(tr(lang, "清除壁纸", "Clear wallpaper"))
+                            .ghost()
+                            .icon(IconName::Eraser)
+                            .clicked()
+                        {
+                            background = "system".into();
+                            if let Some(map) = base.as_object_mut() {
+                                map.remove("localBackgroundUrl");
+                                map.remove("localBackgroundPath");
+                                map.remove("localBackgroundMime");
+                            }
+                            apply_form_edit(
+                                &mut base,
+                                &preset,
+                                &material,
+                                &panel_material,
+                                &accent,
+                                &custom_accent,
+                                &background,
+                                &mut editor,
+                                editor_dirty,
+                                &mut dirty,
+                            );
+                        }
                     }
-                }
-            });
+                });
             if background == "local" {
                 ui.separator();
                 if let Some(bitmap) = preview.clone() {
@@ -1939,19 +2021,25 @@ impl UiApp {
         });
 
         // Native DWM / wallpaper diagnostics and manual acceptance note.
-        ui.card().w_fill().children(|ui| {
-            section_header(
-                ui,
-                tr(lang, "DWM 材质与壁纸诊断", "DWM material & wallpaper diagnostics"),
-                Some(tr(
-                    lang,
-                    "当前生效材质、回退状态与渲染提示",
-                    "Effective material, fallback state and rendering notices",
-                )),
-            );
+        section_header(
+            ui,
+            tr(
+                lang,
+                "DWM 材质与壁纸诊断",
+                "DWM material & wallpaper diagnostics",
+            ),
+            Some(tr(
+                lang,
+                "当前生效材质、回退状态与渲染提示",
+                "Effective material, fallback state and rendering notices",
+            )),
+        );
+        group_surface(ui, |ui| {
             let visual = AppearanceVisual::from_value(
                 &base,
-                document.as_ref().and_then(|doc| doc.background_sha256.as_deref()),
+                document
+                    .as_ref()
+                    .and_then(|doc| doc.background_sha256.as_deref()),
             );
             let effective = dwm_report
                 .as_ref()
@@ -2009,7 +2097,7 @@ impl UiApp {
         });
 
         // Raw JSON editor preserving unknown keys.
-        ui.card().w_fill().children(|ui| {
+        group_surface(ui, |ui| {
             ui.row()
                 .w_fill()
                 .items_center()
@@ -2213,7 +2301,7 @@ impl UiApp {
             alert_error(ui, lang, "产品信息读取失败", "Product info failed", &error);
         }
 
-        ui.card().w_fill().children(|ui| {
+        group_surface(ui, |ui| {
             ui.heading(tr(lang, "LinkPilot", "LinkPilot"));
             ui.text(tr(
                 lang,
@@ -2296,43 +2384,48 @@ impl UiApp {
             }
         });
 
-        ui.card().w_fill().children(|ui| {
+        group_surface(ui, |ui| {
             let downloading = progress
                 .as_ref()
                 .map(|progress| progress.state == "downloading")
                 .unwrap_or(false);
-            ui.row().w_fill().items_center().gap(8).flex_wrap().children(|ui| {
-                ui.heading(tr(lang, "更新", "Updates"));
-                if let Some(result) = &update_result {
-                    let badge = ui.badge(if result.available {
-                        tr(lang, "有可用更新", "Update available")
-                    } else {
-                        tr(lang, "已是最新", "Up to date")
-                    });
-                    if result.available {
-                        badge.success();
-                    } else {
-                        badge.tone(Tone::Neutral);
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(8)
+                .flex_wrap()
+                .children(|ui| {
+                    ui.heading(tr(lang, "更新", "Updates"));
+                    if let Some(result) = &update_result {
+                        let badge = ui.badge(if result.available {
+                            tr(lang, "有可用更新", "Update available")
+                        } else {
+                            tr(lang, "已是最新", "Up to date")
+                        });
+                        if result.available {
+                            badge.success();
+                        } else {
+                            badge.tone(Tone::Neutral);
+                        }
+                        ui.badge(format!(
+                            "{}: {} → {}",
+                            tr(lang, "当前版本", "Current"),
+                            result.current_version,
+                            result.release.tag_name
+                        ))
+                        .tone(Tone::Neutral);
                     }
-                    ui.badge(format!(
-                        "{}: {} → {}",
-                        tr(lang, "当前版本", "Current"),
-                        result.current_version,
-                        result.release.tag_name
-                    ))
-                    .tone(Tone::Neutral);
-                }
-                ui.spacer();
-                if ui
-                    .button(tr(lang, "检查更新", "Check for updates"))
-                    .primary()
-                    .icon(IconName::Refresh)
-                    .disabled(downloading)
-                    .clicked()
-                {
-                    actions.push(AboutAction::Check);
-                }
-            });
+                    ui.spacer();
+                    if ui
+                        .button(tr(lang, "检查更新", "Check for updates"))
+                        .primary()
+                        .icon(IconName::Refresh)
+                        .disabled(downloading)
+                        .clicked()
+                    {
+                        actions.push(AboutAction::Check);
+                    }
+                });
             if let Some(error) = update_err.clone() {
                 alert_error(ui, lang, "更新检查失败", "Update check failed", &error);
             }
@@ -2352,45 +2445,50 @@ impl UiApp {
                     && update_release_raw.is_some()
                     && !downloading
                     && !release.tag_name.trim().is_empty();
-                ui.row().w_fill().gap(8).items_center().flex_wrap().children(|ui| {
-                    if ui
-                        .button(tr(lang, "下载 CPUI 安装包", "Download CPUI installer"))
-                        .primary()
-                        .icon(IconName::Download)
-                        .disabled(!can_download)
-                        .clicked()
-                    {
-                        if let Some(raw) = update_release_raw.clone() {
-                            actions.push(AboutAction::Download(raw));
-                        }
-                    }
-                    if !release.page_url.is_empty()
-                        && ui
-                            .button(tr(lang, "打开发布页面", "Open release page"))
-                            .small()
-                            .outline()
-                            .icon(IconName::ArrowUpRight)
+                ui.row()
+                    .w_fill()
+                    .gap(8)
+                    .items_center()
+                    .flex_wrap()
+                    .children(|ui| {
+                        if ui
+                            .button(tr(lang, "下载 CPUI 安装包", "Download CPUI installer"))
+                            .primary()
+                            .icon(IconName::Download)
+                            .disabled(!can_download)
                             .clicked()
-                    {
-                        actions.push(AboutAction::OpenUrl(release.page_url.clone()));
-                    }
-                    if !release.installer_name.is_empty() {
-                        ui.badge(format!(
-                            "{}: {}",
-                            tr(lang, "安装包", "Installer"),
-                            release.installer_name
-                        ))
-                        .tone(Tone::Neutral);
-                    }
-                    if release.installer_size > 0 {
-                        ui.badge(format!(
-                            "{}: {}",
-                            tr(lang, "大小", "Size"),
-                            format_bytes(release.installer_size)
-                        ))
-                        .tone(Tone::Neutral);
-                    }
-                });
+                        {
+                            if let Some(raw) = update_release_raw.clone() {
+                                actions.push(AboutAction::Download(raw));
+                            }
+                        }
+                        if !release.page_url.is_empty()
+                            && ui
+                                .button(tr(lang, "打开发布页面", "Open release page"))
+                                .small()
+                                .outline()
+                                .icon(IconName::ArrowUpRight)
+                                .clicked()
+                        {
+                            actions.push(AboutAction::OpenUrl(release.page_url.clone()));
+                        }
+                        if !release.installer_name.is_empty() {
+                            ui.badge(format!(
+                                "{}: {}",
+                                tr(lang, "安装包", "Installer"),
+                                release.installer_name
+                            ))
+                            .tone(Tone::Neutral);
+                        }
+                        if release.installer_size > 0 {
+                            ui.badge(format!(
+                                "{}: {}",
+                                tr(lang, "大小", "Size"),
+                                format_bytes(release.installer_size)
+                            ))
+                            .tone(Tone::Neutral);
+                        }
+                    });
                 if !release.installer_digest.is_empty() {
                     kv_mono(
                         ui,
@@ -2435,39 +2533,44 @@ impl UiApp {
             if let Some(progress) = &progress {
                 if !progress.state.is_empty() && progress.state != "idle" {
                     ui.separator();
-                    ui.row().w_fill().gap(8).items_center().flex_wrap().children(|ui| {
-                        let badge = ui.badge(progress.state.clone());
-                        match progress.state.as_str() {
-                            "completed" | "done" => {
-                                badge.success();
+                    ui.row()
+                        .w_fill()
+                        .gap(8)
+                        .items_center()
+                        .flex_wrap()
+                        .children(|ui| {
+                            let badge = ui.badge(progress.state.clone());
+                            match progress.state.as_str() {
+                                "completed" | "done" => {
+                                    badge.success();
+                                }
+                                "error" | "failed" => {
+                                    badge.danger();
+                                }
+                                _ => {
+                                    badge.warning();
+                                }
                             }
-                            "error" | "failed" => {
-                                badge.danger();
+                            if progress.total > 0 {
+                                ui.text(format!(
+                                    "{:>} / {}",
+                                    format_bytes(progress.downloaded),
+                                    format_bytes(progress.total)
+                                ))
+                                .text_sm()
+                                .muted();
                             }
-                            _ => {
-                                badge.warning();
+                            if !progress.message.is_empty() {
+                                ui.text(progress.message.clone()).text_sm().muted();
                             }
-                        }
-                        if progress.total > 0 {
-                            ui.text(format!(
-                                "{:>} / {}",
-                                format_bytes(progress.downloaded),
-                                format_bytes(progress.total)
-                            ))
-                            .text_sm()
-                            .muted();
-                        }
-                        if !progress.message.is_empty() {
-                            ui.text(progress.message.clone()).text_sm().muted();
-                        }
-                        if progress.state == "downloading" || progress.state == "verifying" {
-                            ui.badge(tr(lang, "CPUI 安装包", "CPUI installer"))
-                                .tone(Tone::Neutral);
-                        }
-                    });
+                            if progress.state == "downloading" || progress.state == "verifying" {
+                                ui.badge(tr(lang, "CPUI 安装包", "CPUI installer"))
+                                    .tone(Tone::Neutral);
+                            }
+                        });
                     if progress.total > 0 {
-                        let fraction =
-                            (progress.downloaded.max(0) as f64 / progress.total as f64).clamp(0.0, 1.0);
+                        let fraction = (progress.downloaded.max(0) as f64 / progress.total as f64)
+                            .clamp(0.0, 1.0);
                         ui.progress(fraction);
                     } else if progress.state != "completed" && progress.state != "failed" {
                         ui.progress(None);
@@ -2476,25 +2579,34 @@ impl UiApp {
             }
             if let Some(path) = &downloaded_path {
                 ui.separator();
-                kv_mono(ui, tr(lang, "已下载安装包", "Downloaded installer"), path.clone());
-                ui.row().w_fill().gap(8).items_center().flex_wrap().children(|ui| {
-                    if ui
-                        .button(tr(lang, "打开所在文件夹", "Open containing folder"))
-                        .small()
-                        .icon(IconName::FolderOpen)
-                        .clicked()
-                    {
-                        actions.push(AboutAction::OpenContainingDirectory(path.clone()));
-                    }
-                    if ui
-                        .button(tr(lang, "运行 CPUI 安装程序", "Run CPUI installer"))
-                        .danger()
-                        .icon(IconName::Play)
-                        .clicked()
-                    {
-                        ui.open_dialog("confirm-updater-install");
-                    }
-                });
+                kv_mono(
+                    ui,
+                    tr(lang, "已下载安装包", "Downloaded installer"),
+                    path.clone(),
+                );
+                ui.row()
+                    .w_fill()
+                    .gap(8)
+                    .items_center()
+                    .flex_wrap()
+                    .children(|ui| {
+                        if ui
+                            .button(tr(lang, "打开所在文件夹", "Open containing folder"))
+                            .small()
+                            .icon(IconName::FolderOpen)
+                            .clicked()
+                        {
+                            actions.push(AboutAction::OpenContainingDirectory(path.clone()));
+                        }
+                        if ui
+                            .button(tr(lang, "运行 CPUI 安装程序", "Run CPUI installer"))
+                            .danger()
+                            .icon(IconName::Play)
+                            .clicked()
+                        {
+                            ui.open_dialog("confirm-updater-install");
+                        }
+                    });
             }
             if ui
                 .alert_dialog(
@@ -2532,12 +2644,18 @@ impl UiApp {
 
         // Live2D decision record: Option A was not executable in this
         // environment; Option C ships as a clearly labeled sprite fallback.
-        ui.card().w_fill().children(|ui| {
-            ui.row().w_fill().items_center().gap(8).flex_wrap().children(|ui| {
-                ui.heading(tr(lang, "桌面宠物（Live2D）", "Desktop pet (Live2D)"));
-                ui.badge("Option C").primary();
-                ui.badge(tr(lang, "预渲染精灵回退", "Pre-rendered sprite fallback")).warning();
-            });
+        group_surface(ui, |ui| {
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(8)
+                .flex_wrap()
+                .children(|ui| {
+                    ui.heading(tr(lang, "桌面宠物（Live2D）", "Desktop pet (Live2D)"));
+                    ui.badge("Option C").primary();
+                    ui.badge(tr(lang, "预渲染精灵回退", "Pre-rendered sprite fallback"))
+                        .warning();
+                });
             ui.row().w_fill().gap(14).items_start().flex_wrap().children(|ui| {
                 let t = ui.theme();
                 let sprite_bg = t.background;

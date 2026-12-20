@@ -6,7 +6,7 @@
 
 use cpui::{IconName, TableColumn, Tone, Ui};
 
-use crate::design::{empty_state, section_header};
+use crate::design::{empty_state, group_surface, section_header};
 use crate::pages::{alert_error, field_label, loading_row};
 use crate::util::*;
 use crate::{LoadKind, OpTag, UiApp};
@@ -303,7 +303,7 @@ impl UiApp {
             "Run network probes, inspect probe results and support logs",
         );
 
-        ui.card().w_fill().children(|ui| {
+        group_surface(ui, |ui| {
             ui.row()
                 .w_fill()
                 .items_center()
@@ -493,8 +493,11 @@ impl UiApp {
                     "Select adapters and run diagnostics to see ICMP latency, loss and route checks.",
                 ));
         } else {
-            for result in &results {
-                ui.card().w_fill().children(|ui| {
+            group_surface(ui, |ui| {
+                for (result_index, result) in results.iter().enumerate() {
+                    if result_index > 0 {
+                        ui.separator();
+                    }
                     ui.row()
                         .w_fill()
                         .items_center()
@@ -620,12 +623,12 @@ impl UiApp {
                                 row.text(check.mode.clone());
                             });
                     }
-                });
-            }
+                }
+            });
         }
 
         // Exportable log directory.
-        ui.card().w_fill().children(|ui| {
+        group_surface(ui, |ui| {
             ui.row()
                 .w_fill()
                 .items_center()
@@ -788,7 +791,7 @@ impl UiApp {
             }
         });
 
-        ui.card().w_fill().children(|ui| {
+        group_surface(ui, |ui| {
             ui.row().w_fill().items_center().gap(8).children(|ui| {
                 ui.heading(tr(lang, "最近事件", "Recent events"));
                 ui.badge(format!("{} / 100", self.events.len()))
@@ -890,7 +893,7 @@ impl UiApp {
         }
 
         if let Some(tun) = self.tun.clone() {
-            ui.card().w_fill().children(|ui| {
+            group_surface(ui, |ui| {
                 ui.row()
                     .w_fill()
                     .items_center()
@@ -1022,16 +1025,16 @@ impl UiApp {
             loading_row(ui, lang);
         }
 
-        ui.card().w_fill().children(|ui| {
-            section_header(
-                ui,
-                tr(lang, "WFP 修复", "WFP repair"),
-                Some(tr(
-                    lang,
-                    "修复操作会尝试重新启动基础筛选引擎并安装/修复 LinkPilot 的 WFP 规则，需要管理员权限。",
-                    "Repair tries to restart the Base Filtering Engine and reinstall/repair LinkPilot WFP filters; administrator rights are required.",
-                )),
-            );
+        section_header(
+            ui,
+            tr(lang, "WFP 修复", "WFP repair"),
+            Some(tr(
+                lang,
+                "修复操作会尝试重新启动基础筛选引擎并安装/修复 LinkPilot 的 WFP 规则，需要管理员权限。",
+                "Repair tries to restart the Base Filtering Engine and reinstall/repair LinkPilot WFP filters; administrator rights are required.",
+            )),
+        );
+        group_surface(ui, |ui| {
             if let Some(error) = self.wfp_err.clone() {
                 alert_error(ui, lang, "WFP 修复失败", "WFP repair failed", &error);
             }
@@ -1089,8 +1092,11 @@ impl UiApp {
                             badge.warning();
                         }
                     }
-                    let repaired_badge =
-                        ui.badge(if repair.repaired { "repaired" } else { "not repaired" });
+                    let repaired_badge = ui.badge(if repair.repaired {
+                        "repaired"
+                    } else {
+                        "not repaired"
+                    });
                     if repair.repaired {
                         repaired_badge.success();
                     } else {
@@ -1157,7 +1163,7 @@ impl UiApp {
                 .title(tr(lang, "MTU 状态", "MTU status"))
                 .success();
         }
-        ui.card().w_fill().children(|ui| {
+        group_surface(ui, |ui| {
             ui.row()
                 .w_fill()
                 .gap(10)
@@ -1233,7 +1239,7 @@ impl UiApp {
         });
 
         if let Some(info) = self.mtu_current.clone() {
-            ui.card().w_fill().children(|ui| {
+            group_surface(ui, |ui| {
                 ui.row()
                     .w_fill()
                     .items_center()
@@ -1266,7 +1272,7 @@ impl UiApp {
         }
 
         if let Some(result) = self.mtu_result.clone() {
-            ui.card().w_fill().children(|ui| {
+            group_surface(ui, |ui| {
                 ui.row()
                     .w_fill()
                     .items_center()
@@ -1477,125 +1483,143 @@ impl UiApp {
                 .as_ref()
                 .map(|snapshot| snapshot.state == "running")
                 .unwrap_or(false);
-            ui.card().w_fill().children(|ui| {
-                ui.row().w_fill().items_center().gap(8).flex_wrap().children(|ui| {
-                    ui.heading(tr(lang, "NAT 检测", "NAT detection"));
-                    if let Some(nat) = self.nat.clone() {
-                        if !nat.state.is_empty() {
-                            let badge = ui.badge(nat.state.clone());
-                            badge.tone(nat_state_tone(&nat.state));
+            group_surface(ui, |ui| {
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .gap(8)
+                    .flex_wrap()
+                    .children(|ui| {
+                        ui.heading(tr(lang, "NAT 检测", "NAT detection"));
+                        if let Some(nat) = self.nat.clone() {
+                            if !nat.state.is_empty() {
+                                let badge = ui.badge(nat.state.clone());
+                                badge.tone(nat_state_tone(&nat.state));
+                            }
                         }
-                    }
-                    ui.spacer();
-                    if ui
-                        .button(tr(lang, "刷新", "Refresh"))
-                        .small()
-                        .ghost()
-                        .icon(IconName::Refresh)
-                        .clicked()
-                    {
-                        self.start_load(LoadKind::Adapters);
-                        self.start_load(LoadKind::Nat);
-                        self.start_op(OpTag::NatServers);
-                        self.start_op(OpTag::NatFirewallState);
-                    }
-                });
+                        ui.spacer();
+                        if ui
+                            .button(tr(lang, "刷新", "Refresh"))
+                            .small()
+                            .ghost()
+                            .icon(IconName::Refresh)
+                            .clicked()
+                        {
+                            self.start_load(LoadKind::Adapters);
+                            self.start_load(LoadKind::Nat);
+                            self.start_op(OpTag::NatServers);
+                            self.start_op(OpTag::NatFirewallState);
+                        }
+                    });
                 if let Some(error) = self.nat_err.clone() {
                     alert_error(ui, lang, "NAT 检测失败", "NAT detection failed", &error);
                 }
-                ui.row().w_fill().gap(10).items_end().flex_wrap().children(|ui| {
-                    ui.column().gap(4).w(300.0).children(|ui| {
-                        field_label(ui, tr(lang, "检测网卡", "Adapter"));
-                        let mut adapter_value = self.nat_adapter_id.clone();
-                        if ui
-                            .select(&mut adapter_value, &adapter_options)
-                            .w_fill()
-                            .changed()
-                        {
-                            self.nat_adapter_id = adapter_value;
-                        }
-                    });
-                    ui.column().gap(4).w(320.0).children(|ui| {
-                        field_label(ui, tr(lang, "STUN 服务器", "STUN server"));
-                        if server_options.is_empty() {
-                            ui.text(tr(lang, "将使用后端默认服务器", "Backend default will be used"))
-                                .text_sm()
-                                .muted();
-                        } else {
-                            let mut server_value = selected_server_id.clone();
+                ui.row()
+                    .w_fill()
+                    .gap(10)
+                    .items_end()
+                    .flex_wrap()
+                    .children(|ui| {
+                        ui.column().gap(4).w(300.0).children(|ui| {
+                            field_label(ui, tr(lang, "检测网卡", "Adapter"));
+                            let mut adapter_value = self.nat_adapter_id.clone();
                             if ui
-                                .select(&mut server_value, &server_options)
+                                .select(&mut adapter_value, &adapter_options)
                                 .w_fill()
                                 .changed()
                             {
-                                self.start_op(OpTag::NatSelectServer { id: server_value });
+                                self.nat_adapter_id = adapter_value;
                             }
+                        });
+                        ui.column().gap(4).w(320.0).children(|ui| {
+                            field_label(ui, tr(lang, "STUN 服务器", "STUN server"));
+                            if server_options.is_empty() {
+                                ui.text(tr(
+                                    lang,
+                                    "将使用后端默认服务器",
+                                    "Backend default will be used",
+                                ))
+                                .text_sm()
+                                .muted();
+                            } else {
+                                let mut server_value = selected_server_id.clone();
+                                if ui
+                                    .select(&mut server_value, &server_options)
+                                    .w_fill()
+                                    .changed()
+                                {
+                                    self.start_op(OpTag::NatSelectServer { id: server_value });
+                                }
+                            }
+                        });
+                        if ui
+                            .button(tr(lang, "开始检测", "Run detection"))
+                            .primary()
+                            .icon(IconName::Play)
+                            .disabled(running || self.nat_adapter_id.is_empty())
+                            .clicked()
+                        {
+                            let server_id = if selected_server_id.is_empty() {
+                                None
+                            } else {
+                                Some(selected_server_id.clone())
+                            };
+                            self.nat_err = None;
+                            self.start_op(OpTag::NatRun {
+                                adapter_id: self.nat_adapter_id.clone(),
+                                server_id,
+                            });
+                        }
+                        if ui
+                            .button(tr(lang, "取消检测", "Cancel detection"))
+                            .danger()
+                            .icon(IconName::Stop)
+                            .disabled(!running)
+                            .clicked()
+                        {
+                            self.start_op(OpTag::NatCancel);
                         }
                     });
-                    if ui
-                        .button(tr(lang, "开始检测", "Run detection"))
-                        .primary()
-                        .icon(IconName::Play)
-                        .disabled(running || self.nat_adapter_id.is_empty())
-                        .clicked()
-                    {
-                        let server_id = if selected_server_id.is_empty() {
-                            None
-                        } else {
-                            Some(selected_server_id.clone())
-                        };
-                        self.nat_err = None;
-                        self.start_op(OpTag::NatRun {
-                            adapter_id: self.nat_adapter_id.clone(),
-                            server_id,
-                        });
-                    }
-                    if ui
-                        .button(tr(lang, "取消检测", "Cancel detection"))
-                        .danger()
-                        .icon(IconName::Stop)
-                        .disabled(!running)
-                        .clicked()
-                    {
-                        self.start_op(OpTag::NatCancel);
-                    }
-                });
                 if let Some(nat) = self.nat.clone() {
                     ui.separator();
-                    ui.row().w_fill().items_center().gap(8).flex_wrap().children(|ui| {
-                        ui.heading(if nat.name.is_empty() {
-                            nat.adapter_id.clone()
-                        } else {
-                            nat.name.clone()
-                        });
-                        if !nat.nat_type.is_empty() {
-                            let badge = ui.badge(nat.nat_type.clone());
-                            badge.tone(nat_state_tone(if nat.nat_type == "full_cone" {
-                                "completed"
-                            } else if nat.nat_type == "inconclusive" {
-                                "inconclusive"
+                    ui.row()
+                        .w_fill()
+                        .items_center()
+                        .gap(8)
+                        .flex_wrap()
+                        .children(|ui| {
+                            ui.heading(if nat.name.is_empty() {
+                                nat.adapter_id.clone()
                             } else {
-                                ""
-                            }));
-                        }
-                        if !nat.mapping_behavior.is_empty() {
-                            ui.badge(format!(
-                                "mapping: {}",
-                                nat.mapping_behavior
-                            ))
-                            .tone(Tone::Neutral);
-                        }
-                        if !nat.filtering_behavior.is_empty() {
-                            ui.badge(format!(
-                                "filtering: {}",
-                                nat.filtering_behavior
-                            ))
-                            .tone(Tone::Neutral);
-                        }
-                        if nat.host_firewall_limited {
-                            ui.badge(tr(lang, "可能受主机防火墙限制", "Host firewall may limit")).warning();
-                        }
-                    });
+                                nat.name.clone()
+                            });
+                            if !nat.nat_type.is_empty() {
+                                let badge = ui.badge(nat.nat_type.clone());
+                                badge.tone(nat_state_tone(if nat.nat_type == "full_cone" {
+                                    "completed"
+                                } else if nat.nat_type == "inconclusive" {
+                                    "inconclusive"
+                                } else {
+                                    ""
+                                }));
+                            }
+                            if !nat.mapping_behavior.is_empty() {
+                                ui.badge(format!("mapping: {}", nat.mapping_behavior))
+                                    .tone(Tone::Neutral);
+                            }
+                            if !nat.filtering_behavior.is_empty() {
+                                ui.badge(format!("filtering: {}", nat.filtering_behavior))
+                                    .tone(Tone::Neutral);
+                            }
+                            if nat.host_firewall_limited {
+                                ui.badge(tr(
+                                    lang,
+                                    "可能受主机防火墙限制",
+                                    "Host firewall may limit",
+                                ))
+                                .warning();
+                            }
+                        });
                     ui.row().w_fill().gap(6).flex_wrap().children(|ui| {
                         if !nat.address.is_empty() {
                             ui.badge(format!("{} ({})", nat.adapter_id, nat.address))
@@ -1610,10 +1634,12 @@ impl UiApp {
                             .tone(Tone::Neutral);
                         }
                         if !nat.server.is_empty() {
-                            ui.badge(format!("server: {}", nat.server)).tone(Tone::Neutral);
+                            ui.badge(format!("server: {}", nat.server))
+                                .tone(Tone::Neutral);
                         }
                         if nat.duration_ms > 0 {
-                            ui.badge(format!("{} ms", nat.duration_ms)).tone(Tone::Neutral);
+                            ui.badge(format!("{} ms", nat.duration_ms))
+                                .tone(Tone::Neutral);
                         }
                     });
                     if !nat.detail.is_empty() {
@@ -1678,7 +1704,7 @@ impl UiApp {
 
             // STUN server management.
             let mut action: Option<NatAction> = None;
-            ui.card().w_fill().children(|ui| {
+            group_surface(ui, |ui| {
                 ui.row()
                     .w_fill()
                     .items_center()
@@ -1889,33 +1915,57 @@ impl UiApp {
             }
 
             // Firewall allowance.
-            ui.card().w_fill().children(|ui| {
-                ui.row().w_fill().items_center().gap(8).flex_wrap().children(|ui| {
-                    ui.heading(tr(lang, "Windows 防火墙", "Windows Firewall"));
-                    ui.spacer();
-                    if ui
-                        .button(tr(lang, "刷新状态", "Refresh state"))
-                        .small()
-                        .ghost()
-                        .icon(IconName::Refresh)
-                        .clicked()
-                    {
-                        self.start_op(OpTag::NatFirewallState);
-                    }
-                });
+            group_surface(ui, |ui| {
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .gap(8)
+                    .flex_wrap()
+                    .children(|ui| {
+                        ui.heading(tr(lang, "Windows 防火墙", "Windows Firewall"));
+                        ui.spacer();
+                        if ui
+                            .button(tr(lang, "刷新状态", "Refresh state"))
+                            .small()
+                            .ghost()
+                            .icon(IconName::Refresh)
+                            .clicked()
+                        {
+                            self.start_op(OpTag::NatFirewallState);
+                        }
+                    });
                 if let Some(error) = self.nat_firewall_err.clone() {
-                    alert_error(ui, lang, "防火墙状态读取失败", "Firewall state failed", &error);
+                    alert_error(
+                        ui,
+                        lang,
+                        "防火墙状态读取失败",
+                        "Firewall state failed",
+                        &error,
+                    );
                 }
                 match self.nat_firewall.clone() {
                     Some(state) => {
                         ui.row().w_fill().gap(8).flex_wrap().children(|ui| {
-                            ui.badge(format!("supported: {}", state.supported))
-                                .tone(if state.supported { Tone::Success } else { Tone::Neutral });
+                            ui.badge(format!("supported: {}", state.supported)).tone(
+                                if state.supported {
+                                    Tone::Success
+                                } else {
+                                    Tone::Neutral
+                                },
+                            );
                             ui.badge(format!("enabled: {}", state.enabled)).tone(
-                                if state.enabled { Tone::Warning } else { Tone::Neutral },
+                                if state.enabled {
+                                    Tone::Warning
+                                } else {
+                                    Tone::Neutral
+                                },
                             );
                             ui.badge(format!("allowed: {}", state.allowed)).tone(
-                                if state.allowed { Tone::Success } else { Tone::Warning },
+                                if state.allowed {
+                                    Tone::Success
+                                } else {
+                                    Tone::Warning
+                                },
                             );
                         });
                         if !state.detail.is_empty() {
@@ -1931,7 +1981,11 @@ impl UiApp {
                             .muted();
                         } else if state.enabled && !state.allowed {
                             if ui
-                                .button(tr(lang, "允许 LinkPilot 防火墙流量", "Allow LinkPilot firewall traffic"))
+                                .button(tr(
+                                    lang,
+                                    "允许 LinkPilot 防火墙流量",
+                                    "Allow LinkPilot firewall traffic",
+                                ))
                                 .primary()
                                 .icon(IconName::ShieldCheck)
                                 .clicked()
@@ -1984,7 +2038,7 @@ impl UiApp {
         );
 
         // Provider configuration.
-        ui.card().w_fill().children(|ui| {
+        group_surface(ui, |ui| {
             ui.row()
                 .w_fill()
                 .items_center()
@@ -2217,53 +2271,59 @@ impl UiApp {
         });
 
         // Conversation.
-        ui.card().w_fill().children(|ui| {
+        group_surface(ui, |ui| {
             let snapshot = self.ai_snapshot.clone();
             let running = snapshot.as_ref().map(|s| s.running).unwrap_or(false);
-            ui.row().w_fill().items_center().gap(8).flex_wrap().children(|ui| {
-                ui.heading(tr(lang, "AI 对话", "AI conversation"));
-                if let Some(snapshot) = &snapshot {
-                    let badge = ui.badge(if snapshot.running {
-                        tr(lang, "生成中", "running")
-                    } else {
-                        tr(lang, "空闲", "idle")
-                    });
-                    if snapshot.running {
-                        badge.warning();
-                    } else {
-                        badge.tone(Tone::Neutral);
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(8)
+                .flex_wrap()
+                .children(|ui| {
+                    ui.heading(tr(lang, "AI 对话", "AI conversation"));
+                    if let Some(snapshot) = &snapshot {
+                        let badge = ui.badge(if snapshot.running {
+                            tr(lang, "生成中", "running")
+                        } else {
+                            tr(lang, "空闲", "idle")
+                        });
+                        if snapshot.running {
+                            badge.warning();
+                        } else {
+                            badge.tone(Tone::Neutral);
+                        }
+                        ui.badge(format!(
+                            "{}: {}",
+                            tr(lang, "消息", "messages"),
+                            snapshot.entries.len()
+                        ))
+                        .tone(Tone::Neutral);
+                        if snapshot.pending > 0 {
+                            ui.badge(format!("pending: {}", snapshot.pending)).warning();
+                        }
+                        ui.badge(format!("rev {}", snapshot.revision))
+                            .tone(Tone::Neutral);
                     }
-                    ui.badge(format!(
-                        "{}: {}",
-                        tr(lang, "消息", "messages"),
-                        snapshot.entries.len()
-                    ))
-                    .tone(Tone::Neutral);
-                    if snapshot.pending > 0 {
-                        ui.badge(format!("pending: {}", snapshot.pending)).warning();
+                    ui.spacer();
+                    if ui
+                        .button(tr(lang, "刷新对话", "Refresh conversation"))
+                        .small()
+                        .ghost()
+                        .icon(IconName::Refresh)
+                        .clicked()
+                    {
+                        self.start_op(OpTag::AiSnapshot { entries_version: 0 });
                     }
-                    ui.badge(format!("rev {}", snapshot.revision)).tone(Tone::Neutral);
-                }
-                ui.spacer();
-                if ui
-                    .button(tr(lang, "刷新对话", "Refresh conversation"))
-                    .small()
-                    .ghost()
-                    .icon(IconName::Refresh)
-                    .clicked()
-                {
-                    self.start_op(OpTag::AiSnapshot { entries_version: 0 });
-                }
-                if ui
-                    .button(tr(lang, "清空历史", "Clear history"))
-                    .small()
-                    .danger()
-                    .icon(IconName::Trash)
-                    .clicked()
-                {
-                    ui.open_dialog("confirm-ai-clear");
-                }
-            });
+                    if ui
+                        .button(tr(lang, "清空历史", "Clear history"))
+                        .small()
+                        .danger()
+                        .icon(IconName::Trash)
+                        .clicked()
+                    {
+                        ui.open_dialog("confirm-ai-clear");
+                    }
+                });
             if let Some(error) = self.ai_err.clone() {
                 alert_error(ui, lang, "AI 对话错误", "AI conversation error", &error);
             }
@@ -2284,15 +2344,17 @@ impl UiApp {
                             "Type a message below to start; tool calls require approval here.",
                         ));
                 } else {
-                    for entry in &snapshot.entries {
-                        ui.column()
-                            .w_fill()
-                            .p(10)
-                            .gap(4)
-                            .rounded_md()
-                            .bg_muted()
-                            .children(|ui| {
-                                ui.row().w_fill().items_center().gap(6).flex_wrap().children(|ui| {
+                    for (index, entry) in snapshot.entries.iter().enumerate() {
+                        if index > 0 {
+                            ui.separator();
+                        }
+                        ui.column().w_fill().gap(4).children(|ui| {
+                            ui.row()
+                                .w_fill()
+                                .items_center()
+                                .gap(6)
+                                .flex_wrap()
+                                .children(|ui| {
                                     let role_label = match entry.role.as_str() {
                                         "user" => tr(lang, "用户", "user"),
                                         "assistant" => tr(lang, "助手", "assistant"),
@@ -2331,9 +2393,7 @@ impl UiApp {
                                             .muted();
                                     }
                                     if !entry.at.is_empty() {
-                                        ui.text(truncate_chars(&entry.at, 24))
-                                            .text_sm()
-                                            .muted();
+                                        ui.text(truncate_chars(&entry.at, 24)).text_sm().muted();
                                     }
                                     ui.spacer();
                                     if entry.role == "tool" && entry.state == "waiting" {
@@ -2363,30 +2423,25 @@ impl UiApp {
                                         }
                                     }
                                 });
-                                if !entry.text.is_empty() {
-                                    ui.text(entry.text.clone())
-                                        .w_fill()
-                                        .selectable();
-                                }
-                                if !entry.arguments.is_empty() {
-                                    ui.text(format!(
-                                        "args: {}",
-                                        truncate_chars(&entry.arguments, 300)
-                                    ))
+                            if !entry.text.is_empty() {
+                                ui.text(entry.text.clone()).w_fill().selectable();
+                            }
+                            if !entry.arguments.is_empty() {
+                                ui.text(format!("args: {}", truncate_chars(&entry.arguments, 300)))
                                     .text_sm()
                                     .mono()
                                     .muted()
                                     .selectable();
-                                }
-                                if !entry.context.is_empty() {
-                                    ui.text(format!(
-                                        "context: {}",
-                                        truncate_chars(&entry.context, 200)
-                                    ))
-                                    .text_sm()
-                                    .muted();
-                                }
-                            });
+                            }
+                            if !entry.context.is_empty() {
+                                ui.text(format!(
+                                    "context: {}",
+                                    truncate_chars(&entry.context, 200)
+                                ))
+                                .text_sm()
+                                .muted();
+                            }
+                        });
                     }
                 }
             } else if self.ai_err.is_none() {
@@ -2453,36 +2508,41 @@ impl UiApp {
         });
 
         // MCP server.
-        ui.card().w_fill().children(|ui| {
+        group_surface(ui, |ui| {
             let status = self.ai_mcp_status.clone();
-            ui.row().w_fill().items_center().gap(8).flex_wrap().children(|ui| {
-                ui.heading(tr(lang, "MCP 服务", "MCP server"));
-                if let Some(status) = &status {
-                    let badge = ui.badge(if status.enabled {
-                        tr(lang, "已启用", "enabled")
-                    } else {
-                        tr(lang, "已停用", "disabled")
-                    });
-                    if status.enabled {
-                        badge.success();
-                    } else {
-                        badge.tone(Tone::Neutral);
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(8)
+                .flex_wrap()
+                .children(|ui| {
+                    ui.heading(tr(lang, "MCP 服务", "MCP server"));
+                    if let Some(status) = &status {
+                        let badge = ui.badge(if status.enabled {
+                            tr(lang, "已启用", "enabled")
+                        } else {
+                            tr(lang, "已停用", "disabled")
+                        });
+                        if status.enabled {
+                            badge.success();
+                        } else {
+                            badge.tone(Tone::Neutral);
+                        }
+                        if status.enabled && status.read_only {
+                            ui.badge(tr(lang, "只读", "read-only")).primary();
+                        }
                     }
-                    if status.enabled && status.read_only {
-                        ui.badge(tr(lang, "只读", "read-only")).primary();
+                    ui.spacer();
+                    if ui
+                        .button(tr(lang, "刷新状态", "Refresh status"))
+                        .small()
+                        .ghost()
+                        .icon(IconName::Refresh)
+                        .clicked()
+                    {
+                        self.start_op(OpTag::AiMcpStatus);
                     }
-                }
-                ui.spacer();
-                if ui
-                    .button(tr(lang, "刷新状态", "Refresh status"))
-                    .small()
-                    .ghost()
-                    .icon(IconName::Refresh)
-                    .clicked()
-                {
-                    self.start_op(OpTag::AiMcpStatus);
-                }
-            });
+                });
             if let Some(error) = self.ai_mcp_err.clone() {
                 alert_error(ui, lang, "MCP 服务错误", "MCP service error", &error);
             }
@@ -2494,11 +2554,7 @@ impl UiApp {
                     if let Some(token) = self.ai_mcp_token.clone() {
                         ui.row().w_fill().gap(8).items_center().children(|ui| {
                             field_label(ui, tr(lang, "访问令牌", "Access token"));
-                            ui.text(token)
-                                .mono()
-                                .text_sm()
-                                .selectable()
-                                .w_fill();
+                            ui.text(token).mono().text_sm().selectable().w_fill();
                         });
                     }
                 }
@@ -2508,55 +2564,60 @@ impl UiApp {
                     }
                 }
             }
-            ui.row().w_fill().gap(10).items_end().flex_wrap().children(|ui| {
-                ui.column().gap(4).w(160.0).children(|ui| {
-                    field_label(ui, tr(lang, "监听端口 (1024-65535)", "Port (1024-65535)"));
-                    ui.text_input(&mut self.ai_mcp_port)
-                        .placeholder("17653")
-                        .mono()
-                        .clearable()
-                        .w_fill();
-                });
-                let mut read_only = self.ai_mcp_read_only;
-                if ui
-                    .checkbox(&mut read_only, tr(lang, "只读模式", "Read-only mode"))
-                    .changed()
-                {
-                    self.ai_mcp_read_only = read_only;
-                }
-                let enabled = status.as_ref().map(|s| s.enabled).unwrap_or(false);
-                if ui
-                    .button(tr(lang, "启用 MCP", "Enable MCP"))
-                    .primary()
-                    .icon(IconName::Play)
-                    .disabled(enabled)
-                    .clicked()
-                {
-                    match validate_mcp_port(&self.ai_mcp_port) {
-                        Ok(port) => {
-                            self.ai_mcp_err = None;
-                            self.start_op(OpTag::AiEnableMcp {
-                                port,
-                                read_only: self.ai_mcp_read_only,
-                            });
-                        }
-                        Err(error) => {
-                            self.ai_mcp_err = Some(error.clone());
-                            self.toast_error(error);
+            ui.row()
+                .w_fill()
+                .gap(10)
+                .items_end()
+                .flex_wrap()
+                .children(|ui| {
+                    ui.column().gap(4).w(160.0).children(|ui| {
+                        field_label(ui, tr(lang, "监听端口 (1024-65535)", "Port (1024-65535)"));
+                        ui.text_input(&mut self.ai_mcp_port)
+                            .placeholder("17653")
+                            .mono()
+                            .clearable()
+                            .w_fill();
+                    });
+                    let mut read_only = self.ai_mcp_read_only;
+                    if ui
+                        .checkbox(&mut read_only, tr(lang, "只读模式", "Read-only mode"))
+                        .changed()
+                    {
+                        self.ai_mcp_read_only = read_only;
+                    }
+                    let enabled = status.as_ref().map(|s| s.enabled).unwrap_or(false);
+                    if ui
+                        .button(tr(lang, "启用 MCP", "Enable MCP"))
+                        .primary()
+                        .icon(IconName::Play)
+                        .disabled(enabled)
+                        .clicked()
+                    {
+                        match validate_mcp_port(&self.ai_mcp_port) {
+                            Ok(port) => {
+                                self.ai_mcp_err = None;
+                                self.start_op(OpTag::AiEnableMcp {
+                                    port,
+                                    read_only: self.ai_mcp_read_only,
+                                });
+                            }
+                            Err(error) => {
+                                self.ai_mcp_err = Some(error.clone());
+                                self.toast_error(error);
+                            }
                         }
                     }
-                }
-                if ui
-                    .button(tr(lang, "停用 MCP", "Disable MCP"))
-                    .danger()
-                    .icon(IconName::Stop)
-                    .disabled(!enabled)
-                    .clicked()
-                {
-                    self.ai_mcp_err = None;
-                    self.start_op(OpTag::AiDisableMcp);
-                }
-            });
+                    if ui
+                        .button(tr(lang, "停用 MCP", "Disable MCP"))
+                        .danger()
+                        .icon(IconName::Stop)
+                        .disabled(!enabled)
+                        .clicked()
+                    {
+                        self.ai_mcp_err = None;
+                        self.start_op(OpTag::AiDisableMcp);
+                    }
+                });
             ui.text(tr(
                 lang,
                 "启用后返回一次性访问令牌并显示在页面上；停用会清除令牌与监听端口。",
