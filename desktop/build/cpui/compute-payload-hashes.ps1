@@ -27,9 +27,9 @@ function Get-Sha256Hex {
 }
 
 $items = @(
-    @{ Name = "hypomux-ui.exe"; Path = (Join-Path $StageDir "hypomux-ui.exe") },
-    @{ Name = "hypomux-backend.exe"; Path = (Join-Path $StageDir "hypomux-backend.exe") },
-    @{ Name = "hypomux-engine.exe"; Path = (Join-Path (Join-Path $StageDir "bin") "hypomux-engine.exe") },
+    @{ Name = "linkpilot-ui.exe"; Path = (Join-Path $StageDir "linkpilot-ui.exe") },
+    @{ Name = "linkpilot-backend.exe"; Path = (Join-Path $StageDir "linkpilot-backend.exe") },
+    @{ Name = "linkpilot-engine.exe"; Path = (Join-Path (Join-Path $StageDir "bin") "linkpilot-engine.exe") },
     @{ Name = "sing-box.exe"; Path = (Join-Path (Join-Path $StageDir "bin") "sing-box.exe") },
     @{ Name = "wintun.dll"; Path = (Join-Path (Join-Path $StageDir "bin") "wintun.dll") }
 )
@@ -48,4 +48,4 @@ foreach ($item in $items) {
     $digests += "$($item.Name)=$(Get-Sha256Hex -Path $item.Path)"
 }
 
-Set-Content -LiteralPath $OutFile -Value ('!define HYPOMUX_PAYLOAD_SHA256 "' + ($digests -join " ") + '"') -Encoding ASCII
+Set-Content -LiteralPath $OutFile -Value ('!define LINKPILOT_PAYLOAD_SHA256 "' + ($digests -join " ") + '"') -Encoding ASCII

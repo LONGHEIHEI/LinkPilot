@@ -17,7 +17,7 @@ import (
 	"time"
 	"unsafe"
 
-	desktopplatform "github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
+	desktopplatform "github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform"
 	"golang.org/x/sys/windows"
 )
 
@@ -45,7 +45,7 @@ func launchInstallerAfterExitForEdition(installerPath string, processID int, edi
 		return err
 	}
 	token := hex.EncodeToString(nonce)
-	helper := filepath.Join(filepath.Dir(absolute), "hypomux-update-helper-"+token+".exe")
+	helper := filepath.Join(filepath.Dir(absolute), "linkpilot-update-helper-"+token+".exe")
 	in, err := os.Open(source)
 	if err != nil {
 		return err
@@ -144,7 +144,7 @@ func RunUpdateHelper(args []string) int {
 		if !readySent {
 			_ = writeUpdateReady(ready, e.Error())
 		} else {
-			desktopplatform.ShowErrorMessage("HypoMux 更新未完成", fmt.Sprintf("%v\n\n安装包已保留，可重新运行：\n%s\n\n报告：%s", e, installer, logPath))
+			desktopplatform.ShowErrorMessage("LinkPilot 更新未完成", fmt.Sprintf("%v\n\n安装包已保留，可重新运行：\n%s\n\n报告：%s", e, installer, logPath))
 		}
 		return 1
 	}
@@ -180,7 +180,7 @@ func RunUpdateHelper(args []string) int {
 			return e
 		}
 		if status != windows.WAIT_OBJECT_0 {
-			return errors.New("等待 HypoMux 退出超时，未启动安装程序")
+			return errors.New("等待 LinkPilot 退出超时，未启动安装程序")
 		}
 		return nil
 	}, func() (uint32, error) { return executeUpdateInstaller(installer) }, func() error {
@@ -279,8 +279,8 @@ func validateDownloadedInstallerPathForEdition(installerPath string, edition Edi
 		return "", errors.New("拒绝启动临时更新目录之外的安装包")
 	}
 	updateDirectory := filepath.Dir(relative)
-	if filepath.Dir(updateDirectory) != "." || !strings.HasPrefix(filepath.Base(updateDirectory), "HypoMuxUpdate-") {
-		return "", errors.New("拒绝启动非 HypoMux 更新目录中的安装包")
+	if filepath.Dir(updateDirectory) != "." || !strings.HasPrefix(filepath.Base(updateDirectory), "LinkPilotUpdate-") {
+		return "", errors.New("拒绝启动非 LinkPilot 更新目录中的安装包")
 	}
 	// Native Unicode APIs accept Chinese names and shell metacharacters literally.
 	// Reject reparse points, including parent directories, before trusting a path.

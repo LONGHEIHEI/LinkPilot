@@ -21,23 +21,23 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/releaseversion"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/releaseversion"
 )
 
 const (
 	CurrentVersion                 = "2.9.0-beta.1"
-	githubRepositoryURL            = "https://github.com/Hypostasis-Cat/HypoMux"
+	githubRepositoryURL            = "https://github.com/LONGHEIHEI/LinkPilot"
 	releaseDownloadURL             = githubRepositoryURL + "/releases/download/"
-	githubLatestManifestURL        = "https://raw.githubusercontent.com/Hypostasis-Cat/HypoMux/update-channel/latest.json"
-	cnbRepositoryURL               = "https://cnb.cool/Hypostasis-Cat/HypoMux"
+	githubLatestManifestURL        = "https://raw.githubusercontent.com/LONGHEIHEI/LinkPilot/linkpilot-update-channel/latest.json"
+	cnbRepositoryURL               = "https://cnb.cool/LONGHEIHEI/LinkPilot"
 	cnbDownloadURL                 = cnbRepositoryURL + "/-/releases/download/"
-	cnbLatestManifestURL           = cnbRepositoryURL + "/-/git/raw/update-channel/latest.json"
-	githubPreviewManifestURL       = "https://raw.githubusercontent.com/Hypostasis-Cat/HypoMux/update-channel-preview/latest.json"
-	cnbPreviewManifestURL          = cnbRepositoryURL + "/-/git/raw/update-channel-preview/latest.json"
-	githubCPUILatestManifestURL    = "https://raw.githubusercontent.com/Hypostasis-Cat/HypoMux/cpui-update-channel/latest.json"
-	cnbCPUILatestManifestURL       = cnbRepositoryURL + "/-/git/raw/cpui-update-channel/latest.json"
-	githubCPUIPreviewManifestURL   = "https://raw.githubusercontent.com/Hypostasis-Cat/HypoMux/cpui-update-channel-preview/latest.json"
-	cnbCPUIPreviewManifestURL      = cnbRepositoryURL + "/-/git/raw/cpui-update-channel-preview/latest.json"
+	cnbLatestManifestURL           = cnbRepositoryURL + "/-/git/raw/linkpilot-update-channel/latest.json"
+	githubPreviewManifestURL       = "https://raw.githubusercontent.com/LONGHEIHEI/LinkPilot/linkpilot-update-channel-preview/latest.json"
+	cnbPreviewManifestURL          = cnbRepositoryURL + "/-/git/raw/linkpilot-update-channel-preview/latest.json"
+	githubCPUILatestManifestURL    = "https://raw.githubusercontent.com/LONGHEIHEI/LinkPilot/linkpilot-cpui-update-channel/latest.json"
+	cnbCPUILatestManifestURL       = cnbRepositoryURL + "/-/git/raw/linkpilot-cpui-update-channel/latest.json"
+	githubCPUIPreviewManifestURL   = "https://raw.githubusercontent.com/LONGHEIHEI/LinkPilot/linkpilot-cpui-update-channel-preview/latest.json"
+	cnbCPUIPreviewManifestURL      = cnbRepositoryURL + "/-/git/raw/linkpilot-cpui-update-channel-preview/latest.json"
 	updateManifestName             = "latest.json"
 	maxUpdateManifestSize          = 2 << 20
 	maxManifestSignatureSize       = 1024
@@ -45,12 +45,12 @@ const (
 	updateMetadataTimeout          = 10 * time.Second
 	installerDownloadTimeout       = 15 * time.Minute
 	installerIdleTimeout           = 30 * time.Second
-	cpuiInstallerNamePrefix        = "HypoMux-CPUI-Setup-"
-	cpuiInstallerNameHint          = "HypoMux-CPUI-Setup-<version>.exe"
-	wailsInstallerNamePrefix       = "HypoMux_Setup_"
-	wailsInstallerNameDisplay      = "HypoMux_Setup_<version>.exe"
-	defaultInstallerPatternLiteral = `(?i)^HypoMux_Setup_[A-Za-z0-9][A-Za-z0-9._+\-]*\.exe$`
-	cpuiInstallerPatternLiteral    = `(?i)^HypoMux-CPUI-Setup-[A-Za-z0-9][A-Za-z0-9._+\-]*\.exe$`
+	cpuiInstallerNamePrefix        = "LinkPilot-CPUI-Setup-"
+	cpuiInstallerNameHint          = "LinkPilot-CPUI-Setup-<version>.exe"
+	wailsInstallerNamePrefix       = "LinkPilot_Setup_"
+	wailsInstallerNameDisplay      = "LinkPilot_Setup_<version>.exe"
+	defaultInstallerPatternLiteral = `(?i)^LinkPilot_Setup_[A-Za-z0-9][A-Za-z0-9._+\-]*\.exe$`
+	cpuiInstallerPatternLiteral    = `(?i)^LinkPilot-CPUI-Setup-[A-Za-z0-9][A-Za-z0-9._+\-]*\.exe$`
 )
 
 var (
@@ -245,7 +245,7 @@ func (s *UpdaterService) checkUpdateManifest(ctx context.Context, manifestURL st
 		return ReleaseInfo{}, err
 	}
 	request.Header.Set("Accept", "application/json")
-	request.Header.Set("User-Agent", "HypoMux-Updater")
+	request.Header.Set("User-Agent", "LinkPilot-Updater")
 	response, err := s.client.Do(request)
 	if err != nil {
 		return ReleaseInfo{}, errors.New("无法读取更新 manifest")
@@ -270,7 +270,7 @@ func (s *UpdaterService) checkUpdateManifest(ctx context.Context, manifestURL st
 		return ReleaseInfo{}, err
 	}
 	signatureRequest.Header.Set("Accept", "application/octet-stream")
-	signatureRequest.Header.Set("User-Agent", "HypoMux-Updater")
+	signatureRequest.Header.Set("User-Agent", "LinkPilot-Updater")
 	signatureResponse, err := s.client.Do(signatureRequest)
 	if err != nil {
 		return ReleaseInfo{}, errors.New("无法读取更新 manifest 签名")
@@ -432,7 +432,7 @@ func (s *UpdaterService) Download(release ReleaseInfo) (string, error) {
 		return "", s.failDownload(err)
 	}
 	expectedDigest, _ := normalizeSHA256(release.InstallerDigest)
-	directory, err := os.MkdirTemp("", "HypoMuxUpdate-")
+	directory, err := os.MkdirTemp("", "LinkPilotUpdate-")
 	if err != nil {
 		return "", s.failDownload(fmt.Errorf("创建更新临时目录失败：%w", err))
 	}
@@ -509,7 +509,7 @@ func (s *UpdaterService) downloadInstallerMirror(
 	if err != nil {
 		return 0, false, err
 	}
-	request.Header.Set("User-Agent", "HypoMux-Updater")
+	request.Header.Set("User-Agent", "LinkPilot-Updater")
 	response, err := s.client.Do(request)
 	if err != nil {
 		if cause := context.Cause(ctx); cause != nil {
@@ -660,7 +660,7 @@ func validateUpdateMetadataURLForEdition(value string, edition Edition) error {
 			return nil
 		}
 	}
-	return errors.New("必须使用 HypoMux 官方 signed update channel 地址")
+	return errors.New("必须使用 LinkPilot 官方 signed update channel 地址")
 }
 
 func validateInstallerMirrorURL(value string, tagName string, installerName string) error {

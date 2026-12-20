@@ -73,10 +73,10 @@ func newPackageFixture(t *testing.T) packageFixture {
 	t.Helper()
 	dir := t.TempDir()
 	contents := map[string][]byte{
-		"ui":      []byte("fixture-hypomux-ui-binary"),
-		"backend": []byte("fixture-hypomux-backend-binary"),
-		"helper":  []byte("fixture-hypomux-cpui-setup-binary"),
-		"engine":  []byte("fixture-hypomux-engine-binary"),
+		"ui":      []byte("fixture-linkpilot-ui-binary"),
+		"backend": []byte("fixture-linkpilot-backend-binary"),
+		"helper":  []byte("fixture-linkpilot-cpui-setup-binary"),
+		"engine":  []byte("fixture-linkpilot-engine-binary"),
 		"singbox": []byte("fixture-sing-box-binary"),
 		"wintun":  []byte("fixture-wintun-dll"),
 	}
@@ -150,10 +150,10 @@ func TestCPUIPackageScriptStagingTempDir(t *testing.T) {
 	}
 
 	expectedStaged := map[string]string{
-		"hypomux-ui.exe":         "ui",
-		"hypomux-backend.exe":    "backend",
-		"hypomux-cpui-setup.exe": "helper",
-		"bin/hypomux-engine.exe": "engine",
+		"linkpilot-ui.exe":         "ui",
+		"linkpilot-backend.exe":    "backend",
+		"linkpilot-cpui-setup.exe": "helper",
+		"bin/linkpilot-engine.exe": "engine",
 		"bin/sing-box.exe":       "singbox",
 		"bin/wintun.dll":         "wintun",
 	}
@@ -166,12 +166,12 @@ func TestCPUIPackageScriptStagingTempDir(t *testing.T) {
 			t.Fatalf("staged file %s has wrong content: %q", rel, got)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(outputRoot, "HypoMux-CPUI-Setup-2.9.0-beta.1.exe")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(outputRoot, "LinkPilot-CPUI-Setup-2.9.0-beta.1.exe")); !os.IsNotExist(err) {
 		t.Fatalf("staging-only run created an installer: %v", err)
 	}
 
 	manifest := readManifest(t, outputRoot)
-	if manifest.SchemaVersion != 1 || manifest.Product != "HypoMux CPUI" || manifest.Version != "2.9.0-beta.1" || manifest.Arch != "amd64" || manifest.InstallScope != "machine" {
+	if manifest.SchemaVersion != 1 || manifest.Product != "LinkPilot CPUI" || manifest.Version != "2.9.0-beta.1" || manifest.Arch != "amd64" || manifest.InstallScope != "machine" {
 		t.Fatalf("unexpected manifest header: %+v", manifest)
 	}
 	if manifest.Installer.Built || manifest.Installer.Reason != "installer_skipped" {
@@ -237,7 +237,7 @@ func TestCPUIPackageScriptStagingTempDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	digestText := strings.TrimSpace(string(digestData))
-	const prefix = `!define HYPOMUX_PAYLOAD_SHA256 "`
+	const prefix = `!define LINKPILOT_PAYLOAD_SHA256 "`
 	if !strings.HasPrefix(digestText, prefix) || !strings.HasSuffix(digestText, `"`) {
 		t.Fatalf("unexpected digest output: %s", digestText)
 	}
@@ -250,9 +250,9 @@ func TestCPUIPackageScriptStagingTempDir(t *testing.T) {
 		digestMap[name] = hash
 	}
 	wantDigestNames := map[string]string{
-		"hypomux-ui.exe":      "hypomux-ui.exe",
-		"hypomux-backend.exe": "hypomux-backend.exe",
-		"hypomux-engine.exe":  "bin/hypomux-engine.exe",
+		"linkpilot-ui.exe":      "linkpilot-ui.exe",
+		"linkpilot-backend.exe": "linkpilot-backend.exe",
+		"linkpilot-engine.exe":  "bin/linkpilot-engine.exe",
 		"sing-box.exe":        "bin/sing-box.exe",
 		"wintun.dll":          "bin/wintun.dll",
 	}
@@ -265,7 +265,7 @@ func TestCPUIPackageScriptStagingTempDir(t *testing.T) {
 			t.Fatalf("digest for %s = %q, want %q", name, digestMap[name], want)
 		}
 	}
-	if _, ok := digestMap["hypomux-cpui-setup.exe"]; ok {
+	if _, ok := digestMap["linkpilot-cpui-setup.exe"]; ok {
 		t.Fatal("setup helper must not be part of the payload digest list")
 	}
 }
@@ -316,7 +316,7 @@ func TestCPUIPackageScriptMissingMakensis(t *testing.T) {
 	if manifest.Installer.Built || manifest.Installer.Reason != "makensis_not_found" {
 		t.Fatalf("unexpected installer status with missing makensis: %+v", manifest.Installer)
 	}
-	if matches, _ := filepath.Glob(filepath.Join(allowOut, "HypoMux-CPUI-Setup-*.exe")); len(matches) != 0 {
+	if matches, _ := filepath.Glob(filepath.Join(allowOut, "LinkPilot-CPUI-Setup-*.exe")); len(matches) != 0 {
 		t.Fatalf("unexpected installer files: %v", matches)
 	}
 

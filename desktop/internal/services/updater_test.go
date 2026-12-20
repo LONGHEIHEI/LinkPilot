@@ -91,17 +91,20 @@ func TestUpdaterVersionComparison(t *testing.T) {
 
 func TestUpdaterAcceptsOnlyExactOfficialInstallerURLs(t *testing.T) {
 	const tagName = "v2.5.8"
-	const installerName = "HypoMux_Setup_2.5.8.exe"
+	const installerName = "LinkPilot_Setup_2.5.8.exe"
 	for _, value := range []string{
-		"http://github.com/Hypostasis-Cat/HypoMux/releases/download/v2.5.8/" + installerName,
-		"https://user@github.com/Hypostasis-Cat/HypoMux/releases/download/v2.5.8/" + installerName,
-		"https://github.com.example.invalid/Hypostasis-Cat/HypoMux/releases/download/v2.5.8/" + installerName,
-		"https://github.com:443/Hypostasis-Cat/HypoMux/releases/download/v2.5.8/" + installerName,
-		"https://github.com/Hypostasis-Cat/HypoMux/releases/download/v2.5.8/" + installerName + "?download=1",
-		"https://github.com/Hypostasis-Cat/HypoMux/releases/download/v2.5.8/" + installerName + "#fragment",
-		"https://github.com/Hypostasis-Cat/HypoMux/releases/download/v2.5.8/%48ypoMux_Setup_2.5.8.exe",
-		"https://github.com/Hypostasis-Cat/HypoMux/releases/download/v2.5.8/../v2.5.8/" + installerName,
-		"https://github.com/Hypostasis-Cat/HypoMux/releases/download/v2.5.9/" + installerName,
+		"http://github.com/LONGHEIHEI/LinkPilot/releases/download/v2.5.8/" + installerName,
+		"https://user@github.com/LONGHEIHEI/LinkPilot/releases/download/v2.5.8/" + installerName,
+		"https://github.com.example.invalid/LONGHEIHEI/LinkPilot/releases/download/v2.5.8/" + installerName,
+		"https://github.com:443/LONGHEIHEI/LinkPilot/releases/download/v2.5.8/" + installerName,
+		"https://github.com/LONGHEIHEI/LinkPilot/releases/download/v2.5.8/" + installerName + "?download=1",
+		"https://github.com/LONGHEIHEI/LinkPilot/releases/download/v2.5.8/" + installerName + "#fragment",
+		"https://github.com/LONGHEIHEI/LinkPilot/releases/download/v2.5.8/%48ypoMux_Setup_2.5.8.exe",
+		"https://github.com/LONGHEIHEI/LinkPilot/releases/download/v2.5.8/HypoMux_Setup_2.5.8.exe",
+		"https://github.com/Hypostasis-Cat/HypoMux/releases/download/v2.5.8/" + installerName,
+		"https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/download/v2.5.8/" + installerName,
+		"https://github.com/LONGHEIHEI/LinkPilot/releases/download/v2.5.8/../v2.5.8/" + installerName,
+		"https://github.com/LONGHEIHEI/LinkPilot/releases/download/v2.5.9/" + installerName,
 		"https://github.com/another/repository/releases/download/v2.5.8/" + installerName,
 		"https://cnb.cool/another/repository/-/releases/download/v2.5.8/" + installerName,
 		githubLatestManifestURL,
@@ -132,16 +135,21 @@ func TestUpdaterAcceptsOnlyExactSignedUpdateChannelURLs(t *testing.T) {
 		}
 	}
 	for _, value := range []string{
-		"http://raw.githubusercontent.com/Hypostasis-Cat/HypoMux/update-channel/latest.json",
-		"https://user@raw.githubusercontent.com/Hypostasis-Cat/HypoMux/update-channel/latest.json",
-		"https://raw.githubusercontent.com.example.invalid/Hypostasis-Cat/HypoMux/update-channel/latest.json",
-		"https://raw.githubusercontent.com:443/Hypostasis-Cat/HypoMux/update-channel/latest.json",
+		"http://raw.githubusercontent.com/LONGHEIHEI/LinkPilot/linkpilot-update-channel/latest.json",
+		"https://user@raw.githubusercontent.com/LONGHEIHEI/LinkPilot/linkpilot-update-channel/latest.json",
+		"https://raw.githubusercontent.com.example.invalid/LONGHEIHEI/LinkPilot/linkpilot-update-channel/latest.json",
+		"https://raw.githubusercontent.com:443/LONGHEIHEI/LinkPilot/linkpilot-update-channel/latest.json",
 		githubLatestManifestURL + "?cache=off",
 		githubLatestManifestURL + "#fragment",
-		"https://raw.githubusercontent.com/Hypostasis-Cat/HypoMux/main/latest.json",
-		"https://cnb.cool/Hypostasis-Cat/HypoMux/-/git/raw/main/latest.json",
-		"https://cnb.cool/another/repository/-/git/raw/update-channel/latest.json",
-		releaseDownloadURL + "v2.5.8/HypoMux_Setup_2.5.8.exe",
+		"https://raw.githubusercontent.com/LONGHEIHEI/LinkPilot/main/latest.json",
+		"https://raw.githubusercontent.com/LONGHEIHEI/LinkPilot/update-channel/latest.json",
+		"https://raw.githubusercontent.com/LONGHEIHEI/LinkPilot/update-channel-preview/latest.json",
+		"https://cnb.cool/LONGHEIHEI/LinkPilot/-/git/raw/main/latest.json",
+		"https://cnb.cool/LONGHEIHEI/LinkPilot/-/git/raw/update-channel/latest.json",
+		"https://raw.githubusercontent.com/Hypostasis-Cat/HypoMux/linkpilot-update-channel/latest.json",
+		"https://cnb.cool/Hypostasis-Cat/HypoMux/-/git/raw/linkpilot-update-channel/latest.json",
+		"https://cnb.cool/another/repository/-/git/raw/linkpilot-update-channel/latest.json",
+		releaseDownloadURL + "v2.5.8/LinkPilot_Setup_2.5.8.exe",
 	} {
 		if validateUpdateMetadataURL(value) == nil {
 			t.Fatalf("unsafe metadata URL was accepted: %s", value)
@@ -159,7 +167,8 @@ func TestManifestRequiresSchemaDigestAndExactInstallerMetadata(t *testing.T) {
 		"missing schema": func(value *updateManifest) { value.SchemaVersion = 0 },
 		"missing digest": func(value *updateManifest) { value.Installer.SHA256 = "" },
 		"short digest":   func(value *updateManifest) { value.Installer.SHA256 = strings.Repeat("a", 63) },
-		"wrong name":     func(value *updateManifest) { value.Installer.Name = "HypoMux_Setup_2.5.9.exe" },
+		"wrong name":     func(value *updateManifest) { value.Installer.Name = "LinkPilot_Setup_2.5.9.exe" },
+		"legacy name":    func(value *updateManifest) { value.Installer.Name = "HypoMux_Setup_2.5.8.exe" },
 		"zero size":      func(value *updateManifest) { value.Installer.Size = 0 },
 		"no mirrors":     func(value *updateManifest) { value.Installer.URLs = nil },
 	}
@@ -256,7 +265,7 @@ func TestUpdaterUsesCNBManifestWhenGitHubMetadataIsUnavailable(t *testing.T) {
 		t.Fatal(err)
 	}
 	if result.Release.TagName != "v2.5.8" || result.Release.InstallerURLs[0] !=
-		cnbDownloadURL+"v2.5.8/HypoMux_Setup_2.5.8.exe" {
+		cnbDownloadURL+"v2.5.8/LinkPilot_Setup_2.5.8.exe" {
 		t.Fatalf("CNB manifest result = %#v", result.Release)
 	}
 }
@@ -611,11 +620,11 @@ func testManifest(version string, payload []byte) updateManifest {
 	digest := sha256.Sum256(payload)
 	tagName := normalizeTagName(version)
 	version = strings.TrimPrefix(tagName, "v")
-	installerName := "HypoMux_Setup_" + version + ".exe"
+	installerName := "LinkPilot_Setup_" + version + ".exe"
 	manifest := updateManifest{
 		SchemaVersion: 1,
 		Version:       version,
-		Name:          "HypoMux " + version,
+		Name:          "LinkPilot " + version,
 		Notes:         "Release notes",
 	}
 	manifest.Installer.Name = installerName
@@ -649,7 +658,7 @@ func signedManifestJSON(t *testing.T, manifest updateManifest) (string, []byte) 
 }
 
 func testManifestPrivateKey() ed25519.PrivateKey {
-	seed := sha256.Sum256([]byte("HypoMux updater manifest test key"))
+	seed := sha256.Sum256([]byte("LinkPilot updater manifest test key"))
 	return ed25519.NewKeyFromSeed(seed[:])
 }
 

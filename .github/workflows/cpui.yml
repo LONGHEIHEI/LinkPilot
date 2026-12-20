@@ -82,7 +82,7 @@ jobs:
         run: |
           go -C desktop vet ./internal/... ./cmd/...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go -C desktop test ./internal/headless ./internal/services/... ./internal/setup/... ./internal/cpuipackaging ./cmd/hypomux-backend ./cmd/hypomux-cpui-setup -count=1 -timeout 300s
+          go -C desktop test ./internal/headless ./internal/services/... ./internal/setup/... ./internal/cpuipackaging ./cmd/linkpilot-backend ./cmd/linkpilot-cpui-setup -count=1 -timeout 300s
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Format, lint, test and build Rust workspace
@@ -113,7 +113,7 @@ jobs:
       - name: Upload CPUI staging and metadata
         uses: actions/upload-artifact@v7
         with:
-          name: hypomux-cpui-stage
+          name: linkpilot-cpui-stage
           path: |
             ${{ runner.temp }}/cpui-package/staging
             ${{ runner.temp }}/cpui-package/cpui-package-manifest.json
@@ -124,7 +124,7 @@ jobs:
         id: installer
         shell: pwsh
         run: |
-          $file = Get-ChildItem -LiteralPath "$env:RUNNER_TEMP\cpui-package" -Filter "HypoMux-CPUI-Setup-*.exe" -File -ErrorAction SilentlyContinue |
+          $file = Get-ChildItem -LiteralPath "$env:RUNNER_TEMP\cpui-package" -Filter "LinkPilot-CPUI-Setup-*.exe" -File -ErrorAction SilentlyContinue |
             Select-Object -First 1
           if ($file) {
             Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "found=true" -Encoding utf8
@@ -137,7 +137,7 @@ jobs:
         if: steps.installer.outputs.found == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: hypomux-cpui-installer
+          name: linkpilot-cpui-installer
           path: |
             ${{ steps.installer.outputs.path }}
             ${{ steps.installer.outputs.path }}.sha256

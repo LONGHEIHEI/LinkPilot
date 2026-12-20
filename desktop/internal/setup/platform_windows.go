@@ -20,10 +20,23 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 )
 
-const serviceName = "HypoMuxCore"
+const serviceName = "LinkPilotCore"
+const legacyServiceName = "HypoMuxCore"
 const uninstallBase = `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\`
+const coreServicePolicyRegistryPath = `SOFTWARE\LinkPilot\CoreServicePolicy`
+const legacyCoreServicePolicyRegistryPath = `SOFTWARE\HypoMux\CoreServicePolicy`
 
-var uninstallNames = []string{"HypoMux", "HypoMuxHypoMux", "{7637d353-b9c0-4145-bc81-7a474e534d07}_is1"}
+// uninstallNames contains the canonical LinkPilot uninstall entries plus the
+// legacy HypoMux entries and the shared Inno Setup key. Snapshot and rollback
+// validate exactly this set so recovery can restore either generation without
+// touching unrelated registry keys.
+var uninstallNames = []string{
+	"LinkPilot",
+	"LinkPilotLinkPilot",
+	"HypoMux",
+	"HypoMuxHypoMux",
+	"{7637d353-b9c0-4145-bc81-7a474e534d07}_is1",
+}
 
 type registryBackup struct {
 	Key      string
@@ -161,7 +174,8 @@ func secureDirectory(path string, machine, public bool) error {
 }
 func (p windowsPlatform) ValidateTarget(path string) error {
 	switch strings.ToLower(filepath.Base(path)) {
-	case "hypomux.exe", "hypomux-ui.exe", "hypomux-backend.exe", "uninstall.exe", "hypomux-engine.exe", "sing-box.exe", "wintun.dll", "libcronet.dll", "hypomux.lnk":
+	case "linkpilot.exe", "linkpilot-ui.exe", "linkpilot-backend.exe", "uninstall.exe", "linkpilot-engine.exe", "sing-box.exe", "wintun.dll", "libcronet.dll", "linkpilot.lnk",
+		"hypomux.exe", "hypomux-ui.exe", "hypomux-backend.exe", "hypomux-engine.exe", "hypomux.lnk":
 	default:
 		return fmt.Errorf("unowned payload name: %s", path)
 	}
@@ -339,7 +353,7 @@ func (p windowsPlatform) Snapshot(root string) (json.RawMessage, error) {
 		keys = append(keys, uninstallBase+name)
 	}
 	if p.machine {
-		keys = append(keys, `SOFTWARE\HypoMux\CoreServicePolicy`)
+		keys = append(keys, coreServicePolicyRegistryPath, legacyCoreServicePolicyRegistryPath)
 	}
 	for i, path := range keys {
 		b := registryBackup{Key: prefix + path, File: fmt.Sprintf("registry-%d.reg", i)}
@@ -414,6 +428,21 @@ func (p windowsPlatform) Quiesce() error {
 	}
 	return errors.New("Core did not stop; files and recovery backups retained")
 }
+func allowedRecoveryRegistryKey(key string, machine bool, uninstallEntryNames []string) bool {
+	prefixExpected := "HKCU\\"
+	if machine {
+		prefixExpected = "HKLM\\"
+	}
+	for _, name := range uninstallEntryNames {
+		if key == prefixExpected+uninstallBase+name {
+			return true
+		}
+	}
+	if machine && (key == `HKLM\`+coreServicePolicyRegistryPath || key == `HKLM\`+legacyCoreServicePolicyRegistryPath) {
+		return true
+	}
+	return false
+}
 func (p windowsPlatform) Restore(root string, b json.RawMessage) error {
 	var state systemState
 	if e := json.Unmarshal(b, &state); e != nil {
@@ -434,20 +463,7 @@ func (p windowsPlatform) Restore(root string, b json.RawMessage) error {
 	for _, k := range state.Registry {
 		// The journal lives in an administrator-only directory, but constrain the
 		// key set as well so a malformed record cannot delete unrelated settings.
-		valid := false
-		prefixExpected := "HKCU\\"
-		if p.machine {
-			prefixExpected = "HKLM\\"
-		}
-		for _, n := range uninstallNames {
-			if k.Key == prefixExpected+uninstallBase+n {
-				valid = true
-			}
-		}
-		if k.Key == `HKLM\SOFTWARE\HypoMux\CoreServicePolicy` && p.machine {
-			valid = true
-		}
-		if !valid {
+		if !allowedRecoveryRegistryKey(k.Key, p.machine, uninstallNames) {
 			return errors.New("unexpected recovery registry key")
 		}
 		prefix, path, ok := strings.Cut(k.Key, "\\")

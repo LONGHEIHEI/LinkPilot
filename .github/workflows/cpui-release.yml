@@ -112,11 +112,11 @@ jobs:
         env:
           # Existing packaging signing hooks. Empty secrets leave signing
           # disabled; no certificate is embedded or created by this workflow.
-          HYPOMUX_CPUI_SIGN_COMMAND: ${{ secrets.HYPOMUX_CPUI_SIGN_COMMAND }}
-          HYPOMUX_CPUI_SIGN_INSTALLER_COMMAND: ${{ secrets.HYPOMUX_CPUI_SIGN_INSTALLER_COMMAND }}
-          HYPOMUX_CPUI_SIGN_CERTIFICATE: ${{ secrets.HYPOMUX_CPUI_SIGN_CERTIFICATE }}
-          HYPOMUX_CPUI_SIGN_THUMBPRINT: ${{ secrets.HYPOMUX_CPUI_SIGN_THUMBPRINT }}
-          HYPOMUX_CPUI_TIMESTAMP_SERVER: ${{ secrets.HYPOMUX_CPUI_TIMESTAMP_SERVER }}
+          LINKPILOT_CPUI_SIGN_COMMAND: ${{ secrets.LINKPILOT_CPUI_SIGN_COMMAND || secrets.HYPOMUX_CPUI_SIGN_COMMAND }}
+          LINKPILOT_CPUI_SIGN_INSTALLER_COMMAND: ${{ secrets.LINKPILOT_CPUI_SIGN_INSTALLER_COMMAND || secrets.HYPOMUX_CPUI_SIGN_INSTALLER_COMMAND }}
+          LINKPILOT_CPUI_SIGN_CERTIFICATE: ${{ secrets.LINKPILOT_CPUI_SIGN_CERTIFICATE || secrets.HYPOMUX_CPUI_SIGN_CERTIFICATE }}
+          LINKPILOT_CPUI_SIGN_THUMBPRINT: ${{ secrets.LINKPILOT_CPUI_SIGN_THUMBPRINT || secrets.HYPOMUX_CPUI_SIGN_THUMBPRINT }}
+          LINKPILOT_CPUI_TIMESTAMP_SERVER: ${{ secrets.LINKPILOT_CPUI_TIMESTAMP_SERVER || secrets.HYPOMUX_CPUI_TIMESTAMP_SERVER }}
         run: |
           & ./desktop/build/cpui/package.ps1 -OutputRoot "$env:RUNNER_TEMP\cpui-release" -Makensis $env:MAKENSIS
           if (-not $?) { exit 1 }
@@ -125,7 +125,7 @@ jobs:
         shell: pwsh
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'cpui-release'
-          $installers = @(Get-ChildItem -LiteralPath $root -Filter 'HypoMux-CPUI-Setup-*.exe' -File)
+          $installers = @(Get-ChildItem -LiteralPath $root -Filter 'LinkPilot-CPUI-Setup-*.exe' -File)
           if ($installers.Count -ne 1) {
             throw "Expected exactly one CPUI installer, found $($installers.Count)."
           }
@@ -156,7 +156,7 @@ jobs:
         id: artifact_name
         shell: pwsh
         run: |
-          $name = "HypoMux-CPUI-Release-${{ github.sha }}-${{ github.run_attempt }}"
+          $name = "LinkPilot-CPUI-Release-${{ github.sha }}-${{ github.run_attempt }}"
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "name=$name" -Encoding utf8
 
       - name: Upload CPUI release artifacts
@@ -164,8 +164,8 @@ jobs:
         with:
           name: ${{ steps.artifact_name.outputs.name }}
           path: |
-            ${{ runner.temp }}/cpui-release/HypoMux-CPUI-Setup-*.exe
-            ${{ runner.temp }}/cpui-release/HypoMux-CPUI-Setup-*.exe.sha256
+            ${{ runner.temp }}/cpui-release/LinkPilot-CPUI-Setup-*.exe
+            ${{ runner.temp }}/cpui-release/LinkPilot-CPUI-Setup-*.exe.sha256
             ${{ runner.temp }}/cpui-release/cpui-package-manifest.json
             ${{ runner.temp }}/cpui-release/SHA256SUMS.txt
           if-no-files-found: error
@@ -178,7 +178,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.signing_mode == 'publish' && startsWith(inputs.tag, 'v'))
     runs-on: ubuntu-latest
     concurrency:
-      group: hypomux-cpui-release-publish
+      group: linkpilot-cpui-release-publish
       cancel-in-progress: false
     permissions:
       actions: read
@@ -228,9 +228,9 @@ jobs:
             exit 1
           fi
           if [[ "$(awk -F= '$1 == "prerelease" {print $2}' "${GITHUB_OUTPUT}" | tail -n 1)" == "true" ]]; then
-            echo "cpui_channel=cpui-update-channel-preview" >> "${GITHUB_OUTPUT}"
+            echo "cpui_channel=linkpilot-cpui-update-channel-preview" >> "${GITHUB_OUTPUT}"
           else
-            echo "cpui_channel=cpui-update-channel" >> "${GITHUB_OUTPUT}"
+            echo "cpui_channel=linkpilot-cpui-update-channel" >> "${GITHUB_OUTPUT}"
           fi
 
       - name: Validate versioned release notes
@@ -255,7 +255,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          installer_name="HypoMux-CPUI-Setup-${VERSION}.exe"
+          installer_name="LinkPilot-CPUI-Setup-${VERSION}.exe"
           installer_path="artifacts/${installer_name}"
           test -f "${installer_path}"
           test -f "${installer_path}.sha256"
@@ -287,11 +287,11 @@ jobs:
           jq -n \
             --rawfile notes "${release_notes_path}" \
             --arg version "${VERSION}" \
-            --arg name "HypoMux CPUI ${VERSION}" \
+            --arg name "LinkPilot CPUI ${VERSION}" \
             --arg installer_name "${INSTALLER_NAME}" \
             --arg installer_sha256 "${installer_sha256}" \
-            --arg github_url "https://github.com/Hypostasis-Cat/HypoMux/releases/download/${RELEASE_TAG}/${INSTALLER_NAME}" \
-            --arg cnb_url "https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/download/${RELEASE_TAG}/${INSTALLER_NAME}" \
+            --arg github_url "https://github.com/LONGHEIHEI/LinkPilot/releases/download/${RELEASE_TAG}/${INSTALLER_NAME}" \
+            --arg cnb_url "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/${RELEASE_TAG}/${INSTALLER_NAME}" \
             --argjson installer_size "${installer_size}" \
             '{
               schema_version: 1,
@@ -312,7 +312,7 @@ jobs:
       - name: Sign CPUI update manifest
         shell: bash
         env:
-          UPDATE_MANIFEST_ED25519_PRIVATE_KEY: ${{ secrets.UPDATE_MANIFEST_ED25519_PRIVATE_KEY }}
+          UPDATE_MANIFEST_ED25519_PRIVATE_KEY: ${{ secrets.LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.HYPOMUX_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.UPDATE_MANIFEST_ED25519_PRIVATE_KEY }}
         run: |
           set -euo pipefail
           go -C desktop run ./cmd/update-manifest-sign \
@@ -340,7 +340,7 @@ jobs:
             if [[ -n "${peeled}" ]]; then printf '%s' "${peeled}"; else printf '%s' "${direct}"; fi
           }
           github_commit="$(resolve_remote_tag_commit origin)"
-          cnb_commit="$(resolve_remote_tag_commit https://cnb.cool/Hypostasis-Cat/HypoMux)"
+          cnb_commit="$(resolve_remote_tag_commit https://cnb.cool/LONGHEIHEI/LinkPilot)"
           if [[ -z "${github_commit}" || -z "${cnb_commit}" ||
                 "${github_commit}" != "${cnb_commit}" ||
                 "${github_commit}" != "${expected_commit}" ]]; then
@@ -365,10 +365,10 @@ jobs:
           release_body="${release_body%$'\036'}"
           cnb() {
             docker run --rm -e CNB_TOKEN "${CNB_IMAGE}" \
-              git-cnb --repo=Hypostasis-Cat/HypoMux "$@"
+              git-cnb --repo=LONGHEIHEI/LinkPilot "$@"
           }
           if ! cnb release get -t "${tag}" >/dev/null 2>&1; then
-            cnb release create -t "${tag}" -n "HypoMux ${VERSION}" \
+            cnb release create -t "${tag}" -n "LinkPilot ${VERSION}" \
               --body "${release_body}" --make-latest "${{ steps.version.outputs.make_latest }}" \
               --prerelease=${{ steps.version.outputs.prerelease }}
           fi
@@ -384,7 +384,7 @@ jobs:
           mkdir -p artifacts/cnb-existing
           for name in "${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "cpui-package-manifest.json"; do
             file="artifacts/${name}"
-            asset_url="https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/download/${tag}/${name}"
+            asset_url="https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/${tag}/${name}"
             existing="artifacts/cnb-existing/${name}"
             status="$(curl --silent --show-error --location --output "${existing}" --write-out '%{http_code}' "${asset_url}" || true)"
             case "${status}" in
@@ -398,7 +398,7 @@ jobs:
               404)
                 docker run --rm -e CNB_TOKEN \
                   -v "${PWD}:/workspace:ro" -w /workspace "${CNB_IMAGE}" \
-                  git-cnb --repo=Hypostasis-Cat/HypoMux release asset-upload -t "${tag}" -f "${file}"
+                  git-cnb --repo=LONGHEIHEI/LinkPilot release asset-upload -t "${tag}" -f "${file}"
                 ;;
               *)
                 echo "Unable to inspect CNB asset ${name} before upload (HTTP ${status:-unknown})."
@@ -441,7 +441,7 @@ jobs:
         if: steps.github_release.outputs.exists == 'false'
         uses: softprops/action-gh-release@v3
         with:
-          name: HypoMux ${{ steps.release.outputs.tag }}
+          name: LinkPilot ${{ steps.release.outputs.tag }}
           body_path: ${{ steps.release_notes.outputs.path }}
           prerelease: ${{ steps.version.outputs.prerelease == 'true' }}
           make_latest: ${{ steps.version.outputs.make_latest }}
@@ -508,10 +508,10 @@ jobs:
           }
           for name in "${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "cpui-package-manifest.json"; do
             verify_download "GitHub ${name}" \
-              "https://github.com/Hypostasis-Cat/HypoMux/releases/download/${RELEASE_TAG}/${name}" \
+              "https://github.com/LONGHEIHEI/LinkPilot/releases/download/${RELEASE_TAG}/${name}" \
               "artifacts/${name}" "artifacts/verify-github/${name}"
             verify_download "CNB ${name}" \
-              "https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/download/${RELEASE_TAG}/${name}" \
+              "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/${RELEASE_TAG}/${name}" \
               "artifacts/${name}" "artifacts/verify-cnb/${name}"
           done
           sha256sum "artifacts/${INSTALLER_NAME}" "artifacts/verify-github/${INSTALLER_NAME}" "artifacts/verify-cnb/${INSTALLER_NAME}"
@@ -536,9 +536,9 @@ jobs:
           printf 'protocol=https\nhost=cnb.cool\nusername=cnb\npassword=%s\n\n' "${CNB_TOKEN}" |
             git credential approve
           if git remote get-url cnb >/dev/null 2>&1; then
-            git remote set-url cnb https://cnb.cool/Hypostasis-Cat/HypoMux
+            git remote set-url cnb https://cnb.cool/LONGHEIHEI/LinkPilot
           else
-            git remote add cnb https://cnb.cool/Hypostasis-Cat/HypoMux
+            git remote add cnb https://cnb.cool/LONGHEIHEI/LinkPilot
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -595,18 +595,18 @@ jobs:
             return 1
           }
           fetch_exact "GitHub CPUI latest.json" \
-            "https://raw.githubusercontent.com/Hypostasis-Cat/HypoMux/${CPUI_CHANNEL}/latest.json" \
+            "https://raw.githubusercontent.com/LONGHEIHEI/LinkPilot/${CPUI_CHANNEL}/latest.json" \
             artifacts/latest.json channel-verify/github-latest.json
           fetch_exact "GitHub CPUI latest.json.sig" \
-            "https://raw.githubusercontent.com/Hypostasis-Cat/HypoMux/${CPUI_CHANNEL}/latest.json.sig" \
+            "https://raw.githubusercontent.com/LONGHEIHEI/LinkPilot/${CPUI_CHANNEL}/latest.json.sig" \
             artifacts/latest.json.sig channel-verify/github-latest.json.sig
           fetch_exact "CNB CPUI latest.json" \
-            "https://cnb.cool/Hypostasis-Cat/HypoMux/-/git/raw/${CPUI_CHANNEL}/latest.json" \
+            "https://cnb.cool/LONGHEIHEI/LinkPilot/-/git/raw/${CPUI_CHANNEL}/latest.json" \
             artifacts/latest.json channel-verify/cnb-latest.json
           fetch_exact "CNB CPUI latest.json.sig" \
-            "https://cnb.cool/Hypostasis-Cat/HypoMux/-/git/raw/${CPUI_CHANNEL}/latest.json.sig" \
+            "https://cnb.cool/LONGHEIHEI/LinkPilot/-/git/raw/${CPUI_CHANNEL}/latest.json.sig" \
             artifacts/latest.json.sig channel-verify/cnb-latest.json.sig
-          jq -e --arg version "${VERSION}" --arg name "HypoMux-CPUI-Setup-${VERSION}.exe" \
+          jq -e --arg version "${VERSION}" --arg name "LinkPilot-CPUI-Setup-${VERSION}.exe" \
             '.schema_version == 1 and .version == $version and .installer.name == $name' \
             channel-verify/github-latest.json >/dev/null
           public_key="$(tr -d '\r\n' < desktop/internal/services/update_manifest_ed25519_public_key.txt)"

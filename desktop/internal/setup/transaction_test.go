@@ -53,7 +53,7 @@ func fixture(t *testing.T) (*Transaction, []Item, *fakePlatform) {
 		t.Fatal(e)
 	}
 	var items []Item
-	for i, name := range []string{"hypomux.exe", "core.exe", "new.dll"} {
+	for i, name := range []string{"linkpilot.exe", "core.exe", "new.dll"} {
 		target := filepath.Join(install, name)
 		if i < 2 {
 			mustWrite(t, target, "old "+name)
@@ -186,7 +186,7 @@ func TestTransactionRetainsBackupsOnFailedRecovery(t *testing.T) {
 	if e := tx.Rollback(); e == nil {
 		t.Fatal("ignored restore failure")
 	}
-	mustText(t, filepath.Join(tx.Root, "old-0"), "old hypomux.exe")
+	mustText(t, filepath.Join(tx.Root, "old-0"), "old linkpilot.exe")
 	p.restoreError = nil
 	if e := tx.Recover(); e != nil {
 		t.Fatal(e)

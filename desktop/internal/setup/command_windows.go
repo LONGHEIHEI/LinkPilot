@@ -62,7 +62,7 @@ func Run(args []string, out io.Writer) int {
 		fmt.Fprintln(out, e)
 		return 1
 	}
-	appRoot := filepath.Join(base, "HypoMux")
+	appRoot := filepath.Join(base, "LinkPilot")
 	for _, d := range []string{appRoot, filepath.Join(appRoot, "SetupTransaction")} {
 		if e = secureDirectory(d, machine, machine && d == appRoot); e != nil {
 			fmt.Fprintln(out, e)
@@ -70,9 +70,9 @@ func Run(args []string, out io.Writer) int {
 		}
 	}
 	root := filepath.Join(appRoot, "SetupTransaction")
-	mutexName := `Local\HypoMux-Setup-Transaction`
+	mutexName := `Local\LinkPilot-Setup-Transaction`
 	if machine {
-		mutexName = `Global\HypoMux-Setup-Transaction`
+		mutexName = `Global\LinkPilot-Setup-Transaction`
 	}
 	name, _ := windows.UTF16PtrFromString(mutexName)
 	// Win32 mutex ownership belongs to an OS thread, not a Go goroutine.
@@ -160,20 +160,37 @@ func cleanupPrevious(previous, current string, p windowsPlatform) error {
 			return errors.New("refusing to clean protected Core as an old desktop")
 		}
 	}
-	marker := filepath.Join(bin, "hypomux-engine.exe")
-	if _, err = os.Stat(marker); errors.Is(err, os.ErrNotExist) {
+	markers := []string{
+		filepath.Join(bin, "linkpilot-engine.exe"),
+		filepath.Join(bin, "hypomux-engine.exe"),
+	}
+	hasMarker := false
+	for _, marker := range markers {
+		if _, err = os.Stat(marker); err == nil {
+			hasMarker = true
+			break
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	if !hasMarker {
 		return nil
-	} else if err != nil {
-		return err
 	}
 	// Exact-file cleanup for a moved installation. The previous directory may
-	// belong to either layout (migration Wails <-> CPUI), so remove only the
-	// known owned names rather than guessing from the current layout.
+	// belong to either layout (migration Wails <-> CPUI) or either product name
+	// (HypoMux -> LinkPilot), so remove only the known owned names rather than
+	// guessing from the current layout. Unknown files are preserved.
 	names := []string{
 		"uninstall.exe",
+		"linkpilot.exe",
+		"linkpilot-ui.exe",
+		"linkpilot-backend.exe",
 		"hypomux.exe",
 		"hypomux-ui.exe",
 		"hypomux-backend.exe",
+		"linkpilot.lnk",
+		"hypomux.lnk",
+		filepath.Join("bin", "linkpilot-engine.exe"),
 		filepath.Join("bin", "hypomux-engine.exe"),
 		filepath.Join("bin", "sing-box.exe"),
 		filepath.Join("bin", "wintun.dll"),
@@ -219,9 +236,9 @@ func makePlan(install, payload string, p windowsPlatform) ([]Item, error) {
 	if filepath.Dir(install) == install {
 		return nil, errors.New("cannot install in drive root")
 	}
-	desktopNames := []string{"hypomux.exe"}
+	desktopNames := []string{"linkpilot.exe"}
 	if p.installLayout() == LayoutCPUI {
-		desktopNames = []string{"hypomux-ui.exe", "hypomux-backend.exe"}
+		desktopNames = []string{"linkpilot-ui.exe", "linkpilot-backend.exe"}
 	}
 	var items []Item
 	for _, name := range desktopNames {
@@ -233,9 +250,9 @@ func makePlan(install, payload string, p windowsPlatform) ([]Item, error) {
 	}
 	items = append(items, Item{filepath.Join(install, "uninstall.exe"), ""})
 	// libcronet.dll is no longer shipped: only sing-box's naive outbound loads it,
-	// and HypoMux never configures one. Uninstall and old-layout cleanup still
+	// and LinkPilot never configures one. Uninstall and old-layout cleanup still
 	// remove copies left by earlier versions.
-	for _, name := range []string{"hypomux-engine.exe", "sing-box.exe", "wintun.dll"} {
+	for _, name := range []string{"linkpilot-engine.exe", "sing-box.exe", "wintun.dll"} {
 		source := filepath.Join(payload, name)
 		if info, e := os.Stat(source); e != nil || info.Size() == 0 {
 			return nil, fmt.Errorf("required payload missing or empty: %s", name)
@@ -257,7 +274,7 @@ func makePlan(install, payload string, p windowsPlatform) ([]Item, error) {
 		if e != nil {
 			return nil, e
 		}
-		items = append(items, Item{filepath.Join(dir, "HypoMux.lnk"), ""})
+		items = append(items, Item{filepath.Join(dir, "LinkPilot.lnk"), ""})
 	}
 	return items, nil
 }

@@ -1,0 +1,14 @@
+[package]
+name = "linkpilot-ipc"
+description = "JSON-RPC 2.0 / JSONL client for the LinkPilot headless Go backend"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]

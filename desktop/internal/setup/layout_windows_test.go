@@ -45,7 +45,7 @@ func writePayload(t *testing.T, dir string, names ...string) {
 func TestCPUIMakePlanInstallsDesktopBackendAndCore(t *testing.T) {
 	root := t.TempDir()
 	payload := filepath.Join(root, "payload")
-	writePayload(t, payload, "hypomux-ui.exe", "hypomux-backend.exe", "hypomux-engine.exe", "sing-box.exe", "wintun.dll")
+	writePayload(t, payload, "linkpilot-ui.exe", "linkpilot-backend.exe", "linkpilot-engine.exe", "sing-box.exe", "wintun.dll")
 	install := filepath.Join(root, "installed")
 	coreBin := filepath.Join(root, "protected", "Core", "bin")
 	platform := windowsPlatform{machine: true, coreBin: coreBin, layout: LayoutCPUI}
@@ -57,19 +57,19 @@ func TestCPUIMakePlanInstallsDesktopBackendAndCore(t *testing.T) {
 	for _, item := range items {
 		targets[strings.ToLower(item.Target)] = item.Source
 	}
-	for _, name := range []string{"hypomux-ui.exe", "hypomux-backend.exe"} {
+	for _, name := range []string{"linkpilot-ui.exe", "linkpilot-backend.exe"} {
 		target := filepath.Join(install, name)
 		if got := targets[strings.ToLower(target)]; !strings.EqualFold(got, filepath.Join(payload, name)) {
 			t.Fatalf("plan target %s source = %q", target, got)
 		}
 	}
-	if _, ok := targets[strings.ToLower(filepath.Join(install, "hypomux.exe"))]; ok {
-		t.Fatal("CPUI plan still installs the Wails hypomux.exe entrypoint")
+	if _, ok := targets[strings.ToLower(filepath.Join(install, "linkpilot.exe"))]; ok {
+		t.Fatal("CPUI plan still installs the Wails linkpilot.exe entrypoint")
 	}
 	if _, ok := targets[strings.ToLower(filepath.Join(install, "uninstall.exe"))]; !ok {
 		t.Fatal("CPUI plan does not write the uninstaller target")
 	}
-	for _, name := range []string{"hypomux-engine.exe", "sing-box.exe", "wintun.dll"} {
+	for _, name := range []string{"linkpilot-engine.exe", "sing-box.exe", "wintun.dll"} {
 		for _, target := range []string{filepath.Join(install, "bin", name), filepath.Join(coreBin, name)} {
 			if got := targets[strings.ToLower(target)]; !strings.EqualFold(got, filepath.Join(payload, name)) {
 				t.Fatalf("CPUI plan target %s source = %q", target, got)
@@ -81,7 +81,7 @@ func TestCPUIMakePlanInstallsDesktopBackendAndCore(t *testing.T) {
 func TestWailsMakePlanDefaultRemainsUnchanged(t *testing.T) {
 	root := t.TempDir()
 	payload := filepath.Join(root, "payload")
-	writePayload(t, payload, "hypomux.exe", "hypomux-engine.exe", "sing-box.exe", "wintun.dll")
+	writePayload(t, payload, "linkpilot.exe", "linkpilot-engine.exe", "sing-box.exe", "wintun.dll")
 	install := filepath.Join(root, "installed")
 	items, err := makePlan(install, payload, windowsPlatform{machine: false, coreBin: filepath.Join(root, "protected", "Core", "bin")})
 	if err != nil {
@@ -91,17 +91,17 @@ func TestWailsMakePlanDefaultRemainsUnchanged(t *testing.T) {
 	for _, item := range items {
 		targets[strings.ToLower(item.Target)] = true
 	}
-	if !targets[strings.ToLower(filepath.Join(install, "hypomux.exe"))] {
-		t.Fatal("default Wails plan lost hypomux.exe")
+	if !targets[strings.ToLower(filepath.Join(install, "linkpilot.exe"))] {
+		t.Fatal("default Wails plan lost linkpilot.exe")
 	}
-	if targets[strings.ToLower(filepath.Join(install, "hypomux-ui.exe"))] || targets[strings.ToLower(filepath.Join(install, "hypomux-backend.exe"))] {
+	if targets[strings.ToLower(filepath.Join(install, "linkpilot-ui.exe"))] || targets[strings.ToLower(filepath.Join(install, "linkpilot-backend.exe"))] {
 		t.Fatal("default Wails plan unexpectedly installs CPUI payloads")
 	}
 }
 
 func TestCPUIPayloadIntegrityRequiresAllDesktopDigests(t *testing.T) {
 	dir := t.TempDir()
-	writePayload(t, dir, "hypomux-ui.exe", "hypomux-backend.exe", "hypomux-engine.exe", "sing-box.exe", "wintun.dll")
+	writePayload(t, dir, "linkpilot-ui.exe", "linkpilot-backend.exe", "linkpilot-engine.exe", "sing-box.exe", "wintun.dll")
 	var entries []string
 	for _, name := range cpuiPayloadDigestNames {
 		digest, err := hashFile(filepath.Join(dir, name))
@@ -120,15 +120,15 @@ func TestCPUIPayloadIntegrityRequiresAllDesktopDigests(t *testing.T) {
 	}
 	missingBackend := make([]string, 0, len(entries)-1)
 	for _, entry := range entries {
-		if !strings.HasPrefix(entry, "hypomux-backend.exe=") {
+		if !strings.HasPrefix(entry, "linkpilot-backend.exe=") {
 			missingBackend = append(missingBackend, entry)
 		}
 	}
-	if err := verifyPayloadIntegrityLayout(dir, strings.Join(missingBackend, " "), false, LayoutCPUI); err == nil || !strings.Contains(err.Error(), "hypomux-backend.exe") {
+	if err := verifyPayloadIntegrityLayout(dir, strings.Join(missingBackend, " "), false, LayoutCPUI); err == nil || !strings.Contains(err.Error(), "linkpilot-backend.exe") {
 		t.Fatalf("missing backend digest accepted: %v", err)
 	}
-	mustWrite(t, filepath.Join(dir, "hypomux-ui.exe"), "tampered")
-	if err := verifyPayloadIntegrityLayout(dir, expected, false, LayoutCPUI); err == nil || !strings.Contains(err.Error(), "hypomux-ui.exe") {
+	mustWrite(t, filepath.Join(dir, "linkpilot-ui.exe"), "tampered")
+	if err := verifyPayloadIntegrityLayout(dir, expected, false, LayoutCPUI); err == nil || !strings.Contains(err.Error(), "linkpilot-ui.exe") {
 		t.Fatalf("tampered CPUI desktop accepted: %v", err)
 	}
 }
@@ -138,7 +138,7 @@ func TestWindowsCleanupHandlesCPUIPreviousLayout(t *testing.T) {
 	old := filepath.Join(root, "old")
 	current := filepath.Join(root, "current")
 	for _, dir := range []string{old, current} {
-		for _, name := range []string{"hypomux-ui.exe", "hypomux-backend.exe", "bin/hypomux-engine.exe", "bin/sing-box.exe", "bin/wintun.dll"} {
+		for _, name := range []string{"linkpilot-ui.exe", "linkpilot-backend.exe", "bin/linkpilot-engine.exe", "bin/sing-box.exe", "bin/wintun.dll"} {
 			path := filepath.Join(dir, filepath.FromSlash(name))
 			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 				t.Fatal(err)
@@ -151,9 +151,9 @@ func TestWindowsCleanupHandlesCPUIPreviousLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustText(t, filepath.Join(old, "user.txt"), "keep")
-	mustText(t, filepath.Join(current, "hypomux-ui.exe"), "fixture")
-	mustText(t, filepath.Join(current, "hypomux-backend.exe"), "fixture")
-	for _, name := range []string{"hypomux-ui.exe", "hypomux-backend.exe", "bin/hypomux-engine.exe"} {
+	mustText(t, filepath.Join(current, "linkpilot-ui.exe"), "fixture")
+	mustText(t, filepath.Join(current, "linkpilot-backend.exe"), "fixture")
+	for _, name := range []string{"linkpilot-ui.exe", "linkpilot-backend.exe", "bin/linkpilot-engine.exe"} {
 		if _, err := os.Stat(filepath.Join(old, filepath.FromSlash(name))); !os.IsNotExist(err) {
 			t.Fatalf("old CPUI file %s remains: %v", name, err)
 		}
@@ -162,7 +162,7 @@ func TestWindowsCleanupHandlesCPUIPreviousLayout(t *testing.T) {
 
 func TestValidateTargetAllowsOwnedCPUINamesOnly(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range []string{"hypomux-ui.exe", "hypomux-backend.exe", "hypomux-engine.exe", "sing-box.exe", "wintun.dll"} {
+	for _, name := range []string{"linkpilot-ui.exe", "linkpilot-backend.exe", "linkpilot-engine.exe", "sing-box.exe", "wintun.dll"} {
 		path := filepath.Join(dir, name)
 		mustWrite(t, path, "fixture")
 		if err := (windowsPlatform{layout: LayoutCPUI}).ValidateTarget(path); err != nil {

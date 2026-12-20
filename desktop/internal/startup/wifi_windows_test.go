@@ -10,7 +10,7 @@ import (
 // Opt-in, read-only native smoke test. Normal tests stay independent of the
 // host's WLAN service and hardware. No network names or profile XML are logged.
 func TestNativeWiFiReadOnly(t *testing.T) {
-	if os.Getenv("HYPOMUX_TEST_WLAN_READONLY") != "1" {
+	if os.Getenv("LINKPILOT_TEST_WLAN_READONLY") != "1" {
 		t.Skip("opt-in native WLAN smoke test")
 	}
 	session, err := openWiFiSession()

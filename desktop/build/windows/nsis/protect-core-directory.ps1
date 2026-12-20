@@ -13,7 +13,7 @@ $programData = [System.IO.Path]::GetFullPath(
     [Environment]::GetFolderPath([Environment+SpecialFolder]::CommonApplicationData)
 ).TrimEnd('\')
 $expectedRoot = [System.IO.Path]::GetFullPath(
-    (Join-Path $programData 'HypoMux\Core')
+    (Join-Path $programData 'LinkPilot\Core')
 ).TrimEnd('\')
 $requestedRoot = [System.IO.Path]::GetFullPath($CoreRoot).TrimEnd('\')
 if (-not $requestedRoot.Equals($expectedRoot, [StringComparison]::OrdinalIgnoreCase)) {
@@ -121,9 +121,9 @@ function Set-ProtectedFileAcl([string]$Path) {
     [System.IO.FileSystemAclExtensions]::SetAccessControl($file, $acl)
 }
 
-$hypomuxRoot = Join-Path $programData 'HypoMux'
+$linkpilotRoot = Join-Path $programData 'LinkPilot'
 $binRoot = Join-Path $requestedRoot 'bin'
-$directories = @($hypomuxRoot, $requestedRoot, $binRoot)
+$directories = @($linkpilotRoot, $requestedRoot, $binRoot)
 
 if ($Phase -eq 'Prepare') {
     foreach ($directory in $directories) {
@@ -135,7 +135,7 @@ if ($Phase -eq 'Prepare') {
         Set-ProtectedDirectoryAcl $directory
     }
 
-    foreach ($name in @('hypomux-engine.exe', 'sing-box.exe', 'wintun.dll', 'libcronet.dll')) {
+    foreach ($name in @('linkpilot-engine.exe', 'sing-box.exe', 'wintun.dll', 'libcronet.dll')) {
         $path = Join-Path $binRoot $name
         Assert-NotReparsePoint $path
         if (Test-Path -LiteralPath $path) {
@@ -150,7 +150,7 @@ foreach ($directory in $directories) {
     Set-ProtectedDirectoryAcl $directory
 }
 
-foreach ($name in @('hypomux-engine.exe', 'sing-box.exe', 'wintun.dll')) {
+foreach ($name in @('linkpilot-engine.exe', 'sing-box.exe', 'wintun.dll')) {
     $path = Join-Path $binRoot $name
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
         throw "Required protected Core payload is missing: $path"

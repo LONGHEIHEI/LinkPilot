@@ -8,27 +8,27 @@
         AllowPromptForPassword="false">
     </Settings>
     <Installer
-        Path="hypomux.exe"
+        Path="linkpilot.exe"
         Arguments=""
-        InstallLocation="C:\Program Files\HypoMux">
+        InstallLocation="C:\Program Files\LinkPilot">
     </Installer>
     <PackageInformation
-        PackageName="HypoMux"
-        PackageDisplayName="HypoMux"
-        PublisherName="CN=HypoMux"
-        PublisherDisplayName="HypoMux"
+        PackageName="LinkPilot"
+        PackageDisplayName="LinkPilot"
+        PublisherName="CN=LinkPilot"
+        PublisherDisplayName="LinkPilot"
         Version="2.9.0.1"
-        PackageDescription="HypoMux">
+        PackageDescription="LinkPilot">
         <Capabilities>
             <Capability Name="runFullTrust" />
 
         </Capabilities>
         <Applications>
             <Application
-                Id="io.hypomux.desktop"
-                Description="HypoMux"
-                DisplayName="HypoMux"
-                ExecutableName="hypomux.exe"
+                Id="io.linkpilot.desktop"
+                Description="LinkPilot"
+                DisplayName="LinkPilot"
+                ExecutableName="linkpilot.exe"
                 EntryPoint="Windows.FullTrustApplication">
 
             </Application>
@@ -41,13 +41,13 @@
         </Dependencies>
         <Properties>
             <Framework>false</Framework>
-            <DisplayName>HypoMux</DisplayName>
-            <PublisherDisplayName>HypoMux</PublisherDisplayName>
-            <Description>HypoMux</Description>
+            <DisplayName>LinkPilot</DisplayName>
+            <PublisherDisplayName>LinkPilot</PublisherDisplayName>
+            <Description>LinkPilot</Description>
             <Logo>Assets\AppIcon.png</Logo>
         </Properties>
     </PackageInformation>
-    <SaveLocation PackagePath="hypomux.msix" />
+    <SaveLocation PackagePath="linkpilot.msix" />
     <PackageIntegrity>
         <CertificatePath></CertificatePath>
     </PackageIntegrity>

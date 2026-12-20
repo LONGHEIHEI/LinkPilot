@@ -2,14 +2,15 @@ package services
 
 import (
 	"fmt"
-	"os"
 	"strings"
+
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/envcompat"
 )
 
 // EditionEnv selects the update channel and installer asset family. Wails
 // keeps the historical default when the variable is unset so existing desktop
 // installs continue to see the original Wails update channel.
-const EditionEnv = "HYPOMUX_EDITION"
+const EditionEnv = "LINKPILOT_EDITION"
 
 type Edition string
 
@@ -30,10 +31,12 @@ func ParseEdition(value string) (Edition, error) {
 	}
 }
 
-// EditionFromEnvironment reads HYPOMUX_EDITION. Invalid values fail closed so
-// a misconfigured process never falls back to the wrong update channel.
+// EditionFromEnvironment reads LINKPILOT_EDITION (falling back to the legacy
+// HYPOMUX_EDITION name only when the canonical variable is unset). Invalid
+// values fail closed so a misconfigured process never falls back to the wrong
+// update channel.
 func EditionFromEnvironment() (Edition, error) {
-	return ParseEdition(os.Getenv(EditionEnv))
+	return ParseEdition(envcompat.Getenv("EDITION"))
 }
 
 func normalizeEdition(edition Edition) Edition {

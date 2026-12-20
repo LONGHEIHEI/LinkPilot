@@ -51,7 +51,7 @@ func TestMigrateLegacySettingsPreservesSemantics(t *testing.T) {
 func TestLegacyMigrationRollbackRestoresNewSettings(t *testing.T) {
 	dataDir := t.TempDir()
 	homeDir := t.TempDir()
-	t.Setenv("HYPOMUX_DATA_DIR", dataDir)
+	t.Setenv("LINKPILOT_DATA_DIR", dataDir)
 	t.Setenv("USERPROFILE", homeDir)
 	legacyDir := filepath.Join(homeDir, ".hypomux")
 	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
@@ -86,7 +86,7 @@ func TestLegacyMigrationRollbackRestoresNewSettings(t *testing.T) {
 }
 
 func TestSettingsUpdateDefaultsMissingDNSEgressMode(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	service := NewSettingsService()
 	next := service.Get()
 	next.DNSEgressMode = ""

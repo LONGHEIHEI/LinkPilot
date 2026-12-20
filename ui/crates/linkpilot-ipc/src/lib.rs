@@ -1,0 +1,36 @@
+//! `linkpilot-ipc` — stdio JSON-RPC 2.0 / JSONL client for the LinkPilot headless
+//! Go backend introduced in CPUI Phase 0.
+//!
+//! - Transport: newline-delimited JSON on stdin/stdout; stderr is log-only.
+//! - Framing: one JSON object per line, max request line 8 MiB on the backend.
+//! - Lifecycle: spawn -> `system.handshake` -> requests / `event`s ->
+//!   `system.shutdown` (or stdin EOF) -> exit.
+//! - Concurrency: requests are independent; the backend handles them in
+//!   parallel. A per-request `timeout_ms` expires on the backend and on the
+//!   client (which also sends `$/cancel`).
+//! - Large payloads: never inline; both sides exchange file paths and the
+//!   owning process reads/writes the file.
+//!
+//! See `docs/cpui-phase0.md` for the full protocol description.
+
+mod client;
+mod env_compat;
+mod error;
+mod queue;
+mod types;
+mod validate;
+
+pub use client::{discover_backend, BackendClient, BackendConfig, DEFAULT_TIMEOUT, MAX_TIMEOUT};
+pub use env_compat::{env_var, env_var_string};
+pub use error::{IpcError, RpcError};
+pub use queue::WriteQueue;
+pub use types::{
+    AdapterView, AppSettings, AppearanceDocument, AutostartStatus, BackendEvent,
+    BlockedDomainEntry, BlockedDomainSnapshot, ConfigMigrationStatus, EngineSnapshot,
+    EventNotification, HandshakeResult, Outbound, PingResult, RoutingRule, RoutingSnapshot,
+    SettingsSnapshot, SystemAbout, CLIENT_NAME, EVENT_TOPICS, PHASE1_METHODS, PROTOCOL_VERSION,
+};
+pub use validate::{
+    validate_directory_path, validate_path, validate_port, validate_required, validate_url,
+    MAX_PATH_LEN, MAX_URL_LEN,
+};

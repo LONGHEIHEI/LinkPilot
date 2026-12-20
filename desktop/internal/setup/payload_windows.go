@@ -14,17 +14,17 @@ import (
 )
 
 // payloadDigestNames lists the Core binaries the installer stages and the
-// setup helper copies into place. The helper process itself (hypomux.exe)
+// setup helper copies into place. The helper process itself (linkpilot.exe)
 // cannot appear here — it is the party doing the verification; its integrity
 // rests on the hardened staging directory instead (see the
-// HypoMuxHardenStagingDirectory macro in project.nsi).
-var payloadDigestNames = []string{"hypomux-engine.exe", "sing-box.exe", "wintun.dll"}
+// LinkPilotHardenStagingDirectory macro in project.nsi).
+var payloadDigestNames = []string{"linkpilot-engine.exe", "sing-box.exe", "wintun.dll"}
 
 // cpuiPayloadDigestNames covers the CPUI desktop and backend as well. Unlike
 // Wails (where the helper is the desktop executable itself), CPUI stages a
-// separate hypomux-cpui-setup.exe helper, so the elevated helper can verify
+// separate linkpilot-cpui-setup.exe helper, so the elevated helper can verify
 // every installed executable before the transaction begins.
-var cpuiPayloadDigestNames = []string{"hypomux-ui.exe", "hypomux-backend.exe", "hypomux-engine.exe", "sing-box.exe", "wintun.dll"}
+var cpuiPayloadDigestNames = []string{"linkpilot-ui.exe", "linkpilot-backend.exe", "linkpilot-engine.exe", "sing-box.exe", "wintun.dll"}
 
 func payloadDigestNamesForLayout(layout string) []string {
 	if layout == LayoutCPUI {

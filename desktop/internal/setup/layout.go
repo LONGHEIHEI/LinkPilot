@@ -8,8 +8,8 @@ import (
 )
 
 // Installer layouts share the same durable transaction and Core payload, but
-// the desktop entrypoints differ. Wails installs hypomux.exe; the CPUI shell
-// installs hypomux-ui.exe beside its headless hypomux-backend.exe.
+// the desktop entrypoints differ. Wails installs linkpilot.exe; the CPUI shell
+// installs linkpilot-ui.exe beside its headless linkpilot-backend.exe.
 const (
 	LayoutWails = "wails"
 	LayoutCPUI  = "cpui"

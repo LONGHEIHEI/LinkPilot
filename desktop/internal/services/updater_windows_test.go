@@ -15,12 +15,12 @@ import (
 )
 
 func TestValidateDownloadedInstallerPathRequiresOwnedTempDirectory(t *testing.T) {
-	owned, err := os.MkdirTemp("", "HypoMuxUpdate-")
+	owned, err := os.MkdirTemp("", "LinkPilotUpdate-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(owned)
-	installer := filepath.Join(owned, "HypoMux_Setup_2.3.1.exe")
+	installer := filepath.Join(owned, "LinkPilot_Setup_2.3.1.exe")
 	if err := os.WriteFile(installer, []byte("test"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func TestValidateDownloadedInstallerPathRequiresOwnedTempDirectory(t *testing.T)
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(foreign)
-	foreignInstaller := filepath.Join(foreign, "HypoMux_Setup_2.3.1.exe")
+	foreignInstaller := filepath.Join(foreign, "LinkPilot_Setup_2.3.1.exe")
 	if err := os.WriteFile(foreignInstaller, []byte("test"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestValidateDownloadedInstallerPathRequiresOwnedTempDirectory(t *testing.T)
 }
 
 func TestValidateDownloadedInstallerPathRejectsUnexpectedName(t *testing.T) {
-	owned, err := os.MkdirTemp("", "HypoMuxUpdate-")
+	owned, err := os.MkdirTemp("", "LinkPilotUpdate-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,12 +58,12 @@ func TestValidateDownloadedInstallerPathRejectsUnexpectedName(t *testing.T) {
 }
 
 func TestValidateDownloadedInstallerPathEditionFamilies(t *testing.T) {
-	owned, err := os.MkdirTemp("", "HypoMuxUpdate-")
+	owned, err := os.MkdirTemp("", "LinkPilotUpdate-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(owned)
-	cpuiInstaller := filepath.Join(owned, "HypoMux-CPUI-Setup-2.5.8.exe")
+	cpuiInstaller := filepath.Join(owned, "LinkPilot-CPUI-Setup-2.5.8.exe")
 	if err := os.WriteFile(cpuiInstaller, []byte("test"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -73,13 +73,13 @@ func TestValidateDownloadedInstallerPathEditionFamilies(t *testing.T) {
 	if _, err := validateDownloadedInstallerPathForEdition(cpuiInstaller, EditionWails); err == nil {
 		t.Fatal("Wails accepted CPUI installer path")
 	}
-	wailsInstaller := filepath.Join(owned, "HypoMux_Setup_2.5.8.exe")
+	wailsInstaller := filepath.Join(owned, "LinkPilot_Setup_2.5.8.exe")
 	if err := os.WriteFile(wailsInstaller, []byte("test"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := validateDownloadedInstallerPathForEdition(wailsInstaller, EditionCPUI); err == nil {
 		t.Fatal("CPUI accepted Wails installer path")
-	} else if !strings.Contains(err.Error(), "HypoMux-CPUI-Setup-<version>.exe") {
+	} else if !strings.Contains(err.Error(), "LinkPilot-CPUI-Setup-<version>.exe") {
 		t.Fatalf("CPUI misnamed path error lacks expected name hint: %v", err)
 	}
 	if _, err := validateDownloadedInstallerPathForEdition(wailsInstaller, EditionWails); err != nil {
@@ -90,8 +90,8 @@ func TestValidateDownloadedInstallerPathEditionFamilies(t *testing.T) {
 func TestEnvironmentWithEditionForcesSingleCanonicalValue(t *testing.T) {
 	environ := []string{
 		"PATH=C:\\Windows",
-		"HYPOMUX_EDITION=cpui",
-		"hypomux_edition=wails",
+		"LINKPILOT_EDITION=cpui",
+		"linkpilot_edition=wails",
 		"OTHER=value",
 	}
 	result := environmentWithEdition(environ, EditionWails)
@@ -114,12 +114,12 @@ func TestEnvironmentWithEditionForcesSingleCanonicalValue(t *testing.T) {
 }
 
 func TestRunUpdateHelperRejectsInvalidEditionAndWrongAssetBeforeWork(t *testing.T) {
-	owned, err := os.MkdirTemp("", "HypoMuxUpdate-")
+	owned, err := os.MkdirTemp("", "LinkPilotUpdate-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(owned)
-	installer := filepath.Join(owned, "HypoMux_Setup_2.5.8.exe")
+	installer := filepath.Join(owned, "LinkPilot_Setup_2.5.8.exe")
 	if err := os.WriteFile(installer, []byte("not signed"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -134,13 +134,13 @@ func TestRunUpdateHelperRejectsInvalidEditionAndWrongAssetBeforeWork(t *testing.
 	if code := RunUpdateHelper(args); code != 2 {
 		t.Fatalf("CPUI helper accepted Wails installer: exit code = %d", code)
 	}
-	if helpers, _ := filepath.Glob(filepath.Join(owned, "hypomux-update-helper-*.exe")); len(helpers) != 0 {
+	if helpers, _ := filepath.Glob(filepath.Join(owned, "linkpilot-update-helper-*.exe")); len(helpers) != 0 {
 		t.Fatalf("helper artifacts created: %#v", helpers)
 	}
 }
 
 func TestVerifyDownloadedInstallerAuthenticityRejectsUnsignedFile(t *testing.T) {
-	installer := filepath.Join(t.TempDir(), "HypoMux_Setup_2.5.8.exe")
+	installer := filepath.Join(t.TempDir(), "LinkPilot_Setup_2.5.8.exe")
 	if err := os.WriteFile(installer, []byte("not a signed executable"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -150,9 +150,9 @@ func TestVerifyDownloadedInstallerAuthenticityRejectsUnsignedFile(t *testing.T) 
 }
 
 func TestVerifyDownloadedInstallerAuthenticityAcceptsOfficialSignedInstaller(t *testing.T) {
-	installer := os.Getenv("HYPOMUX_SIGNED_INSTALLER_TEST")
+	installer := os.Getenv("LINKPILOT_SIGNED_INSTALLER_TEST")
 	if installer == "" {
-		t.Skip("set HYPOMUX_SIGNED_INSTALLER_TEST to an official signed installer")
+		t.Skip("set LINKPILOT_SIGNED_INSTALLER_TEST to an official signed installer")
 	}
 	if err := verifyDownloadedInstallerAuthenticity(installer); err != nil {
 		t.Fatalf("official signed installer rejected: %v", err)
@@ -187,7 +187,7 @@ func TestIsRevokedCertificateErrorOnlyAcceptsDefinitiveRevocation(t *testing.T) 
 }
 
 func TestCheckInstallerRevocationFailsOpenWithoutRevocationEvidence(t *testing.T) {
-	installer := filepath.Join(t.TempDir(), "HypoMux_Setup_2.5.8.exe")
+	installer := filepath.Join(t.TempDir(), "LinkPilot_Setup_2.5.8.exe")
 	if err := os.WriteFile(installer, []byte("not a signed executable"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -197,19 +197,19 @@ func TestCheckInstallerRevocationFailsOpenWithoutRevocationEvidence(t *testing.T
 }
 
 func TestLaunchInstallerRejectsUnsignedFileBeforeCreatingHelper(t *testing.T) {
-	directory, err := os.MkdirTemp("", "HypoMuxUpdate-")
+	directory, err := os.MkdirTemp("", "LinkPilotUpdate-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(directory)
-	installer := filepath.Join(directory, "HypoMux_Setup_2.5.8.exe")
+	installer := filepath.Join(directory, "LinkPilot_Setup_2.5.8.exe")
 	if err := os.WriteFile(installer, []byte("not a signed executable"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := launchInstallerAfterExit(installer, os.Getpid()); err == nil {
 		t.Fatal("unsigned installer reached the launcher")
 	}
-	if helpers, err := filepath.Glob(filepath.Join(directory, "hypomux-update-helper-*.exe")); err != nil || len(helpers) != 0 {
+	if helpers, err := filepath.Glob(filepath.Join(directory, "linkpilot-update-helper-*.exe")); err != nil || len(helpers) != 0 {
 		t.Fatal("launcher helper was created before Authenticode validation")
 	}
 }
@@ -259,12 +259,12 @@ func TestUpdaterNativeResultRetainsFailedInstaller(t *testing.T) {
 	}
 }
 func TestUpdaterNativeUnicodeAndLiteralShellCharacters(t *testing.T) {
-	dir, e := os.MkdirTemp("", "HypoMuxUpdate-中文 空格 % & ! ")
+	dir, e := os.MkdirTemp("", "LinkPilotUpdate-中文 空格 % & ! ")
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer os.RemoveAll(dir)
-	installer := filepath.Join(dir, "HypoMux_Setup_2.7.1.exe")
+	installer := filepath.Join(dir, "LinkPilot_Setup_2.7.1.exe")
 	if e = os.WriteFile(installer, []byte("fixture"), 0600); e != nil {
 		t.Fatal(e)
 	}

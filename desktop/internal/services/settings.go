@@ -11,7 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	desktopplatform "github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/envcompat"
+	desktopplatform "github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform"
 )
 
 const (
@@ -160,7 +161,7 @@ func (s *SettingsService) StartupErrorPath() string {
 }
 
 func settingsDirectory() string {
-	if configured := os.Getenv("HYPOMUX_DATA_DIR"); configured != "" {
+	if configured := envcompat.Getenv("DATA_DIR"); configured != "" {
 		if expanded, err := filepath.Abs(os.ExpandEnv(configured)); err == nil {
 			return expanded
 		}
@@ -168,11 +169,11 @@ func settingsDirectory() string {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		if root, configErr := os.UserConfigDir(); configErr == nil && root != "" {
-			return filepath.Join(root, "HypoMux")
+			return filepath.Join(root, "LinkPilot")
 		}
-		return filepath.Join(os.TempDir(), "HypoMux")
+		return filepath.Join(os.TempDir(), "LinkPilot")
 	}
-	return filepath.Join(home, ".hypomux")
+	return filepath.Join(home, ".linkpilot")
 }
 
 func (s *SettingsService) Get() AppSettings {

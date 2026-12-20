@@ -1,13 +1,13 @@
-# Packages the HypoMux CPUI desktop (Rust UI + headless Go backend + Core).
+# Packages the LinkPilot CPUI desktop (Rust UI + headless Go backend + Core).
 #
 # What this script does:
 #   * builds (or copies fixture) binaries into <OutputRoot>\staging:
-#       hypomux-ui.exe, hypomux-backend.exe, hypomux-cpui-setup.exe,
-#       bin\hypomux-engine.exe, bin\sing-box.exe, bin\wintun.dll
+#       linkpilot-ui.exe, linkpilot-backend.exe, linkpilot-cpui-setup.exe,
+#       bin\linkpilot-engine.exe, bin\sing-box.exe, bin\wintun.dll
 #   * optionally runs a pre-reserved signing command hook over the staged files
 #   * writes a deterministic manifest and SHA-256 list
 #   * compiles desktop\build\cpui\installer.nsi with makensis when available
-#     and writes HypoMux-CPUI-Setup-<version>.exe + .sha256
+#     and writes LinkPilot-CPUI-Setup-<version>.exe + .sha256
 #
 # What this script never does:
 #   * install/uninstall any system software, including NSIS itself
@@ -46,6 +46,21 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+function Get-LinkPilotEnv {
+    param([string]$Name)
+    # Centralized canonical-first environment lookup. The pre-rename HYPOMUX_*
+    # name is consulted only when the canonical LINKPILOT_* variable is unset.
+    if (-not $Name.StartsWith("LINKPILOT_")) {
+        throw "Get-LinkPilotEnv requires a LINKPILOT_* name: $Name"
+    }
+    $value = [Environment]::GetEnvironmentVariable($Name, "Process")
+    if ($null -eq $value) {
+        $legacyName = "HYPOMUX_" + $Name.Substring("LINKPILOT_".Length)
+        $value = [Environment]::GetEnvironmentVariable($legacyName, "Process")
+    }
+    return $value
+}
 
 function Get-FullPath {
     param([string]$Path)
@@ -159,11 +174,11 @@ $nshVersion = $Matches[1]
 if ($nshVersion -ne $desktopVersion) {
     throw "version mismatch: desktop/VERSION is '$desktopVersion' but version.nsh is '$nshVersion'"
 }
-if ($versionNsh -notmatch '!define\s+HYPOMUX_WINDOWS_VERSION\s+"([^"]+)"') {
-    throw "HYPOMUX_WINDOWS_VERSION missing from $versionNshPath"
+if ($versionNsh -notmatch '!define\s+LINKPILOT_WINDOWS_VERSION\s+"([^"]+)"') {
+    throw "LINKPILOT_WINDOWS_VERSION missing from $versionNshPath"
 }
 if ($Matches[1] -notmatch '^\d+\.\d+\.\d+\.\d+$') {
-    throw "HYPOMUX_WINDOWS_VERSION is not a 4-part version: $($Matches[1])"
+    throw "LINKPILOT_WINDOWS_VERSION is not a 4-part version: $($Matches[1])"
 }
 if (-not $Version) {
     $Version = $desktopVersion
@@ -178,41 +193,56 @@ if (-not $OutputRoot) {
 }
 $stageDir = Join-Path $OutputRoot "staging"
 $stageBinDir = Join-Path $stageDir "bin"
-$installerName = "HypoMux-CPUI-Setup-$Version.exe"
+$installerName = "LinkPilot-CPUI-Setup-$Version.exe"
 $installerPath = Join-Path $OutputRoot $installerName
 
 $skipInstaller = [bool]$StagingOnly -or [bool]$SkipInstaller
 
 $effectiveSignCommand = $SignCommand
 if (-not $effectiveSignCommand) {
-    $effectiveSignCommand = $env:HYPOMUX_CPUI_SIGN_COMMAND
+    $effectiveSignCommand = Get-LinkPilotEnv "LINKPILOT_CPUI_SIGN_COMMAND"
 }
 $effectiveSignInstallerCommand = $SignInstallerCommand
 if (-not $effectiveSignInstallerCommand) {
-    $effectiveSignInstallerCommand = $env:HYPOMUX_CPUI_SIGN_INSTALLER_COMMAND
+    $effectiveSignInstallerCommand = Get-LinkPilotEnv "LINKPILOT_CPUI_SIGN_INSTALLER_COMMAND"
 }
 if ($SignCertificate) {
-    $env:HYPOMUX_CPUI_SIGN_CERTIFICATE = $SignCertificate
+    $env:LINKPILOT_CPUI_SIGN_CERTIFICATE = $SignCertificate
+} else {
+    $resolvedCertificate = Get-LinkPilotEnv "LINKPILOT_CPUI_SIGN_CERTIFICATE"
+    if ($null -ne $resolvedCertificate) {
+        $env:LINKPILOT_CPUI_SIGN_CERTIFICATE = $resolvedCertificate
+    }
 }
 if ($SignThumbprint) {
-    $env:HYPOMUX_CPUI_SIGN_THUMBPRINT = $SignThumbprint
+    $env:LINKPILOT_CPUI_SIGN_THUMBPRINT = $SignThumbprint
+} else {
+    $resolvedThumbprint = Get-LinkPilotEnv "LINKPILOT_CPUI_SIGN_THUMBPRINT"
+    if ($null -ne $resolvedThumbprint) {
+        $env:LINKPILOT_CPUI_SIGN_THUMBPRINT = $resolvedThumbprint
+    }
 }
 if ($TimestampServer) {
-    $env:HYPOMUX_CPUI_TIMESTAMP_SERVER = $TimestampServer
+    $env:LINKPILOT_CPUI_TIMESTAMP_SERVER = $TimestampServer
+} else {
+    $resolvedTimestamp = Get-LinkPilotEnv "LINKPILOT_CPUI_TIMESTAMP_SERVER"
+    if ($null -ne $resolvedTimestamp) {
+        $env:LINKPILOT_CPUI_TIMESTAMP_SERVER = $resolvedTimestamp
+    }
 }
 
 $stagedRelativeNames = @(
-    "hypomux-ui.exe",
-    "hypomux-backend.exe",
-    "hypomux-cpui-setup.exe",
-    "bin/hypomux-engine.exe",
+    "linkpilot-ui.exe",
+    "linkpilot-backend.exe",
+    "linkpilot-cpui-setup.exe",
+    "bin/linkpilot-engine.exe",
     "bin/sing-box.exe",
     "bin/wintun.dll"
 )
 $payloadNames = @(
-    "hypomux-ui.exe",
-    "hypomux-backend.exe",
-    "bin/hypomux-engine.exe",
+    "linkpilot-ui.exe",
+    "linkpilot-backend.exe",
+    "bin/linkpilot-engine.exe",
     "bin/sing-box.exe",
     "bin/wintun.dll"
 )
@@ -220,10 +250,10 @@ $payloadNames = @(
 # Resolve inputs. Build mode writes directly into staging; SkipBuild copies the
 # provided fixtures (or the default local build outputs) for deterministic
 # packaging/staging tests that do not need a full toolchain.
-$defaultUi = Join-Path (Join-Path (Join-Path $repoRoot "ui") "target") "release\hypomux-ui.exe"
-$defaultBackend = Join-Path (Join-Path $repoRoot "desktop") "bin\hypomux-backend.exe"
-$defaultHelper = Join-Path (Join-Path $repoRoot "desktop") "bin\hypomux-cpui-setup.exe"
-$defaultEngine = Join-Path (Join-Path $repoRoot "desktop") "bin\hypomux-engine.exe"
+$defaultUi = Join-Path (Join-Path (Join-Path $repoRoot "ui") "target") "release\linkpilot-ui.exe"
+$defaultBackend = Join-Path (Join-Path $repoRoot "desktop") "bin\linkpilot-backend.exe"
+$defaultHelper = Join-Path (Join-Path $repoRoot "desktop") "bin\linkpilot-cpui-setup.exe"
+$defaultEngine = Join-Path (Join-Path $repoRoot "desktop") "bin\linkpilot-engine.exe"
 $defaultSingBox = Join-Path (Join-Path $repoRoot "bin") "sing-box.exe"
 $defaultWintun = Join-Path (Join-Path $repoRoot "bin") "wintun.dll"
 
@@ -295,12 +325,12 @@ if ($WhatIf) {
     Write-Host "[cpui-package] WhatIf: version=$Version arch=$Arch scope=$InstallScope"
     Write-Host "[cpui-package] WhatIf: staging=$stageDir"
     if (-not $SkipBuild) {
-        Write-Host "[cpui-package] WhatIf: would run go build for engine/backend/helper and cargo build --release --locked --package hypomux-ui"
+        Write-Host "[cpui-package] WhatIf: would run go build for engine/backend/helper and cargo build --release --locked --package linkpilot-ui"
     } else {
         Write-Host "[cpui-package] WhatIf: would copy fixture binaries from -UiBinary/-BackendBinary/-HelperBinary/-EngineBinary/-SingBoxBinary/-WintunDll"
     }
     if ($effectiveSignCommand) {
-        Write-Host "[cpui-package] WhatIf: would run HYPOMUX_CPUI_SIGN_COMMAND over staged binaries (not executed)"
+        Write-Host "[cpui-package] WhatIf: would run LINKPILOT_CPUI_SIGN_COMMAND over staged binaries (not executed)"
     }
     if ($skipInstaller) {
         Write-Host "[cpui-package] WhatIf: would stop after staging (installer skipped)"
@@ -310,7 +340,7 @@ if ($WhatIf) {
         Write-Host "[cpui-package] WhatIf: would compile installer.nsi with $resolvedMakensis -> $installerPath"
     }
     if ($effectiveSignInstallerCommand) {
-        Write-Host "[cpui-package] WhatIf: would run HYPOMUX_CPUI_SIGN_INSTALLER_COMMAND on the installer (not executed)"
+        Write-Host "[cpui-package] WhatIf: would run LINKPILOT_CPUI_SIGN_INSTALLER_COMMAND on the installer (not executed)"
     }
     exit 0
 }
@@ -323,10 +353,10 @@ New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 New-Item -ItemType Directory -Force -Path $stageBinDir | Out-Null
 
 if ($SkipBuild) {
-    Copy-StagedFile -Source $UiBinary -Destination (Join-Path $stageDir "hypomux-ui.exe") -Label "ui"
-    Copy-StagedFile -Source $BackendBinary -Destination (Join-Path $stageDir "hypomux-backend.exe") -Label "backend"
-    Copy-StagedFile -Source $HelperBinary -Destination (Join-Path $stageDir "hypomux-cpui-setup.exe") -Label "helper"
-    Copy-StagedFile -Source $EngineBinary -Destination (Join-Path $stageBinDir "hypomux-engine.exe") -Label "engine"
+    Copy-StagedFile -Source $UiBinary -Destination (Join-Path $stageDir "linkpilot-ui.exe") -Label "ui"
+    Copy-StagedFile -Source $BackendBinary -Destination (Join-Path $stageDir "linkpilot-backend.exe") -Label "backend"
+    Copy-StagedFile -Source $HelperBinary -Destination (Join-Path $stageDir "linkpilot-cpui-setup.exe") -Label "helper"
+    Copy-StagedFile -Source $EngineBinary -Destination (Join-Path $stageBinDir "linkpilot-engine.exe") -Label "engine"
     Copy-StagedFile -Source $SingBoxBinary -Destination (Join-Path $stageBinDir "sing-box.exe") -Label "sing-box"
     Copy-StagedFile -Source $WintunDll -Destination (Join-Path $stageBinDir "wintun.dll") -Label "wintun"
 } else {
@@ -349,31 +379,31 @@ if ($SkipBuild) {
         }
 
         $engineDir = Join-Path $repoRoot "engine"
-        $engineOut = Join-Path $stageBinDir "hypomux-engine.exe"
+        $engineOut = Join-Path $stageBinDir "linkpilot-engine.exe"
         $engineLdflags = "-w -s -X main.version=$Version -X main.commit=$commit"
         Invoke-External -FilePath $GoExe -Arguments @(
             "build", "-trimpath", "-buildvcs=false", "-ldflags", $engineLdflags,
-            "-o", $engineOut, "./cmd/hypomux-engine"
+            "-o", $engineOut, "./cmd/linkpilot-engine"
         ) -WorkingDirectory $engineDir
 
         $desktopDir = Join-Path $repoRoot "desktop"
-        $backendOut = Join-Path $stageDir "hypomux-backend.exe"
+        $backendOut = Join-Path $stageDir "linkpilot-backend.exe"
         Invoke-External -FilePath $GoExe -Arguments @(
             "build", "-trimpath", "-buildvcs=false", "-ldflags", "-w -s",
-            "-o", $backendOut, "./cmd/hypomux-backend"
+            "-o", $backendOut, "./cmd/linkpilot-backend"
         ) -WorkingDirectory $desktopDir
 
-        $helperOut = Join-Path $stageDir "hypomux-cpui-setup.exe"
+        $helperOut = Join-Path $stageDir "linkpilot-cpui-setup.exe"
         Invoke-External -FilePath $GoExe -Arguments @(
             "build", "-trimpath", "-buildvcs=false", "-ldflags", "-w -s",
-            "-o", $helperOut, "./cmd/hypomux-cpui-setup"
+            "-o", $helperOut, "./cmd/linkpilot-cpui-setup"
         ) -WorkingDirectory $desktopDir
 
         $uiDir = Join-Path $repoRoot "ui"
         Invoke-External -FilePath $CargoExe -Arguments @(
-            "build", "--release", "--locked", "--package", "hypomux-ui"
+            "build", "--release", "--locked", "--package", "linkpilot-ui"
         ) -WorkingDirectory $uiDir
-        Copy-StagedFile -Source $defaultUi -Destination (Join-Path $stageDir "hypomux-ui.exe") -Label "ui"
+        Copy-StagedFile -Source $defaultUi -Destination (Join-Path $stageDir "linkpilot-ui.exe") -Label "ui"
         Copy-StagedFile -Source $defaultSingBox -Destination (Join-Path $stageBinDir "sing-box.exe") -Label "sing-box"
         Copy-StagedFile -Source $defaultWintun -Destination (Join-Path $stageBinDir "wintun.dll") -Label "wintun"
     } finally {
@@ -417,7 +447,7 @@ foreach ($relative in $stagedRelativeNames) {
 
 $manifest = [ordered]@{
     schema_version = 1
-    product = "HypoMux CPUI"
+    product = "LinkPilot CPUI"
     version = $Version
     arch = $Arch
     install_scope = $InstallScope
@@ -434,11 +464,11 @@ $manifest = [ordered]@{
         installer_command_configured = [bool]$effectiveSignInstallerCommand
         executed = $signingExecuted
         reserved_env = @(
-            "HYPOMUX_CPUI_SIGN_COMMAND",
-            "HYPOMUX_CPUI_SIGN_INSTALLER_COMMAND",
-            "HYPOMUX_CPUI_SIGN_CERTIFICATE",
-            "HYPOMUX_CPUI_SIGN_THUMBPRINT",
-            "HYPOMUX_CPUI_TIMESTAMP_SERVER"
+            "LINKPILOT_CPUI_SIGN_COMMAND",
+            "LINKPILOT_CPUI_SIGN_INSTALLER_COMMAND",
+            "LINKPILOT_CPUI_SIGN_CERTIFICATE",
+            "LINKPILOT_CPUI_SIGN_THUMBPRINT",
+            "LINKPILOT_CPUI_TIMESTAMP_SERVER"
         )
     }
 }
@@ -480,9 +510,9 @@ Write-Host "[cpui-package] makensis=$resolvedMakensis version=$makensisVersion"
 
 $makensisArgs = @(
     "/V2",
-    "/DHYPOMUX_CPUI_ARCH=$Arch",
-    "/DHYPOMUX_CPUI_STAGE_DIR=$stageDir",
-    "/DHYPOMUX_INSTALLER_OUTFILE=$installerPath"
+    "/DLINKPILOT_CPUI_ARCH=$Arch",
+    "/DLINKPILOT_CPUI_STAGE_DIR=$stageDir",
+    "/DLINKPILOT_INSTALLER_OUTFILE=$installerPath"
 )
 if ($InstallScope -eq "user") {
     $makensisArgs += "/DWAILS_INSTALL_SCOPE=user"

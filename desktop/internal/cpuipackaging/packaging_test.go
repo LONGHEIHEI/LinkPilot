@@ -50,33 +50,33 @@ func TestCPUINSISInstallerSafetyAndLayout(t *testing.T) {
 	script := readRepoFile(t, "desktop/build/cpui/installer.nsi")
 	requireContainsAll(t, "installer.nsi", script,
 		"Unicode true",
-		`!define PRODUCT_EXECUTABLE "hypomux-ui.exe"`,
-		`!define HYPOMUX_CPUI_SETUP_EXE "hypomux-cpui-setup.exe"`,
+		`!define PRODUCT_EXECUTABLE "linkpilot-ui.exe"`,
+		`!define LINKPILOT_CPUI_SETUP_EXE "linkpilot-cpui-setup.exe"`,
 		`!include "${__FILEDIR__}\..\windows\nsis\version.nsh"`,
 		`!include "${__FILEDIR__}\..\windows\nsis\install-directory.nsh"`,
 		`!include "${__FILEDIR__}\..\windows\nsis\wails_tools.nsh"`,
-		`compute-payload-hashes.ps1" -StageDir "${HYPOMUX_CPUI_STAGE_DIR}"`,
+		`compute-payload-hashes.ps1" -StageDir "${LINKPILOT_CPUI_STAGE_DIR}"`,
 		`--layout cpui`,
-		`--payload-sha256 "${HYPOMUX_PAYLOAD_SHA256}"`,
+		`--payload-sha256 "${LINKPILOT_PAYLOAD_SHA256}"`,
 		`stop-core-for-upgrade.ps1`,
 		`compare-install-directories.ps1`,
 		`legacy-v22-recover.ps1`,
-		`File /oname=hypomux-ui.exe "${HYPOMUX_CPUI_STAGE_DIR}\hypomux-ui.exe"`,
-		`File /oname=hypomux-backend.exe "${HYPOMUX_CPUI_STAGE_DIR}\hypomux-backend.exe"`,
-		`File /oname=hypomux-engine.exe "${HYPOMUX_CPUI_STAGE_DIR}\bin\hypomux-engine.exe"`,
-		`File /oname=sing-box.exe "${HYPOMUX_CPUI_STAGE_DIR}\bin\sing-box.exe"`,
-		`File /oname=wintun.dll "${HYPOMUX_CPUI_STAGE_DIR}\bin\wintun.dll"`,
-		`File /oname=${HYPOMUX_CPUI_SETUP_EXE} "${HYPOMUX_CPUI_STAGE_DIR}\${HYPOMUX_CPUI_SETUP_EXE}"`,
+		`File /oname=linkpilot-ui.exe "${LINKPILOT_CPUI_STAGE_DIR}\linkpilot-ui.exe"`,
+		`File /oname=linkpilot-backend.exe "${LINKPILOT_CPUI_STAGE_DIR}\linkpilot-backend.exe"`,
+		`File /oname=linkpilot-engine.exe "${LINKPILOT_CPUI_STAGE_DIR}\bin\linkpilot-engine.exe"`,
+		`File /oname=sing-box.exe "${LINKPILOT_CPUI_STAGE_DIR}\bin\sing-box.exe"`,
+		`File /oname=wintun.dll "${LINKPILOT_CPUI_STAGE_DIR}\bin\wintun.dll"`,
+		`File /oname=${LINKPILOT_CPUI_SETUP_EXE} "${LINKPILOT_CPUI_STAGE_DIR}\${LINKPILOT_CPUI_SETUP_EXE}"`,
 		`#!finalize 'signtool`,
 		`#!uninstfinalize 'signtool`,
-		`HypoMuxWriteRegistration`,
+		`LinkPilotWriteRegistration`,
 		`StopCoreServiceForUpgrade`,
 		`RollbackSetupTransaction`,
 		`RecoverInterruptedSetup`,
-		`StrCpy $HypoMuxSetupOperation "install-service"`,
-		`install-service --desktop "$INSTDIR\hypomux-ui.exe"`,
-		`"$INSTDIR\hypomux-backend.exe" --core-service-self-test`,
-		`StrCpy $HypoMuxSetupOperation "health-check"`,
+		`StrCpy $LinkPilotSetupOperation "install-service"`,
+		`install-service --desktop "$INSTDIR\linkpilot-ui.exe"`,
+		`"$INSTDIR\linkpilot-backend.exe" --core-service-self-test`,
+		`StrCpy $LinkPilotSetupOperation "health-check"`,
 		`CoreServiceInstalling`,
 		`CoreServiceInstallFailed`,
 	)
@@ -108,12 +108,13 @@ func TestCPUINSISInstallerSafetyAndLayout(t *testing.T) {
 		t.Fatalf("installer.nsi passes --layout cpui only %d times", got)
 	}
 
-	// Every taskkill invocation must target an exact HypoMux-owned image or the
-	// exact HypoMuxCore service; never arbitrary processes.
+	// Every taskkill invocation must target an exact LinkPilot-owned image
+	// (current or pre-rename) or the exact current/legacy Core service; never
+	// arbitrary processes.
 	allowedTaskkill := []*regexp.Regexp{
-		regexp.MustCompile(`taskkill\.exe"\s+/F\s+/IM\s+"(hypomux-ui|hypomux-backend|hypomux)\.exe"`),
-		regexp.MustCompile(`taskkill\.exe"\s+/IM\s+"(hypomux-ui|hypomux-backend|hypomux)\.exe"\s+/T\s+/F`),
-		regexp.MustCompile(`taskkill\.exe"\s+/F\s+/FI\s+"SERVICES eq \$\{HYPOMUX_CORE_SERVICE\}"`),
+		regexp.MustCompile(`taskkill\.exe"\s+/F\s+/IM\s+"(linkpilot-ui|linkpilot-backend|linkpilot|hypomux-ui|hypomux-backend|hypomux)\.exe"`),
+		regexp.MustCompile(`taskkill\.exe"\s+/IM\s+"(linkpilot-ui|linkpilot-backend|linkpilot|hypomux-ui|hypomux-backend|hypomux)\.exe"\s+/T\s+/F`),
+		regexp.MustCompile(`taskkill\.exe"\s+/F\s+/FI\s+"SERVICES eq (\$\{LINKPILOT_CORE_SERVICE\}|\$\{LINKPILOT_LEGACY_CORE_SERVICE\}|\$3)"`),
 	}
 	for _, line := range strings.Split(script, "\n") {
 		if !strings.Contains(line, "taskkill.exe") {
@@ -130,24 +131,47 @@ func TestCPUINSISInstallerSafetyAndLayout(t *testing.T) {
 			t.Fatalf("installer.nsi has an unapproved taskkill invocation: %s", strings.TrimSpace(line))
 		}
 	}
+	// $3 is only ever assigned one of the two exact application-owned service
+	// names before StopCoreServiceForUpgradeOne passes it to sc.exe/taskkill.
+	serviceNameAssignments := 0
+	for _, line := range strings.Split(script, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "StrCpy $3") {
+			continue
+		}
+		serviceNameAssignments++
+		if trimmed != `StrCpy $3 "${LINKPILOT_CORE_SERVICE}"` &&
+			trimmed != `StrCpy $3 "${LINKPILOT_LEGACY_CORE_SERVICE}"` {
+			t.Fatalf("installer.nsi assigns $3 to an unexpected value: %s", trimmed)
+		}
+	}
+	if serviceNameAssignments != 2 {
+		t.Fatalf("installer.nsi service-name assignments = %d, want 2", serviceNameAssignments)
+	}
 
-	// netsh is only allowed for removing the app-owned NAT detection rule.
+	// netsh is only allowed for removing the app-owned NAT detection rule. The
+	// pre-rename rule is removed by its exact name without a program filter so
+	// an old executable path can still be cleaned up.
 	for _, line := range strings.Split(script, "\n") {
 		if !strings.Contains(line, "netsh.exe") {
 			continue
 		}
-		if !strings.Contains(line, `advfirewall firewall delete rule name="HypoMux NAT Type Detection"`) ||
-			!strings.Contains(line, `program="$INSTDIR\`) {
+		canonicalRule := strings.Contains(line, `advfirewall firewall delete rule name="LinkPilot NAT Type Detection"`) &&
+			strings.Contains(line, `program="$INSTDIR\`)
+		legacyRule := strings.Contains(line, `advfirewall firewall delete rule name="HypoMux NAT Type Detection"`)
+		if !canonicalRule && !legacyRule {
 			t.Fatalf("installer.nsi has an unapproved netsh invocation: %s", strings.TrimSpace(line))
 		}
 	}
 
-	// schtasks is only allowed for deleting the legacy app-owned autostart task.
+	// schtasks is only allowed for deleting the app-owned autostart task
+	// (current name or pre-rename name).
 	for _, line := range strings.Split(script, "\n") {
 		if !strings.Contains(line, "schtasks.exe") {
 			continue
 		}
-		if !strings.Contains(line, `/Delete /TN "\HypoMuxAutoStart" /F`) {
+		if !strings.Contains(line, `/Delete /TN "\LinkPilotAutoStart" /F`) &&
+			!strings.Contains(line, `/Delete /TN "\HypoMuxAutoStart" /F`) {
 			t.Fatalf("installer.nsi has an unapproved schtasks invocation: %s", strings.TrimSpace(line))
 		}
 	}
@@ -163,25 +187,25 @@ func TestCPUINSISInstallerSafetyAndLayout(t *testing.T) {
 	order := []string{
 		"Call StageSetupPayload",
 		"Call DetermineInstallPathChange",
-		`StrCpy $HypoMuxSetupOperation "begin"`,
+		`StrCpy $LinkPilotSetupOperation "begin"`,
 		"Call RunSetupTransaction",
-		`StrCpy $HypoMuxSetupActive "1"`,
-		"Call CloseRunningHypoMux",
+		`StrCpy $LinkPilotSetupActive "1"`,
+		"Call CloseRunningLinkPilot",
 		"Call StopCoreServiceForUpgrade",
 		"Call RecoverPreviousInstallation",
 		"Call RecoverLegacyV22Network",
 		"Call RecoverCPUIInstallations",
 		"Call StopCoreProcessesForUpgrade",
-		`StrCpy $HypoMuxSetupOperation "apply"`,
+		`StrCpy $LinkPilotSetupOperation "apply"`,
 		"Call RunSetupTransaction",
-		`StrCpy $HypoMuxSetupOperation "install-service"`,
-		`install-service --desktop "$INSTDIR\hypomux-ui.exe"`,
-		`StrCpy $HypoMuxSetupOperation "health-check"`,
-		`"$INSTDIR\hypomux-backend.exe" --core-service-self-test`,
-		`StrCpy $HypoMuxSetupOperation "commit"`,
+		`StrCpy $LinkPilotSetupOperation "install-service"`,
+		`install-service --desktop "$INSTDIR\linkpilot-ui.exe"`,
+		`StrCpy $LinkPilotSetupOperation "health-check"`,
+		`"$INSTDIR\linkpilot-backend.exe" --core-service-self-test`,
+		`StrCpy $LinkPilotSetupOperation "commit"`,
 		"Call RemoveLegacyInstallations",
 		"Call RemovePreviousInstallation",
-		`Delete "$INSTDIR\hypomux.exe"`,
+		`Delete "$INSTDIR\linkpilot.exe"`,
 		"Call RestoreAutostart",
 		"SetErrorLevel 0",
 	}
@@ -200,14 +224,34 @@ func TestCPUINSISInstallerSafetyAndLayout(t *testing.T) {
 		t.Fatalf("install section calls RunSetupTransaction only %d times", got)
 	}
 
+	requireContainsAll(t, "installer.nsi", script,
+		`!define LINKPILOT_LEGACY_CORE_SERVICE "HypoMuxCore"`,
+		`!define LINKPILOT_LEGACY_CORE_POLICY_KEY "Software\HypoMux\CoreServicePolicy"`,
+		`advfirewall firewall delete rule name="HypoMux NAT Type Detection"`,
+		`/Delete /TN "\HypoMuxAutoStart" /F`,
+		`"$PROGRAMFILES64\HypoMux\bin\hypomux-engine.exe" recover`,
+		`"$PROGRAMFILES64\HypoMux\HypoMux\bin\hypomux-engine.exe" recover`,
+		`nsExec::ExecToStack /TIMEOUT=120000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\legacy-v22-recover.ps1" -InstallRoot "$PROGRAMFILES64\HypoMux" -DataRoot "$PROFILE\.hypomux"'`,
+		`!insertmacro LinkPilotRemoveLegacyOwnedFiles "$INSTDIR"`,
+		`!insertmacro LinkPilotRemoveLegacyCoreFiles`,
+	)
 	requireContainsAll(t, "uninstall section", uninstallSection,
+		`taskkill.exe" /IM "linkpilot-ui.exe" /T /F`,
+		`taskkill.exe" /IM "linkpilot-backend.exe" /T /F`,
 		`taskkill.exe" /IM "hypomux-ui.exe" /T /F`,
 		`taskkill.exe" /IM "hypomux-backend.exe" /T /F`,
+		`taskkill.exe" /IM "hypomux.exe" /T /F`,
+		`"$INSTDIR\linkpilot-backend.exe" --recover-network`,
+		`"$INSTDIR\bin\linkpilot-engine.exe" recover`,
 		`"$INSTDIR\hypomux-backend.exe" --recover-network`,
+		`"$INSTDIR\hypomux.exe" --recover-network`,
 		`"$INSTDIR\bin\hypomux-engine.exe" recover`,
-		`Delete "$INSTDIR\hypomux-ui.exe"`,
-		`Delete "$INSTDIR\hypomux-backend.exe"`,
-		`Delete "$INSTDIR\hypomux.exe"`,
+		`Delete "$INSTDIR\linkpilot-ui.exe"`,
+		`Delete "$INSTDIR\linkpilot-backend.exe"`,
+		`Delete "$INSTDIR\linkpilot.exe"`,
+		`!insertmacro LinkPilotRemoveLegacyOwnedFiles "$INSTDIR"`,
+		`!insertmacro LinkPilotRemoveLegacyCoreFiles`,
+		`DeleteRegKey HKLM "${LINKPILOT_LEGACY_CORE_POLICY_KEY}"`,
 		`RMDir "$INSTDIR"`,
 	)
 	requireContainsNone(t, "uninstall section", uninstallSection, `RMDir /r`, `Remove-Item`)
@@ -223,27 +267,37 @@ func TestCPUIPackageScriptStaticContract(t *testing.T) {
 		"[string]$Makensis",
 		"[string]$SignCommand",
 		"[string]$SignInstallerCommand",
-		"HYPOMUX_CPUI_SIGN_COMMAND",
-		"HYPOMUX_CPUI_SIGN_INSTALLER_COMMAND",
-		"HYPOMUX_CPUI_SIGN_CERTIFICATE",
-		"HYPOMUX_CPUI_SIGN_THUMBPRINT",
-		"HYPOMUX_CPUI_TIMESTAMP_SERVER",
+		"LINKPILOT_CPUI_SIGN_COMMAND",
+		"LINKPILOT_CPUI_SIGN_INSTALLER_COMMAND",
+		"LINKPILOT_CPUI_SIGN_CERTIFICATE",
+		"LINKPILOT_CPUI_SIGN_THUMBPRINT",
+		"LINKPILOT_CPUI_TIMESTAMP_SERVER",
+		"function Get-LinkPilotEnv",
+		`$legacyName = "HYPOMUX_" + $Name.Substring("LINKPILOT_".Length)`,
+		`Get-LinkPilotEnv "LINKPILOT_CPUI_SIGN_COMMAND"`,
+		`Get-LinkPilotEnv "LINKPILOT_CPUI_SIGN_INSTALLER_COMMAND"`,
+		`Get-LinkPilotEnv "LINKPILOT_CPUI_SIGN_CERTIFICATE"`,
+		`Get-LinkPilotEnv "LINKPILOT_CPUI_SIGN_THUMBPRINT"`,
+		`Get-LinkPilotEnv "LINKPILOT_CPUI_TIMESTAMP_SERVER"`,
+		`$env:LINKPILOT_CPUI_SIGN_CERTIFICATE = $resolvedCertificate`,
+		`$env:LINKPILOT_CPUI_SIGN_THUMBPRINT = $resolvedThumbprint`,
+		`$env:LINKPILOT_CPUI_TIMESTAMP_SERVER = $resolvedTimestamp`,
 		"desktop/VERSION",
 		"INFO_PRODUCTVERSION",
 		"version mismatch",
-		"HypoMux-CPUI-Setup-$Version.exe",
+		"LinkPilot-CPUI-Setup-$Version.exe",
 		"cargo",
 		"build",
 		"--release",
 		"--locked",
 		"--package",
-		"hypomux-ui",
-		"./cmd/hypomux-backend",
-		"./cmd/hypomux-cpui-setup",
-		"./cmd/hypomux-engine",
-		"/DHYPOMUX_CPUI_ARCH=$Arch",
-		"/DHYPOMUX_CPUI_STAGE_DIR=$stageDir",
-		"/DHYPOMUX_INSTALLER_OUTFILE=$installerPath",
+		"linkpilot-ui",
+		"./cmd/linkpilot-backend",
+		"./cmd/linkpilot-cpui-setup",
+		"./cmd/linkpilot-engine",
+		"/DLINKPILOT_CPUI_ARCH=$Arch",
+		"/DLINKPILOT_CPUI_STAGE_DIR=$stageDir",
+		"/DLINKPILOT_INSTALLER_OUTFILE=$installerPath",
 		"makensis",
 		"cpui-package-manifest.json",
 		"SHA256SUMS.txt",
@@ -251,7 +305,15 @@ func TestCPUIPackageScriptStaticContract(t *testing.T) {
 		"if (-not $resolvedMakensis)",
 		"Pass -AllowMissingMakensis or -StagingOnly",
 	)
+	// The canonical LINKPILOT_* process env must always be consulted before the
+	// legacy HYPOMUX_* fallback, and the script only writes canonical names.
+	canonicalLookup := strings.Index(script, `$value = [Environment]::GetEnvironmentVariable($Name, "Process")`)
+	legacyLookup := strings.Index(script, `$legacyName = "HYPOMUX_" + $Name.Substring("LINKPILOT_".Length)`)
+	if canonicalLookup < 0 || legacyLookup < 0 || canonicalLookup > legacyLookup {
+		t.Fatal("package.ps1 must look up LINKPILOT_* before falling back to HYPOMUX_*")
+	}
 	requireContainsNone(t, "package.ps1", script,
+		"env:HYPOMUX_",
 		"choco",
 		"winget",
 		"msiexec",
@@ -293,8 +355,8 @@ func TestCPUIWorkflowStaticContract(t *testing.T) {
 		"actions/setup-go@v7",
 		"go -C desktop vet",
 		"go -C desktop test ./internal/headless ./internal/services/... ./internal/setup/... ./internal/cpuipackaging",
-		"./cmd/hypomux-backend",
-		"./cmd/hypomux-cpui-setup",
+		"./cmd/linkpilot-backend",
+		"./cmd/linkpilot-cpui-setup",
 		"cargo fmt --all -- --check",
 		"cargo clippy --workspace --all-targets --locked -- -D warnings",
 		"cargo test --workspace --locked",
@@ -305,7 +367,7 @@ func TestCPUIWorkflowStaticContract(t *testing.T) {
 		"actions/upload-artifact@v7",
 		"cpui-package-manifest.json",
 		"SHA256SUMS.txt",
-		"HypoMux-CPUI-Setup-*.exe",
+		"LinkPilot-CPUI-Setup-*.exe",
 		"contents: read",
 	)
 	requireContainsNone(t, "cpui.yml", workflow,
@@ -426,20 +488,26 @@ func TestCPUIReleaseWorkflowStaticContract(t *testing.T) {
 		packageScript,
 		`-OutputRoot "$env:RUNNER_TEMP\cpui-release"`,
 		"-Makensis $env:MAKENSIS",
-		"HYPOMUX_CPUI_SIGN_COMMAND",
-		"HYPOMUX_CPUI_SIGN_INSTALLER_COMMAND",
-		"HYPOMUX_CPUI_SIGN_CERTIFICATE",
-		"HYPOMUX_CPUI_SIGN_THUMBPRINT",
-		"HYPOMUX_CPUI_TIMESTAMP_SERVER",
+		"LINKPILOT_CPUI_SIGN_COMMAND",
+		"LINKPILOT_CPUI_SIGN_INSTALLER_COMMAND",
+		"LINKPILOT_CPUI_SIGN_CERTIFICATE",
+		"LINKPILOT_CPUI_SIGN_THUMBPRINT",
+		"LINKPILOT_CPUI_TIMESTAMP_SERVER",
+		`LINKPILOT_CPUI_SIGN_COMMAND: ${{ secrets.LINKPILOT_CPUI_SIGN_COMMAND || secrets.HYPOMUX_CPUI_SIGN_COMMAND }}`,
+		`LINKPILOT_CPUI_SIGN_INSTALLER_COMMAND: ${{ secrets.LINKPILOT_CPUI_SIGN_INSTALLER_COMMAND || secrets.HYPOMUX_CPUI_SIGN_INSTALLER_COMMAND }}`,
+		`LINKPILOT_CPUI_SIGN_CERTIFICATE: ${{ secrets.LINKPILOT_CPUI_SIGN_CERTIFICATE || secrets.HYPOMUX_CPUI_SIGN_CERTIFICATE }}`,
+		`LINKPILOT_CPUI_SIGN_THUMBPRINT: ${{ secrets.LINKPILOT_CPUI_SIGN_THUMBPRINT || secrets.HYPOMUX_CPUI_SIGN_THUMBPRINT }}`,
+		`LINKPILOT_CPUI_TIMESTAMP_SERVER: ${{ secrets.LINKPILOT_CPUI_TIMESTAMP_SERVER || secrets.HYPOMUX_CPUI_TIMESTAMP_SERVER }}`,
 		"go -C desktop run ./cmd/release-version",
 		"go -C desktop run ./cmd/update-manifest-sign",
 		"UPDATE_MANIFEST_ED25519_PRIVATE_KEY",
+		`UPDATE_MANIFEST_ED25519_PRIVATE_KEY: ${{ secrets.LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.HYPOMUX_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.UPDATE_MANIFEST_ED25519_PRIVATE_KEY }}`,
 		"secrets.CNB_TOKEN",
 		"secrets.GITHUB_TOKEN",
-		"cpui-update-channel",
-		"cpui-update-channel-preview",
-		"HypoMux-CPUI-Setup-${VERSION}.exe",
-		"HypoMux-CPUI-Setup-*.exe",
+		"linkpilot-cpui-update-channel",
+		"linkpilot-cpui-update-channel-preview",
+		"LinkPilot-CPUI-Setup-${VERSION}.exe",
+		"LinkPilot-CPUI-Setup-*.exe",
 		"schema_version: 1",
 		"latest.json.sig",
 		"cpui-package-manifest.json",
@@ -467,34 +535,34 @@ func TestCPUIReleaseWorkflowStaticContract(t *testing.T) {
 		"netsh",
 		"reg add",
 		"explorer.exe",
-		"HypoMux_Setup_",
+		"LinkPilot_Setup_",
 		"Create-Release",
 	)
 }
 
 func TestCPUIUpdateChannelEditionStaticContract(t *testing.T) {
-	client := readRepoFile(t, "ui/crates/hypomux-ipc/src/client.rs")
+	client := readRepoFile(t, "ui/crates/linkpilot-ipc/src/client.rs")
 	requireContainsAll(t, "client.rs", client,
-		`.env("HYPOMUX_EDITION", "cpui")`,
+		`.env("LINKPILOT_EDITION", "cpui")`,
 	)
-	pages := readRepoFile(t, "ui/crates/hypomux-ui/src/pages_prefs.rs")
+	pages := readRepoFile(t, "ui/crates/linkpilot-ui/src/pages_prefs.rs")
 	requireContainsAll(t, "pages_prefs.rs", pages,
 		"CPUI 独立更新通道",
 		"CPUI update channel",
-		"仅检查 cpui-update-channel",
-		"HypoMux-CPUI-Setup-<版本>.exe",
+		"仅检查 linkpilot-cpui-update-channel",
+		"LinkPilot-CPUI-Setup-<版本>.exe",
 		"Wails installers are never downloaded",
 		"下载 CPUI 安装包",
 		"Download CPUI installer",
 		"CPUI 安装包",
 		"运行 CPUI 安装程序",
 		"Run CPUI installer",
-		"运行 CPUI 安装程序并退出 HypoMux？",
-		"Run CPUI installer and quit HypoMux?",
+		"运行 CPUI 安装程序并退出 LinkPilot？",
+		"Run CPUI installer and quit LinkPilot?",
 		"不会安装 Wails 版本",
 		"no Wails installer is used",
 	)
-	main := readRepoFile(t, "ui/crates/hypomux-ui/src/main.rs")
+	main := readRepoFile(t, "ui/crates/linkpilot-ui/src/main.rs")
 	requireContainsAll(t, "main.rs", main,
 		"CPUI 安装包已下载",
 		"CPUI installer downloaded",
@@ -507,9 +575,10 @@ func TestWailsWorkflowPreservedForCPUIRelease(t *testing.T) {
 	wails := readRepoFile(t, ".github/workflows/build.yml")
 	requireContainsAll(t, "build.yml", wails,
 		"wails3 task windows:package",
-		"HypoMux_Setup_${version}.exe",
+		"LinkPilot_Setup_${version}.exe",
 		"signpath/github-action-submit-signing-request@v2",
 		"UPDATE_MANIFEST_ED25519_PRIVATE_KEY",
+		`UPDATE_MANIFEST_ED25519_PRIVATE_KEY: ${{ secrets.LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.HYPOMUX_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.UPDATE_MANIFEST_ED25519_PRIVATE_KEY }}`,
 		"steps.version.outputs.channel",
 		"Verify production installer trust policy",
 	)
