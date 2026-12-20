@@ -26,6 +26,11 @@ pub(crate) const PAGE_HEADER_SUBTITLE: f32 = 13.0;
 pub(crate) const STAT_TILE_MIN_WIDTH: f32 = 156.0;
 pub(crate) const STAT_VALUE_SIZE: f32 = 24.0;
 pub(crate) const KV_LABEL_WIDTH: f32 = 190.0;
+pub(crate) const KV_COMPACT_LABEL_WIDTH: f32 = 96.0;
+pub(crate) const OVERVIEW_TWO_COLUMN_MIN_WIDTH: f32 = 900.0;
+pub(crate) const OVERVIEW_COLUMN_GAP: f32 = 12.0;
+pub(crate) const OVERVIEW_SLIDER_TWO_COL_WIDTH: f32 = 112.0;
+pub(crate) const OVERVIEW_SLIDER_SINGLE_COL_WIDTH: f32 = 180.0;
 pub(crate) const NOTICE_RADIUS: f32 = 6.0;
 pub(crate) const GROUP_PADDING: f32 = 14.0;
 pub(crate) const CONTROL_HEIGHT: f32 = 30.0;
@@ -146,6 +151,38 @@ pub(crate) fn page_group(page: Page, lang: Lang) -> &'static str {
             tr(lang, "网络与工具", "Network & Tools")
         }
         Page::Settings | Page::Appearance | Page::About => tr(lang, "应用", "Application"),
+    }
+}
+
+/// Equal column count for the Overview panel grid at an available page content
+/// width: two 50/50 columns when wide, one ordered stack when narrow.
+pub(crate) fn overview_columns(available_width: f32) -> u32 {
+    if available_width >= OVERVIEW_TWO_COLUMN_MIN_WIDTH {
+        2
+    } else {
+        1
+    }
+}
+
+/// Page content width inside the shell for a logical window width, mirroring
+/// the sidebar, divider and scroll padding used by the root layout.
+#[cfg(test)]
+pub(crate) fn overview_page_content_width(window_width: f32, compact_nav: bool) -> f32 {
+    let sidebar = if compact_nav {
+        SIDEBAR_COMPACT_WIDTH
+    } else {
+        SIDEBAR_WIDTH
+    };
+    (window_width - sidebar - 1.0 - CONTENT_PADDING * 2.0).max(0.0)
+}
+
+/// Adapter weight slider width chosen from the active Overview column count so
+/// half-width panels keep room for adapter names and metadata.
+pub(crate) fn overview_adapter_slider_width(columns: u32) -> f32 {
+    if columns >= 2 {
+        OVERVIEW_SLIDER_TWO_COL_WIDTH
+    } else {
+        OVERVIEW_SLIDER_SINGLE_COL_WIDTH
     }
 }
 
@@ -714,6 +751,70 @@ mod tests {
         assert!((24.0..=26.0).contains(&STAT_VALUE_SIZE));
         assert!((14.0..=16.0).contains(&GROUP_PADDING));
         assert_eq!(STAT_TILE_MIN_WIDTH, 156.0);
+        assert_eq!(KV_COMPACT_LABEL_WIDTH, 96.0);
+        const { assert!(KV_COMPACT_LABEL_WIDTH < KV_LABEL_WIDTH) };
+    }
+
+    #[test]
+    fn overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940() {
+        let wide = overview_page_content_width(1280.0, false);
+        let narrow = overview_page_content_width(940.0, false);
+        assert!((wide - 1021.0).abs() < 0.01);
+        assert!((narrow - 681.0).abs() < 0.01);
+        assert_eq!(overview_columns(wide), 2);
+        assert_eq!(overview_columns(narrow), 1);
+        assert_eq!(overview_columns(OVERVIEW_TWO_COLUMN_MIN_WIDTH), 2);
+        assert_eq!(overview_columns(OVERVIEW_TWO_COLUMN_MIN_WIDTH - 0.01), 1);
+        assert_eq!(
+            overview_columns(overview_page_content_width(1280.0, true)),
+            2
+        );
+        assert_eq!(
+            overview_columns(overview_page_content_width(940.0, true)),
+            1
+        );
+        assert_eq!(
+            overview_adapter_slider_width(2),
+            OVERVIEW_SLIDER_TWO_COL_WIDTH
+        );
+        assert_eq!(
+            overview_adapter_slider_width(1),
+            OVERVIEW_SLIDER_SINGLE_COL_WIDTH
+        );
+        const { assert!(OVERVIEW_SLIDER_TWO_COL_WIDTH < OVERVIEW_SLIDER_SINGLE_COL_WIDTH) };
+
+        let src = include_str!("pages.rs");
+        let overview = src
+            .split("fn page_overview(")
+            .nth(1)
+            .expect("page_overview exists")
+            .split("fn page_connections(")
+            .next()
+            .expect("page_connections follows page_overview");
+        assert!(overview.contains("overview_columns(ui.available_width())"));
+        assert!(overview.contains("ui.grid_cols(columns)"));
+        assert!(overview.contains(".items_stretch()"));
+        assert!(overview.contains("overview_adapter_slider_width(columns)"));
+        assert!(overview.contains("kv_compact("));
+        assert!(overview.contains(concat!("Engine unavailable", ".")));
+        assert!(!overview.contains(concat!(".w(", "360.0)")));
+        assert!(!overview.contains(concat!(".min_w(", "300.0)")));
+        let engine = overview
+            .find("tr(lang, \"引擎\", \"Engine\")")
+            .expect("engine panel");
+        let scheduling = overview
+            .find("tr(lang, \"调度与网卡\", \"Scheduling & adapters\")")
+            .expect("scheduling panel");
+        let tray = overview
+            .find("tr(lang, \"托盘与关闭行为\", \"Tray & close behavior\")")
+            .expect("tray panel");
+        let runtime = overview
+            .find("tr(lang, \"运行环境\", \"Runtime\")")
+            .expect("runtime panel");
+        assert!(
+            engine < scheduling && scheduling < tray && tray < runtime,
+            "overview panels must stack in the agreed order"
+        );
     }
 
     #[test]

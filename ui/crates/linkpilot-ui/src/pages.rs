@@ -11,7 +11,8 @@ use serde_json::{json, Value};
 use crate::design::{
     action_row, action_row_end, danger_button_theme, disabled_button_theme, empty_state,
     group_surface, group_surface_with, info_tip, meta_pair, notice, notice_with_detail,
-    page_header_with, stat_tile, status_text,
+    overview_adapter_slider_width, overview_columns, page_header_with, stat_tile, status_text,
+    OVERVIEW_COLUMN_GAP,
 };
 pub(crate) use crate::design::{alert_error, field_label, loading_row};
 use crate::models::*;
@@ -228,126 +229,128 @@ impl UiApp {
             });
         });
 
-        group_surface(ui, |ui| {
-            ui.row().w_fill().items_center().gap(8).children(|ui| {
-                ui.heading(tr(lang, "引擎", "Engine"));
-                let (tone, phase_text) = if phase == "running" {
-                    (Tone::Success, phase.clone())
-                } else if phase == "starting" || phase == "stopping" {
-                    (Tone::Warning, phase.clone())
-                } else {
-                    (Tone::Neutral, phase.clone())
-                };
-                status_text(ui, tone, &phase_text);
-                ui.spacer();
-            });
-            if let Some(error) = self.engine_err.clone() {
-                if self.engine_unavailable {
-                    notice_with_detail(
-                        ui,
-                        lang,
-                        Tone::Warning,
-                        None,
-                        tr(
-                            lang,
-                            "引擎服务暂不可用，可能正在切换模式。",
-                            "Engine service is temporarily unavailable; a mode switch may be in progress.",
-                        ),
-                        &error,
-                    );
-                } else {
-                    alert_error(
-                        ui,
-                        lang,
-                        "引擎状态读取失败",
-                        "Engine snapshot failed",
-                        &error,
-                    );
-                }
-            }
-            let mut start_mode = if mode == "proxy" {
-                "proxy".to_string()
-            } else {
-                "tun".to_string()
-            };
-            ui.row()
-                .w_fill()
-                .gap(10)
-                .items_end()
-                .flex_wrap()
-                .children(|ui| {
-                    ui.column().gap(4).children(|ui| {
-                        field_label(ui, tr(lang, "启动模式", "Start mode"));
-                        let options = [
-                            (
-                                "tun".to_string(),
-                                tr(lang, "TUN 模式", "TUN mode").to_string(),
-                            ),
-                            (
-                                "proxy".to_string(),
-                                tr(lang, "系统代理模式", "Proxy mode").to_string(),
-                            ),
-                        ];
-                        let _ = ui.select(&mut start_mode, &options).w(190);
+        let columns = overview_columns(ui.available_width());
+        let adapter_slider_width = overview_adapter_slider_width(columns);
+        ui.grid_cols(columns)
+            .w_fill()
+            .gap(OVERVIEW_COLUMN_GAP)
+            .items_stretch()
+            .children(|ui| {
+                group_surface_with(ui, |style| style.h_fill(), |ui| {
+                    ui.row().w_fill().items_center().gap(8).children(|ui| {
+                        ui.heading(tr(lang, "引擎", "Engine"));
+                        let (tone, phase_text) = if phase == "running" {
+                            (Tone::Success, phase.clone())
+                        } else if phase == "starting" || phase == "stopping" {
+                            (Tone::Warning, phase.clone())
+                        } else {
+                            (Tone::Neutral, phase.clone())
+                        };
+                        status_text(ui, tone, &phase_text);
+                        ui.spacer();
+                        if let Some(engine) = &self.engine {
+                            ui.row().gap(8).items_center().flex_wrap().children(|ui| {
+                                status_text(
+                                    ui,
+                                    if engine.core_connected {
+                                        Tone::Success
+                                    } else {
+                                        Tone::Neutral
+                                    },
+                                    if engine.core_connected {
+                                        "core ok"
+                                    } else {
+                                        "core offline"
+                                    },
+                                );
+                                if engine.core_elevated {
+                                    let t = ui.theme();
+                                    ui.text(tr(lang, "管理员", "elevated"))
+                                        .text_sm()
+                                        .font_medium()
+                                        .text_color(t.accent);
+                                }
+                                if let Some(version) = &engine.core_version {
+                                    ui.text(version.clone()).text_sm().mono().muted();
+                                }
+                            });
+                        }
                     });
-                    if ui
-                        .button(tr(lang, "启动引擎", "Start engine"))
-                        .primary()
-                        .icon(IconName::Play)
-                        .clicked()
-                    {
-                        self.start_op(OpTag::EngineStart {
-                            mode: Some(start_mode.clone()),
-                        });
-                    }
-                    let stop_clicked = if phase != "running" {
-                        ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                            ui.button(tr(lang, "停止引擎", "Stop engine"))
-                                .primary()
-                                .icon(IconName::Stop)
-                                .disabled(true)
-                                .clicked()
-                        })
-                    } else {
-                        ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
-                            ui.button(tr(lang, "停止引擎", "Stop engine"))
-                                .danger()
-                                .icon(IconName::Stop)
-                                .clicked()
-                        })
-                    };
-                    if stop_clicked {
-                        ui.open_dialog("confirm-engine-stop");
-                    }
-                    ui.spacer();
-                    if let Some(engine) = &self.engine {
-                        ui.row().gap(12).items_center().flex_wrap().children(|ui| {
-                            status_text(
+                    if let Some(error) = self.engine_err.clone() {
+                        if self.engine_unavailable {
+                            notice_with_detail(
                                 ui,
-                                if engine.core_connected {
-                                    Tone::Success
-                                } else {
-                                    Tone::Neutral
-                                },
-                                if engine.core_connected {
-                                    "core ok"
-                                } else {
-                                    "core offline"
-                                },
+                                lang,
+                                Tone::Warning,
+                                None,
+                                tr(lang, "引擎暂不可用。", "Engine unavailable."),
+                                &error,
                             );
-                            if engine.core_elevated {
-                                let t = ui.theme();
-                                ui.text(tr(lang, "管理员", "elevated"))
-                                    .text_sm()
-                                    .font_medium()
-                                    .text_color(t.accent);
+                        } else {
+                            alert_error(
+                                ui,
+                                lang,
+                                "引擎状态读取失败",
+                                "Engine snapshot failed",
+                                &error,
+                            );
+                        }
+                    }
+                    let mut start_mode = if mode == "proxy" {
+                        "proxy".to_string()
+                    } else {
+                        "tun".to_string()
+                    };
+                    ui.row()
+                        .w_fill()
+                        .gap(8)
+                        .items_end()
+                        .flex_wrap()
+                        .children(|ui| {
+                            ui.column().gap(4).children(|ui| {
+                                field_label(ui, tr(lang, "启动模式", "Start mode"));
+                                let options = [
+                                    (
+                                        "tun".to_string(),
+                                        tr(lang, "TUN 模式", "TUN mode").to_string(),
+                                    ),
+                                    (
+                                        "proxy".to_string(),
+                                        tr(lang, "系统代理模式", "Proxy mode").to_string(),
+                                    ),
+                                ];
+                                let _ = ui.select(&mut start_mode, &options).w(160);
+                            });
+                            if ui
+                                .button(tr(lang, "启动引擎", "Start engine"))
+                                .primary()
+                                .icon(IconName::Play)
+                                .clicked()
+                            {
+                                self.start_op(OpTag::EngineStart {
+                                    mode: Some(start_mode.clone()),
+                                });
                             }
-                            if let Some(version) = &engine.core_version {
-                                ui.text(version.clone()).text_sm().mono().muted();
+                            let stop_clicked = if phase != "running" {
+                                ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                                    ui.button(tr(lang, "停止引擎", "Stop engine"))
+                                        .primary()
+                                        .icon(IconName::Stop)
+                                        .disabled(true)
+                                        .clicked()
+                                })
+                            } else {
+                                ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
+                                    ui.button(tr(lang, "停止引擎", "Stop engine"))
+                                        .danger()
+                                        .icon(IconName::Stop)
+                                        .clicked()
+                                })
+                            };
+                            if stop_clicked {
+                                ui.open_dialog("confirm-engine-stop");
                             }
                         });
-                    }
-                });
             if ui
                 .alert_dialog(
                     "confirm-engine-stop",
@@ -365,73 +368,78 @@ impl UiApp {
             {
                 self.start_op(OpTag::EngineStop);
             }
-            if let Some(engine) = self.engine.clone() {
-                ui.separator();
-                ui.column().w_fill().gap(6).children(|ui| {
-                    ui.row()
-                        .w_fill()
-                        .gap(18)
-                        .items_center()
-                        .flex_wrap()
-                        .children(|ui| {
-                            meta_pair(
-                                ui,
-                                tr(lang, "下载", "Download"),
-                                &format_bps(engine.download_bps),
-                            );
-                            meta_pair(
-                                ui,
-                                tr(lang, "上传", "Upload"),
-                                &format_bps(engine.upload_bps),
-                            );
-                            meta_pair(
-                                ui,
-                                tr(lang, "会话流量", "Session bytes"),
-                                &format_bytes(engine.session_bytes),
-                            );
-                            meta_pair(
-                                ui,
-                                tr(lang, "连接数", "Connections"),
-                                &engine.connections.to_string(),
-                            );
-                        });
-                    kv(
-                        ui,
-                        tr(lang, "策略", "Strategy"),
-                        engine.strategy.clone().unwrap_or(strategy.clone()),
-                    );
-                    kv(
-                        ui,
-                        tr(lang, "TCP 配置", "TCP profile"),
-                        engine.tcp_profile.clone().unwrap_or_else(|| "—".into()),
-                    );
-                    if engine.ipv4_only_fallback {
-                        ui.text(tr(
-                            lang,
-                            "IPv4-only 回退已启用",
-                            "IPv4-only fallback active",
-                        ))
-                        .text_sm()
-                        .muted();
-                    }
-                    if let Some(reason) = &engine.reason {
-                        if !reason.is_empty() {
-                            ui.collapsible(tr(lang, "状态详情", "Status details"))
+                    if let Some(engine) = self.engine.clone() {
+                        ui.separator();
+                        ui.column().w_fill().gap(6).children(|ui| {
+                            ui.row()
+                                .w_fill()
+                                .gap(12)
+                                .items_center()
+                                .flex_wrap()
                                 .children(|ui| {
-                                    ui.text(reason.clone()).text_sm().muted().selectable();
+                                    meta_pair(
+                                        ui,
+                                        tr(lang, "下载", "Download"),
+                                        &format_bps(engine.download_bps),
+                                    );
+                                    meta_pair(
+                                        ui,
+                                        tr(lang, "上传", "Upload"),
+                                        &format_bps(engine.upload_bps),
+                                    );
+                                    meta_pair(
+                                        ui,
+                                        tr(lang, "会话流量", "Session bytes"),
+                                        &format_bytes(engine.session_bytes),
+                                    );
+                                    meta_pair(
+                                        ui,
+                                        tr(lang, "连接数", "Connections"),
+                                        &engine.connections.to_string(),
+                                    );
                                 });
-                        }
+                            ui.column().w_fill().gap(4).children(|ui| {
+                                kv_compact(
+                                    ui,
+                                    tr(lang, "策略", "Strategy"),
+                                    engine.strategy.clone().unwrap_or(strategy.clone()),
+                                );
+                                kv_compact(
+                                    ui,
+                                    tr(lang, "TCP 配置", "TCP profile"),
+                                    engine.tcp_profile.clone().unwrap_or_else(|| "—".into()),
+                                );
+                                if engine.ipv4_only_fallback {
+                                    ui.text(tr(
+                                        lang,
+                                        "IPv4-only 回退已启用",
+                                        "IPv4-only fallback active",
+                                    ))
+                                    .text_sm()
+                                    .muted();
+                                }
+                                if let Some(reason) = &engine.reason {
+                                    if !reason.is_empty() {
+                                        ui.collapsible(tr(lang, "状态详情", "Status details"))
+                                            .children(|ui| {
+                                                ui.text(reason.clone())
+                                                    .text_sm()
+                                                    .muted()
+                                                    .selectable();
+                                            });
+                                    }
+                                }
+                                kv_compact(
+                                    ui,
+                                    tr(lang, "采样时间", "Sampled at"),
+                                    engine.sampled_at.clone(),
+                                );
+                            });
+                        });
                     }
-                    kv(
-                        ui,
-                        tr(lang, "采样时间", "Sampled at"),
-                        engine.sampled_at.clone(),
-                    );
                 });
-            }
-        });
 
-        group_surface(ui, |ui| {
+                group_surface_with(ui, |style| style.h_fill(), |ui| {
             ui.row().w_fill().items_center().gap(8).children(|ui| {
                 ui.heading(tr(lang, "调度与网卡", "Scheduling & adapters"));
                 info_tip(
@@ -471,10 +479,10 @@ impl UiApp {
                     t.muted_foreground
                 }
             };
-            ui.row().gap(12).items_end().flex_wrap().children(|ui| {
+            ui.row().w_fill().gap(8).items_end().flex_wrap().children(|ui| {
                 ui.column().gap(4).children(|ui| {
                     field_label(ui, tr(lang, "负载均衡策略", "Scheduling strategy"));
-                    let _ = ui.select(&mut strategy_index, &strategy_options).w(240);
+                    let _ = ui.select(&mut strategy_index, &strategy_options).w(200);
                 });
                 ui.text(tr(
                     lang,
@@ -513,7 +521,7 @@ impl UiApp {
                     }
                     ui.row()
                         .w_fill()
-                        .gap(10)
+                        .gap(8)
                         .py(3)
                         .items_center()
                         .children(|ui| {
@@ -545,13 +553,13 @@ impl UiApp {
                             let mut weight = adapter.weight.clamp(1, 100);
                             let slider = ui
                                 .slider(&mut weight, 1..=100)
-                                .w(180)
+                                .w(adapter_slider_width)
                                 .disabled(!weighted || !adapter.selected);
                             if slider.changed() && weight != adapter.weight {
                                 weight_updates.push((index, weight));
                             }
                             ui.text(format!("{weight}"))
-                                .w(32)
+                                .w(28)
                                 .text_sm()
                                 .tabular_nums(true)
                                 .muted();
@@ -604,126 +612,121 @@ impl UiApp {
             }
         });
 
-        ui.row()
-            .w_fill()
-            .gap(12)
-            .items_stretch()
-            .flex_wrap()
-            .children(|ui| {
-                group_surface_with(
-                    ui,
-                    |style| style.w(360.0).h_fill(),
-                    |ui| {
-                        ui.heading(tr(lang, "托盘与关闭行为", "Tray & close behavior"));
-                        let close_to_tray = self
-                            .settings
-                            .as_ref()
-                            .map(|snapshot| snapshot.settings.close_to_tray)
-                            .unwrap_or(false);
-                        ui.row().gap(12).items_center().flex_wrap().children(|ui| {
-                            status_text(
-                                ui,
-                                if self.tray.is_some() {
-                                    Tone::Success
-                                } else if self.tray_error.is_some() {
-                                    Tone::Danger
-                                } else {
-                                    Tone::Neutral
-                                },
-                                if self.tray.is_some() {
-                                    tr(lang, "原生托盘已启用", "Native tray active")
-                                } else if self.tray_error.is_some() {
-                                    tr(lang, "托盘不可用", "Tray unavailable")
-                                } else {
-                                    tr(lang, "托盘初始化中", "Tray initializing")
-                                },
-                            );
-                            if close_to_tray && self.tray.is_some() {
-                                let t = ui.theme();
-                                ui.text(tr(lang, "关闭到托盘", "Close to tray"))
-                                    .text_sm()
-                                    .font_medium()
-                                    .text_color(t.accent);
-                            }
-                        });
-                        if let Some(error) = &self.tray_error {
-                            notice_with_detail(
-                                ui,
-                                lang,
-                                Tone::Warning,
-                                Some(tr(lang, "托盘错误", "Tray error")),
-                                tr(lang, "展开详情查看原因。", "Open Details for the cause."),
-                                error,
-                            );
+                group_surface_with(ui, |style| style.h_fill(), |ui| {
+                    ui.heading(tr(lang, "托盘与关闭行为", "Tray & close behavior"));
+                    let close_to_tray = self
+                        .settings
+                        .as_ref()
+                        .map(|snapshot| snapshot.settings.close_to_tray)
+                        .unwrap_or(false);
+                    ui.row().gap(12).items_center().flex_wrap().children(|ui| {
+                        status_text(
+                            ui,
+                            if self.tray.is_some() {
+                                Tone::Success
+                            } else if self.tray_error.is_some() {
+                                Tone::Danger
+                            } else {
+                                Tone::Neutral
+                            },
+                            if self.tray.is_some() {
+                                tr(lang, "原生托盘已启用", "Native tray active")
+                            } else if self.tray_error.is_some() {
+                                tr(lang, "托盘不可用", "Tray unavailable")
+                            } else {
+                                tr(lang, "托盘初始化中", "Tray initializing")
+                            },
+                        );
+                        if close_to_tray && self.tray.is_some() {
+                            let t = ui.theme();
+                            ui.text(tr(lang, "关闭到托盘", "Close to tray"))
+                                .text_sm()
+                                .font_medium()
+                                .text_color(t.accent);
                         }
-                        if let Some(tray) = &self.tray_status {
-                            kv(ui, tr(lang, "托盘阶段", "Tray phase"), tray.phase.clone());
-                            kv(ui, tr(lang, "托盘模式", "Tray mode"), tray.mode.clone());
-                        } else if let Some(error) = &self.tray_status_err {
-                            notice_with_detail(
-                                ui,
-                                lang,
-                                Tone::Warning,
-                                Some(tr(lang, "托盘状态错误", "Tray status error")),
-                                tr(lang, "展开详情查看原因。", "Open Details for the cause."),
-                                error,
-                            );
-                        }
-                        ui.collapsible(tr(lang, "托盘行为说明", "Tray behavior")).children(|ui| {
-                            ui.text(tr(
-                                lang,
-                                "CPUI 主窗口无边框；托盘使用系统原生命令菜单（显示/启动/停止/退出），不模拟圆角弹出面板。",
-                                "The CPUI window is borderless; the tray uses a native system command menu (show/start/stop/quit) instead of a simulated rounded popup.",
-                            ))
-                            .text_sm()
-                            .muted();
+                    });
+                    if let Some(error) = &self.tray_error {
+                        notice_with_detail(
+                            ui,
+                            lang,
+                            Tone::Warning,
+                            Some(tr(lang, "托盘错误", "Tray error")),
+                            tr(lang, "展开详情查看原因。", "Open Details for the cause."),
+                            error,
+                        );
+                    }
+                    if let Some(tray) = &self.tray_status {
+                        ui.column().w_fill().gap(4).children(|ui| {
+                            kv_compact(ui, tr(lang, "托盘阶段", "Tray phase"), tray.phase.clone());
+                            kv_compact(ui, tr(lang, "托盘模式", "Tray mode"), tray.mode.clone());
                         });
-                    },
-                );
-                group_surface_with(
-                    ui,
-                    |style| style.w_fill().min_w(300.0).h_fill(),
-                    |ui| {
-                        ui.heading(tr(lang, "运行环境", "Runtime"));
-                        if let Some(handshake) = &self.handshake {
-                            kv(
+                    } else if let Some(error) = &self.tray_status_err {
+                        notice_with_detail(
+                            ui,
+                            lang,
+                            Tone::Warning,
+                            Some(tr(lang, "托盘状态错误", "Tray status error")),
+                            tr(lang, "展开详情查看原因。", "Open Details for the cause."),
+                            error,
+                        );
+                    }
+                    ui.collapsible(tr(lang, "托盘行为说明", "Tray behavior")).children(|ui| {
+                        ui.text(tr(
+                            lang,
+                            "CPUI 主窗口无边框；托盘使用系统原生命令菜单（显示/启动/停止/退出），不模拟圆角弹出面板。",
+                            "The CPUI window is borderless; the tray uses a native system command menu (show/start/stop/quit) instead of a simulated rounded popup.",
+                        ))
+                        .text_sm()
+                        .muted();
+                    });
+                });
+
+                group_surface_with(ui, |style| style.h_fill(), |ui| {
+                    ui.heading(tr(lang, "运行环境", "Runtime"));
+                    if let Some(handshake) = &self.handshake {
+                        ui.column().w_fill().gap(4).children(|ui| {
+                            kv_compact(
                                 ui,
                                 tr(lang, "后端版本", "Backend"),
                                 handshake.backend_version.clone(),
                             );
-                            kv(ui, tr(lang, "协议版本", "Protocol"), handshake.protocol_version);
-                            kv(ui, tr(lang, "Go 版本", "Go"), handshake.go_version.clone());
-                            kv(
+                            kv_compact(
+                                ui,
+                                tr(lang, "协议版本", "Protocol"),
+                                handshake.protocol_version,
+                            );
+                            kv_compact(ui, tr(lang, "Go 版本", "Go"), handshake.go_version.clone());
+                            kv_compact(
                                 ui,
                                 tr(lang, "平台", "Platform"),
                                 format!("{} / {}", handshake.os, handshake.arch),
                             );
-                            kv(
+                            kv_compact(
                                 ui,
                                 tr(lang, "配置路径", "Config path"),
                                 truncate_chars(&handshake.config_path, 44),
                             );
-                            kv(ui, tr(lang, "PID", "PID"), handshake.pid);
-                        } else {
-                            loading_row(ui, lang);
-                        }
-                        ui.row().gap(8).items_center().flex_wrap().children(|ui| {
-                            if ui.button(tr(lang, "Ping", "Ping")).clicked() {
-                                self.start_load(LoadKind::Ping);
-                            }
-                            if let Some(ms) = self.latencies.get(&LoadKind::Ping) {
-                                let t = ui.theme();
-                                ui.text(format!("{ms} ms"))
-                                    .text_sm()
-                                    .font_medium()
-                                    .text_color(t.success);
-                            }
-                            ui.text(format!("{} RPC", self.request_count))
-                                .text_sm()
-                                .muted();
+                            kv_compact(ui, tr(lang, "PID", "PID"), handshake.pid);
                         });
-                    },
-                );
+                    } else {
+                        loading_row(ui, lang);
+                    }
+                    ui.row().w_fill().gap(8).items_center().flex_wrap().children(|ui| {
+                        if ui.button(tr(lang, "Ping", "Ping")).clicked() {
+                            self.start_load(LoadKind::Ping);
+                        }
+                        if let Some(ms) = self.latencies.get(&LoadKind::Ping) {
+                            let t = ui.theme();
+                            ui.text(format!("{ms} ms"))
+                                .text_sm()
+                                .font_medium()
+                                .text_color(t.success);
+                        }
+                        ui.text(format!("{} RPC", self.request_count))
+                            .text_sm()
+                            .muted();
+                    });
+                });
             });
     }
 
