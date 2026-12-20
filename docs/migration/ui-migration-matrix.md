@@ -249,3 +249,22 @@
 - 详细设计、逐页改动、资源对照表、同会话 HEAD 基线、截图位置与剩余差距见 [`docs/cpui-phase4.md`](../cpui-phase4.md)。
 - 安全约束：本轮仅使用隔离临时目录、无引擎副本、只读快照、普通窗口 `WM_CLOSE` 与 `PrintWindow` 截图；未执行真实引擎/TUN/WFP/防火墙/路由/网卡/DNS/系统代理/网络服务/RDP 变更，未运行安装器/卸载器/真实服务注册或真实更新下载安装。
 - 已知差距：DWM Mica/Acrylic/Mica Alt 与真实壁纸合成最终观感、多 DPI/中文输入法/托盘/高对比度读屏交互、真实引擎数据填充页面与长时运行剖面仍待本地桌面/隔离实机人工验收；未在 GitHub Actions 实际运行；本轮未改 Go 源码，未重跑 Go 全量测试。
+
+## CPUI 重构 Phase 5 补充映射
+
+> Phase 5 在 `LONGHEIHEI/cpui-refactor` 上对 Phase 4 的 Apple/macOS HIG 界面做视觉与交互细节打磨，不重写既有架构、不改 Go/engine 逻辑、不改 IPC/写队列/文案键。不修改上方 Wails/Phase 1/Phase 2/Phase 2b/Phase 3/Phase 4 表格的历史状态，也不将缺少真实引擎/本地桌面/实机验证的项目升级为 `Verified`。
+
+| CPUI Phase 5 功能 | 对应功能/接口 | 主要实现 | 当前状态 | 验收方式 |
+| --- | --- | --- | --- | --- |
+| 标题栏/侧边栏外壳收敛 | 品牌/连接状态/写入指示/窗口与页面工具/侧栏导航/底部状态 | `main.rs` 移除标题栏重复页面名/图标，改为 `L` 品牌标记 + `LinkPilot` + 状态胶囊 + 30 px 图标按钮（`TITLE_BAR_BUTTON=30`）与 1×18 px 竖向 `chrome_hairline`；紧凑侧栏 214/58 px、胶囊选中、折叠态 `L`、底部圆点状态 | Implemented（单元测试 + 隔离截图） | `shell_and_pages_use_phase5_layout_helpers` 源码扫描与 104 张隔离窗口截图检查标题栏无重复页面名、工具/窗口控制对齐、侧栏折叠与底部状态正常 |
+| 统一页头与信息层级辅助 | 13 页页头/副标题/操作区/状态/元信息/通知/空态/指标 | `design.rs` `page_header_with`（28 px semibold 标题、13 px 副标题、30 px 右侧操作）、`status_dot`/`status_text`/`meta_pair`、扁平 `notice`/`alert_error`、纯图标 `empty_state`、轻量 `stat_tile`（24 px 数值、无信息图标）、`chrome_hairline`/`surface_stroke`、单层 `appearance_preview_card` | Implemented（单元测试 + 隔离截图） | 对比度测试（主文字 ≥7.0、次级 ≥4.5、克制危险 ≥4.5、禁用 ≥3.0）、分组圆角/无阴影/深色 hairline/无嵌套卡片源码扫描全部通过；13 页浅/深 × 中/英截图目视确认 |
+| 克制危险与中性禁用状态 | 工具栏危险操作、最终确认对话框、禁用按钮 | `design.rs` `danger_button_theme`（浅/暗色低饱和红底 + 可读红字）用于非最终确认危险操作，确认对话框保留 CPUI 实心危险；`disabled_button_theme` 统一中性半透明底 + `muted_foreground`（含 ghost/outline `foreground`） | Implemented（单元测试 + 隔离截图） | `toolbar_danger_is_restrained_and_confirmation_theme_stays_solid`、`disabled_buttons_use_uniform_neutral_fill_and_secondary_text` 通过；截图中“放弃更改”“取消探测”等禁用操作清晰为中性灰 |
+| 13 页层级与对齐细节 | 概览/连接/拦截/路由/规则集/诊断/健康/MTU/NAT/AI/设置/外观/关于 | 逐页统一页头操作、44/40 px 表格行/悬停、右侧分页、状态文本/元信息、健康预检状态网格、STUN 文本状态、防火墙状态行、AI 分组/编辑器、设置分组行、外观单层预览 + 圆形色板、关于/更新/QR/Live2D 收敛 | Implemented（104 张截图） | 13 页 × 浅色中文/浅色英文/深色中文/深色英文 × 1280×820/940×620 共 104 张 `PrintWindow` 隔离截图，全部正常 `WM_CLOSE`、退出码 0、无残留；目视检查 940 窄窗换行/对齐无裁切 |
+| 测试、资源对比与文档 | 回归测试、release 构建、安全资源测量、报告/索引/矩阵 | `design.rs` 新增 WCAG 对比度与 Phase 5 布局辅助扫描测试；`ui/scripts/measure-resources.ps1` 默认/壁纸各 3 次；`docs/cpui-phase5.md`、`docs/README.md`、`ui/README.md`、本矩阵 | Implemented（实测） | `cargo fmt --all -- --check`、`clippy --workspace --all-targets --locked --offline -- -D warnings`、测试（12 IPC 单元 + 10 集成 + 68 UI）与 release 构建通过；空闲 CPU 中位数均 0，UI 稳态内存较 Phase 4 +0.06–0.17 MiB（≤0.7%，噪声内），无残留 |
+| 兼容性与安全边界 | 13 页/写队列/托盘/主题/语言/无障碍/安全约束 | 仅改 `appearance.rs`/`design.rs`/`main.rs`/`pages.rs`/`pages_tools.rs`/`pages_prefs.rs` 及文档；CPUI `=0.4.0` 与 `ui/Cargo.lock` 未变；无新依赖、无 Go/engine/安装器/旧前端改动；未使用 CPUI 字体族 API | Implemented（回归测试） | 保留 13 页全部功能、94 IPC 方法/11 事件主题、写队列、事件刷新、托盘/单实例/`--silent`、键盘焦点/无障碍标签与 `LINKPILOT_UI_PAGE`/`DARK`/`LANG`；未执行真实引擎/网络/安装/服务/更新/RDP 变更 |
+
+补充说明：
+
+- 详细设计、逐页改动、资源对照表、截图位置与剩余差距见 [`docs/cpui-phase5.md`](../cpui-phase5.md)。
+- 安全约束：本轮仅使用隔离临时目录、无引擎副本、只读快照、普通窗口 `WM_CLOSE` 与 `PrintWindow` 截图；未执行真实引擎/TUN/WFP/防火墙/路由/网卡/DNS/系统代理/网络服务/RDP 变更，未运行安装器/卸载器/真实服务注册或真实更新下载安装。
+- 已知差距：DWM Mica/Acrylic/Mica Alt 与真实壁纸合成最终观感、多 DPI/中文输入法/托盘/高对比度读屏交互、真实引擎数据填充页面与长时运行剖面仍待本地桌面/隔离实机人工验收；未在 GitHub Actions 实际运行；本轮未改 Go 源码，未重跑 Go 全量测试。
