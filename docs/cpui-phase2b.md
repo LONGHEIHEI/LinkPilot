@@ -14,12 +14,13 @@ Phase 2b 在保持 Wails 入口、旧 React 前端、Wails 安装器/签名/更�
 - **`HypoMuxCore` 支持 CPUI**：`engine/` 服务策略最小扩展为同时钉住桌面入口与 pipe 客户端：Wails 仍为 `hypomux.exe`（客户端同路径），CPUI 为 `hypomux-ui.exe` + 同目录 `hypomux-backend.exe`（实际 Core pipe 客户端）；旧注册表策略缺省客户端字段时按旧行为回退。CPUI 机器级安装器在 `apply` 后调用 `hypomux-engine.exe install-service --desktop "$INSTDIR\hypomux-ui.exe"`，再运行 `hypomux-backend.exe --core-service-self-test` 验证管理员/服务握手与 `engine.status` / `health.check` RPC；失败回滚并返回错误码 72/73。升级前停止/禁用旧服务，卸载器继续移除服务与策略。
 - **CPUI 发布工作流**：新增 `.github/workflows/cpui-release.yml`，在 `v*` 标签（或 `workflow_dispatch` 选择 `publish`）上于 `windows-2025` 用系统 Go/Rust 与 runner 临时目录中的固定哈希便携 NSIS 3.10 运行 `package.ps1 -OutputRoot "$env:RUNNER_TEMP\cpui-release" -Makensis $env:MAKENSIS`，校验并上传安装包、`.sha256`、`cpui-package-manifest.json`、`SHA256SUMS.txt`；`ubuntu-latest` 发布作业生成 CPUI `latest.json`，用现有 `UPDATE_MANIFEST_ED25519_PRIVATE_KEY` 签名并验证，上传 GitHub/CNB Release 资产，推送并核对 `cpui-update-channel` / `cpui-update-channel-preview` 分支及原始 JSON/签名。未改动 Wails `.github/workflows/build.yml` 的构建、SignPath 签名和 `HypoMux_Setup_<version>.exe` 发布步骤。
 - **验证**：Go engine 全量 `gofmt`/`go vet`/`go test ./...` 通过；desktop 指定包 `gofmt`/`go vet`/测试通过；Rust `fmt`/`clippy`/测试（11 IPC 单元 + 10 IPC 集成 + 51 UI）与 release 构建通过；CPUI 安装器真实编译与 `/V4` 静态检查通过；打包脚本临时目录测试、工作流静态契约测试、Rust 更新文案静态测试通过。
+- **空闲资源初测**：在隔离临时目录用 release 版 `hypomux-ui.exe --silent` + `hypomux-backend.exe`（无引擎二进制、临时 `HYPOMUX_DATA_DIR`、隐藏窗口、不触发更新检查）测得 UI Private 约 3.5 MiB / WorkingSet 18.85–27.30 MiB，backend Private 约 48 MiB / WorkingSet 9.55–52.09 MiB，5 s 空闲 CPU 增量均为 0；详见第 9 节。
 - **未验证/剩余**：按云主机 RDP 安全约束，未执行真实安装器/卸载器/服务注册启动停止删除/更新器下载安装/签名；未在 GitHub Actions 实际运行新工作流；CPUI 安装器当前未配置 Authenticode 代码签名，正式 CPUI 更新下载后的安装仍受现有 `verifyDownloadedInstallerAuthenticity`（要求发布者为 SignPath Foundation）约束，需在发布前配置现有签名钩子/证书；DWM/壁纸目视验收仍待本地桌面。
 
 ## 1. 范围、约束与安全审计
 
 - 保留 `engine/` 的网络/代理/TUN/路由/WFP/DNS 逻辑不变，仅修改 Core 服务策略与 pipe 客户端校验以支持 CPUI 文件名；保留 Wails 入口 `desktop/main.go`、旧 React 前端、Wails NSIS `project.nsi` 与构建工作流；CPUI crates 继续精确锁定 `=0.4.0` 并提交 `ui/Cargo.lock`。
-- **云主机 RDP 安全约束**：本轮未执行任何可能断开 RDP 或修改主机网络/系统状态的操作：未运行安装器/卸载器、未注册/启动/停止/删除真实 `HypoMuxCore` 服务、未启停真实引擎/TUN、未改路由/网卡/DNS/系统代理/WFP/防火墙/3389/网络服务、未关机/重启/注销、未杀 explorer/RDP 会话、未改 DPI/分辨率/全屏；未安装 NSIS 到系统、未改 PATH/注册表、未使用 choco/winget。
+- **云主机 RDP 安全约束**：未执行任何可能断开 RDP 或修改主机网络/系统状态的操作：未运行安装器/卸载器、未注册/启动/停止/删除真实 `HypoMuxCore` 服务、未调用 `engine.start`/TUN/路由/代理/WFP/防火墙/DNS/网络服务/3389/关机/重启/注销/explorer 操作、未改 DPI/分辨率/全屏；未安装 NSIS 到系统、未改 PATH/注册表、未使用 choco/winget。空闲资源初测首轮未隔离试跑时，backend 通过同目录发现短暂启动 `hypomux-engine.exe` pipe host 以响应只读 `engine.status` 快照（未下发 `engine.start` 或任何 TUN/网络/系统配置指令，随 UI 退出后无残留）；随后把 release 二进制复制到不含引擎的隔离临时目录复测，确认 `new_engine_processes=0` 且无残留进程，第 9 节采用隔离数据。
 - 允许的便携工具操作：从 SourceForge 官方地址下载 NSIS 3.10 zip 到 `C:\Users\longqiuyu\AppData\Local\Temp\opencode\nsis-portable\`，解压后仅调用 `makensis.exe` 编译；未修改仓库外系统配置。
 - 未执行任何真实更新器下载/安装、未运行编译出的 CPUI 安装器；自动化测试只使用临时目录、fake HTTP/struct fixtures 与参数错误路径。
 - 仅在 `LONGHEIHEI/cpui-refactor` 提交；未改 `main`，未 force push，未开 PR；未使用 `websearch`/`webfetch`。
@@ -165,3 +166,35 @@ powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\deskto
 | `ui/crates/hypomux-ui/src/{pages_prefs.rs,main.rs}` | CPUI 独立更新通道/资产文案、进度徽章、确认对话框与 toast |
 | `.github/workflows/cpui-release.yml` | CPUI 标签构建/便携 NSIS/上传/发布/CPUI 更新渠道工作流 |
 | `docs/cpui-phase2b.md`、`docs/README.md`、`ui/README.md`、`docs/migration/ui-migration-matrix.md` | Phase 2b 报告与文档同步 |
+
+## 9. release 空闲资源占用初测（安全隔离）
+
+> 对应补充目标（低资源占用与 UI 打磨）的基线记录；仅做安全只读初测，未触碰真实网络/系统设置、未启动引擎/TUN、未触发更新检查或执行安装器。以下为临时隔离试跑快照，供下一阶段资源优化对比，不构成性能承诺。
+
+### 9.1 环境与方法
+
+- 主机：Windows 11 IoT Enterprise LTSC 10.0.26100（64-bit），AMD EPYC 9J14（4 核/8 逻辑处理器），PowerShell 5.1.26100.9818，测试日期 2026-12-20。
+- release 二进制（未改动）：
+  - `ui/target/release/hypomux-ui.exe`：9,796,608 bytes，SHA-256 `e30892f382460b23da77388b9680f58661db916f598b8075ca62425f4cec0d97`。
+  - `desktop/bin/hypomux-backend.exe`：10,756,096 bytes，SHA-256 `9b1a737657a4bf66bc93c1bd48e1a7317adf92ba918559a6e792e188a37733fe`。
+- 隔离方式：把上述 release 二进制复制到**不含 `hypomux-engine.exe`** 的临时目录；子进程环境设为 `HYPOMUX_BACKEND=<临时 backend 副本>`、`HYPOMUX_DATA_DIR=<临时 profile>`、`HYPOMUX_ENGINE_PATH=<不存在的临时路径>`，`HYPOMUX_EDITION` 由 UI 注入为 `cpui`；工作目录与 profile 均位于临时目录，未读写真实用户配置。UI 以 `--silent` 启动隐藏普通窗口（不改 DPI/分辨率/全屏），不进入更新页，不触发更新检查，不执行任何变更操作。
+- 采样：确认 backend 子进程已启动后等待 10 s 记录 sample1，再等待 5 s 记录 sample2 并计算 CPU 增量；通过 `Get-Process` 读取 `WorkingSet64`、`PrivateMemorySize64`、`TotalProcessorTime`、线程数与句柄数。结束时用 `EnumWindows` 向 UI 顶层窗口发送正常 `WM_CLOSE`：UI 退出码 0，backend 随标准输入关闭退出；确认无残留 `hypomux-ui`/`hypomux-backend`/`hypomux-engine` 进程，且 `new_engine_processes=[]`。
+- 单独 backend 采样：直接启动 release backend，标准输入保持打开但不发送任何 RPC，`HYPOMUX_EDITION=cpui`、临时 profile、工作目录临时目录，8 s 与 13 s 两次采样，关闭 stdin 后退出码 0。
+- 原始脚本/JSON 位于 `C:\Users\longqiuyu\AppData\Local\Temp\opencode\cpui-idle-metrics\`（`backend-only.json`、`ui-backend-idle-isolated.json`、`measure-ui-isolated.ps1`，均未提交）。
+
+### 9.2 初测数据（1 MiB = 1024² bytes）
+
+| 场景 | 进程 | WorkingSet（MiB） | Private（MiB） | CPU 累计（s） | 空闲 5 s CPU 增量（s） | 线程 / 句柄 |
+| --- | --- | --- | --- | --- | --- | --- |
+| backend 单独空闲（8 s 采样） | backend | 9.55（10,010,624 bytes） | 45.66（47,878,144 bytes） | 0.016 | 0（8→13 s） | 9 / 124 |
+| UI + backend 隔离运行 #1（backend 启动后 10 s 采样） | UI | 27.30（28,622,848 bytes） | 3.50（3,665,920 bytes） | 0.062 | 0 | 18 / 276 |
+| 同上 #1 | backend | 52.09（54,616,064 bytes） | 47.89（50,221,056 bytes） | 0.062 | 0 | 12 / 164 |
+| UI + backend 隔离运行 #2（同法复测） | UI | 18.85（19,767,296 bytes） | 3.53（3,698,688 bytes） | 0.078 | 0 | 18 / 272 |
+| 同上 #2 | backend | 14.12（14,802,944 bytes） | 48.44（50,790,400 bytes） | 0.016 | 0 | 13 / 172 |
+| 合计（#2 sample2） | UI + backend | 32.97 | 51.97 | — | — | — |
+
+### 9.3 解读、波动与安全说明
+
+- **空闲 CPU**：backend 单独及 UI+backend 隔离运行的 5 s 采样窗口内 CPU 增量均为 0（8 逻辑核下折算单核 0%）；Phase 2b 未新增高频轮询、常驻刷新线程或更新检查，空闲空状态无壁纸解码（临时 profile 无壁纸路径）。该结果仅覆盖此隐藏窗口空闲窗口，不代表打开连接/诊断/壁纸等页面时的开销。
+- **内存基线**：UI 的 Private 稳定在约 3.5 MiB；backend 的 Private 约 45.7–48.4 MiB（单独空闲略低，UI 启动的只读快照请求使其略增），两者合计 Private 约 52 MiB。WorkingSet 受共享页、首次执行扫描和系统缓存回收影响波动较大（隔离两次 UI 18.85–27.30 MiB、backend 14.12–52.09 MiB），其中两次 UI 合计约 33–79 MiB；后续资源优化对比建议固定预热流程、同目录多次采样取中位数，同时关注 UI 线程数 18、句柄 ~270 与 backend 线程 9–14、句柄 124–187。
+- **首轮未隔离试跑说明**：在复制到隔离目录之前的首轮 UI 空闲试跑中，backend 通过同目录发现短暂启动了 `hypomux-engine.exe` pipe host 以响应 UI 的只读 `engine.status` 快照；未下发 `engine.start`、TUN、路由、代理、DNS、服务或防火墙等任何变更指令，UI/backend 退出后确认无残留进程。随后改为上述不含引擎二进制的隔离副本复测，确认未启动任何引擎进程（`new_engine_processes=[]`）且无残留；本报告采用隔离复测数据，后续空闲测量也应使用无引擎的隔离副本以避免意外拉起引擎。
