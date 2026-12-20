@@ -17,7 +17,7 @@
         PackageDisplayName="LinkPilot"
         PublisherName="CN=LinkPilot"
         PublisherDisplayName="LinkPilot"
-        Version="2.9.0.1"
+        Version="0.1.0.65535"
         PackageDescription="LinkPilot">
         <Capabilities>
             <Capability Name="runFullTrust" />

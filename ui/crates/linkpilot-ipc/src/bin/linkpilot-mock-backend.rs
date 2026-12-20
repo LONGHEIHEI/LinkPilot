@@ -316,8 +316,8 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
         }
         "updater.check" => Ok(json!({
             "available": false,
-            "current_version": "2.9.0-beta.1",
-            "latest_version": "2.9.0-beta.1",
+            "current_version": "0.1.0",
+            "latest_version": "0.1.0",
             "release": null
         })),
         "updater.download" => {
@@ -382,7 +382,7 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
         "host.quit" => Ok(json!({"ok": true})),
         "system.about" => Ok(json!({
             "name": "LinkPilot",
-            "version": "2.9.0-beta.1",
+            "version": "0.1.0",
             "backend_version": "mock-0.1.0",
             "protocol_version": 1,
             "website": "https://linkpilot.com",

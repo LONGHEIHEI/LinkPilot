@@ -190,13 +190,17 @@ func TestUpdaterChoosesNewestMetadataSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	olderVersion := "0.0.1"
+	if major > 0 {
+		olderVersion = fmt.Sprintf("%d.0.0", major-1)
+	}
 	for _, candidate := range []struct {
 		version   string
 		available bool
 	}{
 		{fmt.Sprintf("%d.0.0", major+1), true},
 		{stableVersion, isNewerVersion(stableVersion, CurrentVersion)},
-		{fmt.Sprintf("%d.0.0", major-1), false},
+		{olderVersion, false},
 	} {
 		t.Run(candidate.version, func(t *testing.T) {
 			githubManifest, githubSignature := signedManifestJSON(t, testManifest(candidate.version, []byte("new")))

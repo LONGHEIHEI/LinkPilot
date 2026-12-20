@@ -14,7 +14,7 @@
     !define INFO_PRODUCTNAME "LinkPilot"
 !endif
 !ifndef INFO_PRODUCTVERSION
-    !define INFO_PRODUCTVERSION "2.9.0-beta.1"
+    !define INFO_PRODUCTVERSION "0.1.0"
 !endif
 !ifndef INFO_COPYRIGHT
     !define INFO_COPYRIGHT "Copyright 2026 LinkPilot contributors"

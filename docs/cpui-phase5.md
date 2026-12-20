@@ -4,6 +4,7 @@
 - 范围：在不重写 Phase 4 架构、不改 Go/engine 逻辑、不改 IPC/写队列/功能与文案键的前提下，按 Apple/macOS HIG 细节打磨标题栏、侧边栏、页头、分组表面、提示/空态/禁用/危险操作、表格与表单对齐、13 页视觉层级，并补充令牌/对比度/布局回归测试、104 张隔离窗口截图矩阵与安全资源测量对比
 - 前置报告：[`docs/cpui-phase4.md`](cpui-phase4.md)、[`docs/cpui-phase3.md`](cpui-phase3.md)、[`docs/cpui-phase2b.md`](cpui-phase2b.md)、[`docs/cpui-phase2.md`](cpui-phase2.md)、[`docs/cpui-phase1.md`](cpui-phase1.md)、[`docs/cpui-phase0.md`](cpui-phase0.md)
 - 日期：2026-12-20
+- 当前应用版本：`0.1.0`（`desktop/VERSION` 与 `go -C desktop run ./cmd/release-version -check` 同步；历史报告及旧版发布说明保持原样）
 
 ## 摘要
 

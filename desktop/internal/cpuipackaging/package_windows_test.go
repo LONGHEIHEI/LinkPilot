@@ -154,8 +154,8 @@ func TestCPUIPackageScriptStagingTempDir(t *testing.T) {
 		"linkpilot-backend.exe":    "backend",
 		"linkpilot-cpui-setup.exe": "helper",
 		"bin/linkpilot-engine.exe": "engine",
-		"bin/sing-box.exe":       "singbox",
-		"bin/wintun.dll":         "wintun",
+		"bin/sing-box.exe":         "singbox",
+		"bin/wintun.dll":           "wintun",
 	}
 	for rel, key := range expectedStaged {
 		got, err := os.ReadFile(filepath.Join(outputRoot, "staging", filepath.FromSlash(rel)))
@@ -166,12 +166,12 @@ func TestCPUIPackageScriptStagingTempDir(t *testing.T) {
 			t.Fatalf("staged file %s has wrong content: %q", rel, got)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(outputRoot, "LinkPilot-CPUI-Setup-2.9.0-beta.1.exe")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(outputRoot, "LinkPilot-CPUI-Setup-0.1.0.exe")); !os.IsNotExist(err) {
 		t.Fatalf("staging-only run created an installer: %v", err)
 	}
 
 	manifest := readManifest(t, outputRoot)
-	if manifest.SchemaVersion != 1 || manifest.Product != "LinkPilot CPUI" || manifest.Version != "2.9.0-beta.1" || manifest.Arch != "amd64" || manifest.InstallScope != "machine" {
+	if manifest.SchemaVersion != 1 || manifest.Product != "LinkPilot CPUI" || manifest.Version != "0.1.0" || manifest.Arch != "amd64" || manifest.InstallScope != "machine" {
 		t.Fatalf("unexpected manifest header: %+v", manifest)
 	}
 	if manifest.Installer.Built || manifest.Installer.Reason != "installer_skipped" {
@@ -253,8 +253,8 @@ func TestCPUIPackageScriptStagingTempDir(t *testing.T) {
 		"linkpilot-ui.exe":      "linkpilot-ui.exe",
 		"linkpilot-backend.exe": "linkpilot-backend.exe",
 		"linkpilot-engine.exe":  "bin/linkpilot-engine.exe",
-		"sing-box.exe":        "bin/sing-box.exe",
-		"wintun.dll":          "bin/wintun.dll",
+		"sing-box.exe":          "bin/sing-box.exe",
+		"wintun.dll":            "bin/wintun.dll",
 	}
 	if len(digestMap) != len(wantDigestNames) {
 		t.Fatalf("digest entries = %d, want %d: %v", len(digestMap), len(wantDigestNames), digestMap)

@@ -639,7 +639,7 @@ fn phase1_typed_helpers_round_trip_against_mock() {
         "{\"preset\":\"custom\"}"
     );
     let update = client.updater_check().expect("updater.check");
-    assert_eq!(update["current_version"], "2.9.0-beta.1");
+    assert_eq!(update["current_version"], "0.1.0");
     assert_eq!(
         client
             .updater_download(&json!({"tag_name": "v2.9.0"}))

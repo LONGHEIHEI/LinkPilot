@@ -415,7 +415,7 @@ mod tests {
         assert_eq!(snapshot.entries.len(), 1);
         assert_eq!(snapshot.entries_version, 7);
         let check: UpdateCheckResult = serde_json::from_value(json!({
-            "current_version": "2.9.0-beta.1",
+            "current_version": "0.1.0",
             "available": true,
             "release": {"tag_name": "v2.9.0", "notes": "# Notes", "installer_urls": null}
         }))
