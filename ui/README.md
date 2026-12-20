@@ -1,8 +1,8 @@
-# HypoMux CPUI UI (Phase 1 + Phase 2)
+# HypoMux CPUI UI (Phase 1 + Phase 2 + Phase 2b)
 
 This directory contains the CPUI 0.4.0 Rust UI workspace: `hypomux-ipc`, the full `hypomux-ui` shell, and the Phase 0 evaluation PoC `hypomux-poc`. The shell replaces Wails + WebView2 with a CPU-rendered CPUI UI backed by the headless Go process in `desktop/internal/headless`.
 
-The Phase 1 report (protocol coverage, pages, productization, verification results and gaps) is in [`../docs/cpui-phase1.md`](../docs/cpui-phase1.md). Phase 2 adds native DWM materials, full-window CPU wallpaper, backend discovery, the CPUI installer layout/packaging/CI and helper entrypoints; see [`../docs/cpui-phase2.md`](../docs/cpui-phase2.md). Phase 0 measurements and the original design record are in [`../docs/cpui-phase0.md`](../docs/cpui-phase0.md).
+The Phase 1 report (protocol coverage, pages, productization, verification results and gaps) is in [`../docs/cpui-phase1.md`](../docs/cpui-phase1.md). Phase 2 adds native DWM materials, full-window CPU wallpaper, backend discovery, the CPUI installer layout/packaging/CI and helper entrypoints; see [`../docs/cpui-phase2.md`](../docs/cpui-phase2.md). Phase 2b adds the compiled portable-NSIS installer, the CPUI-only update channel/asset selection, minimal `HypoMuxCore` service policy/registration/self-test support and the CPUI tag release workflow; see [`../docs/cpui-phase2b.md`](../docs/cpui-phase2b.md). Phase 0 measurements and the original design record are in [`../docs/cpui-phase0.md`](../docs/cpui-phase0.md).
 
 ## Workspace layout
 
@@ -16,12 +16,14 @@ The Phase 1 report (protocol coverage, pages, productization, verification resul
 
 The Go headless backend and CPUI packaging helpers live outside this workspace:
 
-- `desktop/cmd/hypomux-backend/` — entry point; logs to stderr, protocol frames on stdout; also handles native helper flags `--run-update` and `--recover-network` for the CPUI installer/uninstaller/updater.
-- `desktop/internal/headless/` — stdio JSONL server, Phase 1 handlers/events and tests; reuses the real `desktop/internal/services` graph.
+- `desktop/cmd/hypomux-backend/` — entry point; logs to stderr, protocol frames on stdout; parses `HYPOMUX_EDITION` (`wails` default / `cpui`, invalid exits 2) and handles native helper flags `--run-update`, `--recover-network` and `--core-service-self-test` for the CPUI installer/uninstaller/updater.
+- `desktop/internal/headless/` — stdio JSONL server, Phase 1 handlers/events and tests; reuses the real `desktop/internal/services` graph (edition-aware via `NewServicesWithEdition`).
+- `desktop/internal/services/edition.go` + edition-aware updater — CPUI uses its own signed `cpui-update-channel` / `cpui-update-channel-preview` manifests and `HypoMux-CPUI-Setup-<version>.exe` assets; Wails channel/names/behavior unchanged; `hypomux-ui` injects `HYPOMUX_EDITION=cpui` into its backend process.
 - `desktop/bin/hypomux-backend.exe` — rebuilt backend binary (ignored build output).
 - `desktop/cmd/hypomux-cpui-setup/` — dedicated CPUI installer/uninstaller transaction helper (`hypomux-cpui-setup.exe`) using `desktop/internal/setup` with `--layout cpui`.
-- `desktop/build/cpui/` — CPUI NSIS installer (`installer.nsi`), PowerShell packaging/staging script (`package.ps1`) and compile-time payload digest generator (`compute-payload-hashes.ps1`).
+- `desktop/build/cpui/` — CPUI NSIS installer (`installer.nsi`, including machine-scope `HypoMuxCore` install-service and `--core-service-self-test` steps with rollback), PowerShell packaging/staging script (`package.ps1`) and compile-time payload digest generator (`compute-payload-hashes.ps1`).
 - `.github/workflows/cpui.yml` — Windows CI for Go/Rust checks, builds, staging and optional NSIS compilation.
+- `.github/workflows/cpui-release.yml` — CPUI `v*` tag release workflow: pinned portable NSIS 3.10 compile, artifact/checksum/manifest upload, Ed25519 manifest signing, GitHub/CNB Release assets and `cpui-update-channel` branch publish (illustrative/not yet run in Actions).
 
 ## Toolchain
 
@@ -57,7 +59,7 @@ Set-Location ..
 .\desktop\build\cpui\package.ps1 -OutputRoot "$env:TEMP\cpui-package" -AllowMissingMakensis
 ```
 
-Verified results (Phase 2): Rust 72 tests passed (11 IPC library, 10 IPC integration including the real Go backend vertical slice, 51 UI unit tests), `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo build --workspace --release --locked` clean; Go `gofmt`/`go vet` clean and `internal/headless`, `internal/services/...`, `internal/setup/...`, `internal/cpuipackaging`, `cmd/hypomux-backend` tests passed. `package.ps1` staging/manifest/SHA-256/WhatIf/missing-`makensis` paths are covered by temporary-directory tests; `makensis` was not installed on this host so no installer `.exe` was compiled locally.
+Verified results (Phase 2b, superseding Phase 2 notes): Rust `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` (11 IPC unit + 10 IPC integration + 51 UI tests) and `cargo build --workspace --release --locked` pass. Engine `gofmt -l .`/`go vet ./...`/`go test ./... -count=1` pass; desktop `gofmt`/`go vet` and tests pass for `internal/services` (75s, including new offline edition/updater tests), `internal/headless`, `internal/setup`, `internal/cpuipackaging` (including compiled-installer/workflow/UI static contracts), `cmd/hypomux-backend` and `internal/engineclient`. `package.ps1 -SkipBuild` compiled the CPUI installer with portable NSIS 3.10 from SourceForge (zip 2,358,406 bytes, SHA-256 `FCDCE3229717A2A148E7CDA0AB5BDB667F39D8FB33EDE1DA8DABC336BD5AD110`): `HypoMux-CPUI-Setup-2.9.0-beta.1.exe` is **42,708,046 bytes**, SHA-256 `b217aa358fe81041ecbea6309fed0f067302c08632549a86f8054d2d0dc0b403`; a direct `/V4` recompile produced an identical artifact with no NSIS warnings or errors. Detailed Phase 2b verification is in [`../docs/cpui-phase2b.md`](../docs/cpui-phase2b.md).
 
 Notes:
 
@@ -85,6 +87,7 @@ Optional shell flags and environment variables:
 | --- | --- | --- |
 | `--silent` | UI | Start with the main window hidden; tray or a second instance can show it. |
 | `HYPOMUX_BACKEND` | UI / tests | Absolute path to `hypomux-backend.exe`. If set, the path must exist (no fallback). If unset, the client searches next to the running executable (including a `backend/` subdirectory), the repository `desktop/bin/` layout, Cargo target directories and the working directory; failure reports all searched paths. |
+| `HYPOMUX_EDITION` | Backend | `wails` (default) or `cpui`; selects the updater channel/assets (`cpui` uses the CPUI-only signed channel and `HypoMux-CPUI-Setup-<version>.exe`). During CPUI backend launch the Rust shell always appends `HYPOMUX_EDITION=cpui`, replacing any existing entry; invalid values exit 2. |
 | `HYPOMUX_DATA_DIR` | Backend | Profile data directory for the reused HypoMux services. |
 | `HYPOMUX_IPC_DEBUG` | Client | When set, prints line-level IPC diagnostics to stderr. |
 | `HYPOMUX_UI_PAGE` | UI (debug) | Initial page: `overview`, `connections`, `blocked`, `routing`, `rulesets`, `diagnostics`, `health`, `mtu`, `nat`, `ai`, `settings`, `appearance`, `about` (aliases such as `home`, `tun`, `updates` are accepted). |
@@ -147,5 +150,8 @@ This workspace is validated on a cloud host accessed over Remote Desktop (RDP). 
 - Interactive RDP checks for Chinese IME composition/candidates/Enter commit, real pointer/tray interaction, multi-DPI and screen-reader/high-contrast accessibility remain to be done in an interactive desktop session.
 - Destructive real-host operations (autostart writes, MTU apply/restore, WFP repair, firewall allow, real `host.openDirectory/openURL`, updater download/install, real profile wallpaper import) are covered by service/protocol tests but not manually exercised against a real host.
 - DWM Mica/Acrylic/Mica Alt and full-window wallpaper visual results are pending local-desktop visual acceptance; RDP may not composite DWM backdrops. PNG/BMP wallpapers are CPU-rendered; JPEG/WebP are saved/validated only with a UI notice.
-- CPUI NSIS installer compilation and real install/uninstall/upgrade/signing were not executed on this host (no `makensis`, RDP safety constraint); static installer/script/workflow tests and temporary staging tests passed. The CPUI installer artifact (`HypoMux-CPUI-Setup-<version>.exe`) is not yet wired into the existing signed Wails update channel, and the CPUI layout does not register the `HypoMuxCore` service because `engine/` service policy hardcodes `hypomux.exe`.
-- Wails comparison/build remains outside this workspace; `desktop/frontend/dist` is still absent and the Wails entry/old frontend/installer are preserved unchanged.
+- CPUI NSIS installer compilation is verified locally with portable NSIS 3.10 (artifact/checksum/SHA-256 above; `/V4` direct compile free of warnings/errors, never executed). Real install/uninstall/upgrade, `HypoMuxCore` service registration/start/stop/delete, backend `--core-service-self-test`, signing/hooks and real CPUI update download/install are **not** run on this cloud RDP host; static installer/script/workflow tests and temporary staging tests passed.
+- CPUI uses its own signed update channel (`cpui-update-channel` / `cpui-update-channel-preview`) and `HypoMux-CPUI-Setup-<version>.exe` asset selection; Wails channel/assets are untouched. However the CPUI installer is currently **unsigned** unless existing `HYPOMUX_CPUI_SIGN_*` signing hooks/secrets are configured in the release workflow, while the existing Windows updater trust policy requires a trusted publisher (`SignPath Foundation`). Until signed via the hooks, real CPUI update launch would be rejected by Authenticode; documented in [`../docs/cpui-phase2b.md`](../docs/cpui-phase2b.md) as a remaining gap.
+- The new `.github/workflows/cpui-release.yml` has only static contract validation and has not actually run on GitHub Actions; secret availability, CNB/GitHub Release API behavior and channel branch verification require a real tag run or `workflow_dispatch`.
+- `engine/` service policy now pins Wails `hypomux.exe` or CPUI `hypomux-ui.exe` + sibling `hypomux-backend.exe` (actual pipe client), and the CPUI machine-scope installer registers/self-tests `HypoMuxCore` with rollback; legacy policy fallback and Wails behavior are preserved.
+- Wails comparison/build remains outside this workspace; `desktop/frontend/dist` is still absent (`desktop` root `go vet ./...`/`go test ./...` fail on the pre-existing embed unless built) and the Wails entry/old frontend/installer/workflow are preserved unchanged.

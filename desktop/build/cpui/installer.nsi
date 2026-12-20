@@ -11,11 +11,12 @@ Unicode true
 ##   * desktop entrypoint is hypomux-ui.exe beside hypomux-backend.exe;
 ##   * the setup helper is staged separately as hypomux-cpui-setup.exe;
 ##   * WebView2 bootstrapper logic is omitted (CPUI does not use WebView2);
-##   * Core Service installation/self-test is omitted because the current
-##     engine service policy only accepts the Wails desktop basename; the CPUI
-##     backend uses the existing direct elevated Core fallback. An existing
-##     HypoMuxCore service from a Wails install is still stopped/disabled during
-##     upgrade and removed by the uninstaller;
+##   * for machine installs, HypoMuxCore is registered/started pinned to
+##     hypomux-ui.exe with the sibling hypomux-backend.exe as the actual Core
+##     pipe client, then hypomux-backend.exe --core-service-self-test verifies
+##     the authenticated service handshake before commit. Existing Core service
+##     upgrades are stopped/disabled first, failures roll back, and the
+##     uninstaller removes the service;
 ##   * helper commands explicitly pass --layout cpui.
 ##
 ## desktop/build/windows/nsis/project.nsi is kept unchanged.
@@ -134,6 +135,12 @@ LangString CoreServiceForceStopping ${LANG_ENGLISH} "The previous Core Service d
 LangString CoreServiceForceStopping ${LANG_SIMPCHINESE} "旧版 Core 服务未能及时停止，正在结束其服务进程…"
 LangString CoreServiceStopFailed ${LANG_ENGLISH} "Could not stop HypoMux Core Service. Setup cannot safely replace the application files."
 LangString CoreServiceStopFailed ${LANG_SIMPCHINESE} "无法停止 HypoMux Core 服务，安装程序不能安全替换应用文件。"
+LangString CoreServiceInstalling ${LANG_ENGLISH} "Installing and starting HypoMux Core Service..."
+LangString CoreServiceInstalling ${LANG_SIMPCHINESE} "正在安装并启动 HypoMux Core 服务……"
+LangString CoreServiceInstalled ${LANG_ENGLISH} "HypoMux Core Service installed and started."
+LangString CoreServiceInstalled ${LANG_SIMPCHINESE} "HypoMux Core 服务已安装并启动。"
+LangString CoreServiceInstallFailed ${LANG_ENGLISH} "Failed to install HypoMux Core Service. Exit code:"
+LangString CoreServiceInstallFailed ${LANG_SIMPCHINESE} "HypoMux Core 服务安装失败。退出代码："
 LangString CoreProcessStopping ${LANG_ENGLISH} "Checking existing HypoMux Core files before installation..."
 LangString CoreProcessStopping ${LANG_SIMPCHINESE} "正在检查安装前已有的 HypoMux Core 文件…"
 LangString CoreProcessStopFailed ${LANG_ENGLISH} "HypoMux Core update check failed. See the diagnostic information below."
@@ -407,9 +414,9 @@ Function StopCoreServiceForUpgrade
     DetailPrint "$(CoreServiceStopping)"
     SetDetailsPrint both
     ; Disable restart before requesting a stop. A previous Core can have
-    ; recovery actions. The CPUI layout does not register the Core Service
-    ; (engine service policy is Wails-basename-only), so the service stays
-    ; stopped/disabled until the uninstaller removes it.
+    ; recovery actions, and install-service restores Automatic start after
+    ; the new payload is applied. The service stays stopped/disabled until
+    ; then, and the uninstaller removes it.
     nsExec::ExecToStack /TIMEOUT=10000 '"$SYSDIR\sc.exe" query "${HYPOMUX_CORE_SERVICE}"'
     Pop $0
     Pop $1
@@ -935,6 +942,34 @@ Section
     StrCpy $HypoMuxSetupOperation "apply"
     Call RunSetupTransaction
     SetOutPath $INSTDIR
+    !if "${WAILS_INSTALL_SCOPE}" != "user"
+        ; Register the protected Core Service pinned to hypomux-ui.exe and its
+        ; sibling hypomux-backend.exe (the actual Core pipe client). Running
+        ; the backend self-test verifies the authenticated service handshake
+        ; and engine health before the installation commits.
+        StrCpy $HypoMuxSetupOperation "install-service"
+        DetailPrint "$(CoreServiceInstalling)"
+        nsExec::ExecToStack /TIMEOUT=60000 '"${HYPOMUX_PROTECTED_CORE_BIN}\hypomux-engine.exe" install-service --desktop "$INSTDIR\hypomux-ui.exe"'
+        Pop $0
+        Pop $1
+        ${If} $0 != 0
+            DetailPrint "$1"
+            Call RollbackSetupTransaction
+            SetErrorLevel 72
+            Abort "$(CoreServiceInstallFailed)"
+        ${EndIf}
+        StrCpy $HypoMuxSetupOperation "health-check"
+        nsExec::ExecToStack /TIMEOUT=45000 '"$INSTDIR\hypomux-backend.exe" --core-service-self-test'
+        Pop $0
+        Pop $1
+        ${If} $0 != 0
+            DetailPrint "$1"
+            Call RollbackSetupTransaction
+            SetErrorLevel 73
+            Abort "Core health check failed. See HypoMux\SetupTransaction\setup.log."
+        ${EndIf}
+        DetailPrint "$(CoreServiceInstalled)"
+    !endif
 
     ClearErrors
     CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"

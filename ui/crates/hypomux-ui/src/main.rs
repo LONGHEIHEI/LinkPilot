@@ -2666,13 +2666,13 @@ impl UiApp {
             OpTag::UpdaterDownload { .. } => match decode_reply::<String>(result) {
                 Ok(path) => {
                     self.update_downloaded_path = Some(path.clone());
-                    self.ok_toast("安装包已下载", "Installer downloaded");
+                    self.ok_toast("CPUI 安装包已下载", "CPUI installer downloaded");
                     self.push_toast(path, ToastKind::Success);
                 }
                 Err(error) => self.toast_error(error),
             },
             OpTag::UpdaterLaunchInstaller { .. } => match result {
-                Ok(_) => self.ok_toast("正在启动安装程序", "Launching installer"),
+                Ok(_) => self.ok_toast("正在启动 CPUI 安装程序", "Launching CPUI installer"),
                 Err(error) => self.toast_error(describe_error(&error)),
             },
             OpTag::HostOpenDirectory { .. } | OpTag::HostOpenUrl { .. } => match result {

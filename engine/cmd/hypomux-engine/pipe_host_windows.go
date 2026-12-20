@@ -34,12 +34,24 @@ func verifyDesktopHostProcess(serverPID uint32) error {
 // attacker's pipe server matches neither.
 func verifyDesktopHostImage(serverCanonical string, serverPID uint32) error {
 	if policy, policyErr := loadCoreServicePolicy(); policyErr == nil {
-		expected, err := canonicalRegularFile(policy.DesktopPath, "trusted HypoMux desktop executable")
-		if err == nil && strings.EqualFold(filepath.Clean(serverCanonical), filepath.Clean(expected)) {
-			if err := fileintegrity.VerifySHA256(expected, policy.DesktopSHA256); err != nil {
-				return fmt.Errorf("reject modified desktop host executable for PID %d: %w", serverPID, err)
+		// Wails pins hypomux.exe as both desktop and client. CPUI pins
+		// hypomux-ui.exe as the desktop and hypomux-backend.exe as the Core
+		// client; the backend also serves the host pipe via its own fallback
+		// launcher, so both pinned images are trusted pipe hosts.
+		for _, pinned := range []struct {
+			path   string
+			digest string
+		}{
+			{path: policy.ClientPath, digest: policy.ClientSHA256},
+			{path: policy.DesktopPath, digest: policy.DesktopSHA256},
+		} {
+			matched, err := verifyPinnedHostImage(serverCanonical, serverPID, pinned.path, pinned.digest)
+			if err != nil {
+				return err
 			}
-			return nil
+			if matched {
+				return nil
+			}
 		}
 	}
 	for _, candidate := range siblingDesktopHostPaths() {
@@ -54,10 +66,25 @@ func verifyDesktopHostImage(serverCanonical string, serverPID uint32) error {
 	return fmt.Errorf("reject unexpected desktop host executable for PID %d", serverPID)
 }
 
-// siblingDesktopHostPaths derives where hypomux.exe must sit relative to this
-// engine: one level up in the installed layout (<install>\bin\
-// hypomux-engine.exe) or beside the engine in the development layout
-// (desktop\bin).
+func verifyPinnedHostImage(serverCanonical string, serverPID uint32, path string, digest string) (bool, error) {
+	expected, err := canonicalRegularFile(path, "trusted HypoMux desktop executable")
+	if err != nil {
+		return false, nil
+	}
+	if !strings.EqualFold(filepath.Clean(serverCanonical), filepath.Clean(expected)) {
+		return false, nil
+	}
+	if err := fileintegrity.VerifySHA256(expected, digest); err != nil {
+		return true, fmt.Errorf("reject modified desktop host executable for PID %d: %w", serverPID, err)
+	}
+	return true, nil
+}
+
+// siblingDesktopHostPaths derives where the installed desktop/backend images
+// may sit relative to this engine: one level up in the installed layout
+// (<install>\bin\hypomux-engine.exe) or beside the engine in the development
+// layout (desktop\bin). CPUI installs hypomux-ui.exe and hypomux-backend.exe
+// alongside each other, while Wails installs hypomux.exe.
 func siblingDesktopHostPaths() []string {
 	enginePath, err := os.Executable()
 	if err != nil {
@@ -68,8 +95,13 @@ func siblingDesktopHostPaths() []string {
 		return nil
 	}
 	bin := filepath.Dir(engine)
-	return []string{
-		filepath.Join(filepath.Dir(bin), "hypomux.exe"),
-		filepath.Join(bin, "hypomux.exe"),
+	directories := []string{filepath.Dir(bin), bin}
+	names := []string{"hypomux.exe", "hypomux-ui.exe", "hypomux-backend.exe"}
+	paths := make([]string, 0, len(directories)*len(names))
+	for _, directory := range directories {
+		for _, name := range names {
+			paths = append(paths, filepath.Join(directory, name))
+		}
 	}
+	return paths
 }

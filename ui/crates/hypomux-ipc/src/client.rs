@@ -43,8 +43,11 @@ impl BackendConfig {
     }
 
     /// Resolves the backend from `HYPOMUX_BACKEND` or the standard dev paths.
+    ///
+    /// CPUI always identifies itself as the `cpui` edition so update checks and
+    /// downloads use the CPUI update channel and `HypoMux-CPUI-Setup-*.exe`.
     pub fn from_env() -> Result<Self, IpcError> {
-        Ok(Self::new(discover_backend()?))
+        Ok(Self::new(discover_backend()?).env("HYPOMUX_EDITION", "cpui"))
     }
 
     pub fn arg(mut self, arg: impl Into<OsString>) -> Self {

@@ -2283,6 +2283,16 @@ impl UiApp {
             if let Some(error) = update_err.clone() {
                 alert_error(ui, lang, "更新检查失败", "Update check failed", &error);
             }
+            ui.row().w_fill().items_center().gap(8).flex_wrap().children(|ui| {
+                ui.badge(tr(lang, "CPUI 独立更新通道", "CPUI update channel")).primary();
+                ui.text(tr(
+                    lang,
+                    "仅检查 cpui-update-channel，并只下载 HypoMux-CPUI-Setup-<版本>.exe 与 SHA-256 校验值。",
+                    "Checks only cpui-update-channel and downloads only HypoMux-CPUI-Setup-<version>.exe with its SHA-256 digest.",
+                ))
+                .text_sm()
+                .muted();
+            });
             if let Some(result) = &update_result {
                 let release = &result.release;
                 let can_download = result.available
@@ -2291,7 +2301,7 @@ impl UiApp {
                     && !release.tag_name.trim().is_empty();
                 ui.row().w_fill().gap(8).items_center().flex_wrap().children(|ui| {
                     if ui
-                        .button(tr(lang, "下载安装包", "Download installer"))
+                        .button(tr(lang, "下载 CPUI 安装包", "Download CPUI installer"))
                         .primary()
                         .icon(IconName::Download)
                         .disabled(!can_download)
@@ -2363,8 +2373,8 @@ impl UiApp {
             } else if update_err.is_none() {
                 ui.text(tr(
                     lang,
-                    "点击“检查更新”从已配置的更新渠道读取最新版本与安装包。",
-                    "Choose Check for updates to query the configured channel for the latest version and installer.",
+                    "点击“检查更新”从 CPUI 独立更新渠道读取最新版本与 HypoMux-CPUI-Setup-<版本>.exe 安装包，不会下载 Wails 安装包。",
+                    "Choose Check for updates to query the CPUI channel for the latest version and HypoMux-CPUI-Setup-<version>.exe installer. Wails installers are never downloaded.",
                 ))
                 .text_sm()
                 .muted();
@@ -2397,6 +2407,10 @@ impl UiApp {
                         if !progress.message.is_empty() {
                             ui.text(progress.message.clone()).text_sm().muted();
                         }
+                        if progress.state == "downloading" || progress.state == "verifying" {
+                            ui.badge(tr(lang, "CPUI 安装包", "CPUI installer"))
+                                .tone(Tone::Neutral);
+                        }
                     });
                     if progress.total > 0 {
                         let fraction =
@@ -2420,7 +2434,7 @@ impl UiApp {
                         actions.push(AboutAction::OpenContainingDirectory(path.clone()));
                     }
                     if ui
-                        .button(tr(lang, "运行安装程序", "Run installer"))
+                        .button(tr(lang, "运行 CPUI 安装程序", "Run CPUI installer"))
                         .danger()
                         .icon(IconName::Play)
                         .clicked()
@@ -2432,21 +2446,25 @@ impl UiApp {
             if ui
                 .alert_dialog(
                     "confirm-updater-install",
-                    tr(lang, "运行安装程序并退出 HypoMux？", "Run installer and quit HypoMux?"),
+                    tr(
+                        lang,
+                        "运行 CPUI 安装程序并退出 HypoMux？",
+                        "Run CPUI installer and quit HypoMux?",
+                    ),
                 )
                 .description(if let Some(path) = &downloaded_path {
                     format!(
                         "{}: {}。{}",
-                        tr(lang, "安装包", "Installer"),
+                        tr(lang, "CPUI 安装包", "CPUI installer"),
                         path,
                         tr(
                             lang,
-                            "HypoMux 会先退出，安装程序随后启动。",
-                            "HypoMux quits first and the installer starts afterwards."
+                            "HypoMux 会先退出，验证过的 CPUI 安装程序随后启动；不会安装 Wails 版本。",
+                            "HypoMux quits first and the verified CPUI installer starts afterwards; no Wails installer is used."
                         )
                     )
                 } else {
-                    tr(lang, "尚未下载安装包。", "No installer has been downloaded yet.").to_string()
+                    tr(lang, "尚未下载 CPUI 安装包。", "No CPUI installer has been downloaded yet.").to_string()
                 })
                 .confirm(tr(lang, "运行", "Run"))
                 .cancel(tr(lang, "取消", "Cancel"))

@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Hypostasis-Cat/HypoMux/engine/internal/fileintegrity"
 	"golang.org/x/sys/windows"
 )
 
@@ -134,6 +136,42 @@ func TestDesktopHostVerificationAcceptsSiblingExecutable(t *testing.T) {
 	}
 	if err := verifyDesktopHostImage(canonical, uint32(os.Getpid())); err != nil {
 		t.Fatalf("sibling desktop executable was rejected: %v", err)
+	}
+}
+
+func TestDesktopHostVerificationAcceptsCPUIUiAndBackendSiblings(t *testing.T) {
+	dir := filepath.Dir(mustTestExecutable(t))
+	for _, name := range []string{"hypomux-ui.exe", "hypomux-backend.exe"} {
+		sibling := filepath.Join(dir, name)
+		mustWriteTestFile(t, sibling, "test cpui executable")
+		t.Cleanup(func() { _ = os.Remove(sibling) })
+		canonical, err := canonicalRegularFile(sibling, "test cpui executable")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := verifyDesktopHostImage(canonical, uint32(os.Getpid())); err != nil {
+			t.Fatalf("sibling %s was rejected: %v", name, err)
+		}
+	}
+}
+
+func TestDesktopHostVerificationAcceptsPinnedClientImage(t *testing.T) {
+	backend := filepath.Join(t.TempDir(), "hypomux-backend.exe")
+	mustWriteTestFile(t, backend, "pinned cpui backend")
+	canonical, err := canonicalRegularFile(backend, "pinned cpui backend")
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := fileintegrity.SHA256(canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	matched, err := verifyPinnedHostImage(canonical, uint32(os.Getpid()), canonical, digest)
+	if err != nil || !matched {
+		t.Fatalf("pinned host image rejected: matched=%t err=%v", matched, err)
+	}
+	if matched, err := verifyPinnedHostImage(canonical, uint32(os.Getpid()), canonical, strings.Repeat("0", 64)); err == nil || !matched {
+		t.Fatalf("modified pinned host image was accepted (matched=%t err=%v)", matched, err)
 	}
 }
 

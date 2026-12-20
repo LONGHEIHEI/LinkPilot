@@ -36,6 +36,13 @@ type Services struct {
 // NewServices constructs the same service graph the Wails entry point builds,
 // using a headless DesktopHost for the few host-dependent operations.
 func NewServices() *Services {
+	return NewServicesWithEdition(services.EditionWails)
+}
+
+// NewServicesWithEdition constructs the service graph for the requested
+// edition. Wails remains the default; CPUI passes EditionCPUI so its updater
+// checks and downloads only CPUI assets.
+func NewServicesWithEdition(edition services.Edition) *Services {
 	settings := services.NewSettingsService()
 	adapters := services.NewAdapterService(settings)
 	supportLogs := services.NewSupportLogStore()
@@ -83,7 +90,7 @@ func NewServices() *Services {
 		Appearance:     appearance,
 		Host:           host,
 	}
-	result.Updater = services.NewUpdaterServiceWithSettings(settings, func() {
+	result.Updater = services.NewUpdaterServiceWithSettingsForEdition(settings, edition, func() {
 		result.requestQuit()
 	})
 	result.AI = services.NewAIService(settings, adapters, engine, routing, diagnostics, tun, supportLogs)

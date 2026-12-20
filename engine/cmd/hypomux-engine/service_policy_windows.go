@@ -24,6 +24,8 @@ const (
 	policyValueSchemaVersion = "SchemaVersion"
 	policyValueDesktopPath   = "DesktopPath"
 	policyValueDesktopSHA256 = "DesktopSHA256"
+	policyValueClientPath    = "ClientPath"
+	policyValueClientSHA256  = "ClientSHA256"
 	policyValueTunPath       = "TunExecutablePath"
 	policyValueTunSHA256     = "TunExecutableSHA256"
 )
@@ -31,6 +33,8 @@ const (
 type coreServicePolicy struct {
 	DesktopPath         string
 	DesktopSHA256       string
+	ClientPath          string
+	ClientSHA256        string
 	TunExecutable       string
 	TunExecutableSHA256 string
 }
@@ -61,13 +65,43 @@ func buildCoreServicePolicy(enginePath string, desktopPath string) (coreServiceP
 	if err != nil {
 		return coreServicePolicy{}, err
 	}
-	if !strings.EqualFold(filepath.Base(desktop), "hypomux.exe") ||
-		!strings.EqualFold(filepath.Dir(tunExecutable), filepath.Dir(engine)) {
+	if !strings.EqualFold(filepath.Dir(tunExecutable), filepath.Dir(engine)) {
+		return coreServicePolicy{}, errors.New("protected sing-box layout is invalid")
+	}
+	var client string
+	switch {
+	case strings.EqualFold(filepath.Base(desktop), "hypomux.exe"):
+		// Wails desktop is both the UI image and the Core pipe client.
+		client = desktop
+	case strings.EqualFold(filepath.Base(desktop), "hypomux-ui.exe"):
+		// CPUI keeps the Rust UI and the headless Go backend side by side;
+		// hypomux-backend.exe is the actual Core pipe client.
+		client, err = canonicalRegularFile(
+			filepath.Join(filepath.Dir(desktop), "hypomux-backend.exe"),
+			"HypoMux CPUI backend executable",
+		)
+		if err != nil {
+			return coreServicePolicy{}, err
+		}
+		if err := requireFixedLocalVolume(client, "HypoMux CPUI backend executable"); err != nil {
+			return coreServicePolicy{}, err
+		}
+		if !strings.EqualFold(filepath.Dir(client), filepath.Dir(desktop)) {
+			return coreServicePolicy{}, errors.New("CPUI backend executable must sit beside hypomux-ui.exe")
+		}
+	default:
 		return coreServicePolicy{}, errors.New("installed desktop or protected sing-box layout is invalid")
 	}
 	desktopDigest, err := fileintegrity.SHA256(desktop)
 	if err != nil {
 		return coreServicePolicy{}, fmt.Errorf("hash HypoMux desktop executable: %w", err)
+	}
+	clientDigest := desktopDigest
+	if !strings.EqualFold(client, desktop) {
+		clientDigest, err = fileintegrity.SHA256(client)
+		if err != nil {
+			return coreServicePolicy{}, fmt.Errorf("hash HypoMux CPUI backend executable: %w", err)
+		}
 	}
 	tunDigest, err := fileintegrity.SHA256(tunExecutable)
 	if err != nil {
@@ -76,6 +110,8 @@ func buildCoreServicePolicy(enginePath string, desktopPath string) (coreServiceP
 	return coreServicePolicy{
 		DesktopPath:         desktop,
 		DesktopSHA256:       desktopDigest,
+		ClientPath:          client,
+		ClientSHA256:        clientDigest,
 		TunExecutable:       tunExecutable,
 		TunExecutableSHA256: tunDigest,
 	}, nil
@@ -106,6 +142,8 @@ func writeCoreServicePolicy(policy coreServicePolicy) error {
 	}{
 		{name: policyValueDesktopPath, value: policy.DesktopPath},
 		{name: policyValueDesktopSHA256, value: policy.DesktopSHA256},
+		{name: policyValueClientPath, value: policy.ClientPath},
+		{name: policyValueClientSHA256, value: policy.ClientSHA256},
 		{name: policyValueTunPath, value: policy.TunExecutable},
 		{name: policyValueTunSHA256, value: policy.TunExecutableSHA256},
 	}
@@ -160,9 +198,38 @@ func loadCoreServicePolicy() (coreServicePolicy, error) {
 	if err != nil {
 		return coreServicePolicy{}, err
 	}
+	readOptionalString := func(name string) (string, bool, error) {
+		value, _, err := key.GetStringValue(name)
+		if errors.Is(err, registry.ErrNotExist) {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, fmt.Errorf("read Core Service policy value %s: %w", name, err)
+		}
+		return value, true, nil
+	}
+	clientPath, hasClientPath, err := readOptionalString(policyValueClientPath)
+	if err != nil {
+		return coreServicePolicy{}, err
+	}
+	clientDigest, hasClientDigest, err := readOptionalString(policyValueClientSHA256)
+	if err != nil {
+		return coreServicePolicy{}, err
+	}
+	if hasClientPath != hasClientDigest {
+		return coreServicePolicy{}, errors.New("Core Service policy client values are incomplete")
+	}
+	if !hasClientPath {
+		// Policies written before CPUI support pin the desktop executable as
+		// both the UI image and the Core pipe client.
+		clientPath = desktopPath
+		clientDigest = desktopDigest
+	}
 	policy := coreServicePolicy{
 		DesktopPath:         desktopPath,
 		DesktopSHA256:       desktopDigest,
+		ClientPath:          clientPath,
+		ClientSHA256:        clientDigest,
 		TunExecutable:       tunPath,
 		TunExecutableSHA256: tunDigest,
 	}
@@ -181,19 +248,39 @@ func deleteCoreServicePolicy() error {
 }
 
 func validateCoreServicePolicy(policy coreServicePolicy) error {
-	if strings.TrimSpace(policy.DesktopPath) == "" || strings.TrimSpace(policy.TunExecutable) == "" {
+	if strings.TrimSpace(policy.DesktopPath) == "" ||
+		strings.TrimSpace(policy.ClientPath) == "" ||
+		strings.TrimSpace(policy.TunExecutable) == "" {
 		return errors.New("Core Service policy paths are required")
 	}
 	desktop := filepath.Clean(policy.DesktopPath)
+	client := filepath.Clean(policy.ClientPath)
 	tunExecutable := filepath.Clean(policy.TunExecutable)
-	if !filepath.IsAbs(desktop) || !filepath.IsAbs(tunExecutable) ||
-		!strings.EqualFold(filepath.Base(desktop), "hypomux.exe") ||
+	if !filepath.IsAbs(desktop) || !filepath.IsAbs(client) || !filepath.IsAbs(tunExecutable) ||
 		!strings.EqualFold(filepath.Base(tunExecutable), "sing-box.exe") ||
 		!strings.EqualFold(filepath.Base(filepath.Dir(tunExecutable)), "bin") {
 		return errors.New("Core Service policy does not match the installed HypoMux layout")
 	}
+	desktopName := filepath.Base(desktop)
+	clientName := filepath.Base(client)
+	switch {
+	case strings.EqualFold(desktopName, "hypomux.exe"):
+		if !strings.EqualFold(clientName, "hypomux.exe") || !strings.EqualFold(client, desktop) {
+			return errors.New("Core Service policy does not match the installed HypoMux layout")
+		}
+	case strings.EqualFold(desktopName, "hypomux-ui.exe"):
+		if !strings.EqualFold(clientName, "hypomux-backend.exe") ||
+			!strings.EqualFold(filepath.Dir(client), filepath.Dir(desktop)) {
+			return errors.New("Core Service policy does not match the installed HypoMux layout")
+		}
+	default:
+		return errors.New("Core Service policy does not match the installed HypoMux layout")
+	}
 	if err := validatePinnedSHA256(policy.DesktopSHA256); err != nil {
 		return fmt.Errorf("invalid desktop executable policy: %w", err)
+	}
+	if err := validatePinnedSHA256(policy.ClientSHA256); err != nil {
+		return fmt.Errorf("invalid client executable policy: %w", err)
 	}
 	if err := validatePinnedSHA256(policy.TunExecutableSHA256); err != nil {
 		return fmt.Errorf("invalid sing-box executable policy: %w", err)
@@ -218,14 +305,22 @@ func validateServiceClientExecutable(clientPID uint32, policy coreServicePolicy)
 	if err != nil {
 		return err
 	}
-	expectedPath, err := canonicalRegularFile(policy.DesktopPath, "trusted HypoMux desktop executable")
+	expectedPathValue := policy.ClientPath
+	expectedDigest := policy.ClientSHA256
+	if strings.TrimSpace(expectedPathValue) == "" && strings.TrimSpace(expectedDigest) == "" {
+		// Manual/legacy policy values without explicit client pins pin the
+		// desktop executable itself.
+		expectedPathValue = policy.DesktopPath
+		expectedDigest = policy.DesktopSHA256
+	}
+	expectedPath, err := canonicalRegularFile(expectedPathValue, "trusted HypoMux Core client executable")
 	if err != nil {
 		return err
 	}
 	if !strings.EqualFold(filepath.Clean(clientPath), filepath.Clean(expectedPath)) {
 		return fmt.Errorf("reject untrusted Core Service client executable for PID %d", clientPID)
 	}
-	if err := fileintegrity.VerifySHA256(clientPath, policy.DesktopSHA256); err != nil {
+	if err := fileintegrity.VerifySHA256(clientPath, expectedDigest); err != nil {
 		return fmt.Errorf("reject modified Core Service client executable for PID %d: %w", clientPID, err)
 	}
 	return nil

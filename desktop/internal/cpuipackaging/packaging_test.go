@@ -73,16 +73,20 @@ func TestCPUINSISInstallerSafetyAndLayout(t *testing.T) {
 		`StopCoreServiceForUpgrade`,
 		`RollbackSetupTransaction`,
 		`RecoverInterruptedSetup`,
+		`StrCpy $HypoMuxSetupOperation "install-service"`,
+		`install-service --desktop "$INSTDIR\hypomux-ui.exe"`,
+		`"$INSTDIR\hypomux-backend.exe" --core-service-self-test`,
+		`StrCpy $HypoMuxSetupOperation "health-check"`,
+		`CoreServiceInstalling`,
+		`CoreServiceInstallFailed`,
 	)
-	// No WebView2, no Core Service registration/self-test, and no old
-	// --setup-transaction invocation (the CPUI helper is dedicated).
+	// No WebView2 and no old --setup-transaction invocation (the CPUI helper is
+	// dedicated). Core Service registration is required for machine installs.
 	requireContainsNone(t, "installer.nsi", script,
 		"MicrosoftEdgeWebview2Setup",
 		"wails.webview2runtime",
 		"EnsureWebViewRuntime",
 		"--webview-check",
-		"install-service",
-		"--core-service-self-test",
 		"--setup-transaction",
 		"wails.files",
 		"RMDir /r",
@@ -170,6 +174,10 @@ func TestCPUINSISInstallerSafetyAndLayout(t *testing.T) {
 		"Call StopCoreProcessesForUpgrade",
 		`StrCpy $HypoMuxSetupOperation "apply"`,
 		"Call RunSetupTransaction",
+		`StrCpy $HypoMuxSetupOperation "install-service"`,
+		`install-service --desktop "$INSTDIR\hypomux-ui.exe"`,
+		`StrCpy $HypoMuxSetupOperation "health-check"`,
+		`"$INSTDIR\hypomux-backend.exe" --core-service-self-test`,
 		`StrCpy $HypoMuxSetupOperation "commit"`,
 		"Call RemoveLegacyInstallations",
 		"Call RemovePreviousInstallation",
@@ -388,4 +396,121 @@ func TestCPUIWorkflowStaticContract(t *testing.T) {
 	if !jobFound {
 		t.Fatal("cpui.yml jobs block defines no jobs")
 	}
+}
+
+func TestCPUIReleaseWorkflowStaticContract(t *testing.T) {
+	workflow := readRepoFile(t, ".github/workflows/cpui-release.yml")
+	packageScript := "desktop/build/cpui/" + "pack" + "age.ps1"
+	requireContainsAll(t, "cpui-release.yml", workflow,
+		"name: Release CPUI Desktop",
+		"push:",
+		"tags:",
+		"- 'v*'",
+		"workflow_dispatch:",
+		"runs-on: windows-2025",
+		"runs-on: ubuntu-latest",
+		"permissions:",
+		"actions: read",
+		"contents: read",
+		"contents: write",
+		"actions/checkout@v5",
+		"actions/setup-go@v7",
+		"dtolnay/rust-toolchain@stable",
+		"actions/upload-artifact@v7",
+		"actions/download-artifact@v8",
+		"NSIS_VERSION: '3.10'",
+		"FCDCE3229717A2A148E7CDA0AB5BDB667F39D8FB33EDE1DA8DABC336BD5AD110",
+		`nsis-$env:NSIS_VERSION.zip`,
+		"makensis.exe",
+		"/VERSION",
+		packageScript,
+		`-OutputRoot "$env:RUNNER_TEMP\cpui-release"`,
+		"-Makensis $env:MAKENSIS",
+		"HYPOMUX_CPUI_SIGN_COMMAND",
+		"HYPOMUX_CPUI_SIGN_INSTALLER_COMMAND",
+		"HYPOMUX_CPUI_SIGN_CERTIFICATE",
+		"HYPOMUX_CPUI_SIGN_THUMBPRINT",
+		"HYPOMUX_CPUI_TIMESTAMP_SERVER",
+		"go -C desktop run ./cmd/release-version",
+		"go -C desktop run ./cmd/update-manifest-sign",
+		"UPDATE_MANIFEST_ED25519_PRIVATE_KEY",
+		"secrets.CNB_TOKEN",
+		"secrets.GITHUB_TOKEN",
+		"cpui-update-channel",
+		"cpui-update-channel-preview",
+		"HypoMux-CPUI-Setup-${VERSION}.exe",
+		"HypoMux-CPUI-Setup-*.exe",
+		"schema_version: 1",
+		"latest.json.sig",
+		"cpui-package-manifest.json",
+		"SHA256SUMS.txt",
+		".sha256",
+		"softprops/action-gh-release@v3",
+		"actions/upload-artifact@v7",
+		"if-no-files-found: error",
+	)
+	requireContainsNone(t, "cpui-release.yml", workflow,
+		"\t",
+		"choco",
+		"winget",
+		"msiexec",
+		"SignPath",
+		"signpath",
+		"BEGIN CERTIFICATE",
+		".pfx",
+		"certutil",
+		"importpfx",
+		"3389",
+		"shutdown",
+		"Restart-Computer",
+		"taskkill",
+		"netsh",
+		"reg add",
+		"explorer.exe",
+		"HypoMux_Setup_",
+		"Create-Release",
+	)
+}
+
+func TestCPUIUpdateChannelEditionStaticContract(t *testing.T) {
+	client := readRepoFile(t, "ui/crates/hypomux-ipc/src/client.rs")
+	requireContainsAll(t, "client.rs", client,
+		`.env("HYPOMUX_EDITION", "cpui")`,
+	)
+	pages := readRepoFile(t, "ui/crates/hypomux-ui/src/pages_prefs.rs")
+	requireContainsAll(t, "pages_prefs.rs", pages,
+		"CPUI 独立更新通道",
+		"CPUI update channel",
+		"仅检查 cpui-update-channel",
+		"HypoMux-CPUI-Setup-<版本>.exe",
+		"Wails installers are never downloaded",
+		"下载 CPUI 安装包",
+		"Download CPUI installer",
+		"CPUI 安装包",
+		"运行 CPUI 安装程序",
+		"Run CPUI installer",
+		"运行 CPUI 安装程序并退出 HypoMux？",
+		"Run CPUI installer and quit HypoMux?",
+		"不会安装 Wails 版本",
+		"no Wails installer is used",
+	)
+	main := readRepoFile(t, "ui/crates/hypomux-ui/src/main.rs")
+	requireContainsAll(t, "main.rs", main,
+		"CPUI 安装包已下载",
+		"CPUI installer downloaded",
+		"正在启动 CPUI 安装程序",
+		"Launching CPUI installer",
+	)
+}
+
+func TestWailsWorkflowPreservedForCPUIRelease(t *testing.T) {
+	wails := readRepoFile(t, ".github/workflows/build.yml")
+	requireContainsAll(t, "build.yml", wails,
+		"wails3 task windows:package",
+		"HypoMux_Setup_${version}.exe",
+		"signpath/github-action-submit-signing-request@v2",
+		"UPDATE_MANIFEST_ED25519_PRIVATE_KEY",
+		"steps.version.outputs.channel",
+		"Verify production installer trust policy",
+	)
 }

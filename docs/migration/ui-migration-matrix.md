@@ -197,4 +197,21 @@
 | CPUI Windows CI | 旧版 Wails CI 之外的 CPUI 流水线 | `.github/workflows/cpui.yml` | Implemented（未实际运行） | 静态 YAML/安全约束测试通过；真实 GitHub Actions 运行与可选 NSIS 编译待推送后验证 |
 
 - CPUI Phase 2 详细实现、测试结果、安全边界与已知差距见 [`docs/cpui-phase2.md`](../cpui-phase2.md)。
-- 已知限制：DWM/壁纸目视效果待本地桌面验收；CPUI 安装器未在本机编译；CPUI 安装包未接入 Wails 更新通道；`engine/` 服务策略硬编码 `hypomux.exe`，CPUI 布局不注册 `HypoMuxCore` 服务而使用后端提权回退。
+- 已知限制（Phase 2 时点，部分已由下方 Phase 2b 解决）：DWM/壁纸目视效果待本地桌面验收；Phase 2 时点 CPUI 安装器未编译、安装包未接入独立更新通道、`engine/` 服务策略硬编码 `hypomux.exe` 且 CPUI 布局不注册 `HypoMuxCore`。Phase 2b 已用便携 NSIS 编译安装器、接入 CPUI 独立更新通道与资产选择、扩展服务策略并注册/自检服务；正式签名/真实安装与服务矩阵/本地桌面目视仍待验证。
+
+## CPUI 重构 Phase 2b 补充映射
+
+> Phase 2b 在 `LONGHEIHEI/cpui-refactor` 上完成 CPUI 便携 NSIS 真实编译、CPUI 独立更新通道/资产选择、`HypoMuxCore` 服务策略最小扩展与安装器服务注册/自检、CPUI 标签发布工作流及静态契约。不修改上方 Wails/Phase 1/Phase 2 表格的历史状态，也不将缺少真实运行/实机验证的项目升级为 `Verified`。
+
+| CPUI Phase 2b 功能 | 对应功能/接口 | 主要实现 | 当前状态 | 验收方式 |
+| --- | --- | --- | --- | --- |
+| CPUI 便携 NSIS 编译 | CPUI 安装器构建 | `package.ps1 -SkipBuild` + SourceForge NSIS 3.10 便携 zip 哈希校验 | Implemented（已编译，未执行） | 临时目录编译出 `HypoMux-CPUI-Setup-2.9.0-beta.1.exe`（42,708,046 bytes，SHA-256 `b217aa35…`）；`/V4` 复编译字节一致、无警告/错误；未运行安装器 |
+| CPUI 独立更新通道与资产 | 更新检查/下载/确认/进度 | `services.EditionEnv/EditionFromEnvironment`、`NewUpdaterServiceForEdition`、`updater_windows.go` 强制 helper `HYPOMUX_EDITION`；Rust 注入 `HYPOMUX_EDITION=cpui` 并更新关于/更新文案 | Wired（离线验证） | Go fake HTTP 测试覆盖 CPUI 通道/资产选择、SHA-256 校验/失败、缺失 CPUI 资产、跨 edition/通道拒绝、helper 环境变量强制；Rust 静态文案契约；真实下载/安装未执行 |
+| `HypoMuxCore` 服务策略与自检 | 服务策略/pipe 客户端/安装器 | `engine/` `service_policy_windows.go`/`pipe_host_windows.go` 客户端钉住与旧策略兼容；`installer.nsi` 机器级 `install-service --desktop hypomux-ui.exe` + `hypomux-backend --core-service-self-test` + 回滚；卸载移除服务 | Wired（未实机服务操作） | Engine Go 单测（CPUI/Wails 策略、旧策略兼容、成对布局拒绝、主机/客户端镜像校验）与 desktop CPUIPackaging 安装器静态顺序/回滚断言；真实服务注册/启动/停止/删除/升级/卸载受云 RDP 约束未执行 |
+| CPUI 发布工作流 | 标签发布/签名/渠道更新 | `.github/workflows/cpui-release.yml`（`windows-2025` 构建 + `ubuntu-latest` 发布，便携 NSIS 固定哈希，复用 `UPDATE_MANIFEST_ED25519_PRIVATE_KEY`/`CNB_TOKEN`/`GITHUB_TOKEN`/现有签名钩子） | Implemented（未实际运行） | 静态契约测试覆盖标签/runner/NSIS 哈希/发布脚本/CPUI 通道与资产/无硬编码证书/无 Wails 改名；Wails `build.yml` 保留断言；Actions 未实际运行，CPUI 安装器当前未签名 |
+
+补充说明：
+
+- 详细实现、编译日志/artifact 数据、Go/Rust 测试结果、安全审计与剩余差距见 [`docs/cpui-phase2b.md`](../cpui-phase2b.md)。
+- 安全约束：本轮未执行真实安装器/卸载器、真实 `HypoMuxCore` 服务注册/启停/删除、真实引擎/TUN/网络/路由/DNS/代理/WFP/RDP 变更或真实更新下载/安装；仅使用便携 `makensis.exe` 编译、临时目录/fake HTTP/静态契约验证，详见 [`docs/cpui-phase2b.md`](../cpui-phase2b.md) 第 1、6 节。
+- 已知差距：CPUI 安装器需通过现有 `HYPOMUX_CPUI_SIGN_*` 签名钩子/Secrets 配置受信任 Authenticode 签名后，真实更新下载后的“运行安装程序”才不会被现有签名发布者校验拒绝；真实安装/升级/卸载/服务矩阵、GitHub Actions 实际运行与 DWM/壁纸本地桌面目视验收仍待完成。

@@ -19,7 +19,9 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/headless"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
 )
@@ -46,9 +48,42 @@ func runNativeHelper(args []string) (int, bool) {
 			return 1, true
 		}
 		return 0, true
+	case "--core-service-self-test":
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := runCoreServiceSelfTest(ctx); err != nil {
+			fmt.Fprintf(os.Stderr, "Core Service self-test failed: %v\n", err)
+			return 1, true
+		}
+		return 0, true
 	default:
 		return 0, false
 	}
+}
+
+// runCoreServiceSelfTest mirrors the Wails desktop self-test: it requires the
+// installed HypoMuxCore service (never the UAC fallback) and round-trips the
+// core status and engine health RPCs.
+func runCoreServiceSelfTest(ctx context.Context) error {
+	client := engineclient.New()
+	defer client.Kill()
+	hello, err := client.EnsureElevated(ctx)
+	if err != nil {
+		return err
+	}
+	if !hello.Elevated {
+		return fmt.Errorf("Core Service 未报告管理员身份")
+	}
+	if hello.Launcher != "service" || hello.Fallback {
+		return fmt.Errorf("连接未使用已安装 Core Service（launcher=%s fallback=%t）", hello.Launcher, hello.Fallback)
+	}
+	for _, method := range []string{"engine.status", "health.check", "engine.status"} {
+		var response map[string]any
+		if err := client.Request(ctx, method, nil, &response); err != nil {
+			return fmt.Errorf("%s：%w", method, err)
+		}
+	}
+	return nil
 }
 
 func run(stdin io.Reader, stdout, stderr io.Writer) int {
@@ -57,7 +92,14 @@ func run(stdin io.Reader, stdout, stderr io.Writer) int {
 		logger.Printf(format, args...)
 	}
 
-	svc := headless.NewServices()
+	edition, err := services.EditionFromEnvironment()
+	if err != nil {
+		logf("invalid edition: %v", err)
+		return 2
+	}
+	logf("edition=%s", edition)
+
+	svc := headless.NewServicesWithEdition(edition)
 	defer svc.Shutdown()
 
 	if err := svc.Settings.StartupError(); err != nil {

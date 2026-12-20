@@ -49,14 +49,153 @@ func TestBuildCoreServicePolicyPinsInstalledDesktopAndSidecar(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.EqualFold(policy.DesktopPath, expectedDesktop) ||
+		!strings.EqualFold(policy.ClientPath, expectedDesktop) ||
 		!strings.EqualFold(policy.TunExecutable, expectedTun) {
 		t.Fatalf("unexpected policy paths: %#v", policy)
 	}
 	if err := fileintegrity.VerifySHA256(policy.DesktopPath, policy.DesktopSHA256); err != nil {
 		t.Fatalf("desktop pin: %v", err)
 	}
+	if err := fileintegrity.VerifySHA256(policy.ClientPath, policy.ClientSHA256); err != nil {
+		t.Fatalf("client pin: %v", err)
+	}
 	if err := fileintegrity.VerifySHA256(policy.TunExecutable, policy.TunExecutableSHA256); err != nil {
 		t.Fatalf("sidecar pin: %v", err)
+	}
+}
+
+func TestBuildCoreServicePolicyPinsCPUIUiAndSiblingBackend(t *testing.T) {
+	temporaryRoot := t.TempDir()
+	installRoot := filepath.Join(temporaryRoot, "D-Apps", "HypoMux")
+	binDirectory := filepath.Join(temporaryRoot, "ProgramData", "HypoMux", "Core", "bin")
+	if err := os.MkdirAll(binDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(installRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	enginePath := filepath.Join(binDirectory, "hypomux-engine.exe")
+	uiPath := filepath.Join(installRoot, "hypomux-ui.exe")
+	backendPath := filepath.Join(installRoot, "hypomux-backend.exe")
+	tunPath := filepath.Join(binDirectory, "sing-box.exe")
+	for path, contents := range map[string]string{
+		enginePath:  "engine",
+		uiPath:      "cpui-ui",
+		backendPath: "cpui-backend",
+		tunPath:     "sidecar",
+	} {
+		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	policy, err := buildCoreServicePolicy(enginePath, uiPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedUI, err := canonicalRegularFile(uiPath, "expected cpui ui executable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedBackend, err := canonicalRegularFile(backendPath, "expected cpui backend executable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.EqualFold(policy.DesktopPath, expectedUI) ||
+		!strings.EqualFold(policy.ClientPath, expectedBackend) {
+		t.Fatalf("unexpected CPUI policy paths: %#v", policy)
+	}
+	if err := fileintegrity.VerifySHA256(policy.DesktopPath, policy.DesktopSHA256); err != nil {
+		t.Fatalf("CPUI UI pin: %v", err)
+	}
+	if err := fileintegrity.VerifySHA256(policy.ClientPath, policy.ClientSHA256); err != nil {
+		t.Fatalf("CPUI backend pin: %v", err)
+	}
+	if strings.EqualFold(policy.DesktopSHA256, policy.ClientSHA256) {
+		t.Fatal("CPUI UI and backend digests were unexpectedly identical")
+	}
+	if err := validateCoreServicePolicy(policy); err != nil {
+		t.Fatalf("built CPUI policy rejected: %v", err)
+	}
+}
+
+func TestBuildCoreServicePolicyRejectsMissingCPUIBackend(t *testing.T) {
+	temporaryRoot := t.TempDir()
+	installRoot := filepath.Join(temporaryRoot, "D-Apps", "HypoMux")
+	binDirectory := filepath.Join(temporaryRoot, "ProgramData", "HypoMux", "Core", "bin")
+	if err := os.MkdirAll(binDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(installRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	enginePath := filepath.Join(binDirectory, "hypomux-engine.exe")
+	uiPath := filepath.Join(installRoot, "hypomux-ui.exe")
+	tunPath := filepath.Join(binDirectory, "sing-box.exe")
+	for path, contents := range map[string]string{
+		enginePath: "engine",
+		uiPath:     "cpui-ui",
+		tunPath:    "sidecar",
+	} {
+		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := buildCoreServicePolicy(enginePath, uiPath); err == nil {
+		t.Fatal("CPUI policy without hypomux-backend.exe was accepted")
+	}
+}
+
+func TestValidateCoreServicePolicyRejectsMismatchedCPUIClient(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "HypoMux")
+	other := filepath.Join(t.TempDir(), "Other")
+	desktop := filepath.Join(root, "hypomux-ui.exe")
+	backend := filepath.Join(root, "hypomux-backend.exe")
+	tunExecutable := filepath.Join(t.TempDir(), "Core", "bin", "sing-box.exe")
+	digest := strings.Repeat("a", 64)
+	valid := coreServicePolicy{
+		DesktopPath:         desktop,
+		DesktopSHA256:       digest,
+		ClientPath:          backend,
+		ClientSHA256:        strings.Repeat("b", 64),
+		TunExecutable:       tunExecutable,
+		TunExecutableSHA256: digest,
+	}
+	if err := validateCoreServicePolicy(valid); err != nil {
+		t.Fatalf("valid CPUI policy rejected: %v", err)
+	}
+	cases := map[string]coreServicePolicy{
+		"backend in a different directory": func() coreServicePolicy {
+			p := valid
+			p.ClientPath = filepath.Join(other, "hypomux-backend.exe")
+			return p
+		}(),
+		"ui paired with hypomux.exe client": func() coreServicePolicy {
+			p := valid
+			p.ClientPath = filepath.Join(root, "hypomux.exe")
+			return p
+		}(),
+		"wails desktop with backend client": func() coreServicePolicy {
+			p := valid
+			p.DesktopPath = filepath.Join(root, "hypomux.exe")
+			return p
+		}(),
+		"wails desktop with different client path": func() coreServicePolicy {
+			p := valid
+			p.DesktopPath = filepath.Join(root, "hypomux.exe")
+			p.ClientPath = filepath.Join(other, "hypomux.exe")
+			return p
+		}(),
+		"missing client digest": func() coreServicePolicy {
+			p := valid
+			p.ClientSHA256 = ""
+			return p
+		}(),
+	}
+	for name, policy := range cases {
+		if err := validateCoreServicePolicy(policy); err == nil {
+			t.Errorf("%s: mismatched policy was accepted", name)
+		}
 	}
 }
 
@@ -87,6 +226,36 @@ func TestValidateServiceClientExecutableRequiresPathAndDigest(t *testing.T) {
 	}
 	if err := validateServiceClientExecutable(uint32(os.Getpid()), policy); err == nil {
 		t.Fatal("client at an untrusted path was accepted")
+	}
+}
+
+func TestValidateServiceClientExecutableUsesExplicitClientPin(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	executable, err = canonicalRegularFile(executable, "test executable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := fileintegrity.SHA256(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The desktop image is a different path; only the client pin identifies
+	// the running test process.
+	policy := coreServicePolicy{
+		DesktopPath:   filepath.Join(t.TempDir(), "hypomux-ui.exe"),
+		DesktopSHA256: strings.Repeat("0", 64),
+		ClientPath:    executable,
+		ClientSHA256:  digest,
+	}
+	if err := validateServiceClientExecutable(uint32(os.Getpid()), policy); err != nil {
+		t.Fatalf("client pinned by ClientPath was rejected: %v", err)
+	}
+	policy.ClientSHA256 = strings.Repeat("f", 64)
+	if err := validateServiceClientExecutable(uint32(os.Getpid()), policy); err == nil {
+		t.Fatal("client with a mismatched explicit client digest was accepted")
 	}
 }
 

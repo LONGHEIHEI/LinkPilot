@@ -25,27 +25,38 @@ import (
 )
 
 const (
-	CurrentVersion           = "2.9.0-beta.1"
-	githubRepositoryURL      = "https://github.com/Hypostasis-Cat/HypoMux"
-	releaseDownloadURL       = githubRepositoryURL + "/releases/download/"
-	githubLatestManifestURL  = "https://raw.githubusercontent.com/Hypostasis-Cat/HypoMux/update-channel/latest.json"
-	cnbRepositoryURL         = "https://cnb.cool/Hypostasis-Cat/HypoMux"
-	cnbDownloadURL           = cnbRepositoryURL + "/-/releases/download/"
-	cnbLatestManifestURL     = cnbRepositoryURL + "/-/git/raw/update-channel/latest.json"
-	githubPreviewManifestURL = "https://raw.githubusercontent.com/Hypostasis-Cat/HypoMux/update-channel-preview/latest.json"
-	cnbPreviewManifestURL    = cnbRepositoryURL + "/-/git/raw/update-channel-preview/latest.json"
-	updateManifestName       = "latest.json"
-	maxUpdateManifestSize    = 2 << 20
-	maxManifestSignatureSize = 1024
-	maxInstallerMirrorCount  = 4
-	updateMetadataTimeout    = 10 * time.Second
-	installerDownloadTimeout = 15 * time.Minute
-	installerIdleTimeout     = 30 * time.Second
+	CurrentVersion                 = "2.9.0-beta.1"
+	githubRepositoryURL            = "https://github.com/Hypostasis-Cat/HypoMux"
+	releaseDownloadURL             = githubRepositoryURL + "/releases/download/"
+	githubLatestManifestURL        = "https://raw.githubusercontent.com/Hypostasis-Cat/HypoMux/update-channel/latest.json"
+	cnbRepositoryURL               = "https://cnb.cool/Hypostasis-Cat/HypoMux"
+	cnbDownloadURL                 = cnbRepositoryURL + "/-/releases/download/"
+	cnbLatestManifestURL           = cnbRepositoryURL + "/-/git/raw/update-channel/latest.json"
+	githubPreviewManifestURL       = "https://raw.githubusercontent.com/Hypostasis-Cat/HypoMux/update-channel-preview/latest.json"
+	cnbPreviewManifestURL          = cnbRepositoryURL + "/-/git/raw/update-channel-preview/latest.json"
+	githubCPUILatestManifestURL    = "https://raw.githubusercontent.com/Hypostasis-Cat/HypoMux/cpui-update-channel/latest.json"
+	cnbCPUILatestManifestURL       = cnbRepositoryURL + "/-/git/raw/cpui-update-channel/latest.json"
+	githubCPUIPreviewManifestURL   = "https://raw.githubusercontent.com/Hypostasis-Cat/HypoMux/cpui-update-channel-preview/latest.json"
+	cnbCPUIPreviewManifestURL      = cnbRepositoryURL + "/-/git/raw/cpui-update-channel-preview/latest.json"
+	updateManifestName             = "latest.json"
+	maxUpdateManifestSize          = 2 << 20
+	maxManifestSignatureSize       = 1024
+	maxInstallerMirrorCount        = 4
+	updateMetadataTimeout          = 10 * time.Second
+	installerDownloadTimeout       = 15 * time.Minute
+	installerIdleTimeout           = 30 * time.Second
+	cpuiInstallerNamePrefix        = "HypoMux-CPUI-Setup-"
+	cpuiInstallerNameHint          = "HypoMux-CPUI-Setup-<version>.exe"
+	wailsInstallerNamePrefix       = "HypoMux_Setup_"
+	wailsInstallerNameDisplay      = "HypoMux_Setup_<version>.exe"
+	defaultInstallerPatternLiteral = `(?i)^HypoMux_Setup_[A-Za-z0-9][A-Za-z0-9._+\-]*\.exe$`
+	cpuiInstallerPatternLiteral    = `(?i)^HypoMux-CPUI-Setup-[A-Za-z0-9][A-Za-z0-9._+\-]*\.exe$`
 )
 
 var (
-	installerNamePattern = regexp.MustCompile(`(?i)^HypoMux_Setup_[A-Za-z0-9][A-Za-z0-9._+\-]*\.exe$`)
-	sha256Pattern        = regexp.MustCompile(`(?i)^[a-f0-9]{64}$`)
+	installerNamePattern     = regexp.MustCompile(defaultInstallerPatternLiteral)
+	cpuiInstallerNamePattern = regexp.MustCompile(cpuiInstallerPatternLiteral)
+	sha256Pattern            = regexp.MustCompile(`(?i)^[a-f0-9]{64}$`)
 
 	//go:embed update_manifest_ed25519_public_key.txt
 	updateManifestPublicKey string
@@ -85,6 +96,7 @@ type UpdaterService struct {
 	settings            *SettingsService
 	client              *http.Client
 	manifestPublicKey   ed25519.PublicKey
+	edition             Edition
 	launchInstaller     func(string, int) error
 	verifyInstaller     func(string) error
 	downloadIdleTimeout time.Duration
@@ -95,10 +107,18 @@ type UpdaterService struct {
 }
 
 func NewUpdaterService(quit ...func()) *UpdaterService {
+	return NewUpdaterServiceForEdition(EditionWails, quit...)
+}
+
+func NewUpdaterServiceForEdition(edition Edition, quit ...func()) *UpdaterService {
+	edition = normalizeEdition(edition)
 	service := &UpdaterService{
-		client:              &http.Client{},
-		manifestPublicKey:   mustUpdateManifestPublicKey(),
-		launchInstaller:     launchInstallerAfterExit,
+		client:            &http.Client{},
+		manifestPublicKey: mustUpdateManifestPublicKey(),
+		edition:           edition,
+		launchInstaller: func(path string, processID int) error {
+			return launchInstallerAfterExitForEdition(path, processID, edition)
+		},
 		verifyInstaller:     verifyDownloadedInstallerAuthenticity,
 		downloadIdleTimeout: installerIdleTimeout,
 		progress:            UpdateProgress{State: "idle"},
@@ -110,7 +130,11 @@ func NewUpdaterService(quit ...func()) *UpdaterService {
 }
 
 func NewUpdaterServiceWithSettings(settings *SettingsService, quit func()) *UpdaterService {
-	service := NewUpdaterService(quit)
+	return NewUpdaterServiceWithSettingsForEdition(settings, EditionWails, quit)
+}
+
+func NewUpdaterServiceWithSettingsForEdition(settings *SettingsService, edition Edition, quit func()) *UpdaterService {
+	service := NewUpdaterServiceForEdition(edition, quit)
 	service.settings = settings
 	return service
 }
@@ -154,16 +178,17 @@ func (s *UpdaterService) checkVersion(current, channel string) (UpdateCheckResul
 		name  string
 		check func(context.Context) (ReleaseInfo, error)
 	}
-	urls := []string{cnbLatestManifestURL, githubLatestManifestURL}
+	stableURLs := manifestURLsForEdition(s.edition, "stable")
+	urls := stableURLs
 	if channel == "preview" {
-		urls = append(urls, cnbPreviewManifestURL, githubPreviewManifestURL)
+		urls = manifestURLsForEdition(s.edition, "preview")
 	}
 	sources := make([]metadataSource, 0, len(urls))
 	for _, manifestURL := range urls {
 		sources = append(sources, metadataSource{name: manifestURL, check: func(ctx context.Context) (ReleaseInfo, error) {
 			release, err := s.checkUpdateManifest(ctx, manifestURL)
 			if err == nil && releaseversion.IsPrerelease(release.TagName) &&
-				(manifestURL == cnbLatestManifestURL || manifestURL == githubLatestManifestURL) {
+				containsManifestURL(stableURLs, manifestURL) {
 				return ReleaseInfo{}, errors.New("正式更新渠道包含预发布版本")
 			}
 			return release, err
@@ -200,7 +225,7 @@ func (s *UpdaterService) checkVersion(current, channel string) (UpdateCheckResul
 		return UpdateCheckResult{}, errors.New(strings.Join(errorsBySource, "；"))
 	}
 
-	release, err := selectLatestRelease(candidates)
+	release, err := selectLatestReleaseForEdition(candidates, s.edition)
 	if err != nil {
 		return UpdateCheckResult{}, err
 	}
@@ -212,7 +237,7 @@ func (s *UpdaterService) checkVersion(current, channel string) (UpdateCheckResul
 }
 
 func (s *UpdaterService) checkUpdateManifest(ctx context.Context, manifestURL string) (ReleaseInfo, error) {
-	if err := validateUpdateMetadataURL(manifestURL); err != nil {
+	if err := validateUpdateMetadataURLForEdition(manifestURL, s.edition); err != nil {
 		return ReleaseInfo{}, errors.New("更新 manifest 地址无效")
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, manifestURL, nil)
@@ -237,7 +262,7 @@ func (s *UpdaterService) checkUpdateManifest(ctx context.Context, manifestURL st
 		return ReleaseInfo{}, errors.New("更新 manifest 超过大小限制")
 	}
 	signatureURL := manifestURL + ".sig"
-	if err := validateUpdateMetadataURL(signatureURL); err != nil {
+	if err := validateUpdateMetadataURLForEdition(signatureURL, s.edition); err != nil {
 		return ReleaseInfo{}, errors.New("更新 manifest 签名地址无效")
 	}
 	signatureRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, signatureURL, nil)
@@ -276,7 +301,7 @@ func (s *UpdaterService) checkUpdateManifest(ctx context.Context, manifestURL st
 	if err := ensureJSONEOF(decoder); err != nil {
 		return ReleaseInfo{}, errors.New("更新 manifest 包含多余内容")
 	}
-	return releaseFromManifest(manifest)
+	return releaseFromManifestForEdition(manifest, s.edition)
 }
 
 func mustUpdateManifestPublicKey() ed25519.PublicKey {
@@ -299,6 +324,11 @@ func ensureJSONEOF(decoder *json.Decoder) error {
 }
 
 func releaseFromManifest(manifest updateManifest) (ReleaseInfo, error) {
+	return releaseFromManifestForEdition(manifest, EditionWails)
+}
+
+func releaseFromManifestForEdition(manifest updateManifest, edition Edition) (ReleaseInfo, error) {
+	edition = normalizeEdition(edition)
 	if manifest.SchemaVersion != 1 {
 		return ReleaseInfo{}, errors.New("manifest schema 版本不受支持")
 	}
@@ -307,8 +337,12 @@ func releaseFromManifest(manifest updateManifest) (ReleaseInfo, error) {
 		return ReleaseInfo{}, errors.New("manifest 版本号无效")
 	}
 	version := strings.TrimPrefix(tagName, "v")
-	expectedName := "HypoMux_Setup_" + version + ".exe"
-	if manifest.Installer.Name != expectedName || !installerNamePattern.MatchString(manifest.Installer.Name) {
+	expectedName := expectedInstallerNameForEdition(edition, version)
+	if manifest.Installer.Name != expectedName ||
+		!installerNamePatternForEdition(edition).MatchString(manifest.Installer.Name) {
+		if edition == EditionCPUI {
+			return ReleaseInfo{}, fmt.Errorf("manifest 安装包名称与版本不一致（CPUI 需要 %s）", expectedName)
+		}
 		return ReleaseInfo{}, errors.New("manifest 安装包名称与版本不一致")
 	}
 	if manifest.Installer.Size <= 0 {
@@ -324,7 +358,7 @@ func releaseFromManifest(manifest updateManifest) (ReleaseInfo, error) {
 	urls := make([]string, 0, len(manifest.Installer.URLs))
 	seen := make(map[string]struct{}, len(manifest.Installer.URLs))
 	for _, mirrorURL := range manifest.Installer.URLs {
-		if err := validateInstallerMirrorURL(mirrorURL, tagName, manifest.Installer.Name); err != nil {
+		if err := validateInstallerMirrorURLForEdition(mirrorURL, tagName, manifest.Installer.Name, edition); err != nil {
 			return ReleaseInfo{}, fmt.Errorf("manifest 包含无效镜像：%w", err)
 		}
 		if _, exists := seen[mirrorURL]; exists {
@@ -344,6 +378,11 @@ func releaseFromManifest(manifest updateManifest) (ReleaseInfo, error) {
 }
 
 func selectLatestRelease(candidates []ReleaseInfo) (ReleaseInfo, error) {
+	return selectLatestReleaseForEdition(candidates, EditionWails)
+}
+
+func selectLatestReleaseForEdition(candidates []ReleaseInfo, edition Edition) (ReleaseInfo, error) {
+	edition = normalizeEdition(edition)
 	if len(candidates) == 0 {
 		return ReleaseInfo{}, errors.New("没有可用的更新元数据")
 	}
@@ -362,7 +401,7 @@ func selectLatestRelease(candidates []ReleaseInfo) (ReleaseInfo, error) {
 			return ReleaseInfo{}, errors.New("官方更新源对同一版本返回了不一致的元数据")
 		}
 	}
-	if err := validateReleaseInfo(merged); err != nil {
+	if err := validateReleaseInfoForEdition(merged, edition); err != nil {
 		return ReleaseInfo{}, err
 	}
 	return merged, nil
@@ -389,7 +428,7 @@ func (s *UpdaterService) Download(release ReleaseInfo) (string, error) {
 	}
 	defer s.endOperation()
 	s.setProgress(UpdateProgress{State: "starting", Total: release.InstallerSize})
-	if err := validateReleaseInfo(release); err != nil {
+	if err := validateReleaseInfoForEdition(release, s.edition); err != nil {
 		return "", s.failDownload(err)
 	}
 	expectedDigest, _ := normalizeSHA256(release.InstallerDigest)
@@ -588,8 +627,35 @@ func (w *updateProgressWriter) Write(data []byte) (int, error) {
 	return count, err
 }
 
+func manifestURLsForEdition(edition Edition, channel string) []string {
+	edition = normalizeEdition(edition)
+	stable := []string{cnbLatestManifestURL, githubLatestManifestURL}
+	preview := []string{cnbPreviewManifestURL, githubPreviewManifestURL}
+	if edition == EditionCPUI {
+		stable = []string{cnbCPUILatestManifestURL, githubCPUILatestManifestURL}
+		preview = []string{cnbCPUIPreviewManifestURL, githubCPUIPreviewManifestURL}
+	}
+	if channel != "preview" {
+		return stable
+	}
+	return append(append([]string{}, stable...), preview...)
+}
+
+func containsManifestURL(urls []string, candidate string) bool {
+	for _, value := range urls {
+		if value == candidate {
+			return true
+		}
+	}
+	return false
+}
+
 func validateUpdateMetadataURL(value string) error {
-	for _, allowed := range []string{githubLatestManifestURL, cnbLatestManifestURL, githubPreviewManifestURL, cnbPreviewManifestURL} {
+	return validateUpdateMetadataURLForEdition(value, EditionWails)
+}
+
+func validateUpdateMetadataURLForEdition(value string, edition Edition) error {
+	for _, allowed := range manifestURLsForEdition(edition, "preview") {
 		if value == allowed || value == allowed+".sig" {
 			return nil
 		}
@@ -598,6 +664,11 @@ func validateUpdateMetadataURL(value string) error {
 }
 
 func validateInstallerMirrorURL(value string, tagName string, installerName string) error {
+	return validateInstallerMirrorURLForEdition(value, tagName, installerName, EditionWails)
+}
+
+func validateInstallerMirrorURLForEdition(value string, tagName string, installerName string, edition Edition) error {
+	edition = normalizeEdition(edition)
 	parsed, err := url.Parse(value)
 	if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.Opaque != "" ||
 		parsed.RawQuery != "" || parsed.Fragment != "" || parsed.RawPath != "" ||
@@ -608,6 +679,12 @@ func validateInstallerMirrorURL(value string, tagName string, installerName stri
 	if versionKey(canonicalTag) == nil || installerName == "" {
 		return errors.New("安装包版本或名称无效")
 	}
+	if !installerNamePatternForEdition(edition).MatchString(installerName) {
+		if edition == EditionCPUI {
+			return fmt.Errorf("安装包名称必须符合 %s", cpuiInstallerNameHint)
+		}
+		return errors.New("安装包名称无效")
+	}
 	githubURL := releaseDownloadURL + canonicalTag + "/" + installerName
 	cnbURL := cnbDownloadURL + canonicalTag + "/" + installerName
 	if value != githubURL && value != cnbURL {
@@ -617,13 +694,22 @@ func validateInstallerMirrorURL(value string, tagName string, installerName stri
 }
 
 func validateReleaseInfo(release ReleaseInfo) error {
+	return validateReleaseInfoForEdition(release, EditionWails)
+}
+
+func validateReleaseInfoForEdition(release ReleaseInfo, edition Edition) error {
+	edition = normalizeEdition(edition)
 	tagName := normalizeTagName(release.TagName)
 	if versionKey(tagName) == nil || release.TagName != tagName {
 		return errors.New("更新版本号无效")
 	}
 	version := strings.TrimPrefix(tagName, "v")
-	expectedName := "HypoMux_Setup_" + version + ".exe"
-	if release.InstallerName != expectedName || !installerNamePattern.MatchString(release.InstallerName) {
+	expectedName := expectedInstallerNameForEdition(edition, version)
+	if release.InstallerName != expectedName ||
+		!installerNamePatternForEdition(edition).MatchString(release.InstallerName) {
+		if edition == EditionCPUI {
+			return fmt.Errorf("安装包名称与更新版本不一致（CPUI 需要 %s）", expectedName)
+		}
 		return errors.New("安装包名称与更新版本不一致")
 	}
 	if release.InstallerSize <= 0 {
@@ -637,7 +723,7 @@ func validateReleaseInfo(release ReleaseInfo) error {
 	}
 	seen := make(map[string]struct{}, len(release.InstallerURLs))
 	for _, mirrorURL := range release.InstallerURLs {
-		if err := validateInstallerMirrorURL(mirrorURL, tagName, release.InstallerName); err != nil {
+		if err := validateInstallerMirrorURLForEdition(mirrorURL, tagName, release.InstallerName, edition); err != nil {
 			return fmt.Errorf("安装包镜像无效：%w", err)
 		}
 		if _, exists := seen[mirrorURL]; exists {
@@ -689,12 +775,39 @@ func sameVersion(left string, right string) bool {
 	return true
 }
 
-func officialInstallerMirrors(tagName string, installerName string) []string {
+func installerNamePatternForEdition(edition Edition) *regexp.Regexp {
+	if normalizeEdition(edition) == EditionCPUI {
+		return cpuiInstallerNamePattern
+	}
+	return installerNamePattern
+}
+
+func expectedInstallerNameForEdition(edition Edition, version string) string {
+	version = strings.TrimPrefix(normalizeTagName(version), "v")
+	if normalizeEdition(edition) == EditionCPUI {
+		return cpuiInstallerNamePrefix + version + ".exe"
+	}
+	return wailsInstallerNamePrefix + version + ".exe"
+}
+
+func officialInstallerMirrorsForEdition(tagName string, installerName string, edition Edition) []string {
+	edition = normalizeEdition(edition)
 	tagName = normalizeTagName(tagName)
+	prefix := wailsInstallerNamePrefix
+	if edition == EditionCPUI {
+		prefix = cpuiInstallerNamePrefix
+	}
+	if !strings.HasPrefix(installerName, prefix) {
+		return nil
+	}
 	return []string{
 		cnbDownloadURL + tagName + "/" + installerName,
 		releaseDownloadURL + tagName + "/" + installerName,
 	}
+}
+
+func officialInstallerMirrors(tagName string, installerName string) []string {
+	return officialInstallerMirrorsForEdition(tagName, installerName, EditionWails)
 }
 
 func preferCNBMirror(values []string) []string {

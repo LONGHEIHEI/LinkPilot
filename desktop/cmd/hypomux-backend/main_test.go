@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"io"
+	"strings"
+	"testing"
+)
 
 func TestRunNativeHelperRejectsUnknownAndMalformedUpdateArgs(t *testing.T) {
 	if code, handled := runNativeHelper(nil); handled || code != 0 {
@@ -12,5 +16,12 @@ func TestRunNativeHelperRejectsUnknownAndMalformedUpdateArgs(t *testing.T) {
 	// Malformed helper arguments must fail before touching any file or network.
 	if code, handled := runNativeHelper([]string{"--run-update"}); !handled || code != 2 {
 		t.Fatalf("missing update args handled=%t code=%d", handled, code)
+	}
+}
+
+func TestRunRejectsInvalidEditionBeforeStartingServices(t *testing.T) {
+	t.Setenv("HYPOMUX_EDITION", "inno")
+	if code := run(strings.NewReader(""), io.Discard, io.Discard); code != 2 {
+		t.Fatalf("invalid edition exit code = %d", code)
 	}
 }

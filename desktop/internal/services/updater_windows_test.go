@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -53,6 +54,88 @@ func TestValidateDownloadedInstallerPathRejectsUnexpectedName(t *testing.T) {
 	}
 	if _, err := validateDownloadedInstallerPath(installer); err == nil {
 		t.Fatal("unexpected installer name was accepted")
+	}
+}
+
+func TestValidateDownloadedInstallerPathEditionFamilies(t *testing.T) {
+	owned, err := os.MkdirTemp("", "HypoMuxUpdate-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(owned)
+	cpuiInstaller := filepath.Join(owned, "HypoMux-CPUI-Setup-2.5.8.exe")
+	if err := os.WriteFile(cpuiInstaller, []byte("test"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := validateDownloadedInstallerPathForEdition(cpuiInstaller, EditionCPUI); err != nil {
+		t.Fatalf("CPUI installer rejected: %v", err)
+	}
+	if _, err := validateDownloadedInstallerPathForEdition(cpuiInstaller, EditionWails); err == nil {
+		t.Fatal("Wails accepted CPUI installer path")
+	}
+	wailsInstaller := filepath.Join(owned, "HypoMux_Setup_2.5.8.exe")
+	if err := os.WriteFile(wailsInstaller, []byte("test"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := validateDownloadedInstallerPathForEdition(wailsInstaller, EditionCPUI); err == nil {
+		t.Fatal("CPUI accepted Wails installer path")
+	} else if !strings.Contains(err.Error(), "HypoMux-CPUI-Setup-<version>.exe") {
+		t.Fatalf("CPUI misnamed path error lacks expected name hint: %v", err)
+	}
+	if _, err := validateDownloadedInstallerPathForEdition(wailsInstaller, EditionWails); err != nil {
+		t.Fatalf("Wails installer rejected: %v", err)
+	}
+}
+
+func TestEnvironmentWithEditionForcesSingleCanonicalValue(t *testing.T) {
+	environ := []string{
+		"PATH=C:\\Windows",
+		"HYPOMUX_EDITION=cpui",
+		"hypomux_edition=wails",
+		"OTHER=value",
+	}
+	result := environmentWithEdition(environ, EditionWails)
+	count := 0
+	for _, entry := range result {
+		if strings.HasPrefix(strings.ToUpper(entry), EditionEnv+"=") {
+			count++
+			if entry != EditionEnv+"=wails" {
+				t.Fatalf("forced edition entry = %q", entry)
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("edition entries = %d in %#v", count, result)
+	}
+	cpuiEnv := environmentWithEdition(environ, EditionCPUI)
+	if cpuiEnv[len(cpuiEnv)-1] != EditionEnv+"=cpui" {
+		t.Fatalf("CPUI environment = %#v", cpuiEnv)
+	}
+}
+
+func TestRunUpdateHelperRejectsInvalidEditionAndWrongAssetBeforeWork(t *testing.T) {
+	owned, err := os.MkdirTemp("", "HypoMuxUpdate-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(owned)
+	installer := filepath.Join(owned, "HypoMux_Setup_2.5.8.exe")
+	if err := os.WriteFile(installer, []byte("not signed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{installer, "1", "00000000000000000000000000000000"}
+	t.Setenv(EditionEnv, "invalid")
+	if code := RunUpdateHelper(args); code != 2 {
+		t.Fatalf("invalid edition exit code = %d", code)
+	}
+	// CPUI edition must reject a Wails installer before opening the parent or
+	// writing any helper state.
+	t.Setenv(EditionEnv, "cpui")
+	if code := RunUpdateHelper(args); code != 2 {
+		t.Fatalf("CPUI helper accepted Wails installer: exit code = %d", code)
+	}
+	if helpers, _ := filepath.Glob(filepath.Join(owned, "hypomux-update-helper-*.exe")); len(helpers) != 0 {
+		t.Fatalf("helper artifacts created: %#v", helpers)
 	}
 }
 

@@ -24,7 +24,12 @@ import (
 // The copied, already signed desktop binary also provides a headless native
 // updater. Launching the installed image would keep it locked during upgrade.
 func launchInstallerAfterExit(installerPath string, processID int) error {
-	absolute, err := validateDownloadedInstallerPath(installerPath)
+	return launchInstallerAfterExitForEdition(installerPath, processID, EditionWails)
+}
+
+func launchInstallerAfterExitForEdition(installerPath string, processID int, edition Edition) error {
+	edition = normalizeEdition(edition)
+	absolute, err := validateDownloadedInstallerPathForEdition(installerPath, edition)
 	if err != nil {
 		return err
 	}
@@ -58,6 +63,7 @@ func launchInstallerAfterExit(installerPath string, processID int) error {
 	}
 	ready := filepath.Join(filepath.Dir(absolute), "ready-"+token)
 	cmd := exec.Command(helper, "--run-update", absolute, strconv.Itoa(processID), token)
+	cmd.Env = environmentWithEdition(os.Environ(), edition)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 	if err = cmd.Start(); err != nil {
 		return fmt.Errorf("启动更新助手失败：%w", err)
@@ -89,11 +95,28 @@ func launchInstallerAfterExit(installerPath string, processID int) error {
 	}
 }
 
+func environmentWithEdition(environ []string, edition Edition) []string {
+	edition = normalizeEdition(edition)
+	prefix := strings.ToUpper(EditionEnv + "=")
+	result := make([]string, 0, len(environ)+1)
+	for _, entry := range environ {
+		if strings.HasPrefix(strings.ToUpper(entry), prefix) {
+			continue
+		}
+		result = append(result, entry)
+	}
+	return append(result, EditionEnv+"="+string(edition))
+}
+
 func RunUpdateHelper(args []string) int {
 	if len(args) != 3 {
 		return 2
 	}
-	installer, err := validateDownloadedInstallerPath(args[0])
+	edition, err := EditionFromEnvironment()
+	if err != nil {
+		return 2
+	}
+	installer, err := validateDownloadedInstallerPathForEdition(args[0], edition)
 	if err != nil {
 		return 2
 	}
@@ -230,12 +253,21 @@ func executeUpdateInstaller(installer string) (uint32, error) {
 }
 
 func validateDownloadedInstallerPath(installerPath string) (string, error) {
+	return validateDownloadedInstallerPathForEdition(installerPath, EditionWails)
+}
+
+func validateDownloadedInstallerPathForEdition(installerPath string, edition Edition) (string, error) {
+	edition = normalizeEdition(edition)
 	absolute, err := filepath.Abs(installerPath)
 	if err != nil {
 		return "", errors.New("下载的安装包路径无效")
 	}
 	info, err := os.Stat(absolute)
-	if err != nil || !info.Mode().IsRegular() || !installerNamePattern.MatchString(filepath.Base(absolute)) {
+	if err != nil || !info.Mode().IsRegular() ||
+		!installerNamePatternForEdition(edition).MatchString(filepath.Base(absolute)) {
+		if edition == EditionCPUI {
+			return "", fmt.Errorf("下载的安装包不存在或名称无效（CPUI 需要 %s）", cpuiInstallerNameHint)
+		}
 		return "", errors.New("下载的安装包不存在或名称无效")
 	}
 	tempRoot, err := filepath.Abs(os.TempDir())
