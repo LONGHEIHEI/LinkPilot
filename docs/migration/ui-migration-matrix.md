@@ -215,3 +215,20 @@
 - 详细实现、编译日志/artifact 数据、Go/Rust 测试结果、安全审计与剩余差距见 [`docs/cpui-phase2b.md`](../cpui-phase2b.md)。
 - 安全约束：本轮未执行真实安装器/卸载器、真实 `HypoMuxCore` 服务注册/启停/删除、真实引擎/TUN/网络/路由/DNS/代理/WFP/RDP 变更或真实更新下载/安装；仅使用便携 `makensis.exe` 编译、临时目录/fake HTTP/静态契约验证，详见 [`docs/cpui-phase2b.md`](../cpui-phase2b.md) 第 1、6 节。
 - 已知差距：CPUI 安装器需通过现有 `HYPOMUX_CPUI_SIGN_*` 签名钩子/Secrets 配置受信任 Authenticode 签名后，真实更新下载后的“运行安装程序”才不会被现有签名发布者校验拒绝；真实安装/升级/卸载/服务矩阵、GitHub Actions 实际运行与 DWM/壁纸本地桌面目视验收仍待完成。
+
+## CPUI 重构 Phase 3 补充映射
+
+> Phase 3 在 `LONGHEIHEI/cpui-refactor` 上完成运行时资源优化与统一 Fluent 界面打磨，新增安全隔离测量脚本与前后对比报告。不修改上方 Wails/Phase 1/Phase 2/Phase 2b 表格的历史状态，也不将缺少真实引擎/本地桌面/实机验证的项目升级为 `Verified`。
+
+| CPUI Phase 3 功能 | 对应功能/接口 | 主要实现 | 当前状态 | 验收方式 |
+| --- | --- | --- | --- | --- |
+| 后端轮询与快照资源优化 | 事件推送、设置/外观/诊断/托盘快照 | `desktop/internal/headless/events.go` 单 1 s ticker（引擎 2 s）、revision/状态游标、懒日志负载、锁外构造发送；`services` 自启动 5 s 缓存/revision/`Mode()`、外观状态键缓存、诊断 revision | Implemented（离线测试+隔离测量） | 新增 `events_test.go`/`phase3_test.go` 通过；全量相关 Go 包 `gofmt`/`go vet`/`go test` 通过；release 隔离测量 backend Private 默认 48.55→47.89 MiB、壁纸 53.66→49.95 MiB，线程/句柄下降，壁纸空闲 CPU 增量 0.047→0 s |
+| Rust UI 启动/渲染优化 | 外观视觉缓存、启动加载、壁纸/托盘/概览 | `main.rs` `Rc<AppearanceVisual>` 缓存、`STARTUP_LOADS` 页面懒加载、壁纸移动渲染、根背景 alpha、托盘 `u8` 签名且隐藏跳过、`engine_phase()`；`pages.rs` 概览未加载显示 `—` | Implemented（单元测试+隔离测量） | Rust 58 UI 单元测试通过；渲染/缓存/启动/托盘新增测试通过；UI 稳态内存与空闲 CPU 无回退（默认 8.62→8.63 MiB，壁纸 15.00→14.93 MiB，空闲 CPU 均 0） |
+| 统一 Fluent 设计系统与 13 页打磨 | 标题栏/侧边栏/页面/卡片/表格/空加载错误态/设置/外观/关于/QR/Live2D | `design.rs` 令牌与 `page_header`/`section_header`/`stat_tile`/`alert_error`/`loading_row`/`field_label`/`empty_state`/`appearance_preview_card`；13 页接入主题语义色、细分隔、表单/表格列宽与外观草稿预览卡片 | Implemented（布局检查） | 13 页 × 浅/深 × 中/英 1280×820，13 页 940×620 浅色中文/深色英文隔离普通窗口截图检查通过；修复 NAT STUN 表格窄窗列裁切；保留 IPC/写队列/键盘/焦点/无障碍与 `HYPOMUX_UI_PAGE` |
+| 安全隔离资源测量脚本 | release UI/backend 空闲资源测量 | `ui/scripts/measure-resources.ps1`：临时无引擎目录、临时 `HYPOMUX_DATA_DIR` fixture、普通窗口、正常 `WM_CLOSE`、残留检查、默认/壁纸模式与 JSON 输出 | Implemented（实测） | 默认与壁纸各 3 次运行退出码 0、无残留；脚本已提交；详细前后表见 [`docs/cpui-phase3.md`](../cpui-phase3.md) |
+
+补充说明：
+
+- 详细优化热点、前后对比表、逐页改动、验证命令与剩余差距见 [`docs/cpui-phase3.md`](../cpui-phase3.md)。
+- 安全约束：本轮未执行真实引擎/TUN/WFP/防火墙/路由/网卡/DNS/系统代理/网络服务/RDP 变更，未运行安装器/卸载器/真实服务注册或真实更新下载安装；测量与视觉检查仅用隔离临时目录、无引擎副本、只读快照和普通窗口 `WM_CLOSE`。
+- 已知差距：DWM Mica/Acrylic/Mica Alt 与真实壁纸合成最终观感、多 DPI/输入法/托盘交互、真实引擎数据填充的表格页面与长时运行剖面仍待本地桌面/隔离实机人工验收；未在 GitHub Actions 实际运行。
