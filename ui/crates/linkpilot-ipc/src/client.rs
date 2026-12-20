@@ -917,6 +917,33 @@ impl BackendClient {
         )
     }
 
+    pub fn routing_preview_batch(
+        &self,
+        match_type: &str,
+        values: &[String],
+        outbound: &str,
+        existing: &[RoutingRule],
+    ) -> Result<Value, IpcError> {
+        self.phase1(
+            "routing.previewBatch",
+            json!({
+                "match_type": match_type,
+                "values": values,
+                "outbound": outbound,
+                "existing": existing,
+            }),
+            Some(Duration::from_secs(20)),
+        )
+    }
+
+    pub fn routing_list_process_choices(&self) -> Result<Vec<Value>, IpcError> {
+        self.phase1(
+            "routing.listProcessChoices",
+            json!({}),
+            Some(Duration::from_secs(20)),
+        )
+    }
+
     pub fn routing_import(&self, path: &str) -> Result<RoutingSnapshot, IpcError> {
         validate_path(path).map_err(IpcError::Validation)?;
         self.phase1(
@@ -1223,89 +1250,32 @@ impl BackendClient {
         self.phase1("system.about", json!({}), None)
     }
 
-    // AI assistant.
+    // MCP server (no AI assistant surface).
 
-    pub fn ai_config(&self) -> Result<Value, IpcError> {
-        self.phase1_ok("ai.config", json!({}), None)
+    pub fn mcp_status(&self) -> Result<MCPStatus, IpcError> {
+        self.phase1("mcp.status", json!({}), None)
     }
 
-    pub fn ai_save_config(
-        &self,
-        config: &Value,
-        key: Option<&str>,
-        clear_key: bool,
-    ) -> Result<Value, IpcError> {
-        self.phase1_ok(
-            "ai.saveConfig",
-            json!({"config": config, "key": key.unwrap_or(""), "clear_key": clear_key}),
-            None,
-        )
-    }
-
-    pub fn ai_models(
-        &self,
-        config: &Value,
-        key: Option<&str>,
-        clear_key: bool,
-    ) -> Result<Vec<Value>, IpcError> {
+    pub fn mcp_enable(&self, port: i32, read_only: bool) -> Result<MCPConnection, IpcError> {
         self.phase1(
-            "ai.models",
-            json!({"config": config, "key": key.unwrap_or(""), "clear_key": clear_key}),
-            Some(Duration::from_secs(30)),
-        )
-    }
-
-    pub fn ai_snapshot(&self, entries_version: u64) -> Result<Value, IpcError> {
-        let params = if entries_version == 0 {
-            json!({})
-        } else {
-            json!({"entries_version": entries_version})
-        };
-        self.phase1_ok("ai.snapshot", params, None)
-    }
-
-    pub fn ai_send(&self, text: &str, context: Option<&str>) -> Result<Value, IpcError> {
-        self.phase1_ok(
-            "ai.send",
-            json!({"text": text, "context": context.unwrap_or("")}),
-            Some(Duration::from_secs(90)),
-        )
-    }
-
-    pub fn ai_cancel(&self) -> Result<Value, IpcError> {
-        self.phase1_ok("ai.cancel", json!({}), None)
-    }
-
-    pub fn ai_decide(&self, id: &str, allow: bool) -> Result<Value, IpcError> {
-        self.phase1_ok("ai.decide", json!({"id": id, "allow": allow}), None)
-    }
-
-    pub fn ai_clear_history(&self) -> Result<Value, IpcError> {
-        self.phase1_ok("ai.clearHistory", json!({}), None)
-    }
-
-    pub fn ai_test_connection(&self) -> Result<Value, IpcError> {
-        self.phase1_ok(
-            "ai.testConnection",
-            json!({}),
-            Some(Duration::from_secs(30)),
-        )
-    }
-
-    pub fn ai_mcp_status(&self) -> Result<Value, IpcError> {
-        self.phase1_ok("ai.mcpStatus", json!({}), None)
-    }
-
-    pub fn ai_enable_mcp(&self, port: i32, read_only: bool) -> Result<Value, IpcError> {
-        self.phase1_ok(
-            "ai.enableMcp",
+            "mcp.enable",
             json!({"port": port, "read_only": read_only}),
             None,
         )
     }
 
-    pub fn ai_disable_mcp(&self) -> Result<Value, IpcError> {
-        self.phase1_ok("ai.disableMcp", json!({}), None)
+    pub fn mcp_disable(&self) -> Result<(), IpcError> {
+        let _: Value = self.phase1("mcp.disable", json!({}), None)?;
+        Ok(())
+    }
+
+    pub fn mcp_pending(&self) -> Result<MCPPendingSnapshot, IpcError> {
+        self.phase1("mcp.pending", json!({}), None)
+    }
+
+    pub fn mcp_decide(&self, id: &str, allow: bool) -> Result<(), IpcError> {
+        let _: Value = self.phase1("mcp.decide", json!({"id": id, "allow": allow}), None)?;
+        Ok(())
     }
 }
 

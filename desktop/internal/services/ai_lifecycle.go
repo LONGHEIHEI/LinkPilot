@@ -27,10 +27,29 @@ func (s *AIService) availableLocked() error {
 	return nil
 }
 
+func (s *AIService) mcpAvailableLocked() error {
+	if s.closed {
+		return errors.New("应用正在退出")
+	}
+	return nil
+}
+
+// MCP is exposed independently of the legacy assistant switch.
+func (s *AIService) availableForLocked(source string) error {
+	if source == "mcp" {
+		return s.mcpAvailableLocked()
+	}
+	return s.availableLocked()
+}
+
 // All provider requests and tool invocations are registered, including model
 // discovery and connection tests which are independent of the chat worker.
 func (s *AIService) requestLocked(parent context.Context, timeout time.Duration) (context.Context, func(), error) {
-	if err := s.availableLocked(); err != nil {
+	return s.requestForLocked(parent, timeout, "")
+}
+
+func (s *AIService) requestForLocked(parent context.Context, timeout time.Duration, source string) (context.Context, func(), error) {
+	if err := s.availableForLocked(source); err != nil {
 		return nil, nil, err
 	}
 	if err := parent.Err(); err != nil {

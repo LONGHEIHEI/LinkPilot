@@ -271,3 +271,17 @@
 - 详细设计、逐页改动、资源对照表、截图位置、追加打磨（含第三轮核对：精简文案、无嵌套预览条、WFP 行内合并；第四轮：概览等宽 2×2/单列响应式布局）与剩余差距见 [`docs/cpui-phase5.md`](../cpui-phase5.md)。
 - 安全约束：本轮仅使用隔离临时目录、无引擎副本、只读快照、普通窗口 `WM_CLOSE` 与 `PrintWindow` 截图；未执行真实引擎/TUN/WFP/防火墙/路由/网卡/DNS/系统代理/网络服务/RDP 变更，未运行安装器/卸载器/真实服务注册或真实更新下载安装。
 - 已知差距：DWM Mica/Acrylic/Mica Alt 与真实壁纸合成最终观感、多 DPI/中文输入法/托盘/高对比度读屏交互、真实引擎数据填充页面与长时运行剖面仍待本地桌面/隔离实机人工验收；未在 GitHub Actions 实际运行；本轮未改 Go 源码，未重跑 Go 全量测试。
+
+## CPUI MCP-only 补充说明
+
+> 本节记录 CPUI 与 `desktop/internal/headless` 的 MCP-only 变更：移除内置 AI 助手/聊天/模型提供商/历史与 `ai.*` 方法，仅保留本机 MCP 服务与写入审批队列。不修改上方各阶段历史表格，实际迁移范围与验证结果以本节及 `docs/mcp-only.md` 为准。
+
+| 范围 | 变更 | 主要实现 | 当前状态 | 验收方式 |
+| --- | --- | --- | --- | --- |
+| CPUI 页面导航 | AI 助手页改为 MCP 服务页；仍为 13 页；侧边栏简写 `MCP 服务` / `MCP` | `ui/crates/linkpilot-ui/src/util.rs` `Page::Mcp`、`nav_label`、`LINKPILOT_UI_PAGE=mcp` 与旧别名 `ai`/`assistant`；`main.rs` 侧边栏/title bar 使用 `nav_label`；`design.rs` `page_group` 归类 | Implemented | `page_keys_round_trip`、源码扫描测试与隔离截图 |
+| MCP 页面 | 服务状态/只读徽标/URL/令牌/连接配置复制/端口+只读+启用停用紧凑表单；待审批写入列表、空态、加载/错误通知、详情折叠、允许/拒绝按钮 | `pages_tools.rs` `page_mcp`；`util.rs` `summarize_mcp_arguments`（≤96 字符）、`format_mcp_timestamp`；`main.rs` MCP 状态与操作分发 | Implemented | MCP 参数摘要/时间辅助测试、端口校验测试、MCP 状态表单测试、源码扫描禁止旧 AI 字符串；MCP 页面 1280×820/940×620 浅色中文与深色英文截图 |
+| 设置页与旧 AI 开关 | 移除 CPUI 设置页 AI 功能开关与 `ai_enabled` 草稿字段 | `pages_prefs.rs` 移除开关与提交字段；`main.rs` 草稿/差异/复制字段移除；`ui/README.md` 更新 | Implemented | 设置校验/差异/合并单测与设置页截图 |
+| 无头后端 MCP-only | 移除 `ai.*` 处理器与允许方法；新增 `mcp.status/enable/disable/pending/decide`；`AIService.MCPPending()` 与仅 MCP 来源审批元数据/稳定排序非空列表；旧 `ai_enabled=false` 不阻止 MCP；沿用现有 MCP 服务边界 | `desktop/internal/services/ai_service.go`、`ai_lifecycle.go`、`ai_mcp.go`；`desktop/internal/headless/handlers.go`、`server.go`；Go 单测更新 | Implemented | `gofmt`、`go vet ./internal/services ./internal/headless`、`go test ./internal/services ./internal/headless`；隔离临时目录/回环验证 |
+| Rust IPC / mock | 移除 `ai.*` 类型与方法；新增 MCP 类型与方法；`MCPPendingSnapshot` 兼容裸数组/包装对象/`null` | `linkpilot-ipc/src/{types.rs,client.rs,lib.rs}`、`bin/linkpilot-mock-backend.rs`、集成测试；`linkpilot-ui/src/models.rs` | Implemented | IPC 单测/集成测试与 UI 模型解码测试 |
+| 历史 Wails 范围 | 旧 Wails 前端、`desktop/main.go` 与遗留 `AIService` 聊天/提供方代码保持不变 | 仅 `docs/AI_ASSISTANT.md`、`docs/AI_FEATURE_SWITCH.md` 顶部加旧版说明链接至 `docs/mcp-only.md` | 未改动 | 文件对比与文档说明 |
+| 安全边界 | 不执行真实 TUN/路由/网卡/DNS/代理/WFP/RDP/服务/关机注销操作；仅临时目录、mock/fake、回环测试 | 测试与截图均使用隔离目录/无引擎路径 | Implemented | 本说明与 `docs/cpui-parity-audit.md` 记录 |

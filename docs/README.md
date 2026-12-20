@@ -7,8 +7,9 @@
 
 ## 功能说明
 
-- [AI 助手与外部 MCP](AI_ASSISTANT.md)：模型接入、API 密钥的 DPAPI 加密存储、外部 MCP 数据边界。
-- [AI 功能开关](AI_FEATURE_SWITCH.md)：AI 助手相关功能的启用与关闭。
+- [CPUI 仅 MCP 服务](mcp-only.md)：CPUI 与无头后端移除内置 AI 助手后保留的本机 MCP 服务、Bearer 令牌、只读模式与写入审批队列，以及旧 Wails 端不受影响的边界。
+- [AI 助手与外部 MCP（旧 Wails 历史说明）](AI_ASSISTANT.md)：模型接入、API 密钥的 DPAPI 加密存储、外部 MCP 数据边界；CPUI/无头后端已移除内置助手，仅保留 MCP，见 [mcp-only.md](mcp-only.md)。
+- [AI 功能开关（旧 Wails 历史说明）](AI_FEATURE_SWITCH.md)：旧 Wails 桌面端 AI 相关功能的启用与关闭；CPUI 已移除该设置开关，见 [mcp-only.md](mcp-only.md)。
 - [AI 提供方兼容性](AI_PROVIDER_COMPATIBILITY.md)：不同模型 API 的协议与鉴权差异。
 - [热点聚合](AGGREGATION_HOTSPOT.md)：移动热点下的多网卡聚合行为与限制。
 - [MTU 检测](MTU_DETECTION.md)：MTU 探测流程与恢复动作。

@@ -387,18 +387,11 @@ pub const PHASE1_METHODS: &[&str] = &[
     "host.openURL",
     "host.quit",
     "system.about",
-    "ai.config",
-    "ai.saveConfig",
-    "ai.models",
-    "ai.snapshot",
-    "ai.send",
-    "ai.cancel",
-    "ai.decide",
-    "ai.clearHistory",
-    "ai.testConnection",
-    "ai.mcpStatus",
-    "ai.enableMcp",
-    "ai.disableMcp",
+    "mcp.status",
+    "mcp.enable",
+    "mcp.disable",
+    "mcp.pending",
+    "mcp.decide",
 ];
 
 /// Backend event topics advertised by the Phase 1 headless server.
@@ -437,4 +430,60 @@ pub struct SystemAbout {
     pub repository: String,
     pub releases: String,
     pub license: String,
+}
+
+/// `mcp.status` result.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct MCPStatus {
+    pub enabled: bool,
+    pub url: String,
+    pub read_only: bool,
+}
+
+/// `mcp.enable` result: the loopback status and the one-time bearer token.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct MCPConnection {
+    pub status: MCPStatus,
+    pub token: String,
+}
+
+/// One write tool call waiting for approval from the MCP server.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct MCPPendingApproval {
+    pub id: String,
+    pub tool: String,
+    pub arguments: String,
+    pub description: String,
+    pub at: String,
+}
+
+/// Pending approval list returned by `mcp.pending`. Accepts either the bare
+/// headless array or an object wrapping it as `pending`.
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct MCPPendingSnapshot {
+    pub pending: Vec<MCPPendingApproval>,
+}
+
+impl<'de> Deserialize<'de> for MCPPendingSnapshot {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Repr {
+            List(#[serde(deserialize_with = "null_as_default")] Vec<MCPPendingApproval>),
+            Object {
+                #[serde(default, deserialize_with = "null_as_default")]
+                pending: Vec<MCPPendingApproval>,
+            },
+        }
+        Ok(match Repr::deserialize(deserializer)? {
+            Repr::List(pending) => Self { pending },
+            Repr::Object { pending } => Self { pending },
+        })
+    }
 }

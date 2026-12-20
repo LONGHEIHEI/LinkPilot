@@ -153,7 +153,7 @@ pub(crate) fn page_group(page: Page, lang: Lang) -> &'static str {
         Page::Overview | Page::Connections | Page::Blocked | Page::Routing | Page::RuleSets => {
             tr(lang, "工作台", "Workspace")
         }
-        Page::Diagnostics | Page::Health | Page::Mtu | Page::Nat | Page::Ai => {
+        Page::Diagnostics | Page::Health | Page::Mtu | Page::Nat | Page::Mcp => {
             tr(lang, "网络与工具", "Network & Tools")
         }
         Page::Settings | Page::Appearance | Page::About => tr(lang, "应用", "Application"),
@@ -1081,13 +1081,87 @@ mod tests {
         let main = include_str!("main.rs");
         assert!(main.contains(".aria_label(label)"));
         assert!(main.contains(".aria_label(max_label)"));
-        assert!(main.contains(".aria_label(page.label(lang))"));
+        assert!(main.contains(".aria_label(page.nav_label(lang))"));
         assert!(include_str!("pages_tools.rs").contains("notice_with_detail("));
         assert!(include_str!("pages_tools.rs").contains("collapsible("));
         assert!(include_str!("pages_prefs.rs").contains("notice_with_detail("));
         assert!(include_str!("pages_prefs.rs").contains("info_tip("));
         assert!(include_str!("pages.rs").contains("notice_with_detail("));
         assert!(include_str!("pages.rs").contains("collapsible("));
+    }
+
+    #[test]
+    fn cpui_shell_is_mcp_only_without_legacy_ai_surfaces() {
+        let ui_sources = [
+            ("main.rs", include_str!("main.rs")),
+            ("pages.rs", include_str!("pages.rs")),
+            ("pages_tools.rs", include_str!("pages_tools.rs")),
+            ("pages_prefs.rs", include_str!("pages_prefs.rs")),
+            ("util.rs", include_str!("util.rs")),
+        ];
+        for (name, source) in ui_sources {
+            for legacy in [
+                "AI 助手",
+                "AI Assistant",
+                "AI conversation",
+                "AI provider",
+                "AI 配置",
+                "AI 对话",
+                "ai.config",
+                "ai.saveConfig",
+                "ai.models",
+                "ai.snapshot",
+                "ai.send",
+                "ai.cancel",
+                "ai.decide",
+                "ai.clearHistory",
+                "ai.testConnection",
+                "ai.mcpStatus",
+                "ai.enableMcp",
+                "ai.disableMcp",
+                "Page::Ai",
+                "page_ai",
+                "ai_enabled",
+                "AIConfig",
+                "AISnapshot",
+                "AIModel",
+                "AIMCPStatus",
+            ] {
+                assert!(
+                    !source.contains(legacy),
+                    "{name} still exposes legacy AI surface {legacy}"
+                );
+            }
+        }
+        let main = include_str!("main.rs");
+        for op in [
+            "mcp.status",
+            "mcp.enable",
+            "mcp.disable",
+            "mcp.pending",
+            "mcp.decide",
+        ] {
+            assert!(main.contains(op), "main.rs is missing {op}");
+        }
+        assert!(!main.contains("\"ai."));
+        let tools = include_str!("pages_tools.rs");
+        for marker in [
+            "fn page_mcp",
+            "OpTag::McpEnable",
+            "OpTag::McpDisable",
+            "OpTag::McpPending",
+            "OpTag::McpDecide",
+            "summarize_mcp_arguments(",
+            "format_mcp_timestamp(",
+        ] {
+            assert!(tools.contains(marker), "pages_tools.rs is missing {marker}");
+        }
+        let util = include_str!("util.rs");
+        assert!(util.contains("Page::Mcp => \"mcp\""));
+        assert!(util.contains("\"mcp\" | \"ai\" | \"assistant\""));
+        for field in ["\"default_outbound\"", "\"close_to_tray\""] {
+            assert!(main.contains(field), "main.rs settings are missing {field}");
+        }
     }
 
     #[test]

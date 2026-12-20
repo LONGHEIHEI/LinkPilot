@@ -88,18 +88,11 @@ var phase1Handlers = map[string]func(*Server, context.Context, json.RawMessage) 
 	"host.openURL":                   (*Server).handleHostOpenURL,
 	"host.quit":                      (*Server).handleHostQuit,
 	"system.about":                   (*Server).handleSystemAbout,
-	"ai.config":                      (*Server).handleAIConfig,
-	"ai.saveConfig":                  (*Server).handleAISaveConfig,
-	"ai.models":                      (*Server).handleAIModels,
-	"ai.snapshot":                    (*Server).handleAISnapshot,
-	"ai.send":                        (*Server).handleAISend,
-	"ai.cancel":                      (*Server).handleAICancel,
-	"ai.decide":                      (*Server).handleAIDecide,
-	"ai.clearHistory":                (*Server).handleAIClearHistory,
-	"ai.testConnection":              (*Server).handleAITestConnection,
-	"ai.mcpStatus":                   (*Server).handleAIMCPStatus,
-	"ai.enableMcp":                   (*Server).handleAIEnableMCP,
-	"ai.disableMcp":                  (*Server).handleAIDisableMCP,
+	"mcp.status":                     (*Server).handleMCPStatus,
+	"mcp.enable":                     (*Server).handleMCPEnable,
+	"mcp.disable":                    (*Server).handleMCPDisable,
+	"mcp.pending":                    (*Server).handleMCPPending,
+	"mcp.decide":                     (*Server).handleMCPDecide,
 }
 
 type opResult[T any] struct {
@@ -1397,99 +1390,53 @@ func (s *Server) handleSystemAbout(ctx context.Context, params json.RawMessage) 
 	}, nil, nil
 }
 
-// ---- AI -----------------------------------------------------------------
+// ---- MCP ----------------------------------------------------------------
 
-func (s *Server) handleAIConfig(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+func (s *Server) handleMCPStatus(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
 	var ignored struct{}
 	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
 		return nil, rpcErr, nil
 	}
-	return s.services.AI.Config(), nil, nil
+	return s.services.AI.MCPStatus(), nil, nil
 }
 
-func (s *Server) handleAISaveConfig(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+func (s *Server) handleMCPEnable(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
 	var payload struct {
-		Config   services.AIConfig `json:"config"`
-		Key      string            `json:"key"`
-		ClearKey bool              `json:"clear_key"`
+		Port     int  `json:"port"`
+		ReadOnly bool `json:"read_only"`
 	}
 	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
 		return nil, rpcErr, nil
 	}
-	config, err := s.services.AI.SaveConfig(payload.Config, payload.Key, payload.ClearKey)
+	connection, err := s.services.AI.EnableMCP(payload.Port, payload.ReadOnly)
 	if err != nil {
-		return nil, s.serviceError(ctx, err, "ai"), nil
+		return nil, s.serviceError(ctx, err, "mcp"), nil
 	}
-	return config, nil, nil
+	return connection, nil, nil
 }
 
-func (s *Server) handleAIModels(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
-	var payload struct {
-		Config   services.AIConfig `json:"config"`
-		Key      string            `json:"key"`
-		ClearKey bool              `json:"clear_key"`
-	}
-	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
-		return nil, rpcErr, nil
-	}
-	models, err := awaitOp(ctx, func() ([]services.AIModel, error) {
-		return s.services.AI.ListModels(payload.Config, payload.Key, payload.ClearKey)
-	})
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, contextRPCError(ctx), nil
-		}
-		return nil, s.serviceError(ctx, err, "ai"), nil
-	}
-	if models == nil {
-		models = []services.AIModel{}
-	}
-	return models, nil, nil
-}
-
-func (s *Server) handleAISnapshot(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
-	var payload struct {
-		EntriesVersion uint64 `json:"entries_version"`
-	}
-	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
-		return nil, rpcErr, nil
-	}
-	if payload.EntriesVersion == 0 {
-		return s.services.AI.Snapshot(), nil, nil
-	}
-	return s.services.AI.SnapshotSince(payload.EntriesVersion), nil, nil
-}
-
-func (s *Server) handleAISend(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
-	var payload struct {
-		Text    string `json:"text"`
-		Context string `json:"context"`
-	}
-	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
-		return nil, rpcErr, nil
-	}
-	var err error
-	if payload.Context != "" {
-		err = s.services.AI.SendWithContext(payload.Text, payload.Context)
-	} else {
-		err = s.services.AI.Send(payload.Text)
-	}
-	if err != nil {
-		return nil, s.serviceError(ctx, err, "ai"), nil
-	}
-	return map[string]any{"ok": true}, nil, nil
-}
-
-func (s *Server) handleAICancel(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+func (s *Server) handleMCPDisable(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
 	var ignored struct{}
 	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
 		return nil, rpcErr, nil
 	}
-	s.services.AI.Cancel()
+	s.services.AI.DisableMCP()
 	return map[string]any{"ok": true}, nil, nil
 }
 
-func (s *Server) handleAIDecide(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+func (s *Server) handleMCPPending(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var ignored struct{}
+	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	pending := s.services.AI.MCPPending()
+	if pending == nil {
+		pending = []services.MCPPendingApproval{}
+	}
+	return pending, nil, nil
+}
+
+func (s *Server) handleMCPDecide(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
 	var payload struct {
 		ID    string `json:"id"`
 		Allow bool   `json:"allow"`
@@ -1501,65 +1448,7 @@ func (s *Server) handleAIDecide(ctx context.Context, params json.RawMessage) (an
 		return nil, rpcError(CodeInvalidParams, "invalid_params", "id is required", nil), nil
 	}
 	if err := s.services.AI.Decide(payload.ID, payload.Allow); err != nil {
-		return nil, s.serviceError(ctx, err, "ai"), nil
+		return nil, s.serviceError(ctx, err, "mcp"), nil
 	}
-	return map[string]any{"ok": true}, nil, nil
-}
-
-func (s *Server) handleAIClearHistory(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
-	var ignored struct{}
-	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
-		return nil, rpcErr, nil
-	}
-	if err := s.services.AI.ClearHistory(); err != nil {
-		return nil, s.serviceError(ctx, err, "ai"), nil
-	}
-	return map[string]any{"ok": true}, nil, nil
-}
-
-func (s *Server) handleAITestConnection(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
-	var ignored struct{}
-	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
-		return nil, rpcErr, nil
-	}
-	message, err := awaitOp(ctx, s.services.AI.TestConnection)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, contextRPCError(ctx), nil
-		}
-		return nil, s.serviceError(ctx, err, "ai"), nil
-	}
-	return message, nil, nil
-}
-
-func (s *Server) handleAIMCPStatus(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
-	var ignored struct{}
-	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
-		return nil, rpcErr, nil
-	}
-	return s.services.AI.MCPStatus(), nil, nil
-}
-
-func (s *Server) handleAIEnableMCP(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
-	var payload struct {
-		Port     int  `json:"port"`
-		ReadOnly bool `json:"read_only"`
-	}
-	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
-		return nil, rpcErr, nil
-	}
-	connection, err := s.services.AI.EnableMCP(payload.Port, payload.ReadOnly)
-	if err != nil {
-		return nil, s.serviceError(ctx, err, "ai"), nil
-	}
-	return connection, nil, nil
-}
-
-func (s *Server) handleAIDisableMCP(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
-	var ignored struct{}
-	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
-		return nil, rpcErr, nil
-	}
-	s.services.AI.DisableMCP()
 	return map[string]any{"ok": true}, nil, nil
 }

@@ -161,7 +161,25 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
             Ok(json!({"enabled": true, "configured": true, "auto_start_engine": false}))
         }
         "engine.snapshot" | "engine.start" | "engine.stop" => Ok(engine_snapshot()),
-        "engine.connections" => Ok(json!({"connections": [], "total": 0})),
+        "engine.connections" => Ok(json!({
+            "phase": "running",
+            "mode": "rule",
+            "sampled_at": "2026-01-01T00:00:00Z",
+            "connections": [{
+                "id": 1,
+                "process": "mock.exe",
+                "protocol": "tcp",
+                "target": "example.com:443",
+                "domain": "example.com",
+                "remote_ip": "203.0.113.7",
+                "remote_port": "443",
+                "adapter": "Ethernet",
+                "outbound": "direct",
+                "started_at": "2026-01-01T00:00:00Z",
+                "bytes_up": 120,
+                "bytes_down": 2048
+            }]
+        })),
         "engine.trayStatus" => Ok(json!({"running": false, "mode": "rule"})),
         "engine.saveScheduling" => Ok(json!({"adapters": []})),
         "engine.hotspot.adapters" => Ok(json!([])),
@@ -211,8 +229,51 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
         }
         "routing.validate" => Ok(json!({"valid": true, "errors": []})),
         "routing.listProcesses" => Ok(json!(["mock.exe"])),
-        "routing.listProcessChoices" => Ok(json!([])),
-        "routing.previewBatch" => Ok(json!({"rules": [], "errors": []})),
+        "routing.listProcessChoices" => Ok(json!([{"name": "mock.exe"}])),
+        "routing.previewBatch" => {
+            let match_type = params
+                .get("match_type")
+                .and_then(Value::as_str)
+                .unwrap_or("process");
+            let values = params
+                .get("values")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let outbound = params
+                .get("outbound")
+                .and_then(Value::as_str)
+                .unwrap_or("direct");
+            let mut items = Vec::new();
+            let mut add = 0;
+            let mut invalid = 0;
+            for value in values {
+                let input = value.as_str().unwrap_or("").to_string();
+                if input.trim().is_empty() {
+                    invalid += 1;
+                    items.push(json!({
+                        "input": input,
+                        "status": "invalid",
+                        "rule": {"match_type": match_type, "value": input, "outbound": outbound},
+                        "message": "empty value"
+                    }));
+                } else {
+                    add += 1;
+                    items.push(json!({
+                        "input": input,
+                        "status": "add",
+                        "rule": {"match_type": match_type, "value": input, "outbound": outbound}
+                    }));
+                }
+            }
+            Ok(json!({
+                "items": items,
+                "add_count": add,
+                "duplicate_count": 0,
+                "conflict_count": 0,
+                "invalid_count": invalid
+            }))
+        }
         "routing.import" => {
             if !path_ok(params.get("path")) {
                 return Err(bad);
@@ -390,42 +451,43 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
             "releases": "https://github.com/LONGHEIHEI/LinkPilot/releases/latest",
             "license": "GPL-3.0"
         })),
-        "ai.config" => Ok(json!({"config": {"endpoint": "", "model": "", "has_key": false}})),
-        "ai.saveConfig" => {
-            let mut config = params.get("config").cloned().unwrap_or_else(|| json!({}));
-            if let Some(map) = config.as_object_mut() {
-                map.insert(
-                    "has_key".into(),
-                    json!(
-                        field_ok(params, "key")
-                            || (!params
-                                .get("clear_key")
-                                .and_then(Value::as_bool)
-                                .unwrap_or(false)
-                                && map.get("has_key").and_then(Value::as_bool).unwrap_or(false))
-                    ),
-                );
-            }
-            Ok(json!({"config": config}))
-        }
-        "ai.models" => Ok(json!([{"id": "mock-model", "label": "Mock Model"}])),
-        "ai.snapshot" => Ok(json!({"entries_version": 1, "messages": []})),
-        "ai.send" => {
-            if !field_ok(params, "text") {
+        "mcp.status" => Ok(json!({
+            "enabled": true,
+            "url": "http://127.0.0.1:17863/mcp",
+            "read_only": true
+        })),
+        "mcp.enable" => {
+            let port = params.get("port").and_then(Value::as_i64).unwrap_or(0);
+            if !(0..=65535).contains(&port) {
                 return Err(bad);
             }
-            Ok(json!({"ok": true}))
+            let read_only = params
+                .get("read_only")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            Ok(json!({
+                "status": {
+                    "enabled": true,
+                    "url": format!("http://127.0.0.1:{}/mcp", if port == 0 { 17863 } else { port }),
+                    "read_only": read_only
+                },
+                "token": "mock-token"
+            }))
         }
-        "ai.cancel" | "ai.clearHistory" | "ai.disableMcp" => Ok(json!({"ok": true})),
-        "ai.decide" => {
+        "mcp.disable" => Ok(json!({"ok": true})),
+        "mcp.pending" => Ok(json!([{
+            "id": "pending-1",
+            "tool": "set_rule",
+            "arguments": "{\"match_type\":\"process\",\"value\":\"mock.exe\",\"outbound\":\"direct\"}",
+            "description": "Add a routing rule",
+            "at": "2026-01-01T00:00:00Z"
+        }])),
+        "mcp.decide" => {
             if !field_ok(params, "id") {
                 return Err(bad);
             }
             Ok(json!({"ok": true}))
         }
-        "ai.testConnection" => Ok(json!({"ok": true, "message": "mock connection ok"})),
-        "ai.mcpStatus" => Ok(json!({"enabled": false, "port": 0})),
-        "ai.enableMcp" => Ok(json!({"enabled": true, "endpoint": "http://127.0.0.1:0/mcp"})),
         _ => Err((-32601, "method_not_found", "unknown method")),
     }
 }
@@ -507,9 +569,7 @@ fn handle(
                         "appearance.importWallpaper",
                         "updater.check", "updater.download", "updater.launchInstaller", "updater.progress",
                         "host.openDirectory", "host.openURL", "host.quit",
-                        "ai.config", "ai.saveConfig", "ai.models", "ai.snapshot", "ai.send",
-                        "ai.cancel", "ai.decide", "ai.clearHistory", "ai.testConnection",
-                        "ai.mcpStatus", "ai.enableMcp", "ai.disableMcp"
+                        "mcp.status", "mcp.enable", "mcp.disable", "mcp.pending", "mcp.decide"
                     ],
                     "events": [
                         "engine.status", "blockedDomains.changed", "logs.changed", "ruleSets.changed",

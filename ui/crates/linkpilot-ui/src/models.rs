@@ -312,52 +312,7 @@ pub struct UpdateProgress {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
-pub struct AIConfig {
-    pub protocol: String,
-    pub auth_mode: String,
-    pub base_url: String,
-    pub model: String,
-    pub has_key: bool,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct AIEntry {
-    pub id: String,
-    pub role: String,
-    pub text: String,
-    pub context: String,
-    pub tool: String,
-    pub arguments: String,
-    pub state: String,
-    pub source: String,
-    pub context_id: String,
-    pub at: String,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct AISnapshot {
-    pub running: bool,
-    #[serde(deserialize_with = "null_as_default")]
-    pub entries: Vec<AIEntry>,
-    pub error: String,
-    pub revision: u64,
-    pub pending: i32,
-    pub entries_version: u64,
-    pub entries_unchanged: bool,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct AIModel {
-    pub id: String,
-    pub name: String,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct AIMCPStatus {
+pub struct MCPStatus {
     pub enabled: bool,
     pub url: String,
     pub read_only: bool,
@@ -365,9 +320,47 @@ pub struct AIMCPStatus {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
-pub struct AIMCPConnection {
-    pub status: AIMCPStatus,
+pub struct MCPConnection {
+    pub status: MCPStatus,
     pub token: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct MCPPendingApproval {
+    pub id: String,
+    pub tool: String,
+    pub arguments: String,
+    pub description: String,
+    pub at: String,
+}
+
+/// Pending approval list accepts either the bare `mcp.pending` array or an
+/// object wrapping it as `pending`.
+#[derive(Debug, Clone, Default)]
+pub struct MCPPendingSnapshot {
+    pub pending: Vec<MCPPendingApproval>,
+}
+
+impl<'de> Deserialize<'de> for MCPPendingSnapshot {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Repr {
+            List(#[serde(deserialize_with = "null_as_default")] Vec<MCPPendingApproval>),
+            Object {
+                #[serde(default, deserialize_with = "null_as_default")]
+                pending: Vec<MCPPendingApproval>,
+            },
+        }
+        Ok(match Repr::deserialize(deserializer)? {
+            Repr::List(pending) => Self { pending },
+            Repr::Object { pending } => Self { pending },
+        })
+    }
 }
 
 #[cfg(test)]
@@ -404,16 +397,33 @@ mod tests {
     }
 
     #[test]
-    fn ai_and_updater_shapes_decode() {
-        let snapshot: AISnapshot = serde_json::from_value(json!({
-            "running": true,
-            "entries": [{"id": "1", "role": "assistant", "text": "hi"}],
-            "pending": 1,
-            "entries_version": 7
+    fn mcp_and_updater_shapes_decode() {
+        let status: MCPStatus = serde_json::from_value(json!({
+            "enabled": true,
+            "url": "http://127.0.0.1:17653/mcp",
+            "read_only": false
         }))
         .unwrap();
-        assert_eq!(snapshot.entries.len(), 1);
-        assert_eq!(snapshot.entries_version, 7);
+        assert!(status.enabled && !status.read_only);
+        let connection: MCPConnection = serde_json::from_value(json!({
+            "status": {"enabled": true, "url": "http://127.0.0.1:17653/mcp", "read_only": true},
+            "token": "secret"
+        }))
+        .unwrap();
+        assert_eq!(connection.token, "secret");
+        assert!(connection.status.read_only);
+        let array: MCPPendingSnapshot = serde_json::from_value(json!([
+            {"id": "pending-1", "tool": "set_rule", "arguments": "{}", "description": "add rule", "at": "2026-01-01T00:00:00Z"}
+        ]))
+        .unwrap();
+        assert_eq!(array.pending.len(), 1);
+        assert_eq!(array.pending[0].tool, "set_rule");
+        let object: MCPPendingSnapshot =
+            serde_json::from_value(json!({"pending": [{"id": "pending-2"}]})).unwrap();
+        assert_eq!(object.pending[0].id, "pending-2");
+        let empty: MCPPendingSnapshot = serde_json::from_value(json!(null)).unwrap();
+        assert!(empty.pending.is_empty());
+
         let check: UpdateCheckResult = serde_json::from_value(json!({
             "current_version": "0.1.0",
             "available": true,

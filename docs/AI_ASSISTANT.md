@@ -1,5 +1,7 @@
 # AI 助手与外部 MCP
 
+> **已被取代（仅限 CPUI / 无头后端）**：CPUI（`ui/`）与 `desktop/internal/headless` 已移除内置 AI 助手、模型配置、对话历史、模型发现/测试与所有 `ai.*` 方法，仅保留本机 MCP 服务与写入审批队列，详见 [CPUI 仅 MCP 服务说明](mcp-only.md)。本文档保留作为旧 Wails 桌面端（`desktop/frontend`、`desktop/main.go` 与遗留 `AIService` 聊天/提供方代码）的历史功能说明；这些旧前端/桌面代码未在本次变更中修改。
+
 LinkPilot 的内置助手和外部 MCP 共用桌面业务服务。模型负责选择工具，LinkPilot 校验参数、请求操作确认并执行已有的启停、分流与诊断流程。没有通用命令执行、任意文件读取或任意 URL 抓取工具。
 
 ## 内置助手

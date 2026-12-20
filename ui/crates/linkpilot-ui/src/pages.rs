@@ -105,7 +105,7 @@ impl UiApp {
             Page::Health => self.page_health(ui),
             Page::Mtu => self.page_mtu(ui),
             Page::Nat => self.page_nat(ui),
-            Page::Ai => self.page_ai(ui),
+            Page::Mcp => self.page_mcp(ui),
             Page::Settings => self.page_settings(ui),
             Page::Appearance => self.page_appearance(ui),
             Page::About => self.page_about(ui),

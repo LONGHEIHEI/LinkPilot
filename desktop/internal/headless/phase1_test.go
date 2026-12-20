@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -141,11 +142,16 @@ func TestPhase1HandshakeSettingsAppearanceAndHost(t *testing.T) {
 		"diagnostics.nat.run", "diagnostics.nat.servers", "mtu.detect", "tun.preflight", "wfp.repair",
 		"appearance.update", "appearance.importWallpaper", "autostart.get", "autostart.set",
 		"updater.check", "updater.download", "updater.launchInstaller", "updater.progress",
-		"host.openDirectory", "host.openURL", "host.quit", "system.about", "ai.config", "ai.saveConfig",
-		"ai.snapshot", "ai.send", "ai.mcpStatus", "ruleSets.list", "ruleSets.entries",
+		"host.openDirectory", "host.openURL", "host.quit", "system.about", "mcp.status", "mcp.enable",
+		"mcp.disable", "mcp.pending", "mcp.decide", "ruleSets.list", "ruleSets.entries",
 	} {
 		if !containsString(hs.Methods, method) {
 			t.Fatalf("handshake methods missing %s", method)
+		}
+	}
+	for _, method := range hs.Methods {
+		if strings.HasPrefix(method, "ai.") {
+			t.Fatalf("handshake must not advertise legacy AI method %s", method)
 		}
 	}
 	for _, topic := range []string{
@@ -511,42 +517,46 @@ func TestPhase1DiagnosticsNATMTUAndAI(t *testing.T) {
 		t.Fatalf("tun.latest issues must be an array: %+v", tunLatest)
 	}
 
-	// AI config, snapshot, validation and MCP status.
-	var aiConfig services.AIConfig
-	decodeResult(t, session.call(25, "ai.config", nil, 0), &aiConfig)
-	var savedAI services.AIConfig
-	decodeResult(t, session.call(26, "ai.saveConfig", map[string]any{
-		"config": map[string]any{"protocol": "openai", "base_url": "http://127.0.0.1:11434/v1", "model": "test-model"},
-		"key":    "", "clear_key": true,
-	}, 0), &savedAI)
-	if savedAI.Protocol != "openai" || savedAI.Model != "test-model" || savedAI.HasKey {
-		t.Fatalf("unexpected saved AI config: %+v", savedAI)
-	}
-	expectRPCError(t, session.call(27, "ai.saveConfig", map[string]any{
-		"config": map[string]any{"protocol": "invalid", "base_url": "https://example.com", "model": "m"},
-	}, 0), CodeServiceError, "service_error")
-	var aiSnapshot services.AISnapshot
-	decodeResult(t, session.call(28, "ai.snapshot", nil, 0), &aiSnapshot)
-	if aiSnapshot.Entries == nil || aiSnapshot.EntriesVersion == 0 {
-		t.Fatalf("unexpected AI snapshot: %+v", aiSnapshot)
-	}
+	// MCP is exposed independently of the legacy AI assistant switch.
+	_, _ = srv.Settings.UpdateFields(services.AppSettings{AIEnabled: false}, []string{"ai_enabled"})
 	var mcpStatus services.AIMCPStatus
-	decodeResult(t, session.call(29, "ai.mcpStatus", nil, 0), &mcpStatus)
+	decodeResult(t, session.call(25, "mcp.status", nil, 0), &mcpStatus)
 	if mcpStatus.Enabled {
 		t.Fatalf("MCP unexpectedly enabled: %+v", mcpStatus)
 	}
-	expectRPCError(t, session.call(30, "ai.enableMcp", map[string]any{"port": 80}, 0), CodeServiceError, "service_error")
+	var pending []services.MCPPendingApproval
+	decodeResult(t, session.call(26, "mcp.pending", nil, 0), &pending)
+	if pending == nil || len(pending) != 0 {
+		t.Fatalf("pending must be a non-nil empty array: %+v", pending)
+	}
+	expectRPCError(t, session.call(27, "mcp.enable", map[string]any{"port": 80}, 0), CodeServiceError, "service_error")
+	expectRPCError(t, session.call(28, "mcp.decide", map[string]any{"id": ""}, 0), CodeInvalidParams, "invalid_params")
+	expectRPCError(t, session.call(29, "mcp.decide", map[string]any{"id": "missing"}, 0), CodeServiceError, "service_error")
+	listener, listenErr := net.Listen("tcp4", "127.0.0.1:0")
+	if listenErr != nil {
+		t.Fatal(listenErr)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	listener.Close()
+	var enableMCP rpcMessage
+	enableMCP = session.call(30, "mcp.enable", map[string]any{"port": port, "read_only": true}, 0)
+	if enableMCP.Error != nil {
+		t.Fatalf("mcp.enable while ai_enabled=false: %+v", enableMCP.Error)
+	}
+	var connection services.AIMCPConnection
+	decodeResult(t, enableMCP, &connection)
+	if !connection.Status.Enabled || connection.Token == "" || !strings.Contains(connection.Status.URL, "127.0.0.1") {
+		t.Fatalf("unexpected MCP connection: %+v", connection)
+	}
 	var disableMCP rpcMessage
-	disableMCP = session.call(31, "ai.disableMcp", nil, 0)
+	disableMCP = session.call(31, "mcp.disable", nil, 0)
 	if disableMCP.Error != nil {
-		t.Fatalf("ai.disableMcp: %+v", disableMCP.Error)
+		t.Fatalf("mcp.disable: %+v", disableMCP.Error)
 	}
-	var clearHistory rpcMessage
-	clearHistory = session.call(32, "ai.clearHistory", nil, 0)
-	if clearHistory.Error != nil {
-		t.Fatalf("ai.clearHistory: %+v", clearHistory.Error)
+	decodeResult(t, session.call(32, "mcp.status", nil, 0), &mcpStatus)
+	if mcpStatus.Enabled {
+		t.Fatalf("MCP still enabled after disable: %+v", mcpStatus)
 	}
-	expectRPCError(t, session.call(33, "ai.decide", map[string]any{"id": ""}, 0), CodeInvalidParams, "invalid_params")
 }
 
 func TestHostQuitEndsServe(t *testing.T) {

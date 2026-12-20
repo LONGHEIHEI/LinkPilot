@@ -387,9 +387,8 @@ fn real_backend_vertical_slice() {
             .nat_firewall_state()
             .expect("diagnostics.nat.firewallState");
         client.tun_latest().expect("tun.latest");
-        client.ai_config().expect("ai.config");
-        client.ai_snapshot(0).expect("ai.snapshot");
-        client.ai_mcp_status().expect("ai.mcpStatus");
+        client.mcp_status().expect("mcp.status");
+        client.mcp_pending().expect("mcp.pending");
         client.updater_progress().expect("updater.progress");
 
         // Phase 1 real write + settings.changed event.
@@ -493,7 +492,9 @@ fn phase1_typed_helpers_round_trip_against_mock() {
         "stopped"
     );
     assert_eq!(client.engine_stop().expect("engine.stop").mode, "rule");
-    assert!(client.engine_connections().expect("engine.connections")["total"] == 0);
+    let connections = client.engine_connections().expect("engine.connections");
+    assert_eq!(connections["phase"], "running");
+    assert_eq!(connections["connections"][0]["process"], "mock.exe");
     assert!(client.engine_tray_status().is_ok());
     assert!(client.engine_save_scheduling("rule", None, &[]).is_ok());
     assert!(client.engine_start(None).is_ok());
@@ -661,49 +662,43 @@ fn phase1_typed_helpers_round_trip_against_mock() {
     assert_eq!(about.protocol_version, PROTOCOL_VERSION);
     assert_eq!(about.license, "GPL-3.0");
 
-    // AI.
-    assert!(client
-        .ai_config()
-        .expect("ai.config")
-        .get("config")
-        .is_some());
-    assert!(client
-        .ai_save_config(
-            &json!({"endpoint": "https://api.example.com", "model": "m"}),
-            Some("sk-mock"),
-            false
-        )
-        .expect("ai.saveConfig")
-        .get("config")
-        .is_some());
-    assert_eq!(
-        client
-            .ai_models(&json!({}), None, false)
-            .expect("ai.models")
-            .len(),
-        1
-    );
-    assert!(client
-        .ai_snapshot(0)
-        .expect("ai.snapshot")
-        .get("messages")
-        .is_some());
-    assert!(client
-        .ai_send("hello", Some("page:routing"))
-        .expect("ai.send")["ok"]
-        .as_bool()
-        .unwrap_or(false));
-    assert!(client.ai_cancel().is_ok());
-    assert!(client.ai_decide("pending-1", true).is_ok());
-    assert!(client.ai_clear_history().is_ok());
-    assert!(
-        client.ai_test_connection().expect("ai.testConnection")["ok"]
-            .as_bool()
-            .unwrap_or(false)
-    );
-    assert!(client.ai_mcp_status().is_ok());
-    assert!(client.ai_enable_mcp(0, true).is_ok());
-    assert!(client.ai_disable_mcp().is_ok());
+    // MCP server and pending approvals.
+    let status = client.mcp_status().expect("mcp.status");
+    assert!(status.enabled);
+    assert_eq!(status.url, "http://127.0.0.1:17863/mcp");
+    assert!(status.read_only);
+    let connection = client.mcp_enable(0, true).expect("mcp.enable");
+    assert!(connection.status.enabled);
+    assert_eq!(connection.token, "mock-token");
+    let pending = client.mcp_pending().expect("mcp.pending");
+    assert_eq!(pending.pending.len(), 1);
+    assert_eq!(pending.pending[0].tool, "set_rule");
+    assert!(client.mcp_decide("pending-1", true).is_ok());
+    assert!(client.mcp_disable().is_ok());
+
+    // Routing batch preview and process choices.
+    let preview = client
+        .routing_preview_batch("process", &["mock.exe".to_string()], "direct", &[])
+        .expect("routing.previewBatch");
+    assert_eq!(preview["add_count"], 1);
+    assert_eq!(preview["items"][0]["status"], "add");
+    let choices = client
+        .routing_list_process_choices()
+        .expect("routing.listProcessChoices");
+    assert_eq!(choices[0]["name"], "mock.exe");
+}
+
+#[test]
+fn mcp_pending_snapshot_accepts_array_or_object() {
+    let list: linkpilot_ipc::MCPPendingSnapshot =
+        serde_json::from_value(json!([{"id": "a", "tool": "t", "at": "2026-01-01T00:00:00Z"}]))
+            .unwrap();
+    assert_eq!(list.pending.len(), 1);
+    let wrapped: linkpilot_ipc::MCPPendingSnapshot =
+        serde_json::from_value(json!({"pending": [{"id": "b"}]})).unwrap();
+    assert_eq!(wrapped.pending[0].id, "b");
+    let empty: linkpilot_ipc::MCPPendingSnapshot = serde_json::from_value(json!(null)).unwrap();
+    assert!(empty.pending.is_empty());
 }
 
 #[test]
@@ -766,7 +761,7 @@ fn validation_rejects_bad_inputs_on_client_and_backend() {
             json!({"adapter": "Ethernet", "domain": ""}),
         ),
         ("diagnostics.nat.run", json!({"adapter_id": ""})),
-        ("ai.decide", json!({"id": ""})),
+        ("mcp.decide", json!({"id": ""})),
         ("test.invalid", json!({})),
     ] {
         let error = client

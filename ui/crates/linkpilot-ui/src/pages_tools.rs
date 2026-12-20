@@ -1,4 +1,4 @@
-//! Tool pages: Diagnostics, Health (TUN/WFP), MTU, NAT Detection and AI Assistant.
+//! Tool pages: Diagnostics, Health (TUN/WFP), MTU, NAT Detection and MCP server.
 //!
 //! Every page renders from the same Phase 1 backend snapshots used by the
 //! other pages and submits mutations through `UiApp::start_op` so validation,
@@ -14,22 +14,6 @@ use crate::design::{
 use crate::pages::{alert_error, field_label, loading_row};
 use crate::util::*;
 use crate::{LoadKind, OpTag, UiApp};
-
-pub(crate) const AI_PROTOCOLS: [(&str, &str, &str); 3] = [
-    (
-        "openai",
-        "OpenAI Chat Completions",
-        "OpenAI Chat Completions",
-    ),
-    ("anthropic", "Anthropic Messages", "Anthropic Messages"),
-    ("responses", "OpenAI Responses", "OpenAI Responses"),
-];
-
-pub(crate) const AI_AUTH_MODES: [(&str, &str, &str); 3] = [
-    ("", "自动", "Auto"),
-    ("bearer", "Bearer", "Bearer"),
-    ("x-api-key", "x-api-key", "x-api-key"),
-];
 
 /// Local pre-validation for MTU probe targets.
 pub(crate) fn validate_mtu_target(value: &str) -> Result<String, String> {
@@ -111,101 +95,7 @@ pub(crate) fn validate_nat_server_input(
     Ok((name_trim.to_string(), addr.to_string()))
 }
 
-/// Builds the `config` object sent to `ai.saveConfig` / `ai.models` after
-/// mirroring the backend's URL and protocol validation.
-pub(crate) fn build_ai_config(
-    protocol: &str,
-    auth_mode: &str,
-    base_url: &str,
-    model: &str,
-) -> Result<serde_json::Value, String> {
-    if !AI_PROTOCOLS.iter().any(|(id, _, _)| *id == protocol) {
-        return Err(format!("unsupported AI protocol: {protocol}"));
-    }
-    let auth = if auth_mode == "auto" { "" } else { auth_mode };
-    if !AI_AUTH_MODES.iter().any(|(id, _, _)| *id == auth) {
-        return Err(format!("unsupported AI auth mode: {auth_mode}"));
-    }
-    let base = base_url.trim().trim_end_matches('/');
-    if base.is_empty() {
-        return Err("base URL is required".into());
-    }
-    if base.len() > 2048 {
-        return Err("base URL is too long".into());
-    }
-    if base.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
-        return Err("base URL must not contain whitespace or control characters".into());
-    }
-    if base.contains('?') || base.contains('#') {
-        return Err("base URL must not contain a query or fragment".into());
-    }
-    let lower = base.to_ascii_lowercase();
-    let (scheme_https, rest) = if let Some(rest) = lower.strip_prefix("https://") {
-        (true, rest)
-    } else if let Some(rest) = lower.strip_prefix("http://") {
-        (false, rest)
-    } else {
-        return Err("base URL must start with https:// (or http:// for localhost)".into());
-    };
-    let authority = rest.split('/').next().unwrap_or_default();
-    if authority.is_empty() {
-        return Err("base URL must include a host".into());
-    }
-    if authority.contains('@') {
-        return Err("base URL must not contain credentials".into());
-    }
-    let origin = base
-        .split_once("://")
-        .map(|(_, remainder)| remainder.split('/').next().unwrap_or_default())
-        .unwrap_or_default();
-    let hostname = if let Some(after_bracket) = origin.strip_prefix('[') {
-        after_bracket
-            .split_once(']')
-            .map(|(inside, _)| inside)
-            .unwrap_or_default()
-    } else if let Some((host, port_text)) = origin.rsplit_once(':') {
-        if port_text.is_empty()
-            || !port_text.bytes().all(|byte| byte.is_ascii_digit())
-            || port_text
-                .parse::<u32>()
-                .map(|p| p == 0 || p > 65535)
-                .unwrap_or(true)
-        {
-            return Err("base URL port must be between 1 and 65535".into());
-        }
-        host
-    } else {
-        origin
-    };
-    if hostname.is_empty() {
-        return Err("base URL must include a host".into());
-    }
-    let local = hostname.eq_ignore_ascii_case("localhost")
-        || hostname == "::1"
-        || hostname == "0:0:0:0:0:0:0:1"
-        || hostname
-            .strip_prefix("127.")
-            .map(|tail| !tail.is_empty() && tail.split('.').all(|part| part.parse::<u8>().is_ok()))
-            .unwrap_or(false);
-    if !scheme_https && !local {
-        return Err("base URL must use HTTPS; HTTP is only allowed for localhost".into());
-    }
-    let model = model.trim();
-    if model.is_empty() {
-        return Err("model is required".into());
-    }
-    if model.len() > 200 {
-        return Err("model must be at most 200 characters".into());
-    }
-    Ok(serde_json::json!({
-        "protocol": protocol,
-        "auth_mode": auth,
-        "base_url": base,
-        "model": model,
-    }))
-}
-
-/// Validates the MCP listen port accepted by `ai.enableMcp`.
+/// Validates the MCP listen port accepted by `mcp.enable`.
 pub(crate) fn validate_mcp_port(text: &str) -> Result<i32, String> {
     let port: i32 = text
         .trim()
@@ -241,64 +131,7 @@ fn nat_state_tone(state: &str) -> Tone {
     }
 }
 
-fn ai_state_tone(state: &str) -> Tone {
-    match state {
-        "completed" => Tone::Success,
-        "waiting" | "running" => Tone::Warning,
-        "error" => Tone::Danger,
-        _ => Tone::Neutral,
-    }
-}
-
 impl UiApp {
-    fn submit_ai_config(&mut self, fetch_models: bool) {
-        // `ai.models` ignores the model field (the backend substitutes a
-        // discovery placeholder), so an empty model must not block listing.
-        let model = if fetch_models && self.ai_model.trim().is_empty() {
-            "model-discovery"
-        } else {
-            self.ai_model.as_str()
-        };
-        let config = match build_ai_config(
-            &self.ai_protocol,
-            &self.ai_auth_mode,
-            &self.ai_base_url,
-            model,
-        ) {
-            Ok(config) => config,
-            Err(error) => {
-                self.ai_config_err = Some(error.clone());
-                self.toast_error(error);
-                return;
-            }
-        };
-        let key_text = self.ai_key_draft.trim().to_string();
-        let key = if key_text.is_empty() {
-            None
-        } else {
-            Some(key_text)
-        };
-        let clear_key = self.ai_clear_key && key.is_none();
-        let tag = if fetch_models {
-            OpTag::AiModels {
-                config,
-                key,
-                clear_key,
-            }
-        } else {
-            OpTag::AiSaveConfig {
-                config,
-                key,
-                clear_key,
-            }
-        };
-        self.ai_config_err = None;
-        if fetch_models {
-            self.ai_models_err = None;
-        }
-        self.start_op(tag);
-    }
-
     pub(crate) fn page_diagnostics(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
         let page = self.page;
@@ -2295,7 +2128,7 @@ impl UiApp {
         }
     }
 
-    pub(crate) fn page_ai(&mut self, ui: &mut Ui<'_>) {
+    pub(crate) fn page_mcp(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
         let page = self.page;
         page_header_with(
@@ -2304,8 +2137,8 @@ impl UiApp {
             page,
             tr(
                 lang,
-                "配置 AI 提供商、审批与 MCP",
-                "Configure the AI provider, approvals and MCP",
+                "本机 MCP 服务与写入审批",
+                "Local MCP server and write approvals",
             ),
             |ui| {
                 if ui
@@ -2314,519 +2147,22 @@ impl UiApp {
                     .icon(IconName::Refresh)
                     .clicked()
                 {
-                    self.start_op(OpTag::AiConfig);
+                    self.mcp_err = None;
+                    self.mcp_pending_err = None;
+                    self.start_op(OpTag::McpStatus);
+                    self.start_op(OpTag::McpPending);
                 }
             },
         );
 
-        // Provider configuration.
-        group_surface(ui, |ui| {
-            ui.row()
-                .w_fill()
-                .items_center()
-                .gap(8)
-                .flex_wrap()
-                .children(|ui| {
-                    ui.heading(tr(lang, "AI 提供商", "AI provider"));
-                    if let Some(config) = self.ai_config.clone() {
-                        status_text(
-                            ui,
-                            if config.has_key {
-                                Tone::Success
-                            } else {
-                                Tone::Neutral
-                            },
-                            if config.has_key {
-                                tr(lang, "已保存密钥", "key stored")
-                            } else {
-                                tr(lang, "未保存密钥", "no key")
-                            },
-                        );
-                        if !config.base_url.is_empty() {
-                            ui.text(truncate_chars(&config.base_url, 48))
-                                .text_sm()
-                                .mono()
-                                .muted();
-                        }
-                        if !config.model.is_empty() {
-                            meta_pair(ui, tr(lang, "模型", "Model"), &config.model);
-                        }
-                    }
-                });
-            if let Some(error) = self.ai_config_err.clone() {
-                alert_error(ui, lang, "AI 配置错误", "AI configuration error", &error);
-            }
-            let protocol_options: Vec<(String, String)> = AI_PROTOCOLS
-                .iter()
-                .map(|(id, zh, en)| (id.to_string(), tr(lang, zh, en).to_string()))
-                .collect();
-            let auth_options: Vec<(String, String)> = AI_AUTH_MODES
-                .iter()
-                .map(|(id, zh, en)| (id.to_string(), tr(lang, zh, en).to_string()))
-                .collect();
-            let mut protocol_value = self.ai_protocol.clone();
-            let mut auth_value = self.ai_auth_mode.clone();
-            if auth_value == "auto" {
-                auth_value.clear();
-            }
-            if !protocol_options.iter().any(|(id, _)| id == &protocol_value) {
-                protocol_value = protocol_options[0].0.clone();
-                self.ai_protocol = protocol_value.clone();
-            }
-            if !auth_options.iter().any(|(id, _)| id == &auth_value) {
-                auth_value.clear();
-                self.ai_auth_mode.clear();
-            }
-            form_row(ui, |ui| {
-                ui.column().gap(4).w(220.0).children(|ui| {
-                    field_label(ui, tr(lang, "协议", "Protocol"));
-                    if ui
-                        .select(&mut protocol_value, &protocol_options)
-                        .w_fill()
-                        .changed()
-                    {
-                        self.ai_protocol = protocol_value.clone();
-                    }
-                });
-                ui.column().gap(4).w(200.0).children(|ui| {
-                    field_label(ui, tr(lang, "鉴权方式", "Auth mode"));
-                    if ui.select(&mut auth_value, &auth_options).w_fill().changed() {
-                        self.ai_auth_mode = auth_value.clone();
-                    }
-                });
-                ui.column().gap(4).w_fill().min_w(280.0).children(|ui| {
-                    field_label(ui, tr(lang, "API Base URL", "API base URL"));
-                    ui.text_input(&mut self.ai_base_url)
-                        .placeholder("https://api.openai.com/v1")
-                        .mono()
-                        .clearable()
-                        .w_fill();
-                });
-            });
-            let has_config = self.ai_config.is_some();
-            let has_key = self
-                .ai_config
-                .as_ref()
-                .map(|config| config.has_key)
-                .unwrap_or(false);
-            form_row(ui, |ui| {
-                ui.column().gap(4).w(220.0).children(|ui| {
-                    field_label(ui, tr(lang, "模型", "Model"));
-                    ui.text_input(&mut self.ai_model)
-                        .placeholder("gpt-4o-mini")
-                        .mono()
-                        .clearable()
-                        .w_fill();
-                });
-                ui.column().gap(4).w_fill().min_w(260.0).children(|ui| {
-                    field_label(
-                        ui,
-                        tr(
-                            lang,
-                            "API 密钥（留空保持已保存密钥）",
-                            "API key (leave empty to keep saved key)",
-                        ),
-                    );
-                    let changed = ui
-                        .text_input(&mut self.ai_key_draft)
-                        .password()
-                        .revealable()
-                        .placeholder(if has_key {
-                            tr(
-                                lang,
-                                "已保存密钥；输入新密钥以替换",
-                                "A key is stored; type a new key to replace it",
-                            )
-                        } else {
-                            tr(lang, "输入 API 密钥", "Enter an API key")
-                        })
-                        .clearable()
-                        .w_fill()
-                        .changed();
-                    if changed && !self.ai_key_draft.trim().is_empty() {
-                        self.ai_clear_key = false;
-                    }
-                });
-                if has_key {
-                    let mut clear_key = self.ai_clear_key;
-                    if ui
-                        .checkbox(
-                            &mut clear_key,
-                            tr(lang, "清除已保存的密钥", "Clear saved key"),
-                        )
-                        .changed()
-                    {
-                        self.ai_clear_key = clear_key;
-                        if clear_key {
-                            self.ai_key_draft.clear();
-                        }
-                    }
-                }
-            });
-            split_row(ui, |ui| {
-                ui.text(tr(
-                    lang,
-                    "密钥不回显；测试使用已保存配置。",
-                    "Keys are never echoed; tests use saved settings.",
-                ))
-                .text_sm()
-                .muted()
-                .w_fill();
-                button_group(ui, |ui| {
-                    if ui
-                        .button(tr(lang, "保存配置", "Save config"))
-                        .primary()
-                        .icon(IconName::Save)
-                        .clicked()
-                    {
-                        self.submit_ai_config(false);
-                    }
-                    if ui
-                        .button(tr(lang, "获取模型列表", "Fetch models"))
-                        .icon(IconName::List)
-                        .clicked()
-                    {
-                        self.submit_ai_config(true);
-                    }
-                    let test_clicked = if has_config {
-                        ui.button(tr(lang, "测试已保存连接", "Test saved connection"))
-                            .icon(IconName::Zap)
-                            .clicked()
-                    } else {
-                        ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                            ui.button(tr(lang, "测试已保存连接", "Test saved connection"))
-                                .icon(IconName::Zap)
-                                .disabled(true)
-                                .clicked()
-                        })
-                    };
-                    if test_clicked {
-                        self.ai_test_result = None;
-                        self.start_op(OpTag::AiTestConnection);
-                    }
-                });
-            });
-            if let Some(error) = self.ai_models_err.clone() {
-                alert_error(ui, lang, "模型列表获取失败", "Model list failed", &error);
-            }
-            if !self.ai_models.is_empty() {
-                let models = self.ai_models.clone();
-                let current_model = self.ai_model.clone();
-                ui.row()
-                    .w_fill()
-                    .gap(6)
-                    .items_center()
-                    .flex_wrap()
-                    .children(|ui| {
-                        field_label(
-                            ui,
-                            tr(
-                                lang,
-                                "可用模型（点击填入）",
-                                "Available models (click to use)",
-                            ),
-                        );
-                        for model in &models {
-                            let label = if model.name.is_empty() || model.name == model.id {
-                                model.id.clone()
-                            } else {
-                                format!("{} ({})", model.name, model.id)
-                            };
-                            let clicked = if model.id == current_model {
-                                ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                                    ui.button(label).outline().disabled(true).clicked()
-                                })
-                            } else {
-                                ui.button(label).outline().clicked()
-                            };
-                            if clicked {
-                                self.ai_model = model.id.clone();
-                            }
-                        }
-                    });
-            }
-            if let Some(result) = self.ai_test_result.clone() {
-                notice_auto(
-                    ui,
-                    lang,
-                    Tone::Accent,
-                    Some(tr(lang, "连接测试结果", "Connection test result")),
-                    &result,
-                );
-            }
-            if !self.ai_auto_loaded {
-                loading_row(ui, lang);
-            }
-        });
+        let status = self.mcp_status.clone();
+        let enabled = status
+            .as_ref()
+            .map(|status| status.enabled)
+            .unwrap_or(false);
 
-        // Conversation.
+        // Local MCP server status and connection settings.
         group_surface(ui, |ui| {
-            let snapshot = self.ai_snapshot.clone();
-            let running = snapshot.as_ref().map(|s| s.running).unwrap_or(false);
-            ui.row()
-                .w_fill()
-                .items_center()
-                .gap(8)
-                .flex_wrap()
-                .children(|ui| {
-                    ui.heading(tr(lang, "AI 对话", "AI conversation"));
-                    if let Some(snapshot) = &snapshot {
-                        status_text(
-                            ui,
-                            if snapshot.running {
-                                Tone::Warning
-                            } else {
-                                Tone::Neutral
-                            },
-                            if snapshot.running {
-                                tr(lang, "生成中", "running")
-                            } else {
-                                tr(lang, "空闲", "idle")
-                            },
-                        );
-                        meta_pair(
-                            ui,
-                            tr(lang, "消息", "Messages"),
-                            &snapshot.entries.len().to_string(),
-                        );
-                        if snapshot.pending > 0 {
-                            status_text(
-                                ui,
-                                Tone::Warning,
-                                &format!("pending: {}", snapshot.pending),
-                            );
-                        }
-                        meta_pair(ui, tr(lang, "版本", "Rev"), &snapshot.revision.to_string());
-                    }
-                    ui.spacer();
-                    if ui
-                        .button(tr(lang, "刷新对话", "Refresh conversation"))
-                        .ghost()
-                        .icon(IconName::Refresh)
-                        .clicked()
-                    {
-                        self.start_op(OpTag::AiSnapshot { entries_version: 0 });
-                    }
-                    if ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
-                        ui.button(tr(lang, "清空历史", "Clear history"))
-                            .danger()
-                            .icon(IconName::Trash)
-                            .clicked()
-                    }) {
-                        ui.open_dialog("confirm-ai-clear");
-                    }
-                });
-            if let Some(error) = self.ai_err.clone() {
-                alert_error(ui, lang, "AI 对话错误", "AI conversation error", &error);
-            }
-            if let Some(snapshot) = &self.ai_snapshot {
-                if !snapshot.error.is_empty() {
-                    notice_with_detail(
-                        ui,
-                        lang,
-                        Tone::Danger,
-                        Some(tr(lang, "AI 服务错误", "AI service error")),
-                        tr(lang, "展开详情查看原因。", "Open Details for the cause."),
-                        &snapshot.error,
-                    );
-                }
-            }
-            if let Some(snapshot) = snapshot {
-                if snapshot.entries.is_empty() {
-                    empty_state(
-                        ui,
-                        IconName::MessageSquare,
-                        tr(lang, "还没有对话记录", "No conversation yet"),
-                        tr(
-                            lang,
-                            "在下方输入消息开始；工具调用在此审批。",
-                            "Type below to start; approve tool calls here.",
-                        ),
-                    );
-                } else {
-                    for (index, entry) in snapshot.entries.iter().enumerate() {
-                        if index > 0 {
-                            ui.separator();
-                        }
-                        ui.column().w_fill().gap(4).children(|ui| {
-                            ui.row()
-                                .w_fill()
-                                .items_center()
-                                .gap(6)
-                                .flex_wrap()
-                                .children(|ui| {
-                                    let role_label = match entry.role.as_str() {
-                                        "user" => tr(lang, "用户", "user"),
-                                        "assistant" => tr(lang, "助手", "assistant"),
-                                        "tool" => tr(lang, "工具", "tool"),
-                                        "notice" => tr(lang, "提示", "notice"),
-                                        other => other,
-                                    };
-                                    status_text(
-                                        ui,
-                                        match entry.role.as_str() {
-                                            "user" | "tool" => Tone::Accent,
-                                            "notice" => Tone::Warning,
-                                            _ => Tone::Neutral,
-                                        },
-                                        role_label,
-                                    );
-                                    if !entry.state.is_empty() {
-                                        status_text(ui, ai_state_tone(&entry.state), &entry.state);
-                                    }
-                                    if !entry.tool.is_empty() {
-                                        ui.text(format!("tool: {}", entry.tool))
-                                            .text_sm()
-                                            .mono()
-                                            .muted();
-                                    }
-                                    if !entry.source.is_empty() {
-                                        ui.text(format!("source: {}", entry.source))
-                                            .text_sm()
-                                            .muted();
-                                    }
-                                    if !entry.at.is_empty() {
-                                        ui.text(truncate_chars(&entry.at, 24)).text_sm().muted();
-                                    }
-                                    ui.spacer();
-                                    if entry.role == "tool" && entry.state == "waiting" {
-                                        ui.row().gap(8).items_center().children(|ui| {
-                                            if ui
-                                                .button(tr(lang, "允许", "Allow"))
-                                                .primary()
-                                                .icon(IconName::Check)
-                                                .clicked()
-                                            {
-                                                self.start_op(OpTag::AiDecide {
-                                                    id: entry.id.clone(),
-                                                    allow: true,
-                                                });
-                                            }
-                                            let deny_clicked = ui.with_theme(
-                                                danger_button_theme(&ui.theme()),
-                                                |ui| {
-                                                    ui.button(tr(lang, "拒绝", "Deny"))
-                                                        .danger()
-                                                        .icon(IconName::Close)
-                                                        .clicked()
-                                                },
-                                            );
-                                            if deny_clicked {
-                                                self.start_op(OpTag::AiDecide {
-                                                    id: entry.id.clone(),
-                                                    allow: false,
-                                                });
-                                            }
-                                        });
-                                    }
-                                });
-                            if !entry.text.is_empty() {
-                                ui.text(entry.text.clone()).w_fill().selectable();
-                            }
-                            if !entry.arguments.is_empty() || !entry.context.is_empty() {
-                                ui.collapsible(tr(lang, "调用参数与上下文", "Arguments & context"))
-                                    .children(|ui| {
-                                        if !entry.arguments.is_empty() {
-                                            ui.text(format!("args: {}", entry.arguments))
-                                                .text_sm()
-                                                .mono()
-                                                .muted()
-                                                .selectable();
-                                        }
-                                        if !entry.context.is_empty() {
-                                            ui.text(format!("context: {}", entry.context))
-                                                .text_sm()
-                                                .muted()
-                                                .selectable();
-                                        }
-                                    });
-                            }
-                        });
-                    }
-                }
-            } else if self.ai_err.is_none() {
-                loading_row(ui, lang);
-            }
-            ui.separator();
-            ui.row().w_fill().gap(10).items_end().children(|ui| {
-                ui.text_input(&mut self.ai_input)
-                    .multiline(4)
-                    .placeholder(tr(lang, "输入消息…", "Type a message…"))
-                    .w_fill();
-                ui.row().gap(8).items_center().children(|ui| {
-                    let send_clicked = if running {
-                        ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                            ui.button(tr(lang, "发送", "Send"))
-                                .primary()
-                                .icon(IconName::Send)
-                                .disabled(true)
-                                .clicked()
-                        })
-                    } else {
-                        ui.button(tr(lang, "发送", "Send"))
-                            .primary()
-                            .icon(IconName::Send)
-                            .clicked()
-                    };
-                    if send_clicked {
-                        let text = self.ai_input.trim().to_string();
-                        if text.is_empty() {
-                            self.toast_error(tr(
-                                lang,
-                                "输入的消息不能为空",
-                                "Message text is required",
-                            ));
-                        } else {
-                            self.ai_err = None;
-                            self.start_op(OpTag::AiSend {
-                                text,
-                                context: None,
-                            });
-                        }
-                    }
-                    let stop_clicked = if running {
-                        ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
-                            ui.button(tr(lang, "停止生成", "Stop"))
-                                .danger()
-                                .icon(IconName::Stop)
-                                .clicked()
-                        })
-                    } else {
-                        ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                            ui.button(tr(lang, "停止生成", "Stop"))
-                                .icon(IconName::Stop)
-                                .disabled(true)
-                                .clicked()
-                        })
-                    };
-                    if stop_clicked {
-                        self.start_op(OpTag::AiCancel);
-                    }
-                });
-            });
-            if ui
-                .alert_dialog(
-                    "confirm-ai-clear",
-                    tr(lang, "清空 AI 对话历史？", "Clear AI conversation history?"),
-                )
-                .description(tr(
-                    lang,
-                    "所有对话消息与工具调用记录都会被清除，此操作不可撤销。",
-                    "All conversation messages and tool call records will be removed. This cannot be undone.",
-                ))
-                .confirm(tr(lang, "清空", "Clear"))
-                .cancel(tr(lang, "取消", "Cancel"))
-                .danger()
-                .confirmed()
-            {
-                self.ai_err = None;
-                self.start_op(OpTag::AiClearHistory);
-            }
-        });
-
-        // MCP server.
-        group_surface(ui, |ui| {
-            let status = self.ai_mcp_status.clone();
             ui.row()
                 .w_fill()
                 .items_center()
@@ -2848,119 +2184,307 @@ impl UiApp {
                                 tr(lang, "已停用", "disabled")
                             },
                         );
-                        if status.enabled && status.read_only {
-                            status_text(ui, Tone::Accent, tr(lang, "只读", "read-only"));
+                        if status.enabled {
+                            status_text(
+                                ui,
+                                if status.read_only {
+                                    Tone::Accent
+                                } else {
+                                    Tone::Warning
+                                },
+                                if status.read_only {
+                                    tr(lang, "只读", "read-only")
+                                } else {
+                                    tr(lang, "可写（写入需审批）", "writable (writes need approval)")
+                                },
+                            );
                         }
                     }
                     ui.spacer();
-                    if ui
-                        .button(tr(lang, "刷新状态", "Refresh status"))
-                        .ghost()
-                        .icon(IconName::Refresh)
-                        .clicked()
-                    {
-                        self.start_op(OpTag::AiMcpStatus);
-                    }
+                    info_tip(
+                        ui,
+                        tr(lang, "MCP 服务说明", "About the MCP server"),
+                        tr(
+                            lang,
+                            "接口仅监听本机回环地址，使用 Bearer 令牌鉴权；写入操作需在本页批准后才会执行。",
+                            "The endpoint listens on loopback only and requires a Bearer token; write operations run only after approval on this page.",
+                        ),
+                    );
                 });
-            if let Some(error) = self.ai_mcp_err.clone() {
+            if let Some(error) = self.mcp_err.clone() {
                 alert_error(ui, lang, "MCP 服务错误", "MCP service error", &error);
             }
-            match status.as_ref() {
+            match &status {
                 Some(status) => {
                     if status.enabled && !status.url.is_empty() {
                         kv_mono(ui, tr(lang, "服务 URL", "Server URL"), status.url.clone());
                     }
-                    if let Some(token) = self.ai_mcp_token.clone() {
-                        ui.row().w_fill().gap(8).items_center().children(|ui| {
-                            field_label(ui, tr(lang, "访问令牌", "Access token"));
-                            ui.text(token).mono().text_sm().selectable().w_fill();
+                    if let Some(token) = self.mcp_token.clone() {
+                        let config = serde_json::json!({
+                            "mcpServers": {
+                                "linkpilot": {
+                                    "type": "http",
+                                    "url": status.url,
+                                    "headers": {
+                                        "Authorization": format!("Bearer {}", token),
+                                    },
+                                },
+                            },
                         });
+                        let pretty = serde_json::to_string_pretty(&config).unwrap_or_default();
+                        split_row(ui, |ui| {
+                            ui.row()
+                                .items_center()
+                                .gap(6)
+                                .flex_wrap()
+                                .w_fill()
+                                .children(|ui| {
+                                    field_label(ui, tr(lang, "访问令牌", "Access token"));
+                                    ui.text(token.clone()).text_sm().mono().muted().selectable();
+                                });
+                            button_group(ui, |ui| {
+                                if ui
+                                    .button(tr(lang, "复制连接配置", "Copy connection config"))
+                                    .outline()
+                                    .icon(IconName::Copy)
+                                    .tooltip(tr(
+                                        lang,
+                                        "配置包含访问令牌，请勿发送给模型",
+                                        "The configuration contains the access token; do not send it to a model",
+                                    ))
+                                    .clicked()
+                                {
+                                    ui.copy_text(pretty.clone());
+                                    self.ok_toast("已复制连接配置", "Connection config copied");
+                                }
+                            });
+                        });
+                        ui.text(tr(
+                            lang,
+                            "令牌在停用后清除；重新启用会生成新令牌，旧连接随之失效。",
+                            "The token is cleared on disable; enabling again rotates it and invalidates old connections.",
+                        ))
+                        .text_sm()
+                        .muted();
                     }
                 }
                 None => {
-                    if self.ai_mcp_err.is_none() {
+                    if self.mcp_err.is_none() {
                         loading_row(ui, lang);
                     }
                 }
             }
-            ui.row()
-                .w_fill()
-                .gap(10)
-                .items_end()
-                .flex_wrap()
-                .children(|ui| {
-                    ui.column().gap(4).w(160.0).children(|ui| {
-                        field_label(ui, tr(lang, "监听端口 (1024-65535)", "Port (1024-65535)"));
-                        ui.text_input(&mut self.ai_mcp_port)
-                            .placeholder("17653")
-                            .mono()
-                            .clearable()
-                            .w_fill();
-                    });
-                    let mut read_only = self.ai_mcp_read_only;
-                    if ui
-                        .checkbox(&mut read_only, tr(lang, "只读模式", "Read-only mode"))
-                        .changed()
-                    {
-                        self.ai_mcp_read_only = read_only;
-                    }
-                    let enabled = status.as_ref().map(|s| s.enabled).unwrap_or(false);
-                    let enable_clicked = if enabled {
-                        ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                            ui.button(tr(lang, "启用 MCP", "Enable MCP"))
-                                .primary()
-                                .icon(IconName::Play)
-                                .disabled(true)
-                                .clicked()
-                        })
-                    } else {
+            form_row(ui, |ui| {
+                ui.column().gap(4).w(160.0).children(|ui| {
+                    field_label(ui, tr(lang, "监听端口 (1024-65535)", "Port (1024-65535)"));
+                    ui.text_input(&mut self.mcp_port)
+                        .placeholder("17653")
+                        .mono()
+                        .clearable()
+                        .disabled(enabled)
+                        .w_fill();
+                });
+                let mut read_only = self.mcp_read_only;
+                if ui
+                    .checkbox(&mut read_only, tr(lang, "只读模式", "Read-only mode"))
+                    .disabled(enabled)
+                    .changed()
+                {
+                    self.mcp_read_only = read_only;
+                }
+                ui.spacer();
+                let enable_clicked = if enabled {
+                    ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
                         ui.button(tr(lang, "启用 MCP", "Enable MCP"))
                             .primary()
                             .icon(IconName::Play)
+                            .disabled(true)
                             .clicked()
-                    };
-                    if enable_clicked {
-                        match validate_mcp_port(&self.ai_mcp_port) {
-                            Ok(port) => {
-                                self.ai_mcp_err = None;
-                                self.start_op(OpTag::AiEnableMcp {
-                                    port,
-                                    read_only: self.ai_mcp_read_only,
-                                });
-                            }
-                            Err(error) => {
-                                self.ai_mcp_err = Some(error.clone());
-                                self.toast_error(error);
-                            }
+                    })
+                } else {
+                    ui.button(tr(lang, "启用 MCP", "Enable MCP"))
+                        .primary()
+                        .icon(IconName::Play)
+                        .clicked()
+                };
+                if enable_clicked {
+                    match validate_mcp_port(&self.mcp_port) {
+                        Ok(port) => {
+                            self.mcp_err = None;
+                            self.mcp_pending_err = None;
+                            self.start_op(OpTag::McpEnable {
+                                port,
+                                read_only: self.mcp_read_only,
+                            });
+                        }
+                        Err(error) => {
+                            self.mcp_err = Some(error.clone());
+                            self.toast_error(error);
                         }
                     }
-                    let disable_clicked = if enabled {
-                        ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
-                            ui.button(tr(lang, "停用 MCP", "Disable MCP"))
-                                .danger()
-                                .icon(IconName::Stop)
-                                .clicked()
-                        })
-                    } else {
-                        ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                            ui.button(tr(lang, "停用 MCP", "Disable MCP"))
-                                .icon(IconName::Stop)
-                                .disabled(true)
-                                .clicked()
-                        })
-                    };
-                    if disable_clicked {
-                        self.ai_mcp_err = None;
-                        self.start_op(OpTag::AiDisableMcp);
-                    }
-                });
+                }
+                let disable_clicked = if enabled {
+                    ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
+                        ui.button(tr(lang, "停用 MCP", "Disable MCP"))
+                            .danger()
+                            .icon(IconName::Stop)
+                            .clicked()
+                    })
+                } else {
+                    ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                        ui.button(tr(lang, "停用 MCP", "Disable MCP"))
+                            .icon(IconName::Stop)
+                            .disabled(true)
+                            .clicked()
+                    })
+                };
+                if disable_clicked {
+                    self.mcp_err = None;
+                    self.start_op(OpTag::McpDisable);
+                }
+            });
             ui.text(tr(
                 lang,
-                "启用后令牌显示在本页；停用会清除令牌与端口。",
-                "Token appears here after enabling; disabling clears it and the port.",
+                "启用后令牌与连接配置显示在本页；停用会清除令牌、端口与待审批操作。",
+                "The token and connection configuration appear here when enabled; disabling clears them along with pending approvals.",
             ))
             .text_sm()
             .muted();
+        });
+
+        // Pending MCP write approvals.
+        group_surface(ui, |ui| {
+            let pending = self.mcp_pending.clone();
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(8)
+                .flex_wrap()
+                .children(|ui| {
+                    ui.heading(tr(lang, "待审批写入", "Pending approvals"));
+                    if self.mcp_pending_loaded {
+                        meta_pair(
+                            ui,
+                            tr(lang, "待处理", "Pending"),
+                            &pending.len().to_string(),
+                        );
+                    }
+                    ui.spacer();
+                    if ui
+                        .button(tr(lang, "刷新审批", "Refresh approvals"))
+                        .ghost()
+                        .icon(IconName::Refresh)
+                        .clicked()
+                    {
+                        self.mcp_pending_err = None;
+                        self.start_op(OpTag::McpPending);
+                    }
+                });
+            if let Some(error) = self.mcp_pending_err.clone() {
+                alert_error(
+                    ui,
+                    lang,
+                    "待审批列表错误",
+                    "Pending approvals error",
+                    &error,
+                );
+            }
+            if !self.mcp_pending_loaded && self.mcp_pending_err.is_none() {
+                loading_row(ui, lang);
+            } else if pending.is_empty() {
+                empty_state(
+                    ui,
+                    IconName::ShieldCheck,
+                    tr(lang, "没有待审批写入", "No pending write approvals"),
+                    tr(
+                        lang,
+                        "MCP 客户端发起的写入操作会出现在这里，确认后才会执行。",
+                        "Write operations requested by MCP clients appear here and run only after you approve them.",
+                    ),
+                );
+            } else {
+                for (index, approval) in pending.iter().enumerate() {
+                    if index > 0 {
+                        ui.separator();
+                    }
+                    ui.column().w_fill().gap(4).children(|ui| {
+                        let summary =
+                            summarize_mcp_arguments(&approval.arguments, MCP_ARGUMENTS_SUMMARY_MAX);
+                        let description = approval.description.trim().to_string();
+                        ui.row()
+                            .w_fill()
+                            .items_center()
+                            .gap(8)
+                            .flex_wrap()
+                            .children(|ui| {
+                                ui.text(approval.tool.clone())
+                                    .text_sm()
+                                    .mono()
+                                    .font_medium()
+                                    .selectable();
+                                ui.text(format_mcp_timestamp(&approval.at))
+                                    .text_sm()
+                                    .muted()
+                                    .selectable();
+                                ui.spacer();
+                                button_group(ui, |ui| {
+                                    if ui
+                                        .button(tr(lang, "允许", "Approve"))
+                                        .primary()
+                                        .icon(IconName::Check)
+                                        .clicked()
+                                    {
+                                        self.mcp_pending_err = None;
+                                        self.start_op(OpTag::McpDecide {
+                                            id: approval.id.clone(),
+                                            allow: true,
+                                        });
+                                    }
+                                    let deny_clicked =
+                                        ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
+                                            ui.button(tr(lang, "拒绝", "Deny"))
+                                                .danger()
+                                                .icon(IconName::Close)
+                                                .clicked()
+                                        });
+                                    if deny_clicked {
+                                        self.mcp_pending_err = None;
+                                        self.start_op(OpTag::McpDecide {
+                                            id: approval.id.clone(),
+                                            allow: false,
+                                        });
+                                    }
+                                });
+                            });
+                        if description.is_empty() {
+                            ui.text(summary.clone())
+                                .text_sm()
+                                .mono()
+                                .muted()
+                                .selectable();
+                        } else {
+                            ui.text(summary.clone())
+                                .text_sm()
+                                .mono()
+                                .muted()
+                                .selectable()
+                                .tooltip(description.clone());
+                        }
+                        ui.collapsible(tr(lang, "查看详细参数与说明", "View arguments & details"))
+                            .children(|ui| {
+                                if !description.is_empty() {
+                                    ui.text(description.clone()).text_sm().selectable();
+                                }
+                                let arguments = if approval.arguments.trim().is_empty() {
+                                    "{}".to_string()
+                                } else {
+                                    approval.arguments.clone()
+                                };
+                                ui.text(arguments).text_sm().mono().muted().selectable();
+                            });
+                    });
+                }
+            }
         });
     }
 }
@@ -3018,55 +2542,6 @@ mod tests {
         assert!(validate_nat_server_input("x", "stun.example.com?x=1").is_err());
         assert!(validate_nat_server_input("x", "stun.example.com#frag").is_err());
         assert!(validate_nat_server_input("x", &"a".repeat(256)).is_err());
-    }
-
-    #[test]
-    fn ai_config_validation_builds_payload() {
-        let config =
-            build_ai_config("openai", "auto", "  https://relay.example/v1/ ", " gpt-4o ").unwrap();
-        assert_eq!(config["protocol"], "openai");
-        assert_eq!(config["auth_mode"], "");
-        assert_eq!(config["base_url"], "https://relay.example/v1");
-        assert_eq!(config["model"], "gpt-4o");
-
-        let anthropic =
-            build_ai_config("anthropic", "x-api-key", "https://api.example", "claude").unwrap();
-        assert_eq!(anthropic["auth_mode"], "x-api-key");
-
-        assert!(build_ai_config("chat", "", "https://api.example", "m").is_err());
-        assert!(build_ai_config("openai", "basic", "https://api.example", "m").is_err());
-        assert!(build_ai_config("openai", "bearer", "", "m").is_err());
-        assert!(build_ai_config("openai", "bearer", "ftp://api.example", "m").is_err());
-        assert!(build_ai_config("openai", "bearer", "http://api.example", "m").is_err());
-        assert!(build_ai_config("openai", "bearer", "https://u:p@api.example", "m").is_err());
-        assert!(build_ai_config("openai", "bearer", "https://api.example?x=1", "m").is_err());
-        assert!(build_ai_config("openai", "bearer", "https://api.example#x", "m").is_err());
-        assert!(build_ai_config("openai", "bearer", "https://api.example:70000", "m").is_err());
-        assert!(build_ai_config("openai", "bearer", "https://api.example:0", "m").is_err());
-        assert!(build_ai_config("openai", "bearer", "https://api.example", "").is_err());
-        assert!(
-            build_ai_config("openai", "bearer", "https://api.example", &"m".repeat(201)).is_err()
-        );
-        assert!(build_ai_config(
-            "openai",
-            "bearer",
-            &format!("https://{}", "a".repeat(2049)),
-            "m"
-        )
-        .is_err());
-
-        // HTTP is only honored for loopback hosts.
-        for local in [
-            "http://localhost:11434/v1",
-            "http://127.0.0.1:8080",
-            "http://127.1.2.3",
-            "http://[::1]:11434/v1",
-        ] {
-            let config = build_ai_config("openai", "bearer", local, "m").unwrap();
-            assert_eq!(config["base_url"], local);
-        }
-        assert!(build_ai_config("openai", "bearer", "http://localhost.evil.example", "m").is_err());
-        assert!(build_ai_config("openai", "bearer", "http://127.0.0.1.evil.example", "m").is_err());
     }
 
     #[test]

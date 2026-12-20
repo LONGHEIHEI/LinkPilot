@@ -230,37 +230,17 @@ enum OpTag {
     HostOpenUrl {
         url: String,
     },
-    AiConfig,
-    AiSaveConfig {
-        config: Value,
-        key: Option<String>,
-        clear_key: bool,
-    },
-    AiModels {
-        config: Value,
-        key: Option<String>,
-        clear_key: bool,
-    },
-    AiSnapshot {
-        entries_version: u64,
-    },
-    AiSend {
-        text: String,
-        context: Option<String>,
-    },
-    AiCancel,
-    AiDecide {
-        id: String,
-        allow: bool,
-    },
-    AiClearHistory,
-    AiTestConnection,
-    AiMcpStatus,
-    AiEnableMcp {
+    McpStatus,
+    McpEnable {
         port: i32,
         read_only: bool,
     },
-    AiDisableMcp,
+    McpDisable,
+    McpPending,
+    McpDecide {
+        id: String,
+        allow: bool,
+    },
 }
 
 impl OpTag {
@@ -314,18 +294,11 @@ impl OpTag {
             OpTag::UpdaterLaunchInstaller { .. } => "updater.launchInstaller",
             OpTag::HostOpenDirectory { .. } => "host.openDirectory",
             OpTag::HostOpenUrl { .. } => "host.openURL",
-            OpTag::AiConfig => "ai.config",
-            OpTag::AiSaveConfig { .. } => "ai.saveConfig",
-            OpTag::AiModels { .. } => "ai.models",
-            OpTag::AiSnapshot { .. } => "ai.snapshot",
-            OpTag::AiSend { .. } => "ai.send",
-            OpTag::AiCancel => "ai.cancel",
-            OpTag::AiDecide { .. } => "ai.decide",
-            OpTag::AiClearHistory => "ai.clearHistory",
-            OpTag::AiTestConnection => "ai.testConnection",
-            OpTag::AiMcpStatus => "ai.mcpStatus",
-            OpTag::AiEnableMcp { .. } => "ai.enableMcp",
-            OpTag::AiDisableMcp => "ai.disableMcp",
+            OpTag::McpStatus => "mcp.status",
+            OpTag::McpEnable { .. } => "mcp.enable",
+            OpTag::McpDisable => "mcp.disable",
+            OpTag::McpPending => "mcp.pending",
+            OpTag::McpDecide { .. } => "mcp.decide",
         }
     }
 }
@@ -520,29 +493,13 @@ fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcError> {
             enc_unit("host.openDirectory", client.host_open_directory(path))
         }
         OpTag::HostOpenUrl { url } => enc_unit("host.openURL", client.host_open_url(url)),
-        OpTag::AiConfig => client.ai_config(),
-        OpTag::AiSaveConfig {
-            config,
-            key,
-            clear_key,
-        } => client.ai_save_config(config, key.as_deref(), *clear_key),
-        OpTag::AiModels {
-            config,
-            key,
-            clear_key,
-        } => enc(
-            "ai.models",
-            client.ai_models(config, key.as_deref(), *clear_key),
-        ),
-        OpTag::AiSnapshot { entries_version } => client.ai_snapshot(*entries_version),
-        OpTag::AiSend { text, context } => client.ai_send(text, context.as_deref()),
-        OpTag::AiCancel => client.ai_cancel(),
-        OpTag::AiDecide { id, allow } => client.ai_decide(id, *allow),
-        OpTag::AiClearHistory => client.ai_clear_history(),
-        OpTag::AiTestConnection => client.ai_test_connection(),
-        OpTag::AiMcpStatus => client.ai_mcp_status(),
-        OpTag::AiEnableMcp { port, read_only } => client.ai_enable_mcp(*port, *read_only),
-        OpTag::AiDisableMcp => client.ai_disable_mcp(),
+        OpTag::McpStatus => enc("mcp.status", client.mcp_status()),
+        OpTag::McpEnable { port, read_only } => {
+            enc("mcp.enable", client.mcp_enable(*port, *read_only))
+        }
+        OpTag::McpDisable => enc_unit("mcp.disable", client.mcp_disable()),
+        OpTag::McpPending => enc("mcp.pending", client.mcp_pending()),
+        OpTag::McpDecide { id, allow } => enc_unit("mcp.decide", client.mcp_decide(id, *allow)),
     }
 }
 
@@ -551,7 +508,6 @@ fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcError> {
 // ---------------------------------------------------------------------------
 
 pub(crate) const SETTINGS_FIELDS: &[&str] = &[
-    "ai_enabled",
     "default_outbound",
     "language",
     "update_channel",
@@ -594,9 +550,6 @@ pub(crate) fn parse_csv(text: &str) -> Vec<String> {
 
 pub(crate) fn settings_dirty_fields(old: &AppSettings, draft: &AppSettings) -> Vec<&'static str> {
     let mut out = Vec::new();
-    if old.ai_enabled != draft.ai_enabled {
-        out.push("ai_enabled");
-    }
     if old.default_outbound != draft.default_outbound {
         out.push("default_outbound");
     }
@@ -669,7 +622,6 @@ pub(crate) fn settings_dirty_fields(old: &AppSettings, draft: &AppSettings) -> V
 
 pub(crate) fn copy_settings_field(draft: &mut AppSettings, source: &AppSettings, field: &str) {
     match field {
-        "ai_enabled" => draft.ai_enabled = source.ai_enabled,
         "default_outbound" => draft.default_outbound = source.default_outbound.clone(),
         "language" => draft.language = source.language.clone(),
         "update_channel" => draft.update_channel = source.update_channel.clone(),
@@ -842,26 +794,14 @@ pub(crate) struct UiApp {
     appearance_background: String,
     appearance_wallpaper_path: String,
     appearance_preview: Option<Bitmap>,
-    ai_config: Option<AIConfig>,
-    ai_config_err: Option<String>,
-    ai_protocol: String,
-    ai_auth_mode: String,
-    ai_base_url: String,
-    ai_model: String,
-    ai_key_draft: String,
-    ai_clear_key: bool,
-    ai_models: Vec<AIModel>,
-    ai_models_err: Option<String>,
-    ai_snapshot: Option<AISnapshot>,
-    ai_err: Option<String>,
-    ai_input: String,
-    ai_test_result: Option<String>,
-    ai_mcp_status: Option<AIMCPStatus>,
-    ai_mcp_err: Option<String>,
-    ai_mcp_port: String,
-    ai_mcp_read_only: bool,
-    ai_mcp_token: Option<String>,
-    ai_auto_loaded: bool,
+    mcp_status: Option<MCPStatus>,
+    mcp_err: Option<String>,
+    mcp_port: String,
+    mcp_read_only: bool,
+    mcp_token: Option<String>,
+    mcp_pending: Vec<MCPPendingApproval>,
+    mcp_pending_loaded: bool,
+    mcp_pending_err: Option<String>,
     about: Option<SystemAbout>,
     about_err: Option<String>,
     update_result: Option<UpdateCheckResult>,
@@ -1090,26 +1030,14 @@ impl UiApp {
             appearance_background: "system".into(),
             appearance_wallpaper_path: String::new(),
             appearance_preview: None,
-            ai_config: None,
-            ai_config_err: None,
-            ai_protocol: "openai".into(),
-            ai_auth_mode: String::new(),
-            ai_base_url: String::new(),
-            ai_model: String::new(),
-            ai_key_draft: String::new(),
-            ai_clear_key: false,
-            ai_models: Vec::new(),
-            ai_models_err: None,
-            ai_snapshot: None,
-            ai_err: None,
-            ai_input: String::new(),
-            ai_test_result: None,
-            ai_mcp_status: None,
-            ai_mcp_err: None,
-            ai_mcp_port: "17653".into(),
-            ai_mcp_read_only: true,
-            ai_mcp_token: None,
-            ai_auto_loaded: false,
+            mcp_status: None,
+            mcp_err: None,
+            mcp_port: "17653".into(),
+            mcp_read_only: true,
+            mcp_token: None,
+            mcp_pending: Vec::new(),
+            mcp_pending_loaded: false,
+            mcp_pending_err: None,
             about: None,
             about_err: None,
             update_result: None,
@@ -1208,15 +1136,12 @@ impl UiApp {
         self.appearance_err = None;
         self.appearance_preview = None;
         self.clear_appearance_render_cache();
-        self.ai_config = None;
-        self.ai_config_err = None;
-        self.ai_models.clear();
-        self.ai_models_err = None;
-        self.ai_snapshot = None;
-        self.ai_err = None;
-        self.ai_mcp_status = None;
-        self.ai_mcp_err = None;
-        self.ai_auto_loaded = false;
+        self.mcp_status = None;
+        self.mcp_err = None;
+        self.mcp_token = None;
+        self.mcp_pending.clear();
+        self.mcp_pending_loaded = false;
+        self.mcp_pending_err = None;
         self.about = None;
         self.about_err = None;
         self.update_result = None;
@@ -1343,13 +1268,9 @@ impl UiApp {
                 self.start_op(OpTag::NatServers);
                 self.start_op(OpTag::NatFirewallState);
             }
-            Page::Ai => {
-                if !self.ai_auto_loaded {
-                    self.ai_auto_loaded = true;
-                    self.start_op(OpTag::AiConfig);
-                    self.start_op(OpTag::AiSnapshot { entries_version: 0 });
-                    self.start_op(OpTag::AiMcpStatus);
-                }
+            Page::Mcp => {
+                self.start_op(OpTag::McpStatus);
+                self.start_op(OpTag::McpPending);
             }
             Page::Settings => {
                 self.start_load(LoadKind::Settings);
@@ -2694,162 +2615,84 @@ impl UiApp {
                 Ok(_) => self.ok_toast("已打开", "Opened"),
                 Err(error) => self.toast_error(describe_error(&error)),
             },
-            OpTag::AiConfig => match decode_reply::<AIConfig>(result) {
-                Ok(config) => {
-                    self.apply_ai_config(&config);
-                    self.ai_config_err = None;
-                }
-                Err(error) => self.ai_config_err = Some(error),
-            },
-            OpTag::AiSaveConfig { .. } => match decode_reply::<AIConfig>(result) {
-                Ok(config) => {
-                    self.apply_ai_config(&config);
-                    self.ai_config_err = None;
-                    self.ai_key_draft.clear();
-                    self.ai_clear_key = false;
-                    self.ai_err = None;
-                    self.ok_toast("AI 配置已保存", "AI configuration saved");
-                }
-                Err(error) => self.toast_error(error),
-            },
-            OpTag::AiModels { .. } => match decode_reply::<Vec<AIModel>>(result) {
-                Ok(models) => {
-                    let count = models.len();
-                    self.ai_models = models;
-                    self.ai_models_err = None;
-                    self.ok_toast("模型列表已更新", "Model list refreshed");
-                    self.push_toast(format!("{count} models"), ToastKind::Success);
+            OpTag::McpStatus => match decode_reply::<MCPStatus>(result) {
+                Ok(status) => {
+                    self.mcp_status = Some(status);
+                    self.mcp_err = None;
                 }
                 Err(error) => {
-                    self.ai_models_err = Some(error.clone());
+                    self.mcp_err = Some(error);
+                }
+            },
+            OpTag::McpEnable { .. } => match decode_reply::<MCPConnection>(result) {
+                Ok(connection) => {
+                    self.mcp_status = Some(connection.status);
+                    self.mcp_token = Some(connection.token);
+                    self.mcp_err = None;
+                    self.ok_toast("MCP 服务已启用", "MCP server enabled");
+                    self.start_op(OpTag::McpPending);
+                }
+                Err(error) => {
+                    self.mcp_err = Some(error.clone());
                     self.toast_error(error);
                 }
             },
-            OpTag::AiSnapshot { .. } => match decode_reply::<AISnapshot>(result) {
-                Ok(mut snapshot) => {
-                    if snapshot.entries_unchanged {
-                        if let Some(previous) = &self.ai_snapshot {
-                            if previous.entries_version == snapshot.entries_version {
-                                snapshot.entries = previous.entries.clone();
-                            }
-                        }
-                    }
-                    self.ai_snapshot = Some(snapshot);
-                    self.ai_err = None;
-                }
-                Err(error) => {
-                    self.ai_snapshot = None;
-                    self.ai_err = Some(error);
-                }
-            },
-            OpTag::AiSend { .. } => match result {
+            OpTag::McpDisable => match result {
                 Ok(_) => {
-                    self.ai_key_draft.clear();
-                    self.ai_input.clear();
-                    self.ok_toast("消息已发送", "Message sent");
-                    self.start_op(OpTag::AiSnapshot { entries_version: 0 });
-                }
-                Err(error) => {
-                    let text = describe_error(&error);
-                    self.ai_err = Some(text.clone());
-                    self.toast_error(text);
-                    self.start_op(OpTag::AiSnapshot { entries_version: 0 });
-                }
-            },
-            OpTag::AiCancel => match result {
-                Ok(_) => {
-                    self.ok_toast("已取消生成", "Generation cancelled");
-                    self.start_op(OpTag::AiSnapshot { entries_version: 0 });
-                }
-                Err(error) => self.toast_error(describe_error(&error)),
-            },
-            OpTag::AiDecide { id, allow } => match result {
-                Ok(_) => {
-                    self.ok_toast(
-                        if allow {
-                            "已允许工具调用"
-                        } else {
-                            "已拒绝工具调用"
-                        },
-                        if allow {
-                            "Tool call approved"
-                        } else {
-                            "Tool call denied"
-                        },
-                    );
-                    self.ai_snapshot = None;
-                    self.start_op(OpTag::AiSnapshot { entries_version: 0 });
-                    self.push_toast(format!("{id}: {allow}"), ToastKind::Success);
-                }
-                Err(error) => self.toast_error(describe_error(&error)),
-            },
-            OpTag::AiClearHistory => match result {
-                Ok(_) => {
-                    self.ai_snapshot = None;
-                    self.ai_models.clear();
-                    self.ok_toast("对话历史已清空", "Conversation history cleared");
-                    self.start_op(OpTag::AiSnapshot { entries_version: 0 });
-                }
-                Err(error) => self.toast_error(describe_error(&error)),
-            },
-            OpTag::AiTestConnection => match result {
-                Ok(value) => {
-                    let text = match value {
-                        Value::String(message) => message,
-                        other => summarize_json(&other, 300),
-                    };
-                    self.ai_test_result = Some(text);
-                    self.ai_err = None;
-                }
-                Err(error) => {
-                    let text = describe_error(&error);
-                    self.ai_test_result = Some(text.clone());
-                    self.toast_error(text);
-                }
-            },
-            OpTag::AiMcpStatus => match decode_reply::<AIMCPStatus>(result) {
-                Ok(status) => {
-                    self.ai_mcp_status = Some(status);
-                    self.ai_mcp_err = None;
-                }
-                Err(error) => {
-                    self.ai_mcp_err = Some(error);
-                }
-            },
-            OpTag::AiEnableMcp { .. } => match decode_reply::<AIMCPConnection>(result) {
-                Ok(connection) => {
-                    self.ai_mcp_status = Some(connection.status);
-                    self.ai_mcp_token = Some(connection.token);
-                    self.ai_mcp_err = None;
-                    self.ok_toast("MCP 服务已启用", "MCP server enabled");
-                }
-                Err(error) => self.toast_error(error),
-            },
-            OpTag::AiDisableMcp => match result {
-                Ok(_) => {
-                    if let Some(status) = self.ai_mcp_status.as_mut() {
+                    if let Some(status) = self.mcp_status.as_mut() {
                         status.enabled = false;
                         status.url.clear();
                     }
-                    self.ai_mcp_token = None;
+                    self.mcp_token = None;
+                    self.mcp_pending.clear();
+                    self.mcp_pending_loaded = false;
+                    self.mcp_pending_err = None;
                     self.ok_toast("MCP 服务已停用", "MCP server disabled");
-                    self.start_op(OpTag::AiMcpStatus);
+                    self.start_op(OpTag::McpStatus);
+                    self.start_op(OpTag::McpPending);
                 }
-                Err(error) => self.toast_error(describe_error(&error)),
+                Err(error) => {
+                    let text = describe_error(&error);
+                    self.mcp_err = Some(text.clone());
+                    self.toast_error(text);
+                }
+            },
+            OpTag::McpPending => match decode_reply::<MCPPendingSnapshot>(result) {
+                Ok(snapshot) => {
+                    self.mcp_pending = snapshot.pending;
+                    self.mcp_pending_loaded = true;
+                    self.mcp_pending_err = None;
+                }
+                Err(error) => {
+                    self.mcp_pending_err = Some(error);
+                }
+            },
+            OpTag::McpDecide { id, allow } => match result {
+                Ok(_) => {
+                    self.ok_toast(
+                        if allow {
+                            "已允许 MCP 操作"
+                        } else {
+                            "已拒绝 MCP 操作"
+                        },
+                        if allow {
+                            "MCP operation approved"
+                        } else {
+                            "MCP operation denied"
+                        },
+                    );
+                    self.push_toast(format!("{id}: {allow}"), ToastKind::Success);
+                    self.start_op(OpTag::McpPending);
+                    self.start_op(OpTag::McpStatus);
+                }
+                Err(error) => {
+                    let text = describe_error(&error);
+                    self.mcp_pending_err = Some(text.clone());
+                    self.toast_error(text);
+                    self.start_op(OpTag::McpPending);
+                }
             },
         }
-    }
-
-    fn apply_ai_config(&mut self, config: &AIConfig) {
-        self.ai_config = Some(config.clone());
-        self.ai_protocol = if config.protocol.is_empty() {
-            "openai".into()
-        } else {
-            config.protocol.clone()
-        };
-        self.ai_auth_mode = config.auth_mode.clone();
-        self.ai_base_url = config.base_url.clone();
-        self.ai_model = config.model.clone();
     }
 }
 impl UiApp {
@@ -3079,8 +2922,8 @@ impl UiApp {
                                     .ghost()
                                     .w_fill()
                                     .tab_stop(true)
-                                    .tooltip(page.label(lang))
-                                    .aria_label(page.label(lang));
+                                    .tooltip(page.nav_label(lang))
+                                    .aria_label(page.nav_label(lang));
                                 if button.clicked() && target != page {
                                     target = page;
                                 }
@@ -3112,9 +2955,9 @@ impl UiApp {
                             Page::Health,
                             Page::Mtu,
                             Page::Nat,
-                            Page::Ai,
+                            Page::Mcp,
                         ] {
-                            ui.sidebar_item(&mut target, page, page.label(lang))
+                            ui.sidebar_item(&mut target, page, page.nav_label(lang))
                                 .icon(page.icon());
                         }
                         ui.sidebar_label(tr(lang, "应用", "Application"));
@@ -3912,18 +3755,24 @@ mod tests {
     }
 
     #[test]
-    fn ai_config_application_sets_form_fields() {
+    fn mcp_status_updates_form_state() {
         let mut app = UiApp::new(None, None);
-        app.apply_ai_config(&AIConfig {
-            protocol: "anthropic".into(),
-            auth_mode: "x-api-key".into(),
-            base_url: "https://api.example".into(),
-            model: "claude".into(),
-            has_key: true,
+        app.mcp_status = Some(MCPStatus {
+            enabled: true,
+            url: "http://127.0.0.1:17653/mcp".into(),
+            read_only: false,
         });
-        assert_eq!(app.ai_protocol, "anthropic");
-        assert_eq!(app.ai_base_url, "https://api.example");
-        assert_eq!(app.ai_model, "claude");
+        app.mcp_token = Some("secret".into());
+        app.mcp_pending = vec![MCPPendingApproval {
+            id: "pending-1".into(),
+            tool: "set_rule".into(),
+            arguments: "{\"value\":\"game.exe\"}".into(),
+            description: "add rule".into(),
+            at: "2026-12-20T10:11:12Z".into(),
+        }];
+        assert!(app.mcp_status.as_ref().unwrap().enabled);
+        assert_eq!(app.mcp_token.as_deref(), Some("secret"));
+        assert_eq!(app.mcp_pending[0].tool, "set_rule");
     }
 
     #[test]

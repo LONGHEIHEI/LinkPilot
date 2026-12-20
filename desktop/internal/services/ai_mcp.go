@@ -46,7 +46,7 @@ func (s *AIService) EnableMCP(port int, readOnly bool) (AIMCPConnection, error) 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.availableLocked(); err != nil {
+	if err := s.mcpAvailableLocked(); err != nil {
 		return AIMCPConnection{}, err
 	}
 	if s.closed || s.mcp != nil {
@@ -77,7 +77,7 @@ func (s *AIService) mcpHandler(m *aiMCPServer) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		s.mu.Lock()
-		availabilityErr := s.availableLocked()
+		availabilityErr := s.mcpAvailableLocked()
 		s.mu.Unlock()
 		if availabilityErr != nil || r.Context().Err() != nil {
 			http.Error(w, "AI disabled", http.StatusServiceUnavailable)

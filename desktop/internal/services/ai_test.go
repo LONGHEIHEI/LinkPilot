@@ -458,6 +458,10 @@ func TestAIApprovedRulePatchPreservesOtherRules(t *testing.T) {
 		done <- err
 	}()
 	id := waitAIApproval(t, s)
+	pending := s.MCPPending()
+	if len(pending) != 1 || pending[0].ID != id || pending[0].Tool != "set_rule" || pending[0].Arguments == "" || pending[0].Description == "" || pending[0].At.IsZero() {
+		t.Fatalf("unexpected MCP pending metadata: %#v", pending)
+	}
 	if len(s.settings.Get().RoutingRules) != 1 {
 		t.Fatal("modified rules before approval")
 	}
@@ -487,6 +491,54 @@ func TestAIApprovedRulePatchPreservesOtherRules(t *testing.T) {
 	}
 	if err := s.Decide(id, true); err == nil {
 		t.Fatal("approval replayed")
+	}
+	if pending := s.MCPPending(); pending == nil || len(pending) != 0 {
+		t.Fatalf("pending must be a non-nil empty slice: %#v", pending)
+	}
+}
+
+func TestMCPPendingWorksWhileAssistantDisabled(t *testing.T) {
+	s := testAIService(t)
+	t.Setenv("LINKPILOT_DATA_DIR", s.directory)
+	s.settings.path = filepath.Join(s.directory, "settings.json")
+	s.settings.settings.RoutingRules = []RoutingRule{{MatchType: "process", Value: "other.exe", Outbound: "aggregation"}}
+	s.adapters = NewAdapterService(s.settings)
+	s.routing = NewRoutingRuleService(s.settings, s.adapters, nil)
+	s.mu.Lock()
+	s.disabled = true
+	s.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.invoke(ctx, "mcp", "set_rule", json.RawMessage(`{"match_type":"process","value":"cs2.exe","outbound":"direct"}`))
+		done <- err
+	}()
+	var id string
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && id == "" {
+		if pending := s.MCPPending(); len(pending) == 1 {
+			id = pending[0].ID
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if id == "" {
+		t.Fatal("MCP approval never appeared while disabled")
+	}
+	if err := s.Decide(id, true); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("approved MCP tool did not finish")
+	}
+	if len(s.settings.Get().RoutingRules) != 2 {
+		t.Fatal("approved MCP rule was not applied")
 	}
 }
 

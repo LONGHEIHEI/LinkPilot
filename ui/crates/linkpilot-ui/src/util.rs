@@ -53,7 +53,7 @@ pub enum Page {
     Health,
     Mtu,
     Nat,
-    Ai,
+    Mcp,
     Settings,
     Appearance,
     About,
@@ -70,7 +70,7 @@ impl Page {
         Page::Health,
         Page::Mtu,
         Page::Nat,
-        Page::Ai,
+        Page::Mcp,
         Page::Settings,
         Page::Appearance,
         Page::About,
@@ -88,7 +88,7 @@ impl Page {
             Page::Health => "health",
             Page::Mtu => "mtu",
             Page::Nat => "nat",
-            Page::Ai => "ai",
+            Page::Mcp => "mcp",
             Page::Settings => "settings",
             Page::Appearance => "appearance",
             Page::About => "about",
@@ -106,7 +106,7 @@ impl Page {
             "health" | "tun" | "wfp" => Some(Page::Health),
             "mtu" => Some(Page::Mtu),
             "nat" => Some(Page::Nat),
-            "ai" | "assistant" => Some(Page::Ai),
+            "mcp" | "ai" | "assistant" => Some(Page::Mcp),
             "settings" => Some(Page::Settings),
             "appearance" => Some(Page::Appearance),
             "about" | "updates" | "update" => Some(Page::About),
@@ -125,7 +125,7 @@ impl Page {
             Page::Health => IconName::ShieldCheck,
             Page::Mtu => IconName::Contrast,
             Page::Nat => IconName::Share,
-            Page::Ai => IconName::Sparkle,
+            Page::Mcp => IconName::Server,
             Page::Settings => IconName::Settings,
             Page::Appearance => IconName::Palette,
             Page::About => IconName::Info,
@@ -143,10 +143,20 @@ impl Page {
             Page::Health => tr(lang, "健康检查", "Health"),
             Page::Mtu => tr(lang, "MTU", "MTU"),
             Page::Nat => tr(lang, "NAT 检测", "NAT Detection"),
-            Page::Ai => tr(lang, "AI 助手", "AI Assistant"),
+            Page::Mcp => tr(lang, "MCP 服务", "MCP server"),
             Page::Settings => tr(lang, "设置", "Settings"),
             Page::Appearance => tr(lang, "外观", "Appearance"),
             Page::About => tr(lang, "关于与更新", "About & Updates"),
+        }
+    }
+
+    /// Sidebar navigation label. The MCP page keeps its full name in the page
+    /// header while using a shorter label in the sidebar.
+    pub fn nav_label(self, lang: Lang) -> &'static str {
+        if self == Page::Mcp {
+            tr(lang, "MCP 服务", "MCP")
+        } else {
+            self.label(lang)
         }
     }
 }
@@ -257,6 +267,38 @@ pub fn nat_has_result(nat: &crate::models::NATDetectionResult) -> bool {
 pub fn summarize_json(value: &Value, max: usize) -> String {
     let compact = serde_json::to_string(value).unwrap_or_else(|_| "<unprintable>".into());
     truncate_chars(&compact.replace('\n', " "), max)
+}
+
+pub const MCP_ARGUMENTS_SUMMARY_MAX: usize = 96;
+
+/// Collapses whitespace in MCP tool arguments and keeps the inline summary
+/// within `max` characters, including the trailing ellipsis when truncated.
+pub fn summarize_mcp_arguments(arguments: &str, max: usize) -> String {
+    let trimmed = arguments.trim();
+    if trimmed.is_empty() {
+        return "{}".into();
+    }
+    let cleaned = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+    if max == 0 {
+        return String::new();
+    }
+    if cleaned.chars().count() <= max {
+        return cleaned;
+    }
+    let mut out: String = cleaned.chars().take(max - 1).collect();
+    out.push('…');
+    out
+}
+
+/// Formats an MCP approval timestamp as `YYYY-MM-DD HH:MM:SS`, returning a
+/// dash when the backend has not recorded a usable time.
+pub fn format_mcp_timestamp(at: &str) -> String {
+    let trimmed = at.trim();
+    if !has_timestamp(trimmed) {
+        return "—".into();
+    }
+    let normalized = trimmed.replace('T', " ");
+    normalized.chars().take(19).collect()
 }
 
 pub fn format_bytes(bytes: i64) -> String {
@@ -564,7 +606,42 @@ mod tests {
             assert!(!page.label(Lang::En).is_empty());
         }
         assert_eq!(Page::parse(" Home "), Some(Page::Overview));
+        assert_eq!(Page::parse("mcp"), Some(Page::Mcp));
+        assert_eq!(Page::parse("ai"), Some(Page::Mcp));
+        assert_eq!(Page::parse("assistant"), Some(Page::Mcp));
+        assert_eq!(Page::Mcp.label(Lang::Zh), "MCP 服务");
+        assert_eq!(Page::Mcp.label(Lang::En), "MCP server");
+        assert_eq!(Page::Mcp.nav_label(Lang::Zh), "MCP 服务");
+        assert_eq!(Page::Mcp.nav_label(Lang::En), "MCP");
+        assert_eq!(Page::Overview.nav_label(Lang::Zh), "概览");
         assert_eq!(Page::parse("unknown"), None);
+    }
+
+    #[test]
+    fn mcp_argument_summary_and_timestamp_helpers() {
+        assert_eq!(
+            summarize_mcp_arguments("  ", MCP_ARGUMENTS_SUMMARY_MAX),
+            "{}"
+        );
+        assert_eq!(
+            summarize_mcp_arguments("{\n  \"a\": 1\n}", MCP_ARGUMENTS_SUMMARY_MAX),
+            "{ \"a\": 1 }"
+        );
+        let long = "x".repeat(MCP_ARGUMENTS_SUMMARY_MAX + 30);
+        let summary = summarize_mcp_arguments(&long, MCP_ARGUMENTS_SUMMARY_MAX);
+        assert_eq!(summary.chars().count(), MCP_ARGUMENTS_SUMMARY_MAX);
+        assert!(summary.ends_with('…'));
+        let exact = "y".repeat(MCP_ARGUMENTS_SUMMARY_MAX);
+        assert_eq!(
+            summarize_mcp_arguments(&exact, MCP_ARGUMENTS_SUMMARY_MAX),
+            exact
+        );
+        assert_eq!(format_mcp_timestamp(""), "—");
+        assert_eq!(format_mcp_timestamp("0001-01-01T00:00:00Z"), "—");
+        assert_eq!(
+            format_mcp_timestamp("2026-12-20T10:11:12.123456Z"),
+            "2026-12-20 10:11:12"
+        );
     }
 
     #[test]

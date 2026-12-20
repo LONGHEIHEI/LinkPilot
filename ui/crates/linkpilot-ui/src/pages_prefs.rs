@@ -895,7 +895,6 @@ impl UiApp {
         } else {
             "stable".to_string()
         };
-        let mut ai_enabled = draft.ai_enabled;
         let mut close_to_tray = draft.close_to_tray;
         let mut hide_virtual_adapters = draft.hide_virtual_adapters;
         let mut default_outbound = draft.default_outbound.clone();
@@ -966,12 +965,6 @@ impl UiApp {
                         tr(lang, "隐藏虚拟网卡", "Hide virtual adapters"),
                     )
                     .changed();
-                let _ = ui
-                    .switch(
-                        &mut ai_enabled,
-                        tr(lang, "启用 AI 助手", "Enable AI assistant"),
-                    )
-                    .changed();
             });
         });
         draft.language = language;
@@ -983,7 +976,6 @@ impl UiApp {
             };
             update_channel_text = update_channel;
         }
-        draft.ai_enabled = ai_enabled;
         draft.close_to_tray = close_to_tray;
         draft.hide_virtual_adapters = hide_virtual_adapters;
         draft.default_outbound = default_outbound;
@@ -2935,7 +2927,6 @@ mod tests {
 
     fn valid_settings() -> AppSettings {
         AppSettings {
-            ai_enabled: true,
             default_outbound: "aggregation".into(),
             mode: "tun".into(),
             language: "zh".into(),
