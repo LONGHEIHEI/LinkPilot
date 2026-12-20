@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/services"
 )
 
 const (

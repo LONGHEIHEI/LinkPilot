@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/services"
 )
 
-// Phase 1 protocol tests use a temporary HYPOMUX_DATA_DIR (newTestServices) and
+// Phase 1 protocol tests use a temporary LINKPILOT_DATA_DIR (newTestServices) and
 // only invalid/no-op parameters for host-mutating methods. Do not add calls
 // that start/stop the real engine or TUN, change WFP/firewall/system proxy/
 // adapters/DNS/autostart, or otherwise risk disconnecting a cloud-host RDP
@@ -242,7 +242,7 @@ func TestPhase1HandshakeSettingsAppearanceAndHost(t *testing.T) {
 	decodeResult(t, importMsg, &appearance)
 	if !strings.Contains(appearance.Payload, `"backgroundSource":"local"`) ||
 		!strings.Contains(appearance.Payload, `"localBackgroundMime":"image/png"`) ||
-		!strings.Contains(appearance.Payload, "/hypomux/appearance/background?v=") {
+		!strings.Contains(appearance.Payload, "/linkpilot/appearance/background?v=") {
 		t.Fatalf("importWallpaper payload unexpected: %q", appearance.Payload)
 	}
 	backgrounds, err := os.ReadDir(filepath.Join(dir, "appearance"))
@@ -271,8 +271,8 @@ func TestPhase1HandshakeSettingsAppearanceAndHost(t *testing.T) {
 		License         string `json:"license"`
 	}
 	decodeResult(t, session.call(13, "system.about", nil, 0), &about)
-	if about.Name != "HypoMux" || about.Version != services.CurrentVersion || about.ProtocolVersion != ProtocolVersion ||
-		about.Website != "https://hypomux.com" || about.License != "GPL-3.0" || about.Repository == "" || about.Releases == "" {
+	if about.Name != "LinkPilot" || about.Version != services.CurrentVersion || about.ProtocolVersion != ProtocolVersion ||
+		about.Website != "https://linkpilot.com" || about.License != "GPL-3.0" || about.Repository == "" || about.Releases == "" {
 		t.Fatalf("unexpected about: %+v", about)
 	}
 	var autostart struct {

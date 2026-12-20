@@ -5,11 +5,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/engineclient"
 )
 
 func TestSteamCDNPreferenceDefaultsOffAndPersistsWithoutStartingCore(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	if settings.Get().SteamCDNEnabled {
 		t.Fatal("must default off")
@@ -35,7 +35,7 @@ func TestSteamCDNPreferenceDefaultsOffAndPersistsWithoutStartingCore(t *testing.
 
 func TestSteamCDNFailedPersistenceKeepsPreference(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("HYPOMUX_DATA_DIR", dir)
+	t.Setenv("LINKPILOT_DATA_DIR", dir)
 	settings := NewSettingsService()
 	blocker := filepath.Join(dir, "file")
 	if err := os.WriteFile(blocker, []byte("x"), 0600); err != nil {

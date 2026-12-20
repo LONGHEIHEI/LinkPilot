@@ -1,4 +1,4 @@
-# HypoMux Wails v3 架构
+# LinkPilot Wails v3 架构
 
 > 正式候选栈：Wails v3 + React + TypeScript + Vite + Fluent UI React v9。
 >
@@ -18,7 +18,7 @@
 
 ```text
 ┌───────────────────────────────────────────────────────────┐
-│ HypoMux Desktop（普通用户）                               │
+│ LinkPilot Desktop（普通用户）                               │
 │                                                           │
 │  React UI                                                 │
 │      │ typed commands / view events                       │
@@ -29,7 +29,7 @@
 └──────┼────────────────────────────────────────────────────┘
        │ 本地、鉴权、版本协商的 IPC
 ┌──────▼────────────────────────────────────────────────────┐
-│ HypoMux Go Core / Privileged Broker                       │
+│ LinkPilot Go Core / Privileged Broker                       │
 │                                                           │
 │  Engine │ DNS │ Proxy │ TUN │ WFP │ Routing │ Recovery   │
 │  Logs   │ Diagnostics │ Adapter health │ sing-box owner   │
@@ -48,16 +48,16 @@
 
 正式版与开发版共用 `CoreLauncher`，但启动来源不同：
 
-1. 安装程序只在安装、升级和卸载服务时提升一次，并注册 `HypoMuxCore` Windows Service。
+1. 安装程序只在安装、升级和卸载服务时提升一次，并注册 `LinkPilotCore` Windows Service。
 2. UI 始终使用 `asInvoker` 普通权限启动。
-3. UI 先查询 SCM；若 `HypoMuxCore` 已安装且运行，连接固定服务管道 `\\.\pipe\HypoMux-Core-Service`。
+3. UI 先查询 SCM；若 `LinkPilotCore` 已安装且运行，连接固定服务管道 `\\.\pipe\LinkPilot-Core-Service`。
 4. UI 通过 SCM 获取服务 PID，再用 `GetNamedPipeServerProcessId` 验证管道服务端身份；服务端还必须通过 ACL、客户端 PID、用户 SID/会话和安装身份校验 UI。
 5. 服务已安装但停止、管道缺失或身份不匹配时必须报错，禁止静默回退到临时进程。
 6. 仅在开发环境未安装服务时，Host 生成一次性随机令牌，通过 `ShellExecuteExW` + `runas` 启动临时管理员 Core。
 7. 开发管道使用当前用户 SID、Administrators 与 SYSTEM ACL，并执行双向 PID、协议版本和 256 位一次性令牌校验。
 8. Core/Service 拥有 sing-box Job、代理、DNS、路由、Wintun、WFP 和回滚；React 不直接管理任何网络资源。
 
-`CoreLauncher` 已实现“Windows Service 优先、服务未安装时开发版 `runas` 回退”的客户端选择边界。`HypoMuxCore` 服务宿主、固定 Named Pipe、ACL、服务 PID 校验、活动控制台会话与客户端令牌校验及安装器注册均已接线；签名身份强化、安装升级和异常恢复矩阵仍属于发布前验收。
+`CoreLauncher` 已实现“Windows Service 优先、服务未安装时开发版 `runas` 回退”的客户端选择边界。`LinkPilotCore` 服务宿主、固定 Named Pipe、ACL、服务 PID 校验、活动控制台会话与客户端令牌校验及安装器注册均已接线；签名身份强化、安装升级和异常恢复矩阵仍属于发布前验收。
 
 ### 2.2 P7 第一批已落地的安全门
 
@@ -66,7 +66,7 @@
 当前只读检查包括：
 
 - 活动网卡与 IPv4 前缀；
-- hypomux-engine / sing-box 资源；
+- linkpilot-engine / sing-box 资源；
 - 第三方 TUN 默认路由；
 - 同 IPv4 子网且共用默认网关风险；
 - `FwpmEngineOpen0` 打开后立即关闭的 WFP 可用性；
@@ -93,7 +93,7 @@ UI 仍为 `asInvoker`，普通主题、日志、规则编辑和状态查看不�
 `asInvoker` 只继承启动者令牌，不能保证由旧版最高权限计划任务、管理员终端或“以管理员身份运行”启动的 UI 自动降权。因此桌面入口在任何启动清理、单实例注册和 WebView2 初始化之前建立以下边界：
 
 1. 若当前令牌未提升，直接进入普通启动流程。
-2. 若当前令牌已提升，先尝试删除应用自有的旧 `\HypoMuxAutoStart` 计划任务。
+2. 若当前令牌已提升，先尝试删除应用自有的旧 `\LinkPilotAutoStart` 计划任务。
 3. 优先获取当前提升令牌对应的 UAC linked token，并使用同账户的普通完整性令牌创建暂停态替代 UI。
 4. linked token 路径不可用时，尝试交互式 Windows Shell 令牌；若令牌创建 API 仍受系统权限策略阻止，则仿照 PowerToys 把 Explorer 指定为逻辑父进程，通过其普通令牌创建替代 UI。该后备路径同时避免继承旧计划任务的 Job。
 5. 每条路径都必须验证替代 UI 确实未提升且用户 SID 正确，验证通过后才恢复其线程并退出短生命周期的管理员入口进程。
@@ -242,7 +242,7 @@ build/installer
 
 ```text
 desktop/
-├─ cmd/hypomux-desktop/
+├─ cmd/linkpilot-desktop/
 │  └─ main.go
 ├─ internal/
 │  ├─ app/
@@ -471,7 +471,7 @@ app.notice
 
 原型不得：
 
-- 启动 `hypomux-engine.exe`。
+- 启动 `linkpilot-engine.exe`。
 - 写系统代理或路由。
 - 请求管理员权限。
 - 创建 TUN/WFP。

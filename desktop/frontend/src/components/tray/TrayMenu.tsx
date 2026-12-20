@@ -5,7 +5,7 @@ import { desktopPlatform } from "../../platform/desktop";
 import { appServices } from "../../platform/services";
 import { appearancePersistence } from "../../theme/background.service";
 import { defaultAppearance, resolveAccent } from "../../theme/appearance.presets";
-import { createHypoMuxTheme } from "../../theme/createFluentTheme";
+import { createLinkPilotTheme } from "../../theme/createFluentTheme";
 
 const phases: Record<string, [string, string]> = {
   stopped: ["未启动", "Stopped"], running: ["运行中", "Running"],
@@ -133,20 +133,20 @@ export function TrayMenu() {
     : !snapshot ? text("正在读取状态…", "Reading status…")
     : phases[phase]?.[english ? 1 : 0] ?? text("未知状态", "Unknown state");
 
-  return <FluentProvider lang={english ? "en" : "zh-CN"} theme={createHypoMuxTheme(mode, resolveAccent(appearance))} className="tray-menu">
+  return <FluentProvider lang={english ? "en" : "zh-CN"} theme={createLinkPilotTheme(mode, resolveAccent(appearance))} className="tray-menu">
     <main ref={card} className="tray-menu__card" data-keyboard-navigation={keyboardNavigation}
       onKeyDown={keyDown} onPointerMove={() => setKeyboardNavigation(false)} onPointerDown={() => setKeyboardNavigation(false)}>
       <header className="tray-menu__header">
-        <div className="tray-menu__title">HypoMux</div>
+        <div className="tray-menu__title">LinkPilot</div>
         <div className="tray-menu__status" data-phase={phase} role="status">{status}
           {!unavailable && snapshot && <span> · {snapshot.mode === "tun" ? text("虚拟网卡", "TUN") : text("系统代理", "System proxy")}</span>}
         </div>
       </header>
-      <div ref={menu} role="menu" aria-label={text("HypoMux 托盘菜单", "HypoMux tray menu")} aria-busy={busy}>
+      <div ref={menu} role="menu" aria-label={text("LinkPilot 托盘菜单", "LinkPilot tray menu")} aria-busy={busy}>
         <button className="tray-menu__action" role="menuitem" aria-disabled={busy} onClick={() => void act("show")}><Window20Regular />{text("显示主窗口", "Show main window")}</button>
         <button className="tray-menu__action" role="menuitem" aria-disabled={busy} onClick={() => void act("hide")}><Dismiss20Regular />{text("隐藏到托盘", "Hide to tray")}</button>
         <div className="tray-menu__separator" role="separator" />
-        <button className="tray-menu__action" role="menuitem" aria-disabled={busy} onClick={() => void act("quit")}><ArrowExit20Regular />{text("退出 HypoMux", "Quit HypoMux")}</button>
+        <button className="tray-menu__action" role="menuitem" aria-disabled={busy} onClick={() => void act("quit")}><ArrowExit20Regular />{text("退出 LinkPilot", "Quit LinkPilot")}</button>
       </div>
       {error && <div className="tray-menu__error" role="alert">{error}</div>}
     </main>

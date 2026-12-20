@@ -70,7 +70,7 @@ function NotificationVisualFixture() {
   return null;
 }
 
-function HypoMuxWindow() {
+function LinkPilotWindow() {
   const { locale } = useI18n();
   const [page, setPage] = useState<AppPage>(() => {
     const requested = new URLSearchParams(window.location.search).get("page");
@@ -132,7 +132,7 @@ function HypoMuxWindow() {
   }, []);
 
   return (
-    <FluentProvider theme={fluentTheme} className="hypomux-provider">
+    <FluentProvider theme={fluentTheme} className="linkpilot-provider">
       <AppNotificationProvider>
         {import.meta.env.DEV && <NotificationVisualFixture />}
         <LaunchOverlay ready={startupRevealed} onEnter={() => setLaunchEntered(true)} />
@@ -191,7 +191,7 @@ export default function App() {
     <LanguageProvider>
       <AppearanceProvider>
         <MotionProvider>
-          <HypoMuxWindow />
+          <LinkPilotWindow />
         </MotionProvider>
       </AppearanceProvider>
     </LanguageProvider>

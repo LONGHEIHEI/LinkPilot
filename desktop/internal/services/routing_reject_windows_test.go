@@ -9,7 +9,7 @@ import (
 )
 
 func TestRejectRoutingSaveAndBackup(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	service := NewRoutingRuleService(settings, NewAdapterService(settings), nil)
 	rules := []RoutingRule{
@@ -47,7 +47,7 @@ func TestRejectRoutingSaveAndBackup(t *testing.T) {
 }
 
 func TestRejectRoutingOldManifestRequiresRestart(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	if _, err := writeSingBoxRuleSetPlan(nil, nil, []string{"aggregation", "direct"}, true); err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestRejectRoutingOldManifestRequiresRestart(t *testing.T) {
 func TestRejectRoutingPriorityAndHotReload(t *testing.T) {
 	for _, policy := range []string{"auto", "off", "system"} {
 		t.Run(policy, func(t *testing.T) {
-			t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+			t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 			exe, path, _, err := writeSingBoxConfigWithOptions(
 				map[string]string{"nic_ethernet": "127.0.0.1:19101", "nic_wifi": "127.0.0.1:19102", "aggregation": "127.0.0.1:19103"},
 				AdapterView{}, dnsResolveResult{Transport: "udp", Server: "1.1.1.1"}, nil,

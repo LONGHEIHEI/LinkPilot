@@ -97,7 +97,7 @@ func restoreProxySnapshot(key proxyRegistryKey, snapshot proxySnapshot, actions 
 		if err := actions.remove(); err != nil && !os.IsNotExist(err) {
 			return "", fmt.Errorf("用户已修改系统代理，但清理旧恢复点失败：%w", err)
 		}
-		return "检测到系统代理已由用户或其他软件修改，HypoMux 未覆盖该设置", nil
+		return "检测到系统代理已由用户或其他软件修改，LinkPilot 未覆盖该设置", nil
 	}
 	if snapshot.State != "restoring" {
 		// Commit the journal before the first registry write. Persist the actual

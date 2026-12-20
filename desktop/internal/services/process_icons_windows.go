@@ -91,7 +91,7 @@ func processIconDataURL(path string) string {
 
 func isGenericProcessIcon(icon *image.NRGBA) bool {
 	processGenericIconOnce.Do(func() {
-		generic := loadProcessIcon("hypomux-generic-process.exe", true)
+		generic := loadProcessIcon("linkpilot-generic-process.exe", true)
 		if generic != nil {
 			processGenericIconPixels = append([]byte(nil), generic.Pix...)
 		}

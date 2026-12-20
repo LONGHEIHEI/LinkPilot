@@ -64,7 +64,7 @@ func main() {
 	if *payloadBytes > 0 {
 		rangeHeader = fmt.Sprintf("Range: bytes=0-%d\r\n", *payloadBytes-1)
 	}
-	fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: Mozilla/5.0 HypoMuxIPv6Acceptance/1.0\r\nAccept-Encoding: identity\r\n%sConnection: close\r\n\r\n", *path, *name, rangeHeader)
+	fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: Mozilla/5.0 LinkPilotIPv6Acceptance/1.0\r\nAccept-Encoding: identity\r\n%sConnection: close\r\n\r\n", *path, *name, rangeHeader)
 	response, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: "GET"})
 	if err != nil {
 		panic(err)

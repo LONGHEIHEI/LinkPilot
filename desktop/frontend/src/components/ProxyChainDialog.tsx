@@ -24,9 +24,9 @@ type ProxyChainDialogProps = {
   onEnableChainMode: () => Promise<unknown>;
 };
 
-// ProxyChainDialog walks the user through chain mode: HypoMux releases the
+// ProxyChainDialog walks the user through chain mode: LinkPilot releases the
 // Windows system proxy, and the Clash/Mihomo client sends its node
-// connections through HypoMux's SOCKS5 port.
+// connections through LinkPilot's SOCKS5 port.
 export function ProxyChainDialog({ open, socksPort, systemProxyTakeover, busy, onClose, onEnableChainMode }: ProxyChainDialogProps) {
   const { locale } = useI18n();
   const text = (zh: string, en: string) => locale === "en" ? en : zh;
@@ -61,16 +61,16 @@ export function ProxyChainDialog({ open, socksPort, systemProxyTakeover, busy, o
   }, [open]);
   const formatHint: Record<ChainFormat, string> = {
     script: text(
-      "Clash Verge Rev：订阅 → 全局扩展脚本；Mihomo Party / Clash Nyanpasu / FlClash：覆写里新建 JavaScript 脚本并启用。保存后重新应用配置。HypoMux 停止时约 30 秒内自动回落直连节点，无需改回配置。",
-      "Clash Verge Rev: Profiles → Global Extend Script. Mihomo Party / Clash Nyanpasu / FlClash: add a JavaScript override and enable it. Reapply the profile after saving. When HypoMux stops, nodes fall back to direct within about 30 seconds with no reconfiguration.",
+      "Clash Verge Rev：订阅 → 全局扩展脚本；Mihomo Party / Clash Nyanpasu / FlClash：覆写里新建 JavaScript 脚本并启用。保存后重新应用配置。LinkPilot 停止时约 30 秒内自动回落直连节点，无需改回配置。",
+      "Clash Verge Rev: Profiles → Global Extend Script. Mihomo Party / Clash Nyanpasu / FlClash: add a JavaScript override and enable it. Reapply the profile after saving. When LinkPilot stops, nodes fall back to direct within about 30 seconds with no reconfiguration.",
     ),
     yaml: text(
       "手写 Mihomo 配置或客户端不支持脚本时：合并下面的内容，并按注释给节点或订阅加上 dialer-proxy。",
       "For hand-written Mihomo configs or clients without scripts: merge the snippet and add dialer-proxy to nodes or providers as commented.",
     ),
     singbox: text(
-      "sing-box 及 GUI.for.SingBox 等：把下面的出站加入 outbounds，并给每个节点出站加上 \"detour\": \"hypomux\"。sing-box 没有自动回落，HypoMux 停止时请先去掉 detour。",
-      "sing-box and front ends such as GUI.for.SingBox: add this outbound to outbounds and set \"detour\": \"hypomux\" on every node outbound. sing-box has no automatic fallback, so remove the detour while HypoMux is stopped.",
+      "sing-box 及 GUI.for.SingBox 等：把下面的出站加入 outbounds，并给每个节点出站加上 \"detour\": \"linkpilot\"。sing-box 没有自动回落，LinkPilot 停止时请先去掉 detour。",
+      "sing-box and front ends such as GUI.for.SingBox: add this outbound to outbounds and set \"detour\": \"linkpilot\" on every node outbound. sing-box has no automatic fallback, so remove the detour while LinkPilot is stopped.",
     ),
   };
 
@@ -103,13 +103,13 @@ export function ProxyChainDialog({ open, socksPort, systemProxyTakeover, busy, o
         <DialogTitle>{text("与 Clash 等代理软件联动", "Use with Clash and other proxy clients")}</DialogTitle>
         <DialogContent className="proxy-chain-content">
           <p>{text(
-            "联动后，代理软件继续负责系统代理、TUN、节点和分流规则；它连接节点的每条连接再交给 HypoMux 分配到不同网卡。两者不再争抢系统设置，也不会互相回环。",
-            "In chain mode, the proxy client keeps the system proxy, its TUN, nodes and rules, and hands each node connection to HypoMux, which spreads them across your adapters. Neither app competes for system settings and no loop is formed.",
+            "联动后，代理软件继续负责系统代理、TUN、节点和分流规则；它连接节点的每条连接再交给 LinkPilot 分配到不同网卡。两者不再争抢系统设置，也不会互相回环。",
+            "In chain mode, the proxy client keeps the system proxy, its TUN, nodes and rules, and hands each node connection to LinkPilot, which spreads them across your adapters. Neither app competes for system settings and no loop is formed.",
           )}</p>
           {status && <ChainStatusMessage status={status} text={text} />}
           <ol className="proxy-chain-steps">
             <li>
-              <strong>{text("HypoMux 让出系统代理", "Release the system proxy in HypoMux")}</strong>
+              <strong>{text("LinkPilot 让出系统代理", "Release the system proxy in LinkPilot")}</strong>
               <span>{systemProxyTakeover
                 ? text("关闭“管理 Windows 系统代理”，之后以系统代理模式启动聚合。", "Turn off Windows system proxy management, then start aggregation in System Proxy mode.")
                 : text("已关闭系统代理接管。请以系统代理模式启动聚合。", "System proxy management is off. Start aggregation in System Proxy mode.")}</span>
@@ -144,14 +144,14 @@ export function ProxyChainDialog({ open, socksPort, systemProxyTakeover, busy, o
           {copied === format && <MessageBar intent="success"><MessageBarBody>{text("已复制到剪贴板。", "Copied to the clipboard.")}</MessageBarBody></MessageBar>}
           {copyError && <MessageBar intent="error"><MessageBarBody>{copyError}</MessageBarBody></MessageBar>}
           <p className="proxy-chain-note">{text(
-            `修改 HypoMux 的 SOCKS5 端口（当前 ${socksPort}）后需要重新复制配置。sing-box 和其他客户端只聚合节点流量，规则里的直连流量不参与。`,
-            `Copy the configuration again after changing HypoMux's SOCKS5 port (currently ${socksPort}). sing-box and other clients aggregate node traffic only; traffic their rules send direct is not aggregated.`,
+            `修改 LinkPilot 的 SOCKS5 端口（当前 ${socksPort}）后需要重新复制配置。sing-box 和其他客户端只聚合节点流量，规则里的直连流量不参与。`,
+            `Copy the configuration again after changing LinkPilot's SOCKS5 port (currently ${socksPort}). sing-box and other clients aggregate node traffic only; traffic their rules send direct is not aggregated.`,
           )}</p>
           <section className="proxy-chain-tun" aria-labelledby="proxy-chain-tun-heading">
-            <strong id="proxy-chain-tun-heading">{text("HypoMux 使用 TUN 模式时", "When HypoMux uses TUN mode")}</strong>
+            <strong id="proxy-chain-tun-heading">{text("LinkPilot 使用 TUN 模式时", "When LinkPilot uses TUN mode")}</strong>
             <span>{text(
-              "两个 TUN 不能同时接管默认路由：请关闭代理软件的 TUN，只保留它的系统代理。HypoMux 默认让代理软件直连；点下面的按钮会为正在运行的代理内核（Mihomo、FlClash、Xray/V2Ray、Hiddify、NekoBox）添加“多卡聚合”进程规则，它连节点的流量就会被 HypoMux TUN 分到多张网卡。sing-box 内核与 HypoMux 自带内核同名，无法这样区分，请改用上面的 sing-box 配置。",
-              "Two TUNs cannot both own the default route: turn off the client's TUN and keep only its system proxy. HypoMux sends proxy clients direct by default; the button below adds aggregation process rules for running proxy cores (Mihomo, FlClash, Xray/V2Ray, Hiddify, NekoBox) so HypoMux's TUN spreads their node connections across adapters. sing-box cores share their name with HypoMux's own core and cannot be told apart, so use the sing-box configuration above instead.",
+              "两个 TUN 不能同时接管默认路由：请关闭代理软件的 TUN，只保留它的系统代理。LinkPilot 默认让代理软件直连；点下面的按钮会为正在运行的代理内核（Mihomo、FlClash、Xray/V2Ray、Hiddify、NekoBox）添加“多卡聚合”进程规则，它连节点的流量就会被 LinkPilot TUN 分到多张网卡。sing-box 内核与 LinkPilot 自带内核同名，无法这样区分，请改用上面的 sing-box 配置。",
+              "Two TUNs cannot both own the default route: turn off the client's TUN and keep only its system proxy. LinkPilot sends proxy clients direct by default; the button below adds aggregation process rules for running proxy cores (Mihomo, FlClash, Xray/V2Ray, Hiddify, NekoBox) so LinkPilot's TUN spreads their node connections across adapters. sing-box cores share their name with LinkPilot's own core and cannot be told apart, so use the sing-box configuration above instead.",
             )}</span>
             <Button size="small" disabled={tunBusy} onClick={() => void addTunRules()}>
               {tunBusy ? text("正在添加…", "Adding…") : text("让代理内核参与聚合", "Aggregate proxy cores")}
@@ -201,14 +201,14 @@ function ChainStatusMessage({ status, text }: { status: ChainStatus; text: (zh: 
   if (status.state === "active") {
     const adapters = status.adapters.length > 0 ? text(`，分布在 ${status.adapters.join("、")}`, ` across ${status.adapters.join(", ")}`) : "";
     return <MessageBar intent="success"><MessageBarBody>{text(
-      `联动已生效：${status.processes.join("、")} 有 ${status.connections} 条连接正经 HypoMux 出站${adapters}。`,
-      `Chain is active: ${status.processes.join(", ")} has ${status.connections} connection(s) leaving through HypoMux${adapters}.`,
+      `联动已生效：${status.processes.join("、")} 有 ${status.connections} 条连接正经 LinkPilot 出站${adapters}。`,
+      `Chain is active: ${status.processes.join(", ")} has ${status.connections} connection(s) leaving through LinkPilot${adapters}.`,
     )}</MessageBarBody></MessageBar>;
   }
   if (status.state === "waiting") {
     return <MessageBar intent="info"><MessageBarBody>{text(
-      "聚合正在运行，但尚未检测到代理软件经 HypoMux 出站。完成下面的设置后，用代理软件访问一次网络即可确认。",
-      "Aggregation is running, but no proxy client is leaving through HypoMux yet. Finish the steps below and browse once through the client to confirm.",
+      "聚合正在运行，但尚未检测到代理软件经 LinkPilot 出站。完成下面的设置后，用代理软件访问一次网络即可确认。",
+      "Aggregation is running, but no proxy client is leaving through LinkPilot yet. Finish the steps below and browse once through the client to confirm.",
     )}</MessageBarBody></MessageBar>;
   }
   return <MessageBar intent="warning"><MessageBarBody>{text(

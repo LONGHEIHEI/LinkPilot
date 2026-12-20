@@ -2,8 +2,9 @@ package proxy
 
 import (
 	"net"
-	"os"
 	"strings"
+
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/envcompat"
 )
 
 const (
@@ -20,7 +21,7 @@ const (
 )
 
 func udpTuningModeFromEnvironment() udpTuningMode {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("HYPOMUX_UDP_TUNING"))) {
+	switch strings.ToLower(strings.TrimSpace(envcompat.Getenv("UDP_TUNING"))) {
 	case "off":
 		return udpTuningOff
 	case "force":

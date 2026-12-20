@@ -3,9 +3,9 @@ package main
 import (
 	"os"
 
-	desktopplatform "github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/setup"
+	desktopplatform "github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/services"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/setup"
 )
 
 // Installer entrypoints must retain the invoking installer's token. They do

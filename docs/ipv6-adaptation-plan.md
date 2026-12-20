@@ -1,8 +1,8 @@
-# HypoMux IPv6 适配与验收方案
+# LinkPilot IPv6 适配与验收方案
 
 本次适配将现有 IPv6 TCP 和 UDP 出站能力扩展为双栈与 IPv6-only 出口支持。内部回环端口继续使用 IPv4；公网出站、DNS、Windows 路由与状态按地址族处理。验收以实际行为和测试证据为准，跳过的实机测试不能计为通过。
 
-**2026-10-04 状态：公网 IPv6 HTTPS/DoH、普通代理、严格系统 TUN 的 TCP/UDP、MTU 1280 下的 4 MiB HTTPS 传输、正常停止、侧车及 Core 崩溃清理已通过；完整实机验收仍未通过。** WLAN 已有真实 IPv6 出口。现有 Mihomo 的严格路由会阻断直连 IPv6 TCP/UDP 53；经用户明确授权的临时测试窗口内，HypoMux UDP DNS、原生 WFP TCP/UDP DNS 与删除检查通过，随后确认严格路由恢复。该网络 DNS 对 `ipv4only.arpa` 返回有效响应但没有 AAAA，当前接入方式未提供可用 DNS64 前缀。用户确认目前没有额外 IPv6-only/NAT64 网络或可控制的 IPv6 服务端；这些场景及睡眠、下游 ICMPv6 PMTU、大 UDP 仍待验收。验收使用国内阿里、腾讯与清华 TUNA 端点。
+**2026-10-04 状态：公网 IPv6 HTTPS/DoH、普通代理、严格系统 TUN 的 TCP/UDP、MTU 1280 下的 4 MiB HTTPS 传输、正常停止、侧车及 Core 崩溃清理已通过；完整实机验收仍未通过。** WLAN 已有真实 IPv6 出口。现有 Mihomo 的严格路由会阻断直连 IPv6 TCP/UDP 53；经用户明确授权的临时测试窗口内，LinkPilot UDP DNS、原生 WFP TCP/UDP DNS 与删除检查通过，随后确认严格路由恢复。该网络 DNS 对 `ipv4only.arpa` 返回有效响应但没有 AAAA，当前接入方式未提供可用 DNS64 前缀。用户确认目前没有额外 IPv6-only/NAT64 网络或可控制的 IPv6 服务端；这些场景及睡眠、下游 ICMPv6 PMTU、大 UDP 仍待验收。验收使用国内阿里、腾讯与清华 TUNA 端点。
 
 ## 实施顺序
 
@@ -46,7 +46,7 @@ IPv6-only 域名优先尝试原生 AAAA；必要时在 2 秒后或原生候选�
 | TUN/WFP 严格模式 | IPv6 DNS、TCP/UDP 只能走指定出口；IPv4 回退提示持续可见；IPv6-only 线路不生成 IPv4-only 回退配置 | 严格系统 TUN IPv6 HTTPS/UDP、DoH 通过；授权临时窗口内原生 WFP DNS 的注册、TCP/UDP 请求与清理通过；Mihomo 严格路由正常设置下仍阻断直连 DNS 53 |
 | 地址变化与睡眠 | 休眠唤醒、接口索引/源地址变化后重建绑定，缓存和连接不复用旧出口 | 已补齐运行时自动重绑定；真实 Core 的 IPv6 回环恢复、旧连接清理通过；物理睡眠/接口重编号及新恢复路径的公网补测仍待验收 |
 | IPv6 PMTU/大包 | 在有 MTU 瓶颈的真实链路上传输大文件和 UDP，允许必要 ICMPv6，观察无持续黑洞或错误切换出口 | 真实系统 TUN IPv6 MTU 1280 下 4 MiB HTTPS 传输通过；下游瓶颈触发 ICMPv6 Packet Too Big 和大 UDP 仍待验收 |
-| 退出、崩溃与竞争 VPN | 记录前后两种协议的路由和 WFP 状态；正常退出及异常终止清除 HypoMux 资源，其他 VPN 资源保留 | 严格系统 TUN 正常停止、侧车崩溃、Core 崩溃及其 Job 自动结束侧车/恢复路由通过；原生动态 WFP 关闭/拥有进程崩溃清理通过 |
+| 退出、崩溃与竞争 VPN | 记录前后两种协议的路由和 WFP 状态；正常退出及异常终止清除 LinkPilot 资源，其他 VPN 资源保留 | 严格系统 TUN 正常停止、侧车崩溃、Core 崩溃及其 Job 自动结束侧车/恢复路由通过；原生动态 WFP 关闭/拥有进程崩溃清理通过 |
 
 每项保存执行时间、运行模式、Windows 版本、接口名称/两种协议索引、源地址、DNS、连接结果与前后路由/过滤器快照。完整验收要求上述项目全部通过；测试代码通过和网络脚本返回 0 均不能单独替代系统矩阵。TUN/WFP 系统验收通过单独提权的测试 Core 执行；独立客户端使用真实系统路由。当前验证不覆盖已安装服务客户端的签名/信任路径。
 
@@ -71,7 +71,7 @@ IPv6-only 域名优先尝试原生 AAAA；必要时在 2 秒后或原生候选�
   -Output ".go-cache-local/ipv6-nat64-acceptance.json"
 ```
 
-默认 NAT64 TCP/UDP 目标分别为 `223.5.5.5:443` 和 `223.5.5.5:53`，TCP 校验 `dns.alidns.com` 证书（可用 `-NAT64TCP`、`-NAT64UDP`、`-NAT64ServerName` 替换），UDP 验证 DNS 回复和 SOCKS 原目标。受控域名须有 A、没有 AAAA，且 HTTPS 证书有效。自动选择只考虑活动以太网/Wi-Fi；不要用 Teredo 或 HypoMux 自身的 TUN 代替目标物理网络。脚本返回 `0` 表示本次指定网络检查通过，`1` 表示失败/跳过/未执行，`2` 表示缺少前提。报告始终保留 `full_acceptance=pending_system_matrix`，直到独立系统矩阵完成。
+默认 NAT64 TCP/UDP 目标分别为 `223.5.5.5:443` 和 `223.5.5.5:53`，TCP 校验 `dns.alidns.com` 证书（可用 `-NAT64TCP`、`-NAT64UDP`、`-NAT64ServerName` 替换），UDP 验证 DNS 回复和 SOCKS 原目标。受控域名须有 A、没有 AAAA，且 HTTPS 证书有效。自动选择只考虑活动以太网/Wi-Fi；不要用 Teredo 或 LinkPilot 自身的 TUN 代替目标物理网络。脚本返回 `0` 表示本次指定网络检查通过，`1` 表示失败/跳过/未执行，`2` 表示缺少前提。报告始终保留 `full_acceptance=pending_system_matrix`，直到独立系统矩阵完成。
 
 NTP 模式通过所选网卡的 IPv6 DoH 动态解析 AAAA，实际 UDP 连接保持物理源地址绑定；核对 NTP 服务端模式、有效层级、请求时间戳关联及 SOCKS 原目标。只发送授时查询，不修改系统时钟。[TUNA 服务说明](https://tuna.moe/help/ntp/)确认该端点支持 IPv4/IPv6 双栈。
 
@@ -116,7 +116,7 @@ $env:CGO_ENABLED = "1"
 Push-Location engine
 go test -race ./... -count=1 -timeout 120s
 go vet ./...
-go build -trimpath -o ..\.go-cache-local\ipv6-hypomux-engine.exe ./cmd/hypomux-engine
+go build -trimpath -o ..\.go-cache-local\ipv6-linkpilot-engine.exe ./cmd/linkpilot-engine
 Pop-Location
 
 Push-Location desktop
@@ -131,24 +131,24 @@ Pop-Location
 Push-Location desktop
 go test -race ./... -count=1 -timeout 180s
 go vet ./...
-go build -trimpath -o ..\.go-cache-local\ipv6-HypoMux.exe .
-$env:HYPOMUX_RUN_TUN_PREFLIGHT_TEST = "1"
+go build -trimpath -o ..\.go-cache-local\ipv6-LinkPilot.exe .
+$env:LINKPILOT_RUN_TUN_PREFLIGHT_TEST = "1"
 go test ./internal/services -run '^(TestReadOnlyWindowsDefaultDNSEgress|TestReadOnlyNetworkRouteSnapshot|TestRealWindowsTunPreflightIsReadOnly)$' -count=1 -v
-Remove-Item Env:HYPOMUX_RUN_TUN_PREFLIGHT_TEST
+Remove-Item Env:LINKPILOT_RUN_TUN_PREFLIGHT_TEST
 Pop-Location
 ```
 
 本机最终全量运行还设置了以下开关，使用本次构建的真实引擎和选定以太网。该组检查包含短暂启用系统代理并恢复；IPv4 MTU 开关需要对应网卡有 IPv4 地址。公网 IPv6 检查仍使用前文独立脚本。
 
 ```powershell
-$env:HYPOMUX_ENGINE_PATH = (Resolve-Path .go-cache-local/ipv6-hypomux-engine.exe).Path
-$env:HYPOMUX_NETWORK_TEST_ENGINE = $env:HYPOMUX_ENGINE_PATH
-$env:HYPOMUX_NETWORK_TEST_ADAPTER = "以太网"
-$env:HYPOMUX_RUN_DIAGNOSTIC_TEST = "1"
-$env:HYPOMUX_RUN_NETWORK_TEST = "1"
-$env:HYPOMUX_MTU_SMOKE_ADAPTER = "以太网"
-$env:HYPOMUX_TEST_WLAN_READONLY = "1"
-$env:HYPOMUX_RUN_TUN_PREFLIGHT_TEST = "1"
+$env:LINKPILOT_ENGINE_PATH = (Resolve-Path .go-cache-local/ipv6-linkpilot-engine.exe).Path
+$env:LINKPILOT_NETWORK_TEST_ENGINE = $env:LINKPILOT_ENGINE_PATH
+$env:LINKPILOT_NETWORK_TEST_ADAPTER = "以太网"
+$env:LINKPILOT_RUN_DIAGNOSTIC_TEST = "1"
+$env:LINKPILOT_RUN_NETWORK_TEST = "1"
+$env:LINKPILOT_MTU_SMOKE_ADAPTER = "以太网"
+$env:LINKPILOT_TEST_WLAN_READONLY = "1"
+$env:LINKPILOT_RUN_TUN_PREFLIGHT_TEST = "1"
 Push-Location desktop
 go test -race ./... -count=1 -timeout 180s
 Pop-Location
@@ -165,27 +165,27 @@ Windows 10.0.26300.0 / AMD64、Go 1.26.6；使用活动 WLAN 的首选公网 IPv
 | 国内公网 IPv6 | 阿里 IPv6 DoH、域名/字面 TLS、源地址绑定通过 | `.go-cache-local/ipv6-wifi-final-public.json`（同次 UDP 未通过，报告整体失败） |
 | 公网 IPv6 UDP | 清华 TUNA UDP 123 返回有效 48 字节 NTP 响应，物理 IPv6 源地址、请求时间戳关联和 SOCKS 原目标通过；同次 TLS/DoH 也通过 | `.go-cache-local/ipv6-public-ntp-acceptance.json`，本次指定检查整体通过 |
 | 真实 Core 代理数据路径 | 普通 SOCKS、HTTP CONNECT、TUN TCP 池 10 项检查通过；UDP 未通过，整体保留失败 | `.go-cache-local/ipv6-public-proxy-regression.json` |
-| 真实严格系统 TUN | 独立 OS 路由客户端从实际 HypoMux IPv6 TUN 地址访问腾讯 HTTPS，证书、所选 WLAN 的 IPv6 连接及约 122 KiB 正文通过 | `.go-cache-local/ipv6-system-acceptance/ipv6-system-tun-acceptance.json` |
+| 真实严格系统 TUN | 独立 OS 路由客户端从实际 LinkPilot IPv6 TUN 地址访问腾讯 HTTPS，证书、所选 WLAN 的 IPv6 连接及约 122 KiB 正文通过 | `.go-cache-local/ipv6-system-acceptance/ipv6-system-tun-acceptance.json` |
 | IPv4 系统回归 | 同一生产配置生成器强制 IPv4 出口；独立客户端从实际 IPv4 TUN 地址访问腾讯 HTTPS（130,802 字节）和阿里 UDP NTP；正常停止、侧车与 Core 崩溃清理通过 | `.go-cache-local/ipv4-system-baseline/ipv6-system-tun-acceptance.json`，14 项检查通过，报告明确 `address_family=IPv4` |
 | IPv4-only 域名系统回归 | 对提供方声明的 `mirrors4.tuna.tsinghua.edu.cn` 独立验证 A 有效/AAAA 为 NOERROR 无记录，证书校验 HTTPS 经 IPv4 系统 TUN 返回 200/22,488 字节，UDP 与正常/侧车恢复同时通过 | `.go-cache-local/ipv4-only-domain-evidence.json`、`ipv4-system-a-only-acceptance/ipv6-system-tun-acceptance.json`，11 项检查通过 |
 | IPv4-only 域名普通代理回归 | 真实 Core 普通 SOCKS 域名请求及 HTTP CONNECT 域名请求均完成证书校验、200/22,488 字节；Core 遥测显示实际 IPv4 目标与所选 WLAN，正文 SHA-256 与系统 TUN 同端点记录一致 | `.go-cache-local/ipv4-a-only-proxy-acceptance.json`，两个实际请求通过 |
-| 严格系统 TUN UDP | 独立未绑定出口/未设置代理的 OS UDP 客户端从实际 HypoMux IPv6 TUN 地址访问清华 NTP；Core 遥测确认 UDP 经过所选 WLAN IPv6 池，48 字节请求/回复通过；正常与异常恢复同时通过 | `.go-cache-local/ipv6-system-udp-acceptance/ipv6-system-tun-acceptance.json`，11 项检查通过 |
-| IPv6 最小 MTU 与大文件 | 仅将本次拥有的临时 HypoMux TUN IPv6 MTU 调整到 1280；独立客户端经所选 WLAN 下载清华镜像站 4,194,304 字节 HTTPS Range，证书、206/Content-Range、精确长度通过并记录 SHA-256；最终复核同时包含 UDP、正常停止、侧车和 Core 崩溃清理 | `.go-cache-local/ipv6-system-mtu-acceptance/ipv6-system-tun-acceptance.json`，最终 15 项检查通过；原 12 项报告保存在 `ipv6-system-mtu-before-core-crash.json` |
+| 严格系统 TUN UDP | 独立未绑定出口/未设置代理的 OS UDP 客户端从实际 LinkPilot IPv6 TUN 地址访问清华 NTP；Core 遥测确认 UDP 经过所选 WLAN IPv6 池，48 字节请求/回复通过；正常与异常恢复同时通过 | `.go-cache-local/ipv6-system-udp-acceptance/ipv6-system-tun-acceptance.json`，11 项检查通过 |
+| IPv6 最小 MTU 与大文件 | 仅将本次拥有的临时 LinkPilot TUN IPv6 MTU 调整到 1280；独立客户端经所选 WLAN 下载清华镜像站 4,194,304 字节 HTTPS Range，证书、206/Content-Range、精确长度通过并记录 SHA-256；最终复核同时包含 UDP、正常停止、侧车和 Core 崩溃清理 | `.go-cache-local/ipv6-system-mtu-acceptance/ipv6-system-tun-acceptance.json`，最终 15 项检查通过；原 12 项报告保存在 `ipv6-system-mtu-before-core-crash.json` |
 | 停止与异常恢复 | 同一系统测试内正常停止、再次启动、终止其拥有的 sing-box 侧车、检测失败状态、清理通过；物理/竞争 VPN 两族路由保留 | 同上，10 条检查记录 |
 | Core 崩溃清理 | 侧车异常后显式重启池，重新激活严格 TUN，再强制结束本次测试 Core；Windows Job 自动结束其侧车，临时网卡消失，物理/竞争 VPN 两族策略路由恢复 | `.go-cache-local/ipv6-system-core-crash-acceptance/ipv6-system-tun-acceptance.json`，14 项检查通过 |
 | 原生 WFP | 真实 IPv6 TCP/UDP 放行过滤器注册、源地址/接口约束、系统事件匹配、Close 后删除通过；53 端口连接仍被外部规则拒绝 | `.go-cache-local/ipv6-wfp-latest-acceptance.txt`、`ipv6-wfp-latest-dns-events.xml` |
 | WFP 异常清理 | 仅终止拥有的辅助测试进程，OS 移除其实际动态 IPv6 过滤器通过；此项使用回环资源，不是公网连通证明 | `.go-cache-local/ipv6-wfp-crash-cleanup.txt` |
 | 真实双栈故障回退 | 原生 IPv4/IPv6 TLS 基线通过；分别只阻断测试进程在所选 WLAN 的 TCP 443，另一协议完成普通 SOCKS TLS；关闭拥有的动态规则后原协议立即恢复 | `.go-cache-local/ipv6-wfp-dualstack-acceptance.txt`，两种故障子测试通过 |
-| 授权传统 DNS/WFP 验收 | Mihomo TUN 保持开启，临时关闭其严格路由；HypoMux 公网 UDP DNS 和原生 WFP 的 UDP/TCP DNS、源地址/接口约束、Close 后删除全部通过；finally、外层控制与独立辅助进程保护恢复，最终确认严格路由开启 | `.go-cache-local/ipv6-dns64-window-result.json`，两个实际 Go 测试及其子测试通过 |
+| 授权传统 DNS/WFP 验收 | Mihomo TUN 保持开启，临时关闭其严格路由；LinkPilot 公网 UDP DNS 和原生 WFP 的 UDP/TCP DNS、源地址/接口约束、Close 后删除全部通过；finally、外层控制与独立辅助进程保护恢复，最终确认严格路由开启 | `.go-cache-local/ipv6-dns64-window-result.json`，两个实际 Go 测试及其子测试通过 |
 | DNS64 网络发现 | 授权窗口内 20 条查询收到 13 个有效回复、7 个超时；网络 link-local DNS 的 TCP 对照域名返回真实 AAAA，`ipv4only.arpa` 返回 NOERROR/NODATA，无可发现前缀；不能由此断言上游不存在其他 NAT64 机制 | `.go-cache-local/ipv6-native-dns64-probe.json`；原阻断记录保存在 `ipv6-native-dns64-probe-before-approved-window.json` |
 | engine 全量竞态 | 283 个顶层测试通过、0 失败、5 个显式实网测试跳过；新双栈故障案例另行执行 | `.go-cache-local/ipv6-engine-final-real-network.jsonl` |
 | desktop 全量竞态 | 415 个顶层测试通过、0 失败、12 个显式环境测试跳过；其中生产 TUN 配置准备已另行显式执行并通过 | `.go-cache-local/ipv6-desktop-final-real-network.jsonl` |
 | 原主分支 CI 报错修复 | Windows 缓存断言的 DNS 超时从 200 ms 调整到 2 s，保留清洁退出/缓存断言，实际 bundled FakeIP 连续重启 20 轮通过；提交 `8541a3d` 的两个 CI 均成功 | GitHub Validate Go Engine / Build Desktop |
-| 公网 UDP/MTU 检查 CI | 提交 `3adf49b` 的 Go Engine 与 Build Desktop 均成功 | [Go Engine](https://github.com/Hypostasis-Cat/HypoMux/actions/runs/37171201003)、[Build Desktop](https://github.com/Hypostasis-Cat/HypoMux/actions/runs/37171201011) |
+| 公网 UDP/MTU 检查 CI | 提交 `3adf49b` 的 Go Engine 与 Build Desktop 均成功 | [Go Engine](https://github.com/LONGHEIHEI/LinkPilot/actions/runs/37171201003)、[Build Desktop](https://github.com/LONGHEIHEI/LinkPilot/actions/runs/37171201011) |
 
-原 WFP 事件显示 `Meta / block ipv6 dns` 在 `ALE_AUTH_CONNECT_V6` 拒绝 TCP 和 UDP 53；同事件也记录 HypoMux 的源地址/接口绑定 permit 已匹配，原失败记录保留。授权窗口通过运行时 API 显式保持 `tun.enable=true`、临时设置 `tun.strict-route=false`，未修改代理配置文件或直接删除其他程序的 WFP 规则。API 在 false 时省略该字段，检查需按 false 解释；最终读取控制器确认 TUN 与严格路由均开启。网络 DNS 的真实 NOERROR/NODATA 响应使本次 NAT64 前提检查得到明确结果，不能用手工前缀替代。
+原 WFP 事件显示 `Meta / block ipv6 dns` 在 `ALE_AUTH_CONNECT_V6` 拒绝 TCP 和 UDP 53；同事件也记录 LinkPilot 的源地址/接口绑定 permit 已匹配，原失败记录保留。授权窗口通过运行时 API 显式保持 `tun.enable=true`、临时设置 `tun.strict-route=false`，未修改代理配置文件或直接删除其他程序的 WFP 规则。API 在 false 时省略该字段，检查需按 false 解释；最终读取控制器确认 TUN 与严格路由均开启。网络 DNS 的真实 NOERROR/NODATA 响应使本次 NAT64 前提检查得到明确结果，不能用手工前缀替代。
 
-双栈故障用 `TestRealDualStackTCPFaultFallback` 执行，需管理员权限、`HYPOMUX_RUN_WFP_IPV6_NETWORK_TEST=1`，以及包含两族物理源地址与接口索引的 `HYPOMUX_IPV6_ACCEPTANCE_CONFIG`。它使用实际 Windows WFP 和公网 TLS，不替换连接函数；临时阻断仅匹配本测试可执行文件、对应源地址、接口及 TCP 443，不改变其他进程或路由。普通代理支持域名候选回退，TUN TCP 池仍按其字面目标语义处理。
+双栈故障用 `TestRealDualStackTCPFaultFallback` 执行，需管理员权限、`LINKPILOT_RUN_WFP_IPV6_NETWORK_TEST=1`，以及包含两族物理源地址与接口索引的 `LINKPILOT_IPV6_ACCEPTANCE_CONFIG`。它使用实际 Windows WFP 和公网 TLS，不替换连接函数；临时阻断仅匹配本测试可执行文件、对应源地址、接口及 TCP 443，不改变其他进程或路由。普通代理支持域名候选回退，TUN TCP 池仍按其字面目标语义处理。
 
 系统路由报告保留全部前后快照及差异。Windows Teredo 自动换地址产生的 `Protocol=Local` `/128` 主机路由单独记录，不要求恢复旧地址；物理网卡、其他 VPN 和 Teredo 策略路由逐条核对。首次把自动生成主机路由当作固定路由的失败记录保留在本地，修正检查范围后重新执行通过。
 
@@ -197,7 +197,7 @@ IPv4 回归只提供 IPv4 源地址与索引，DNS 输入保留匹配的 IPv4 �
 
 ### 复现严格系统 TUN 检查
 
-从管理员 PowerShell 执行，需 Go、Python 3.10+ 和仓库 bundled sing-box。脚本编译独立 Core/客户端，使用桌面生产配置生成器，短暂运行严格 TUN，并终止本次测试拥有的侧车以验证恢复。已有 HypoMux-Tun 时拒绝执行；不会重配竞争 VPN。
+从管理员 PowerShell 执行，需 Go、Python 3.10+ 和仓库 bundled sing-box。脚本编译独立 Core/客户端，使用桌面生产配置生成器，短暂运行严格 TUN，并终止本次测试拥有的侧车以验证恢复。已有 LinkPilot-Tun 时拒绝执行；不会重配竞争 VPN。
 
 ```powershell
 .\tools\ipv6-system-acceptance.ps1 -Adapter "网卡名" -Python "python.exe"
@@ -247,11 +247,11 @@ IPv4 回归只提供 IPv4 源地址与索引，DNS 输入保留匹配的 IPv4 �
 本地证据为 `.go-cache-local/ipv6-desktop-runtime-binding-race.jsonl`、`ipv6-desktop-runtime-binding-race-result.json`、`ipv6-runtime-binding-final-race.jsonl` 和 `ipv6-runtime-binding-final-race-result.json`；后端独立监测的最终全量记录为 `.go-cache-local/ipv6-background-monitor-race.jsonl` 与 `ipv6-background-monitor-race-result.json`。默认回环测试由常规 desktop Go 测试执行，不依赖公网环境。公网恢复测试需活动物理 IPv6 网卡与独立构建 Core，接入恢复后可运行：
 
 ```powershell
-$env:HYPOMUX_RUN_RUNTIME_BINDING_TEST = "1"
-$env:HYPOMUX_NETWORK_TEST_ADAPTER = "网卡名"
-$env:HYPOMUX_ENGINE_PATH = (Resolve-Path .go-cache-local/ipv6-hypomux-engine.exe).Path
+$env:LINKPILOT_RUN_RUNTIME_BINDING_TEST = "1"
+$env:LINKPILOT_NETWORK_TEST_ADAPTER = "网卡名"
+$env:LINKPILOT_ENGINE_PATH = (Resolve-Path .go-cache-local/ipv6-linkpilot-engine.exe).Path
 go -C desktop test ./internal/services -run '^TestRuntimeBindingRealCoreRecoversStaleIPv6Source$' -count=1 -v -timeout 90s
-Remove-Item Env:HYPOMUX_RUN_RUNTIME_BINDING_TEST
+Remove-Item Env:LINKPILOT_RUN_RUNTIME_BINDING_TEST
 ```
 
 该入口模拟旧绑定元数据后使用实际 OS 的当前绑定，验证自动恢复链路；真实睡眠唤醒、物理 IPv6-only、接口索引变化、DNS64/NAT64 和下游 PMTU/大 UDP 的实机要求继续保留。

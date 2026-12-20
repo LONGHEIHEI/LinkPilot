@@ -7,8 +7,8 @@ export interface AISnapshot { running: boolean; entries: AIEntry[]; error?: stri
 export interface MCPStatus { enabled: boolean; url: string; read_only: boolean }
 export interface MCPConnection { status: MCPStatus; token: string }
 function call<T>(method: string, ...args: unknown[]): Promise<T> {
-  if (!isDesktopRuntime()) return Promise.reject(new Error("请在 HypoMux 桌面程序中使用 AI；浏览器预览不会调用模型或修改网络。"));
-  return Call.ByName(`github.com/Hypostasis-Cat/HypoMux/desktop/internal/services.AIService.${method}`, ...args) as Promise<T>;
+  if (!isDesktopRuntime()) return Promise.reject(new Error("请在 LinkPilot 桌面程序中使用 AI；浏览器预览不会调用模型或修改网络。"));
+  return Call.ByName(`github.com/LONGHEIHEI/LinkPilot/desktop/internal/services.AIService.${method}`, ...args) as Promise<T>;
 }
 export const aiService = {
   models: (config: AIConfig, key: string, clear: boolean) => call<Array<{ id: string; name: string }>>("ListModels", config, key, clear),

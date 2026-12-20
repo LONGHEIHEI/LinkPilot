@@ -1,12 +1,12 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  Safe, isolated resource measurement for the HypoMux CPUI UI + headless backend.
+  Safe, isolated resource measurement for the LinkPilot CPUI UI + headless backend.
 
 .DESCRIPTION
-  Copies the release hypomux-ui.exe and hypomux-backend.exe into a temporary
+  Copies the release linkpilot-ui.exe and linkpilot-backend.exe into a temporary
   directory that contains NO engine binary, starts them with a temporary
-  HYPOMUX_DATA_DIR profile and a nonexistent HYPOMUX_ENGINE_PATH, measures
+  LINKPILOT_DATA_DIR profile and a nonexistent LINKPILOT_ENGINE_PATH, measures
   window start-up, idle working set / private bytes / CPU / threads / handles,
   then closes the ordinary window with WM_CLOSE and checks for leftover
   processes. It never calls engine/network/installer/service operations and
@@ -16,8 +16,8 @@
 
 .EXAMPLE
   powershell -NoProfile -ExecutionPolicy Bypass -File ui/scripts/measure-resources.ps1 `
-    -UiPath ui/target/release/hypomux-ui.exe `
-    -BackendPath desktop/bin/hypomux-backend.exe `
+    -UiPath ui/target/release/linkpilot-ui.exe `
+    -BackendPath desktop/bin/linkpilot-backend.exe `
     -Runs 3 -IdleSeconds 15 -OutputPath $env:TEMP/cpui-measure.json
 #>
 [CmdletBinding()]
@@ -179,7 +179,7 @@ function Get-ChildProcessIds([int]$ParentId, [string]$ExecutablePath) {
     } catch {
         # Fall back to matching by process name and path if CIM is unavailable.
         try {
-            foreach ($proc in Get-Process -Name 'hypomux-backend' -ErrorAction SilentlyContinue) {
+            foreach ($proc in Get-Process -Name 'linkpilot-backend' -ErrorAction SilentlyContinue) {
                 if ($proc.Path -ieq $ExecutablePath) {
                     $ids += [int]$proc.Id
                 }
@@ -239,7 +239,7 @@ function Write-Fixture([string]$ProfileDir, [string]$AppearanceMode, [bool]$NoBl
             backgroundSource = 'local'
             backgroundBlur   = 0
             backgroundScale  = 'cover'
-            accentPreset     = 'hypomux'
+            accentPreset     = 'linkpilot'
         }
         $document = [ordered]@{
             version           = 1
@@ -259,14 +259,14 @@ $binDir = Join-Path $root 'bin'
 $profileDir = Join-Path $root 'profile'
 $engineDir = Join-Path $root 'engine'
 New-Item -ItemType Directory -Force -Path $binDir, $profileDir, $engineDir | Out-Null
-$isolatedUi = Join-Path $binDir 'hypomux-ui.exe'
-$isolatedBackend = Join-Path $binDir 'hypomux-backend.exe'
+$isolatedUi = Join-Path $binDir 'linkpilot-ui.exe'
+$isolatedBackend = Join-Path $binDir 'linkpilot-backend.exe'
 Copy-Item -LiteralPath $ui -Destination $isolatedUi -Force
 Copy-Item -LiteralPath $backend -Destination $isolatedBackend -Force
 Write-Fixture -ProfileDir $profileDir -AppearanceMode $Appearance -NoBlur ([bool]$NoWallpaperBlur)
 
 $enginePath = Join-Path $engineDir 'no-engine-here.exe'
-$processNames = @('hypomux-ui', 'hypomux-backend', 'hypomux-engine', 'hypomux-engine.exe')
+$processNames = @('linkpilot-ui', 'linkpilot-backend', 'linkpilot-engine', 'linkpilot-engine.exe')
 $existingIds = @{}
 foreach ($name in $processNames) {
     foreach ($proc in Get-Process -Name $name -ErrorAction SilentlyContinue) {
@@ -284,12 +284,12 @@ for ($run = 1; $run -le $Runs; $run++) {
     if ($WindowMode -eq 'silent') {
         $psi.Arguments = '--silent'
     }
-    $psi.EnvironmentVariables['HYPOMUX_BACKEND'] = $isolatedBackend
-    $psi.EnvironmentVariables['HYPOMUX_DATA_DIR'] = $profileDir
-    $psi.EnvironmentVariables['HYPOMUX_ENGINE_PATH'] = $enginePath
-    $psi.EnvironmentVariables['HYPOMUX_UI_LANG'] = 'zh'
+    $psi.EnvironmentVariables['LINKPILOT_BACKEND'] = $isolatedBackend
+    $psi.EnvironmentVariables['LINKPILOT_DATA_DIR'] = $profileDir
+    $psi.EnvironmentVariables['LINKPILOT_ENGINE_PATH'] = $enginePath
+    $psi.EnvironmentVariables['LINKPILOT_UI_LANG'] = 'zh'
     if ($Page) {
-        $psi.EnvironmentVariables['HYPOMUX_UI_PAGE'] = $Page
+        $psi.EnvironmentVariables['LINKPILOT_UI_PAGE'] = $Page
     }
 
     $startedAt = Get-Date
@@ -414,7 +414,7 @@ for ($run = 1; $run -le $Runs; $run++) {
             $path = ''
             try { $path = $proc.Path } catch {}
             $isNew = -not $existingIds.ContainsKey([int]$proc.Id)
-            if ($isNew -and (($path -and $path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) -or $name -eq 'hypomux-engine' -or $name -eq 'hypomux-engine.exe')) {
+            if ($isNew -and (($path -and $path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) -or $name -eq 'linkpilot-engine' -or $name -eq 'linkpilot-engine.exe')) {
                 $residual += [ordered]@{ pid = [int]$proc.Id; name = $proc.ProcessName; path = $path }
             }
         }

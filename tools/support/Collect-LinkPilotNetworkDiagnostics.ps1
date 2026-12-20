@@ -79,7 +79,7 @@ function Get-Finding($Normal, $Fixed, $Tcp) {
 
 if ($LibraryOnly) { return }
 if (-not $OutputDirectory) { $OutputDirectory = $env:TEMP }
-$script:reportDir = Join-Path $OutputDirectory ('HypoMux-Network-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
+$script:reportDir = Join-Path $OutputDirectory ('LinkPilot-Network-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
 try { [IO.Directory]::CreateDirectory($script:reportDir) | Out-Null }
 catch {
     $script:reportDir = Join-Path $env:TEMP ([IO.Path]::GetFileName($script:reportDir))
@@ -87,7 +87,7 @@ catch {
 }
 $script:reportDir = [IO.Path]::GetFullPath($script:reportDir)
 $summary = [Collections.Generic.List[string]]::new()
-$summary.Add('HypoMux 一键网络排查 v1')
+$summary.Add('LinkPilot 一键网络排查 v1')
 $summary.Add('开始时间：' + [DateTimeOffset]::Now.ToString('o'))
 $summary.Add('本次只采集当前状态；请保持 TUN 开启且故障可复现。未自动切换网卡、停止代理、清空 DNS 或重置网络。')
 $summary.Add('报告含网卡/IP、路由、进程名、访问测试目标及应用日志。已尽力隐藏用户目录、URL 参数和常见密钥；发送前可检查。不会自动上传。')
@@ -116,9 +116,9 @@ $interfaces = @(Read-Safely { Get-NetIPInterface | Select-Object InterfaceIndex,
         Save-Probe '01-fallback-route' (Invoke-BoundedProcess "$env:SystemRoot\System32\route.exe" @('print') 15 $oem)
     }
     $system = Invoke-PSProbe @'
-$names = '^(HypoMux|hypomux-engine|sing-box|clash.*|mihomo.*|v2ray.*|xray.*|hysteria.*|tailscale.*|wireguard.*|WeChat|Weixin|curl)$'
+$names = '^(LinkPilot|linkpilot-engine|sing-box|clash.*|mihomo.*|v2ray.*|xray.*|hysteria.*|tailscale.*|wireguard.*|WeChat|Weixin|curl)$'
 $processes = @(Get-Process | Where-Object { $_.ProcessName -match $names } | Select-Object ProcessName, Id, Path)
-$services = @(Get-Service -Name HypoMuxCore,BFE,MpsSvc,Dnscache -ErrorAction SilentlyContinue | Select-Object Name, Status)
+$services = @(Get-Service -Name LinkPilotCore,BFE,MpsSvc,Dnscache -ErrorAction SilentlyContinue | Select-Object Name, Status)
 $proxy = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue | Select-Object ProxyEnable, ProxyServer, AutoConfigURL
 $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.OwningProcess -in $processes.Id } | Select-Object LocalAddress, LocalPort, OwningProcess)
 [pscustomobject]@{ OS=[Environment]::OSVersion.VersionString; PS=$PSVersionTable.PSVersion.ToString(); Processes=$processes; Services=$services; Proxy=$proxy; Listeners=$listeners } | ConvertTo-Json -Depth 6
@@ -190,7 +190,7 @@ try { 1..4 | ForEach-Object { `$r = `$p.Send('$target', 1000); [pscustomobject]@
     $summary.Add('源地址绑定不是禁用其他网卡，也不保证绕过 TUN/WFP；单网卡启停对照未自动执行。最多检查 4 张启用的物理网卡。')
 
     Write-Host '[5/5] 收集当前应用配置和最近日志，生成诊断包...'
-    $roots = @($DataDirectory, $env:HYPOMUX_DATA_DIR, (Join-Path $env:USERPROFILE '.hypomux'), (Join-Path $env:APPDATA 'HypoMux')) | Where-Object { $_ } | Select-Object -Unique
+    $roots = @($DataDirectory, $env:LINKPILOT_DATA_DIR, (Join-Path $env:USERPROFILE '.linkpilot'), (Join-Path $env:APPDATA 'LinkPilot')) | Where-Object { $_ } | Select-Object -Unique
     $rootIndex = 0
     $logCount = 0
     foreach ($root in $roots) {

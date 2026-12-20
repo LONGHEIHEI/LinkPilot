@@ -1,4 +1,4 @@
-# HypoMux 2.8.0 发布前审查（2026-10-24）
+# LinkPilot 2.8.0 发布前审查（2026-10-24）
 
 **21:37 实机升级补充：用户从 v2.7.0 应用内升级失败，确认 P1 发布阻断。** 安装事务日志显示受保护 Core 目录的 `sing-box.exe` 仍被占用，安装器在部分文件替换后回滚；事务最终为 `rolled-back`，10 个文件/快捷方式哈希均已恢复到原值。旧的隔离测试没有覆盖残留 sing-box。该失败优先于下方发布前抽查结论；本地修复、回归测试与安装包编译已完成，见 [修复验收记录](upgrade-singbox-lock-2026-10-24.md)。最终签名包真实覆盖升级复测之前不能视为已解决的发布版本。
 
@@ -41,7 +41,7 @@
 
 普通权限复测后，Engine 有 4 个顶层 IPv6 测试失败，Desktop 有 2 个顶层 IPv6 测试失败。TCP 报错为 Windows 拒绝套接字访问，UDP 出现回环超时，ICMP 返回不可用。
 
-`TestRuntimeBindingRealCoreIPv6Loopback` 在启动/调用 Core 前直接建立本机 IPv6 连接即失败。另用独立 .NET TcpListener/TcpClient 对 `::1` 验证，也出现同样的套接字访问权限错误。因此该问题发生于本机网络路径，不能直接判定为待发布代码的回归。检查时本机存在运行中的 hypomux-engine 和 sing-box；本轮没有停止它们或变更防火墙以进一步归因。
+`TestRuntimeBindingRealCoreIPv6Loopback` 在启动/调用 Core 前直接建立本机 IPv6 连接即失败。另用独立 .NET TcpListener/TcpClient 对 `::1` 验证，也出现同样的套接字访问权限错误。因此该问题发生于本机网络路径，不能直接判定为待发布代码的回归。检查时本机存在运行中的 linkpilot-engine 和 sing-box；本轮没有停止它们或变更防火墙以进一步归因。
 
 当前提交的远端 Windows CI 中完整 Go 验证步骤成功。该证据与本机结果需同时保留：本地失败不是通过，也不应仅凭本地失败认定项目有核心缺陷。建议在回环网络正常的干净 Windows 环境重跑失败项，并对最终安装包验证双栈与纯 IPv6；若用户既有实机测试已覆盖，应记录对应包版本、网络条件与结果。
 
@@ -52,7 +52,7 @@
 
 ### 发布收尾：签名包与公开版本信息
 
-当前提交的 [Build Desktop #40082523730](https://github.com/Hypostasis-Cat/HypoMux/actions/runs/40082523730) 成功，Go 验证、前端检查、Wails 打包及原生辅助入口检查均成功。但该运行由 push 触发，SignPath 签名、签名后重新打包、production installer trust policy 及发布步骤全部跳过；它只证明常规构建成功。
+当前提交的 [Build Desktop #40082523730](https://github.com/LONGHEIHEI/LinkPilot/actions/runs/40082523730) 成功，Go 验证、前端检查、Wails 打包及原生辅助入口检查均成功。但该运行由 push 触发，SignPath 签名、签名后重新打包、production installer trust policy 及发布步骤全部跳过；它只证明常规构建成功。
 
 正式发布前应使用最终签名安装包确认：新安装、从 v2.7.0 覆盖升级、应用内升级，以及停止/退出/卸载后的代理与 TUN 网络恢复。若此前实机测试已针对同一最终包完成这些场景，可直接复用该证据。隔离 NSIS 测试不等价于真实机器上的完整升级与卸载。
 
@@ -72,7 +72,7 @@ README 中英文版本徽标仍为 2.7.0。官网中英文 changelog 的 `latest
 | Engine / Desktop go vet | 均通过 |
 | Engine / Desktop go mod verify | 均通过 |
 | Engine 构建 / Desktop production 标签构建 | 均通过，Engine 确认使用 go1.26.10 |
-| 版本一致性 | 通过；2.8.0 / Windows 2.8.0.65535 / stable update-channel |
+| 版本一致性 | 通过；2.8.0 / Windows 2.8.0.65535 / stable linkpilot-update-channel |
 | 隔离 NSIS 控制流补测 | 4 个顶层测试，含子项 27 条 pass，0 fail / skip |
 | 新编译 Core IPC 握手、stopped 状态 | 通过 |
 | 新编译 Desktop 安装/更新原生辅助入口 | 通过 |

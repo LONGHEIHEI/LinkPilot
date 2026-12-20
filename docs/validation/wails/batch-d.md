@@ -35,7 +35,7 @@
 | 预检前后默认路由别名对比 | 完全一致 |
 | `pnpm --dir frontend build` | 通过，2194 modules |
 | Wails v3 bindings | 7 services / 38 methods / 16 models |
-| `wails3 build` | 通过，生成 `bin/hypomux.exe` |
+| `wails3 build` | 通过，生成 `bin/linkpilot.exe` |
 
 真实预检测试未调用 `engine.start`、`tun.activate`、`Remove-NetRoute`、`sc start` 或任何 WFP 规则添加接口。
 

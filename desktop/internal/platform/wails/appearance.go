@@ -1,6 +1,6 @@
 package wails
 
-import "github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
+import "github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform"
 
 func (d *DesktopHost) SetWindowMaterial(material string) platform.NativeAppearanceResult {
 	return setNativeMaterial(d.window.NativeWindow(), material)

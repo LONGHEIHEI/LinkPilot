@@ -11,27 +11,27 @@ The persistent Go host is now the default backend for ordinary proxy and TUN
 network sessions. The selection policy is process-local and is not written to
 the user's application configuration:
 
-| `HYPOMUX_NETWORK_BACKEND` | Behavior |
+| `LINKPILOT_NETWORK_BACKEND` | Behavior |
 | --- | --- |
 | unset or `auto` | Start the packaged Go host and use each Go mode when its complete capability set is available; otherwise fall back before acquiring session resources |
 | `go` | Require the complete negotiated Go capability set; a missing or incompatible host fails the requested session instead of silently mixing owners |
 | `python` or `legacy` | Do not start the Go host; use the previous Python workers and `TunManager` |
 
-The historical `HYPOMUX_GO_ENGINE_DEV`, `HYPOMUX_GO_PROXY_DEV`, and
-`HYPOMUX_GO_TUN_DEV` variables remain accepted for old scripts. Because Go is
+The historical `LINKPILOT_GO_ENGINE_DEV`, `LINKPILOT_GO_PROXY_DEV`, and
+`LINKPILOT_GO_TUN_DEV` variables remain accepted for old scripts. Because Go is
 now enabled by default, they are equivalent to `auto` and do not turn a
 per-mode script into strict global selection. An explicit
-`HYPOMUX_NETWORK_BACKEND` value is authoritative.
+`LINKPILOT_NETWORK_BACKEND` value is authoritative.
 
 ## Packaged host discovery
 
-`HYPOMUX_ENGINE_PATH` remains the highest-priority source-build override.
+`LINKPILOT_ENGINE_PATH` remains the highest-priority source-build override.
 Without it, the UI searches in this order:
 
-1. `<runtime>\bin\hypomux-engine.exe` — signed installer layout;
-2. `<runtime>\hypomux-engine.exe`;
-3. `<runtime>\dist\hypomux-engine.exe`;
-4. `<runtime>\engine\hypomux-engine.exe`.
+1. `<runtime>\bin\linkpilot-engine.exe` — signed installer layout;
+2. `<runtime>\linkpilot-engine.exe`;
+3. `<runtime>\dist\linkpilot-engine.exe`;
+4. `<runtime>\engine\linkpilot-engine.exe`.
 
 The first location closes the production gap left by the migration-only
 resolver, which did not search the installer's `bin` directory.
@@ -62,7 +62,7 @@ The default startup path no longer executes an image-wide
 `taskkill /IM sing-box.exe`. Go-owned sing-box processes are contained by an
 exact Windows Job object, while startup cleanup is scoped to:
 
-- the adapter whose friendly name is exactly `HypoMux-Tun` and whose instance
+- the adapter whose friendly name is exactly `LinkPilot-Tun` and whose instance
   identifies Wintun;
 - IPv4 and IPv6 default routes on that exact interface.
 
@@ -81,7 +81,7 @@ for the unified Windows physical test pass. They can be removed only after:
 1. strict `go` passes ordinary proxy and TUN startup/stop/restart;
 2. selected-adapter TCP, UDP, IPv4, IPv6, DNS, WFP strict-route, sleep/resume,
    crash, upgrade, and uninstall recovery pass on a real Windows system;
-3. the installed and signed `{app}\bin\hypomux-engine.exe` path is verified;
+3. the installed and signed `{app}\bin\linkpilot-engine.exe` path is verified;
 4. no rollback leaves a route, Wintun adapter, sing-box process, or engine host.
 
 The executable report format and operator matrix are defined in

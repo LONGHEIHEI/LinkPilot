@@ -1,8 +1,8 @@
-# HypoMux 安装、更新与恢复方案
+# LinkPilot 安装、更新与恢复方案
 
 ## 目标与兼容约束
 
-保留 NSIS 界面、安装包格式、`HypoMux_Setup_<version>.exe` 命名、更新 manifest 格式、
+保留 NSIS 界面、安装包格式、`LinkPilot_Setup_<version>.exe` 命名、更新 manifest 格式、
 Ed25519/Authenticode 验证、正式/预览渠道及卸载身份。旧客户端可下载并运行新版安装包；
 旧客户端自身启动器损坏时，支持手动覆盖安装。用户配置目录不参与替换或删除。
 
@@ -30,7 +30,7 @@ Ed25519/Authenticode 验证、正式/预览渠道及卸载身份。旧客户端�
 识别当前 Wails 注册项、旧重复目录注册项及 Python/Inno 注册项。
 新版本成功前不运行破坏性的旧卸载器，不递归删除用户指定目录。
 旧 Python 附属文件可以保留，避免误删无法准确归属的数据；成功后移除过时卸载入口。
-新旧目录不同时保留旧载荷直至提交，之后只清理明确属于 HypoMux 的文件。
+新旧目录不同时保留旧载荷直至提交，之后只清理明确属于 LinkPilot 的文件。
 
 ## 更新启动
 
@@ -59,10 +59,10 @@ Ed25519/Authenticode 验证、正式/预览渠道及卸载身份。旧客户端�
 - `desktop/main.go`：在 GUI / WebView 初始化前分派 `--setup-transaction`、`--run-update`、`--webview-check`。
 - 构建流水线在桌面程序打包后运行真实二进制的无界面入口测试，防止辅助参数意外启动普通 GUI。
 
-机器安装报告位于 `%ProgramData%\HypoMux\SetupTransaction`，用户安装位于
-`%LocalAppData%\HypoMux\SetupTransaction`。`setup.log` 为 UTF-8；`installer-errors.log`
+机器安装报告位于 `%ProgramData%\LinkPilot\SetupTransaction`，用户安装位于
+`%LocalAppData%\LinkPilot\SetupTransaction`。`setup.log` 为 UTF-8；`installer-errors.log`
 为 UTF-16LE；`journal.json` 记录恢复状态。诊断收集器只读取这些文本，不拷贝备份载荷。
-更新报告位于对应 `%TEMP%\HypoMuxUpdate-*\update-result.log`。失败保留安装包；成功只删除安装包，
+更新报告位于对应 `%TEMP%\LinkPilotUpdate-*\update-result.log`。失败保留安装包；成功只删除安装包，
 仍在执行的助手副本及报告留在临时目录，由后续临时文件清理回收。
 
 恢复服务配置不等于自动恢复用户之前的活动代理/TUN 会话；用户配置文件保持原位。

@@ -1,4 +1,4 @@
-# HypoMux v2.2.0 功能清单
+# LinkPilot v2.2.0 功能清单
 
 > 扫描基线：归档的 WPF 项目快照（只读）
 >
@@ -146,7 +146,7 @@
 配置与启动：
 
 - 开机自动启动。
-- 打开 `~/.hypomux` 配置目录。
+- 打开 `~/.linkpilot` 配置目录。
 
 ### 2.6 个性化
 
@@ -179,7 +179,7 @@
 - 前 3 次全部失败时快速否决，避免把目标整体故障误判成单网卡问题。
 - 默认 30 分钟过期。
 - 后续调度跳过相应网卡/域名组合。
-- 持久化到 `~/.hypomux/blocked_domains.json`。
+- 持久化到 `~/.linkpilot/blocked_domains.json`。
 
 当前 Go Core 已改用“真实请求比较证据”的 domain quarantine；迁移 UI 时必须保留用户可见语义，同时以 Go Core 的权威状态为准，不能在 React 中复刻探测算法。
 
@@ -197,7 +197,7 @@
   - 可滚动 Markdown Release Notes；
   - 立即更新 / 稍后。
 - 后台下载安装包并显示进度。
-- 只接受 `HypoMux_Setup_*.exe`。
+- 只接受 `LinkPilot_Setup_*.exe`。
 - 校验下载大小。
 - Release 提供摘要时校验 SHA-256。
 - 下载到隔离临时目录。
@@ -209,7 +209,7 @@
 
 ## 3. 配置与持久化
 
-### 3.1 `~/.hypomux/config.json`
+### 3.1 `~/.linkpilot/config.json`
 
 源码：`utils/config_manager.py:1-252`
 
@@ -235,7 +235,7 @@
 
 ### 3.2 Qt `QSettings`
 
-组织/应用：`Hypostasis-Cat/HypoMux`
+组织/应用：`LONGHEIHEI/LinkPilot`
 
 | 键 | 默认值 | 语义 |
 | --- | --- | --- |
@@ -255,11 +255,11 @@
 
 ### 3.3 其他持久化
 
-- `~/.hypomux/blocked_domains.json`：被墙域名/过期时间。
-- `~/.hypomux/logs/app.log`：最多最近 3 次会话、最大 5 MiB。
-- `~/.hypomux/sing-box/config.json`：运行时生成的 TUN 配置。
-- Windows 计划任务 `HypoMuxAutoStart`：登录时最高权限、`--silent`。
-- `hypomux-version.txt`：发布工作流写入版本；缺失回退 2.1.0。
+- `~/.linkpilot/blocked_domains.json`：被墙域名/过期时间。
+- `~/.linkpilot/logs/app.log`：最多最近 3 次会话、最大 5 MiB。
+- `~/.linkpilot/sing-box/config.json`：运行时生成的 TUN 配置。
+- Windows 计划任务 `LinkPilotAutoStart`：登录时最高权限、`--silent`。
+- `linkpilot-version.txt`：发布工作流写入版本；缺失回退 2.1.0。
 
 ## 4. 运行状态
 
@@ -319,7 +319,7 @@
 - 安装程序仅在安装、升级、卸载 Core Service 时提升。
 - Wails Host 使用 `asInvoker`，默认以普通用户运行，并在 WebView2 初始化前主动纠正意外提升。
 - 自动降权不可用时进入管理员兼容模式，仅显示安全提醒，不按 UI 权限禁用系统代理或 TUN。
-- 正式版由 `HypoMuxCore` Windows Service 执行代理、DNS、TUN、路由、WFP 和恢复。
+- 正式版由 `LinkPilotCore` Windows Service 执行代理、DNS、TUN、路由、WFP 和恢复。
 - 开发版未安装服务时才使用按需 `runas` Core。
 - 权限请求直接使用 Windows 原生 UAC，不显示重复自定义确认。
 - UAC 取消在首页显示 Toast，且不修改网络。
@@ -333,7 +333,7 @@
 - 注册 AppUserModelID。
 - 单实例唤醒。
 - 清理遗留 sing-box。
-- 仅删除精确名称 `HypoMux-Tun` 的 Wintun 设备和默认路由。
+- 仅删除精确名称 `LinkPilot-Tun` 的 Wintun 设备和默认路由。
 - 主窗口构造时先关闭当前用户系统代理。
 - 无副作用 WFP 预检；失败时记忆设备环境指纹并准备兼容模式。
 
@@ -382,7 +382,7 @@
 停止/失败：
 
 1. 终止自有 sing-box 进程树。
-2. 删除精确 `HypoMux-Tun` 默认路由和 Wintun 设备。
+2. 删除精确 `LinkPilot-Tun` 默认路由和 Wintun 设备。
 3. 停止出站池和所有连接。
 4. 清空遥测、解锁 UI。
 5. 结束诊断日志会话。

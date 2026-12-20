@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/dns"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/dns"
 )
 
 // Opt-in physical-network checks. The runner treats missing prerequisites as
@@ -30,7 +30,7 @@ type ipv6AcceptanceConfig struct {
 
 func physicalIPv6Config(t *testing.T) ipv6AcceptanceConfig {
 	t.Helper()
-	raw := os.Getenv("HYPOMUX_IPV6_ACCEPTANCE_CONFIG")
+	raw := os.Getenv("LINKPILOT_IPV6_ACCEPTANCE_CONFIG")
 	if raw == "" {
 		t.Skip("run tools/ipv6-acceptance.ps1 on the explicit IPv6 test network")
 	}

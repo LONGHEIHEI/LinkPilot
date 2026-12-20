@@ -2,11 +2,11 @@
 [CmdletBinding()]
 param(
     [string]$InstallDir,
-    [string]$ReportDir = (Join-Path $env:TEMP ('HypoMux-Install-Diagnostics-' + [guid]::NewGuid().ToString('N'))),
+    [string]$ReportDir = (Join-Path $env:TEMP ('LinkPilot-Install-Diagnostics-' + [guid]::NewGuid().ToString('N'))),
     [switch]$NoPrompt
 )
 
-# This collector never runs HypoMux, stops processes, changes services/ACLs,
+# This collector never runs LinkPilot, stops processes, changes services/ACLs,
 # or modifies existing application files. Only its own report files are written.
 $ErrorActionPreference = 'Stop'
 [IO.Directory]::CreateDirectory($ReportDir) | Out-Null
@@ -22,7 +22,7 @@ function Inspect([string]$SectionName, [scriptblock]$Action) {
     try { & $Action } catch { Log ("FAILED: " + $_.Exception.ToString() + "`r`n" + $_.ScriptStackTrace) }
 }
 
-Log 'HypoMux installation diagnostics v2 (read-only; no repair)'
+Log 'LinkPilot installation diagnostics v2 (read-only; no repair)'
 Log ('Time: ' + [DateTimeOffset]::Now.ToString('o'))
 Log ('OS: ' + [Environment]::OSVersion.VersionString)
 Log ('PowerShell: ' + $PSVersionTable.PSVersion + '; 64-bit process: ' + [Environment]::Is64BitProcess)
@@ -32,7 +32,7 @@ Log ('Elevated: ' + ([Security.Principal.WindowsPrincipal]::new([Security.Princi
 Log ('TEMP: ' + $env:TEMP)
 Log ('Inherited PSModulePath: ' + $env:PSModulePath)
 $originalModules = $env:PSModulePath
-if ($env:HYPOMUX_DIAG_ORIGINAL_PSModulePath) { $originalModules = $env:HYPOMUX_DIAG_ORIGINAL_PSModulePath }
+if ($env:LINKPILOT_DIAG_ORIGINAL_PSModulePath) { $originalModules = $env:LINKPILOT_DIAG_ORIGINAL_PSModulePath }
 Log ('Launcher original PSModulePath: ' + $originalModules)
 
 if (-not $InstallDir -and -not $NoPrompt) {
@@ -47,16 +47,16 @@ if ($InstallDir -and $InstallDir -notmatch '^[A-Za-z]:\\') {
 $roots = [Collections.Generic.List[string]]::new()
 if ($InstallDir) { $roots.Add($InstallDir) }
 foreach ($base in @($env:ProgramW6432, $env:ProgramFiles, ${env:ProgramFiles(x86)})) {
-    if ($base) { $roots.Add([IO.Path]::Combine($base, 'HypoMux')) }
+    if ($base) { $roots.Add([IO.Path]::Combine($base, 'LinkPilot')) }
 }
-if ($env:LOCALAPPDATA) { $roots.Add([IO.Path]::Combine($env:LOCALAPPDATA, 'Programs\HypoMux')) }
+if ($env:LOCALAPPDATA) { $roots.Add([IO.Path]::Combine($env:LOCALAPPDATA, 'Programs\LinkPilot')) }
 
 Inspect 'Installation registrations (32-bit and 64-bit views)' {
     foreach ($hive in @([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryHive]::CurrentUser)) {
         foreach ($view in @([Microsoft.Win32.RegistryView]::Registry64, [Microsoft.Win32.RegistryView]::Registry32)) {
             $baseKey = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view)
             try {
-                foreach ($name in @('HypoMux', 'HypoMuxHypoMux', '{7637d353-b9c0-4145-bc81-7a474e534d07}_is1')) {
+                foreach ($name in @('LinkPilot', 'LinkPilotLinkPilot', '{7637d353-b9c0-4145-bc81-7a474e534d07}_is1')) {
                     $key = $baseKey.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\' + $name)
                     if (-not $key) { continue }
                     try {
@@ -71,14 +71,14 @@ Inspect 'Installation registrations (32-bit and 64-bit views)' {
     Log 'Registration scan complete; missing registrations are normal on a fresh install.'
 }
 
-Inspect 'HypoMux Core service' {
-    & "$env:SystemRoot\System32\sc.exe" query HypoMuxCore | ForEach-Object { Log ([string]$_) }
+Inspect 'LinkPilot Core service' {
+    & "$env:SystemRoot\System32\sc.exe" query LinkPilotCore | ForEach-Object { Log ([string]$_) }
     Log ('sc query exit: ' + $LASTEXITCODE)
-    & "$env:SystemRoot\System32\sc.exe" qc HypoMuxCore | ForEach-Object { Log ([string]$_) }
+    & "$env:SystemRoot\System32\sc.exe" qc LinkPilotCore | ForEach-Object { Log ([string]$_) }
     Log ('sc qc exit: ' + $LASTEXITCODE)
 }
-Inspect 'HypoMux process paths (no processes are stopped)' {
-    $found = @(Get-Process -Name hypomux,hypomux-engine -ErrorAction SilentlyContinue)
+Inspect 'LinkPilot process paths (no processes are stopped)' {
+    $found = @(Get-Process -Name linkpilot,linkpilot-engine -ErrorAction SilentlyContinue)
     Log ('Process count: ' + $found.Count)
     foreach ($p in $found) {
         try {
@@ -92,10 +92,10 @@ Inspect 'HypoMux process paths (no processes are stopped)' {
 
 $files = [Collections.Generic.List[string]]::new()
 foreach ($root in $roots) {
-    $files.Add([IO.Path]::Combine($root, 'hypomux.exe'))
-    $files.Add([IO.Path]::Combine($root, 'bin\hypomux-engine.exe'))
+    $files.Add([IO.Path]::Combine($root, 'linkpilot.exe'))
+    $files.Add([IO.Path]::Combine($root, 'bin\linkpilot-engine.exe'))
 }
-$files.Add([IO.Path]::Combine([Environment]::GetFolderPath('CommonApplicationData'), 'HypoMux\Core\bin\hypomux-engine.exe'))
+$files.Add([IO.Path]::Combine([Environment]::GetFolderPath('CommonApplicationData'), 'LinkPilot\Core\bin\linkpilot-engine.exe'))
 foreach ($path in ($files | Sort-Object -Unique)) {
     Inspect ("File: $path") {
         # Unlike File.Exists, GetAttributes preserves access-denied errors.
@@ -120,7 +120,7 @@ try {
     Get-Command Get-Process, Where-Object, Stop-Process, Start-Sleep -ErrorAction Stop | ForEach-Object {
         Write-Output ('Command=' + $_.Name + '; Module=' + $_.ModuleName)
     }
-    $owned = @(Get-Process -Name hypomux-engine -ErrorAction SilentlyContinue | Where-Object { $false })
+    $owned = @(Get-Process -Name linkpilot-engine -ErrorAction SilentlyContinue | Where-Object { $false })
     Write-Output ('Process enumeration completed; filtered count=' + $owned.Count)
     Write-Output 'PROBE_OK (no processes stopped or application files written)'
     exit 0
@@ -180,7 +180,7 @@ foreach ($arch in @('System32', 'SysWOW64')) {
 # Read only the bounded diagnostic text, never payloads or rollback backups.
 foreach ($base in @([Environment]::GetFolderPath('CommonApplicationData'), [Environment]::GetFolderPath('LocalApplicationData'))) {
     foreach ($name in @('setup.log', 'installer-errors.log', 'journal.json')) {
-        $path = [IO.Path]::Combine($base, 'HypoMux\SetupTransaction', $name)
+        $path = [IO.Path]::Combine($base, 'LinkPilot\SetupTransaction', $name)
         Inspect ("Setup transaction: $path") {
             try { $info = Get-Item -LiteralPath $path -Force -ErrorAction Stop }
             catch [System.Management.Automation.ItemNotFoundException] { Log 'No transaction report.'; return }

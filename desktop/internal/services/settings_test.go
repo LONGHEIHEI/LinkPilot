@@ -20,7 +20,7 @@ func TestFreshInstallDefaultsExitOnClose(t *testing.T) {
 }
 
 func TestSystemProxyTakeoverPreferencePersists(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	service := NewSettingsService()
 	next := service.Get()
 	next.SystemProxyTakeover = false
@@ -35,7 +35,7 @@ func TestSystemProxyTakeoverPreferencePersists(t *testing.T) {
 
 func TestOlderSettingsDefaultToSystemProxyTakeover(t *testing.T) {
 	directory := t.TempDir()
-	t.Setenv("HYPOMUX_DATA_DIR", directory)
+	t.Setenv("LINKPILOT_DATA_DIR", directory)
 	path := filepath.Join(directory, "settings.json")
 	legacySettings := []byte(`{
 	  "mode": "proxy",
@@ -67,7 +67,7 @@ func TestAutoStartEngineRequiresLaunchAtStartup(t *testing.T) {
 }
 
 func TestAutoStartEnginePreferencePersists(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	service := NewSettingsService()
 	next := DefaultSettings()
 	next.Autostart = true
@@ -82,7 +82,7 @@ func TestAutoStartEnginePreferencePersists(t *testing.T) {
 }
 
 func TestRoutingServicePersistsCanonicalRules(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	adapters := NewAdapterService(settings)
 	service := NewRoutingRuleService(settings, adapters, nil)
@@ -110,7 +110,7 @@ func TestRoutingServicePersistsCanonicalRules(t *testing.T) {
 }
 
 func TestSettingsUpdateKeepsMemoryUnchangedWhenDiskCommitFails(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	service := NewSettingsService()
 	before := service.Get()
 	occupiedPath := filepath.Join(t.TempDir(), "settings.json")
@@ -131,7 +131,7 @@ func TestSettingsUpdateKeepsMemoryUnchangedWhenDiskCommitFails(t *testing.T) {
 
 func TestSettingsLoadFailureBlocksOverwrite(t *testing.T) {
 	directory := t.TempDir()
-	t.Setenv("HYPOMUX_DATA_DIR", directory)
+	t.Setenv("LINKPILOT_DATA_DIR", directory)
 	path := filepath.Join(directory, "settings.json")
 	corrupt := []byte(`{"mode":`)
 	if err := os.WriteFile(path, corrupt, 0o600); err != nil {
@@ -156,7 +156,7 @@ func TestSettingsLoadFailureBlocksOverwrite(t *testing.T) {
 }
 
 func TestSetAutostartRollsBackSystemStateWhenDiskCommitFails(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	service := NewSettingsService()
 	occupiedPath := filepath.Join(t.TempDir(), "settings.json")
 	if err := os.Mkdir(occupiedPath, 0o755); err != nil {
@@ -184,7 +184,7 @@ func TestSetAutostartRollsBackSystemStateWhenDiskCommitFails(t *testing.T) {
 }
 
 func TestAutoConnectWiFiDefaultsOffAndPersists(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	service := NewSettingsService()
 	if service.Get().AutoConnectWiFi {
 		t.Fatal("Wi-Fi connection must be opt-in")

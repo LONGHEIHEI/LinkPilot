@@ -15,7 +15,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-const natFirewallRuleName = "HypoMux NAT Type Detection"
+const natFirewallRuleName = "LinkPilot NAT Type Detection"
 
 const natFirewallShellMaskNoCloseProcess = 0x00000040
 
@@ -55,9 +55,9 @@ func currentNATFirewallState() NATFirewallState {
 	}
 	state.Allowed = hasInboundUDPFirewallRule(executable)
 	if state.Allowed {
-		state.Detail = "Inbound UDP is allowed for the current HypoMux executable"
+		state.Detail = "Inbound UDP is allowed for the current LinkPilot executable"
 	} else {
-		state.Detail = "No inbound UDP allow rule exists for the current HypoMux executable"
+		state.Detail = "No inbound UDP allow rule exists for the current LinkPilot executable"
 	}
 	return state
 }
@@ -131,11 +131,11 @@ func allowNATFirewallTraffic() (NATFirewallState, error) {
 	parameters := `advfirewall firewall add rule name="` + natFirewallRuleName +
 		`" dir=in action=allow enable=yes profile=any protocol=UDP program="` + executable + `"`
 	if err := runElevatedFirewallCommand(parameters); err != nil {
-		return currentNATFirewallState(), fmt.Errorf("allow HypoMux UDP replies: %w", err)
+		return currentNATFirewallState(), fmt.Errorf("allow LinkPilot UDP replies: %w", err)
 	}
 	state := currentNATFirewallState()
 	if !state.Allowed {
-		return state, fmt.Errorf("Windows Firewall did not retain the HypoMux UDP allow rule")
+		return state, fmt.Errorf("Windows Firewall did not retain the LinkPilot UDP allow rule")
 	}
 	return state, nil
 }

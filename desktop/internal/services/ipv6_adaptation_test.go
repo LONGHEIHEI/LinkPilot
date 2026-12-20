@@ -73,7 +73,7 @@ func TestIPv4TUNFallbackNoticeSurvivesRuntimeAndConnectivityReasons(t *testing.T
 
 func TestIPv6DefaultDNSUsesRouteAliasAndExcludesOwnTUN(t *testing.T) {
 	routes := []networkRoute{
-		{Prefix: netip.MustParsePrefix("::/0"), InterfaceIndex: 91, Alias: "HypoMux-Tun", Connected: true, MetadataKnown: true, Metric: 1},
+		{Prefix: netip.MustParsePrefix("::/0"), InterfaceIndex: 91, Alias: "LinkPilot-Tun", Connected: true, MetadataKnown: true, Metric: 1},
 		{Prefix: netip.MustParsePrefix("::/0"), InterfaceIndex: 92, Alias: "IPv6-only uplink", Connected: true, MetadataKnown: true, Metric: 5},
 		{Prefix: netip.MustParsePrefix("::/0"), InterfaceIndex: 7, Alias: "backup", Connected: true, MetadataKnown: true, Metric: 50},
 	}

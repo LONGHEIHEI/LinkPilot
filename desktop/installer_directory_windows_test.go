@@ -25,8 +25,8 @@ func TestInstallerDirectoryInitializationWiring(t *testing.T) {
 	init := s[start:end]
 	view := strings.Index(init, "SetRegView 64")
 	for _, hive := range []string{"HKCU", "HKLM"} {
-		read := strings.Index(init, `ReadRegStr $HypoMuxPreviousInstallDir `+hive+` "${UNINST_KEY}" "InstallLocation"`)
-		resolve := strings.Index(init, "Call HypoMuxInitializeInstallDir")
+		read := strings.Index(init, `ReadRegStr $LinkPilotPreviousInstallDir `+hive+` "${UNINST_KEY}" "InstallLocation"`)
+		resolve := strings.Index(init, "Call LinkPilotInitializeInstallDir")
 		if view < 0 || read <= view || resolve <= read {
 			t.Fatalf("%s directory lookup must use the 64-bit view before resolving the destination", hive)
 		}
@@ -52,16 +52,16 @@ func TestInstallerDirectoryResolutionNSIS(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, scope := range []string{"machine", "user"} {
-		defaultDir := `$PROGRAMFILES64\HypoMux`
+		defaultDir := `$PROGRAMFILES64\LinkPilot`
 		if scope == "user" {
-			defaultDir = `$LOCALAPPDATA\Programs\HypoMux`
+			defaultDir = `$LOCALAPPDATA\Programs\LinkPilot`
 		}
 		for _, tc := range []struct{ name, previous, override, expected string }{
 			{"fresh", "", "", defaultDir},
-			{"upgrade", `D:\我的应用\HypoMux`, "", `D:\我的应用\HypoMux`},
-			{"trailing-separator", `D:\Apps\HypoMux\`, "", `D:\Apps\HypoMux`},
-			{"explicit-custom", `D:\Old\HypoMux`, `C:\New Apps\HypoMux`, `C:\New Apps\HypoMux`},
-			{"explicit-default", `D:\Old\HypoMux`, `C:\Program Files\HypoMux`, `C:\Program Files\HypoMux`},
+			{"upgrade", `D:\我的应用\LinkPilot`, "", `D:\我的应用\LinkPilot`},
+			{"trailing-separator", `D:\Apps\LinkPilot\`, "", `D:\Apps\LinkPilot`},
+			{"explicit-custom", `D:\Old\LinkPilot`, `C:\New Apps\LinkPilot`, `C:\New Apps\LinkPilot`},
+			{"explicit-default", `D:\Old\LinkPilot`, `C:\Program Files\LinkPilot`, `C:\Program Files\LinkPilot`},
 		} {
 			t.Run(scope+"/"+tc.name, func(t *testing.T) {
 				dir := t.TempDir()
@@ -70,17 +70,17 @@ func TestInstallerDirectoryResolutionNSIS(t *testing.T) {
 				source := fmt.Sprintf(`Unicode true
 !include "LogicLib.nsh"
 !define WAILS_INSTALL_SCOPE "%s"
-!define INFO_PRODUCTNAME "HypoMux"
-Name "HypoMux directory regression"
+!define INFO_PRODUCTNAME "LinkPilot"
+Name "LinkPilot directory regression"
 OutFile "%s"
 RequestExecutionLevel user
 SilentInstall silent
 InstallDir ""
-Var HypoMuxPreviousInstallDir
+Var LinkPilotPreviousInstallDir
 !include "%s"
 Function .onInit
-    StrCpy $HypoMuxPreviousInstallDir "%s"
-    Call HypoMuxInitializeInstallDir
+    StrCpy $LinkPilotPreviousInstallDir "%s"
+    Call LinkPilotInitializeInstallDir
 FunctionEnd
 Section
     StrCmp $INSTDIR "%s" passed

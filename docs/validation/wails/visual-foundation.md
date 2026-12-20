@@ -1,4 +1,4 @@
-# HypoMux 正式视觉重构验证记录
+# LinkPilot 正式视觉重构验证记录
 
 日期：2026-07-31（Asia/Shanghai）
 
@@ -23,9 +23,9 @@
 |---|---|---|
 | 前端生产构建 | 通过 | `pnpm run build`；TypeScript 与 Vite 成功，2184 modules transformed |
 | Go 测试/编译 | 通过 | `go test ./...`；所有包通过 |
-| Wails 生产构建 | 通过 | `wails3 build`；生成 `bin/hypomux.exe` |
+| Wails 生产构建 | 通过 | `wails3 build`；生成 `bin/linkpilot.exe` |
 | Wails 开发模式 | 通过 | Vite `9246` ready，Wails 连接成功，WebView2 environment created successfully |
-| Windows 用户级安装包 | 通过 | `wails3 package FORMAT=nsis INSTALL_SCOPE=user`；生成 `bin/hypomux-amd64-installer.exe` |
+| Windows 用户级安装包 | 通过 | `wails3 package FORMAT=nsis INSTALL_SCOPE=user`；生成 `bin/linkpilot-amd64-installer.exe` |
 | WebView2 缺失回退 | 安装器逻辑通过；隔离机实测待办 | NSIS 包含 Wails 官方 WebView2 bootstrapper；当前机器已有运行时，未破坏性卸载系统组件 |
 | 初始窗口 | 通过 | Wails 主窗口 `1120×800`，最小 `960×680` |
 

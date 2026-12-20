@@ -114,7 +114,7 @@ func TestCanonicalPayloadIsStableAcrossProviderReordering(t *testing.T) {
 }
 
 func TestPublishExternalRuleSetSourceSkipsUnchangedContent(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	set := RuleSet{ID: "steam-id", Name: "Steam", Outbound: "direct"}
 	payload, _, err := canonicalExternalRuleSetPayload([]map[string]any{
 		{"domain_suffix": []string{".steamcommunity.com"}},
@@ -234,7 +234,7 @@ func TestFetchRuleSetFollowsConditionals(t *testing.T) {
 }
 
 func TestRuleSetServiceUpdateNormalizesAndPublishes(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	adapters := NewAdapterService(settings)
 	payload := "payload:\n  - '+.steamcommunity.com'\n"
@@ -301,7 +301,7 @@ func TestRuleSetServiceUpdateNormalizesAndPublishes(t *testing.T) {
 }
 
 func TestRuleSetServiceSaveValidatesAndPersists(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	service := NewRuleSetService(settings, NewAdapterService(settings))
 	if _, err := service.Save([]RuleSet{{
@@ -337,7 +337,7 @@ func TestGuardRuleSetDialAddress(t *testing.T) {
 }
 
 func TestFetchRuleSetTimesOutQuickly(t *testing.T) {
-	set := RuleSet{ID: "one", Name: "List", URL: "https://hypomux.invalid/list.json"}
+	set := RuleSet{ID: "one", Name: "List", URL: "https://linkpilot.invalid/list.json"}
 	start := time.Now()
 	if _, err := fetchRuleSet(context.Background(), set); err == nil {
 		t.Fatal("invalid host accepted")
@@ -389,7 +389,7 @@ func TestParseSingBoxSourceSubscriptionToleratesEmptyIPCIDRArray(t *testing.T) {
 }
 
 func TestRuleSetServiceListSerializesEmptyListAsArray(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	service := NewRuleSetService(settings, NewAdapterService(settings))
 	list := service.List()

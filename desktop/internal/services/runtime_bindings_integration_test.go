@@ -23,23 +23,23 @@ import (
 
 func ensureRuntimeBindingTestCore(t *testing.T) {
 	t.Helper()
-	if os.Getenv("HYPOMUX_ENGINE_PATH") == "" {
+	if os.Getenv("LINKPILOT_ENGINE_PATH") == "" {
 		root, err := filepath.Abs(filepath.Join("..", "..", "..", "engine"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		core := filepath.Join(t.TempDir(), "hypomux-engine.exe")
+		core := filepath.Join(t.TempDir(), "linkpilot-engine.exe")
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
-		if output, err := exec.CommandContext(ctx, "go", "-C", root, "build", "-o", core, "./cmd/hypomux-engine").CombinedOutput(); err != nil {
+		if output, err := exec.CommandContext(ctx, "go", "-C", root, "build", "-o", core, "./cmd/linkpilot-engine").CombinedOutput(); err != nil {
 			t.Fatalf("build the actual Core: %v\n%s", err, output)
 		}
-		t.Setenv("HYPOMUX_ENGINE_PATH", core)
+		t.Setenv("LINKPILOT_ENGINE_PATH", core)
 	}
 }
 
 func TestRuntimeBindingRealCoreIPv6Loopback(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	listener, err := net.Listen("tcp6", "[::1]:0")
 	if err != nil {
 		t.Fatal(err)
@@ -161,7 +161,7 @@ func TestRuntimeBindingRealCoreRetryAndRejoin(t *testing.T) {
 // The caller holds the lifecycle gate while replacing the OS inventory fixture.
 func newRuntimeBindingLoopbackService(t *testing.T, available *[]AdapterView) (*EngineService, context.Context, func()) {
 	t.Helper()
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	next := settings.Get()
 	next.Mode, next.SystemProxyTakeover = "proxy", false
@@ -222,13 +222,13 @@ func newRuntimeBindingLoopbackService(t *testing.T, available *[]AdapterView) (*
 // actual OS. This proves the automatic Desktop -> Core recovery transaction
 // and public IPv6 data path, not a physical suspend or NIC reindex event.
 func TestRuntimeBindingRealCoreRecoversStaleIPv6Source(t *testing.T) {
-	if os.Getenv("HYPOMUX_RUN_RUNTIME_BINDING_TEST") != "1" {
-		t.Skip("set HYPOMUX_RUN_RUNTIME_BINDING_TEST=1 with a real test Core and physical IPv6 adapter")
+	if os.Getenv("LINKPILOT_RUN_RUNTIME_BINDING_TEST") != "1" {
+		t.Skip("set LINKPILOT_RUN_RUNTIME_BINDING_TEST=1 with a real test Core and physical IPv6 adapter")
 	}
-	if os.Getenv("HYPOMUX_ENGINE_PATH") == "" {
+	if os.Getenv("LINKPILOT_ENGINE_PATH") == "" {
 		t.Fatal("select an independently built development Core")
 	}
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	adapters := NewAdapterService(settings)
 	available, err := adapters.List()
@@ -237,7 +237,7 @@ func TestRuntimeBindingRealCoreRecoversStaleIPv6Source(t *testing.T) {
 	}
 	var current AdapterView
 	for _, adapter := range available {
-		if adapter.Name == os.Getenv("HYPOMUX_NETWORK_TEST_ADAPTER") && adapter.SourceIPv6 != "" && !adapter.IsVirtual {
+		if adapter.Name == os.Getenv("LINKPILOT_NETWORK_TEST_ADAPTER") && adapter.SourceIPv6 != "" && !adapter.IsVirtual {
 			current = adapter
 			break
 		}

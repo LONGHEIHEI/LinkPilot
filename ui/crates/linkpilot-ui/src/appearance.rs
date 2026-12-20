@@ -16,7 +16,7 @@ use crate::dwm::WindowMaterial;
 
 pub const APPEARANCE_PRESETS: [(&str, u32); 6] = [
     ("system", 0x0F6CBD),
-    ("hypomux", 0x1677D2),
+    ("linkpilot", 0x1677D2),
     ("cyan", 0x087E8B),
     ("purple", 0x7455C3),
     ("orange", 0xB95C18),
@@ -269,7 +269,8 @@ impl AppearanceVisual {
     /// Parses the persisted appearance settings object. Missing or malformed
     /// fields fall back to Wails' default appearance preset values.
     pub fn from_value(value: &Value, background_sha: Option<&str>) -> Self {
-        let accent_preset = json_string(value, "accentPreset").unwrap_or_else(|| "hypomux".into());
+        let accent_preset =
+            json_string(value, "accentPreset").unwrap_or_else(|| "linkpilot".into());
         let custom_accent = json_string(value, "customAccent").unwrap_or_else(|| "#1677D2".into());
         let accent_rgb = resolve_accent_rgb(&accent_preset, &custom_accent);
         let material =
@@ -1013,7 +1014,7 @@ mod tests {
             "mode": "system",
             "material": "mica",
             "panelMaterial": "blur",
-            "accentPreset": "hypomux",
+            "accentPreset": "linkpilot",
             "backgroundSource": "system",
             "panelOpacity": 50,
             "panelBlur": 20,

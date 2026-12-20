@@ -105,7 +105,7 @@ func connectivityCheckError(check tunConnectivityCheck) error {
 
 // probeTUNConnectivity is kept as a small direct-HTTP helper for compatibility
 // tests and explicit physical-path diagnostics. Startup and the periodic
-// watchdog use the channel-aware variant below so HypoMux.exe's system-direct
+// watchdog use the channel-aware variant below so LinkPilot.exe's system-direct
 // route exemption cannot make a false positive look like an aggregation
 // success.
 func probeTUNConnectivity(parent context.Context) (string, error) {
@@ -397,7 +397,7 @@ func probeDNSBootstrap(parent context.Context, result dnsResolveResult) tunConne
 			}
 			request.Header.Set("Accept", "application/dns-message")
 			request.Header.Set("Content-Type", "application/dns-message")
-			request.Header.Set("User-Agent", "HypoMux-Desktop/1")
+			request.Header.Set("User-Agent", "LinkPilot-Desktop/1")
 			request.Close = true
 			if requestErr = request.Write(tlsConnection); requestErr != nil {
 				check.Error = requestErr.Error()

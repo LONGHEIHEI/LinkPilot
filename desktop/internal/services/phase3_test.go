@@ -9,7 +9,7 @@ import (
 )
 
 func TestSettingsAutostartCacheAndRevision(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	service := NewSettingsService()
 	calls := 0
 	enabled := false
@@ -50,7 +50,7 @@ func TestSettingsAutostartCacheAndRevision(t *testing.T) {
 
 func TestAppearanceStateKeyAndCacheInvalidation(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("HYPOMUX_DATA_DIR", dir)
+	t.Setenv("LINKPILOT_DATA_DIR", dir)
 	service := NewAppearanceService()
 	path := filepath.Join(dir, "appearance.json")
 	if err := os.WriteFile(path, []byte(`{"version":1,"settings":{"preset":"one"}}`), 0o600); err != nil {

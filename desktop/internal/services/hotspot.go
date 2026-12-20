@@ -18,7 +18,7 @@ import (
 )
 
 // Credentials are passed on stdin and stored only in user-encrypted preferences,
-// never on the command line, in telemetry, or in general HypoMux settings.
+// never on the command line, in telemetry, or in general LinkPilot settings.
 type HotspotConfig struct {
 	AdapterID string `json:"adapter_id,omitempty"`
 	SSID      string `json:"ssid"`
@@ -397,7 +397,7 @@ func (s *EngineService) startHotspotLocked(ctx context.Context, config HotspotCo
 	closing, endpoint, previous := s.closing, s.tunAggregationEndpoint, s.hotspot
 	s.mu.Unlock()
 	if closing {
-		return s.HotspotStatus(), errors.New("HypoMux 正在退出")
+		return s.HotspotStatus(), errors.New("LinkPilot 正在退出")
 	}
 	if previous != nil {
 		select {

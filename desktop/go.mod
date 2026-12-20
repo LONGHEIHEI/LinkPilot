@@ -1,4 +1,4 @@
-module github.com/Hypostasis-Cat/HypoMux/desktop
+module github.com/LONGHEIHEI/LinkPilot/desktop
 
 go 1.26.0
 

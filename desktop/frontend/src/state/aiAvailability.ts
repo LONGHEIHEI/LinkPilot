@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { appServices } from "../platform/services";
 
-export const AI_AVAILABILITY_EVENT = "hypomux:ai-availability-changed";
+export const AI_AVAILABILITY_EVENT = "linkpilot:ai-availability-changed";
 
 // Publish only backend-confirmed settings, never an optimistic switch value.
 export function publishAIAvailability(enabled: boolean) {

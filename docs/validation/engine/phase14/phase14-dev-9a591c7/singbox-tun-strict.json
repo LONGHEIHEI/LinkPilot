@@ -37,7 +37,7 @@
     {
       "type": "tun",
       "tag": "tun-in",
-      "interface_name": "HypoMux-Tun",
+      "interface_name": "LinkPilot-Tun",
       "address": [
         "172.19.0.1/30",
         "fdfe:dcba:9876::1/126"
@@ -86,19 +86,19 @@
       },
       {
         "process_path": [
-          "C:\\Program Files\\HypoMux\\bin\\hypomux-engine.exe",
-          "C:\\Program Files\\HypoMux\\bin\\sing-box.exe",
+          "C:\\Program Files\\LinkPilot\\bin\\linkpilot-engine.exe",
+          "C:\\Program Files\\LinkPilot\\bin\\sing-box.exe",
           "C:\\Program Files\\Python313\\python.exe"
         ],
         "outbound": "direct"
       },
       {
         "process_name": [
-          "HypoMux.exe",
+          "LinkPilot.exe",
           "main.exe",
           "python.exe",
           "pythonw.exe",
-          "hypomux-engine.exe"
+          "linkpilot-engine.exe"
         ],
         "outbound": "direct"
       },

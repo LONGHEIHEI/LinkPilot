@@ -590,7 +590,7 @@
         "state": "running",
         "pid": 26200,
         "started_at": "2026-07-30T10:00:43.8885481Z",
-        "config_path": "C:\\Users\\28359\\Desktop\\code\\HypoMux\\build\\qualification\\phase14-dev-9a591c7\\singbox-tun-strict.json"
+        "config_path": "C:\\Users\\28359\\Desktop\\code\\LinkPilot\\build\\qualification\\phase14-dev-9a591c7\\singbox-tun-strict.json"
       }
     },
     {

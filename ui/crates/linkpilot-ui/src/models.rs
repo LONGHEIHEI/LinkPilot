@@ -1,6 +1,6 @@
 //! Local deserialization models for the Phase 1 backend result shapes.
 //!
-//! `hypomux-ipc::types` holds the Phase 0 surface and the handshake; the
+//! `linkpilot-ipc::types` holds the Phase 0 surface and the handshake; the
 //! additional Phase 1 service structs live here so the UI crate controls its
 //! own optional/default handling. All fields default so additive backend
 //! changes cannot break rendering.

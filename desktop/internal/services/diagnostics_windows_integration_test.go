@@ -9,10 +9,10 @@ import (
 )
 
 func TestRealWindowsAdapterDiagnostic(t *testing.T) {
-	if os.Getenv("HYPOMUX_RUN_DIAGNOSTIC_TEST") != "1" {
-		t.Skip("set HYPOMUX_RUN_DIAGNOSTIC_TEST=1 for the explicit Windows adapter diagnostic")
+	if os.Getenv("LINKPILOT_RUN_DIAGNOSTIC_TEST") != "1" {
+		t.Skip("set LINKPILOT_RUN_DIAGNOSTIC_TEST=1 for the explicit Windows adapter diagnostic")
 	}
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	adapters := NewAdapterService(settings)
 	available, err := adapters.List()
@@ -22,7 +22,7 @@ func TestRealWindowsAdapterDiagnostic(t *testing.T) {
 	if len(available) == 0 {
 		t.Skip("no active IPv4 or IPv6 adapter is available")
 	}
-	if name := os.Getenv("HYPOMUX_NETWORK_TEST_ADAPTER"); name != "" {
+	if name := os.Getenv("LINKPILOT_NETWORK_TEST_ADAPTER"); name != "" {
 		found := false
 		for index, adapter := range available {
 			if adapter.Name == name {

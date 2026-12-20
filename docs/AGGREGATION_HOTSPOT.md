@@ -2,13 +2,13 @@
 
 入口：桌面客户端 → 工具箱 → 聚合热点。
 
-先在首页选好物理网卡并以 TUN 模式启动聚合，再设置热点名称、密码与频段并开启。手机正常连接 Wi-Fi，不需要代理配置或客户端。Windows 自动管理热点、地址分配与共享；不开放 HypoMux 的本机代理端口。
+先在首页选好物理网卡并以 TUN 模式启动聚合，再设置热点名称、密码与频段并开启。手机正常连接 Wi-Fi，不需要代理配置或客户端。Windows 自动管理热点、地址分配与共享；不开放 LinkPilot 的本机代理端口。
 
 ## 实现范围
 
-数据路径：手机 → Windows 移动热点/ICS → HypoMux-Tun → 现有 sing-box 路由 → 现有多网卡聚合引擎。此功能共享现有引擎的多连接分流能力；没有新增远端汇合服务器，不承诺单连接带宽叠加。
+数据路径：手机 → Windows 移动热点/ICS → LinkPilot-Tun → 现有 sing-box 路由 → 现有多网卡聚合引擎。此功能共享现有引擎的多连接分流能力；没有新增远端汇合服务器，不承诺单连接带宽叠加。
 
-桌面 `EngineService` 提供 `HotspotStatus`、`StartHotspot`、`StopHotspot`。固定的 PowerShell 工作进程在普通用户的交互会话中使用 WinRT 热点 API；TUN 的管理员操作继续由原有 Core 承担。共享上游必须是按 GUID 找到的 `HypoMux-Tun` 连接配置，绝不回退到默认物理网卡。ICS 枚举由管理员 Core 的只读 `hotspot.inspect` 接口执行，桌面通过 IPC 将结果交给热点工作进程。只有公共接口 GUID 匹配且存在一个私有共享接口，才报告共享出口已校验。这证明共享配置正确，不等于已经证明手机联网或吞吐量提升。
+桌面 `EngineService` 提供 `HotspotStatus`、`StartHotspot`、`StopHotspot`。固定的 PowerShell 工作进程在普通用户的交互会话中使用 WinRT 热点 API；TUN 的管理员操作继续由原有 Core 承担。共享上游必须是按 GUID 找到的 `LinkPilot-Tun` 连接配置，绝不回退到默认物理网卡。ICS 枚举由管理员 Core 的只读 `hotspot.inspect` 接口执行，桌面通过 IPC 将结果交给热点工作进程。只有公共接口 GUID 匹配且存在一个私有共享接口，才报告共享出口已校验。这证明共享配置正确，不等于已经证明手机联网或吞吐量提升。
 
 共享枚举使用 `EnumEveryConnection()` 方法调用，并开启严格模式，避免误读不存在的属性。用户实测确认：WinRT 启动成功后，传统 ICS 枚举仍可能为空；空列表不能证明出口配置失败。因此启动时最多等待 20 秒，检查 WinRT 为 On、本次启动后就绪的唯一热点无线网卡及其有效 IPv4 网关。网卡识别兼容 Wi-Fi Direct 描述、InterfaceType=71，以及 NdisPhysicalMedium=1/9，不依赖厂商是否在描述中标注 Wi-Fi Direct（部分 Wi-Fi 7 驱动使用 MediaTek/Qualcomm 名称）。在 ConfigureAccessPointAsync 前记录无线候选的 GUID、状态、Preferred 有效 IPv4 和默认路由；允许未 Up 的接口变为 Up，或原本 Up 但没有有效 IPv4 的接口获得有效地址。启动前已有有效地址的 Up 接口、启动前或当前带默认路由的接口均排除；先排除没有 Preferred 有效 IPv4 的候选（包括 APIPA、回环和尚在地址检测中的接口），再要求就绪候选唯一且 GUID 与地址连续三个采样（每次间隔 500ms）保持稳定；多个就绪候选时拒绝猜测，运行中固定已识别的 GUID。传统 ICS 列表为空时保留已就绪的热点，显示“热点已开启 · 出口待验证”，不声明手机经过聚合。列表非空时仅完整匹配 TUN 公共接口与本次热点私有接口才标记已校验。明确错误 GUID 立即关闭；只缺一侧或匹配 GUID 重复则按过渡状态重试，连续三次异常后关闭。此兼容分支只确认热点和本地网关就绪，不能保证 DHCP、DNS、互联网转发或聚合已经可用。
 
@@ -45,7 +45,7 @@ API 依据：[Windows TetheringWiFiBand](https://learn.microsoft.com/en-us/uwp/a
 
 1. 无 TUN、代理模式、无支持的无线网卡：拒绝启动，保留现有网络设置。
 2. 已有 Windows 热点或其他 ICS：拒绝接管；原热点名称、密码及出口不变。
-3. TUN 运行后开启热点：手机自动获得地址、网关与 DNS；ICS 公共接口为 HypoMux-Tun。手机不用代理即可浏览 HTTPS、播放视频和下载。
+3. TUN 运行后开启热点：手机自动获得地址、网关与 DNS；ICS 公共接口为 LinkPilot-Tun。手机不用代理即可浏览 HTTPS、播放视频和下载。
 4. 从手机分别测试 TCP、UDP/QUIC、DNS 和 IPv6。检查 Core 连接/字节统计，确认流量进入预期线路，而非仅验证 Windows 热点开关。
 5. 比较单线路与多线路的多连接吞吐量，记录热点、上游与 CPU 瓶颈。单连接作为对照，不把多线程测速当作单连接叠加证据。
 6. 停止热点、停止聚合、退出客户端、结束客户端进程、拔掉上游网卡、睡眠恢复：检查手机状态、共享出口和原热点配置。单独终止热点工作进程时确认界面显示失败并进行系统设置检查。
@@ -57,7 +57,7 @@ API 依据：[Windows TetheringWiFiBand](https://learn.microsoft.com/en-us/uwp/a
 - `HotspotConfig.adapter_id` 为可选的物理无线网卡 GUID；省略时沿用 Windows 自动选择。`HotspotAdapters` 只读枚举物理无线网卡，包括未连接的备用网卡，并标记首页选择的上游。手动选择后使用 `CreateFromConnectionProfile(TUNProfile, NetworkAdapter)`；公共接口仍是原 GUID 校验过的 TUN。网卡缺失、禁用、访问失败或驱动不支持时明确拒绝，不暗中换卡。旧加密配置无需迁移，运行中不能修改发射网卡。
 - SOCKS UDP 收包及回包使用 `netip.AddrPort` / `ReadFromUDPAddrPort` / `WriteToUDPAddrPort`，消除客户端地址的逐包堆分配。现有源 IP、端口锁定、IPv6、流上限和流绑定语义保留。
 - 自适应速度策略用独立的 UDP 性能表，只采集成功转发给客户端的下载负载，不将 UDP 训练结果混入 TCP。每秒采样，仍保留 15 秒预热、五个有效窗口、新流数量门槛、最低份额、5 个百分点调整上限和吞吐下降冷却；一条已有 QUIC 流不会被拆分或重新分配。
-- 默认只为多网卡聚合 UDP 套接字请求突发缓冲：每个 association 的中继收发各 1 MiB，每条上游 UDP 流收发各 256 KiB。设置为 best effort，不因系统拒绝缓冲选项而中断连接。显式单网卡和 direct 保持系统默认。`HYPOMUX_UDP_TUNING=off/auto/force` 可用于开发对照，必须设置在启动 Core 的进程环境中；TCP 保留原 `HYPOMUX_TCP_TUNING` 行为。
+- 默认只为多网卡聚合 UDP 套接字请求突发缓冲：每个 association 的中继收发各 1 MiB，每条上游 UDP 流收发各 256 KiB。设置为 best effort，不因系统拒绝缓冲选项而中断连接。显式单网卡和 direct 保持系统默认。`LINKPILOT_UDP_TUNING=off/auto/force` 可用于开发对照，必须设置在启动 Core 的进程环境中；TCP 保留原 `LINKPILOT_TCP_TUNING` 行为。
 - Core 遥测新增 `udp_profile` 与独立 UDP 策略/状态/份额；桌面性能日志保存 UDP profile、有效 TCP/UDP 策略与 UDP 状态，不加入密码或设备身份。
 
 自动回归覆盖协议反馈隔离、空闲与无回复回退、受限候选、绑定变化、UDP lease 回收、旧策略序列、配置加密保存、网卡选择失败与前端保存/启停。`BenchmarkUDPRelayAddressRead` 对比真实环回套接字的两个收包 API：本机 Windows/amd64 测得旧 API 每包 52 B、2 次分配，新 API 为 0 B、0 次分配。该基准含发送和收包系统调用，不代表无线吞吐；运行时间波动不用于宣布手机提速。
@@ -109,7 +109,7 @@ API 参考：[指定私有发射网卡](https://learn.microsoft.com/en-us/uwp/ap
 ## 2026-10-22 系统自动关闭与启动取消
 
 - Windows 移动热点默认开启“节能”：一段时间没有设备连接会自动关闭热点。启动前若 `NetworkOperatorTetheringManager.IsNoConnectionsTimeoutEnabled()` 为真，工作进程调用 `DisableNoConnectionsTimeout()`，并在清理时调用 `EnableNoConnectionsTimeout()` 恢复；用户原本已关闭节能时不做修改，也不会在退出时开启。API 不存在（运行时检测）或调用失败时继续开启热点，只在 `idle_timeout` 记录 `unsupported` / `error`。这是系统级设置，工作进程被强制结束或断电时可能停留在已关闭状态，需要在 Windows 移动热点设置中检查“节能”。
-- 运行中检测到 Windows 将热点关闭（非 HypoMux 请求）时，状态为 `stopped` 并带 `stop_reason=windows_off` 与说明：节能已禁用时提示系统设置、Wi-Fi 开关或睡眠等原因，否则提示节能自动关闭。聚合不受影响，可直接重新开启。原热点配置照常恢复。
+- 运行中检测到 Windows 将热点关闭（非 LinkPilot 请求）时，状态为 `stopped` 并带 `stop_reason=windows_off` 与说明：节能已禁用时提示系统设置、Wi-Fi 开关或睡眠等原因，否则提示节能自动关闭。聚合不受影响，可直接重新开启。原热点配置照常恢复。
 - 启动最长占用 150 秒生命周期锁。现在关闭热点、停止聚合和退出客户端会先取消正在进行的启动：工作进程收到 stdin 关闭后按原有路径撤销热点和共享，再由关闭操作等待清理结果。等待生命周期锁或检查前置条件阶段被取消时不会创建热点会话。前端在启动中允许关闭开关一次，用于取消；取消不显示为错误。
 - 支持日志的 `hotspot/status_changed` 新增 `idle_timeout` 与 `stop_reason`；复制诊断同样包含这两项。
 

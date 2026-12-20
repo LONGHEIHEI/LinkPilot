@@ -1,10 +1,10 @@
 import type { appServices, ConnectionListSnapshot, RoutingRule } from "../platform/services";
 
-// When HypoMux owns the TUN and a proxy client runs as a plain system proxy, the
+// When LinkPilot owns the TUN and a proxy client runs as a plain system proxy, the
 // TUN compatibility bypass sends known proxy cores straight to the system NIC.
 // An explicit process rule outranks that bypass, so routing the running core to
 // aggregation spreads its node connections across adapters. sing-box.exe is
-// absent on purpose: HypoMux's own self-loop guard matches it by name ahead of
+// absent on purpose: LinkPilot's own self-loop guard matches it by name ahead of
 // user rules, so sing-box based clients use the detour chain instead.
 export const CHAIN_TUN_CORE_PROCESSES = [
   // Clash Verge Rev, Mihomo Party, Clash Nyanpasu and other Mihomo clients
@@ -60,7 +60,7 @@ export async function addChainTunProcessRules(routing: RoutingServices): Promise
   return result;
 }
 
-// A chained client (SOCKS5 port) and a core aggregated through HypoMux's TUN
+// A chained client (SOCKS5 port) and a core aggregated through LinkPilot's TUN
 // both show up as live connections owned by the proxy core, which is the most
 // direct proof that the setup works. A third-party sing-box only appears on
 // the ordinary ports, where the desktop keeps its process name.

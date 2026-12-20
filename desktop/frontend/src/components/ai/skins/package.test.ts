@@ -13,7 +13,7 @@ describe("skin packages", () => {
     expect(parseSkin(exportSkin(skin))).toEqual(skin);
   });
   it("accepts explicit directory entries", () => {
-    expect(parseSkin(zipSync({ ...files(), "assets/": new Uint8Array() })).manifest.id).toBe("org.hypomux.starter");
+    expect(parseSkin(zipSync({ ...files(), "assets/": new Uint8Array() })).manifest.id).toBe("org.linkpilot.starter");
   });
   it.each(["../evil.png", "/evil.png", "C:/evil.png", "assets\\evil.png", "assets//evil.png", "https://x/evil.png", "assets/./evil.png", "assets/%2e%2e/evil.png"])("rejects unsafe path %s", path => {
     expect(safePath(path)).toBe(false);

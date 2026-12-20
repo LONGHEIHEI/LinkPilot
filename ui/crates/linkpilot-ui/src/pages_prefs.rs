@@ -10,7 +10,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 
 use cpui::{IconName, Rect, Tone, Ui};
-use hypomux_ipc::{
+use linkpilot_ipc::{
     validate_directory_path, validate_path, validate_url, AppSettings, SettingsSnapshot,
 };
 use serde_json::{json, Value};
@@ -38,7 +38,13 @@ const ALLOWED_UPDATE_CHANNELS: [&str; 2] = ["stable", "preview"];
 const ALLOWED_MATERIALS: [&str; 5] = ["mica", "mica-alt", "acrylic", "transparent", "solid"];
 const ALLOWED_PANEL_MATERIALS: [&str; 2] = ["blur", "solid"];
 const ALLOWED_ACCENTS: [&str; 7] = [
-    "system", "hypomux", "cyan", "purple", "orange", "green", "custom",
+    "system",
+    "linkpilot",
+    "cyan",
+    "purple",
+    "orange",
+    "green",
+    "custom",
 ];
 const ALLOWED_BACKGROUNDS: [&str; 5] = ["system", "builtin", "local", "solid", "gradient"];
 const ALLOWED_PRESETS: [&str; 3] = ["windows-mica", "fluent-solid", "pure-performance"];
@@ -85,7 +91,7 @@ const APPEARANCE_PANEL_OPTIONS: [(&str, &str, &str); 2] =
     [("blur", "模糊", "Blur"), ("solid", "纯色", "Solid")];
 const APPEARANCE_ACCENT_OPTIONS: [(&str, &str, &str); 7] = [
     ("system", "跟随系统", "System"),
-    ("hypomux", "HypoMux 蓝", "HypoMux blue"),
+    ("linkpilot", "LinkPilot 蓝", "LinkPilot blue"),
     ("cyan", "青色", "Cyan"),
     ("purple", "紫色", "Purple"),
     ("orange", "橙色", "Orange"),
@@ -1008,7 +1014,7 @@ impl UiApp {
             });
             ui.column().gap(6).w_fill().children(|ui| {
                 if ui
-                    .switch(&mut autostart_toggle, tr(lang, "开机自动启动 HypoMux", "Start HypoMux at sign-in"))
+                    .switch(&mut autostart_toggle, tr(lang, "开机自动启动 LinkPilot", "Start LinkPilot at sign-in"))
                     .changed()
                 {
                     actions.push(SettingsAction::SetAutostart(autostart_toggle));
@@ -1246,7 +1252,7 @@ impl UiApp {
         if ui
             .alert_dialog(
                 "confirm-settings-migrate",
-                tr(lang, "迁移旧版 HypoMux 配置？", "Migrate legacy HypoMux settings?"),
+                tr(lang, "迁移旧版 LinkPilot 配置？", "Migrate legacy LinkPilot settings?"),
             )
             .description(tr(
                 lang,
@@ -1593,7 +1599,7 @@ impl UiApp {
             panel_material = "blur".into();
         }
         if !ALLOWED_ACCENTS.contains(&accent.as_str()) {
-            accent = "hypomux".into();
+            accent = "linkpilot".into();
         }
         if !ALLOWED_BACKGROUNDS.contains(&background.as_str()) {
             background = "system".into();
@@ -2208,7 +2214,7 @@ impl UiApp {
         }
 
         ui.card().w_fill().children(|ui| {
-            ui.heading(tr(lang, "HypoMux", "HypoMux"));
+            ui.heading(tr(lang, "LinkPilot", "LinkPilot"));
             ui.text(tr(
                 lang,
                 "多网卡聚合与分流桌面客户端",
@@ -2334,8 +2340,8 @@ impl UiApp {
                 ui.badge(tr(lang, "CPUI 独立更新通道", "CPUI update channel")).primary();
                 ui.text(tr(
                     lang,
-                    "仅检查 cpui-update-channel，并只下载 HypoMux-CPUI-Setup-<版本>.exe 与 SHA-256 校验值。",
-                    "Checks only cpui-update-channel and downloads only HypoMux-CPUI-Setup-<version>.exe with its SHA-256 digest.",
+                    "仅检查 linkpilot-cpui-update-channel，并只下载 LinkPilot-CPUI-Setup-<版本>.exe 与 SHA-256 校验值。",
+                    "Checks only linkpilot-cpui-update-channel and downloads only LinkPilot-CPUI-Setup-<version>.exe with its SHA-256 digest.",
                 ))
                 .text_sm()
                 .muted();
@@ -2420,8 +2426,8 @@ impl UiApp {
             } else if update_err.is_none() {
                 ui.text(tr(
                     lang,
-                    "点击“检查更新”从 CPUI 独立更新渠道读取最新版本与 HypoMux-CPUI-Setup-<版本>.exe 安装包，不会下载 Wails 安装包。",
-                    "Choose Check for updates to query the CPUI channel for the latest version and HypoMux-CPUI-Setup-<version>.exe installer. Wails installers are never downloaded.",
+                    "点击“检查更新”从 CPUI 独立更新渠道读取最新版本与 LinkPilot-CPUI-Setup-<版本>.exe 安装包，不会下载 Wails 安装包。",
+                    "Choose Check for updates to query the CPUI channel for the latest version and LinkPilot-CPUI-Setup-<version>.exe installer. Wails installers are never downloaded.",
                 ))
                 .text_sm()
                 .muted();
@@ -2495,8 +2501,8 @@ impl UiApp {
                     "confirm-updater-install",
                     tr(
                         lang,
-                        "运行 CPUI 安装程序并退出 HypoMux？",
-                        "Run CPUI installer and quit HypoMux?",
+                        "运行 CPUI 安装程序并退出 LinkPilot？",
+                        "Run CPUI installer and quit LinkPilot?",
                     ),
                 )
                 .description(if let Some(path) = &downloaded_path {
@@ -2506,8 +2512,8 @@ impl UiApp {
                         path,
                         tr(
                             lang,
-                            "HypoMux 会先退出，验证过的 CPUI 安装程序随后启动；不会安装 Wails 版本。",
-                            "HypoMux quits first and the verified CPUI installer starts afterwards; no Wails installer is used."
+                            "LinkPilot 会先退出，验证过的 CPUI 安装程序随后启动；不会安装 Wails 版本。",
+                            "LinkPilot quits first and the verified CPUI installer starts afterwards; no Wails installer is used."
                         )
                     )
                 } else {
@@ -2878,7 +2884,7 @@ mod tests {
         // Local background without a data URL is only valid when the backend
         // already has a stored background file.
         let mut stored = base.clone();
-        stored["localBackgroundUrl"] = json!("/hypomux/appearance/background?v=abc");
+        stored["localBackgroundUrl"] = json!("/linkpilot/appearance/background?v=abc");
         assert!(validate_appearance_base(&stored, false).is_err());
         assert!(validate_appearance_base(&stored, true).is_ok());
         let mut no_url = base.clone();
@@ -2990,7 +2996,7 @@ mod tests {
             "pure-performance",
             "solid",
             "solid",
-            "hypomux",
+            "linkpilot",
             "#1677D2",
             "solid",
             &mut editor,

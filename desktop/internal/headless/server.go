@@ -100,7 +100,7 @@ type eventNotification struct {
 
 type methodHandler func(ctx context.Context, params json.RawMessage) (any, *RPCError, func())
 
-// Server serves the HypoMux JSON-RPC/JSONL protocol over any reader/writer pair.
+// Server serves the LinkPilot JSON-RPC/JSONL protocol over any reader/writer pair.
 // stdin/stdout are used in production; tests use io.Pipe.
 type Server struct {
 	services  *Services

@@ -1,15 +1,15 @@
 ﻿#requires -Version 5.1
 <#
 .SYNOPSIS
-Diagnose or prepare an installed HypoMux 2.5+ build for an upgrade.
+Diagnose or prepare an installed LinkPilot 2.5+ build for an upgrade.
 .DESCRIPTION
 Default: read-only diagnostics (apart from report files).
--Repair: close the selected HypoMux UI, stop its verified Core service and
+-Repair: close the selected LinkPilot UI, stop its verified Core service and
 processes, invoke signed built-in recovery, clear ReadOnly on Core EXEs only,
 and probe write access without changing file contents.
 Never deletes configuration/cache, resets networking, edits ACLs, disables
 security software, or stops another proxy. No automatic download or install.
-Run as the SAME Windows user who uses HypoMux, elevated for -Repair.
+Run as the SAME Windows user who uses LinkPilot, elevated for -Repair.
 Exit codes: 0 = completed; 1 = error or unresolved file access; 2 = cancelled.
 #>
 [CmdletBinding()]
@@ -21,7 +21,7 @@ param(
     [switch]$NoPause,
     [ValidatePattern('^S-1-[0-9-]+$')]
     [string]$ExpectedUserSid,
-    [string]$ReportDir = (Join-Path $env:TEMP ('HypoMux-Upgrade-' + [guid]::NewGuid().ToString('N')))
+    [string]$ReportDir = (Join-Path $env:TEMP ('LinkPilot-Upgrade-' + [guid]::NewGuid().ToString('N')))
 )
 
 Set-StrictMode -Version Latest
@@ -38,9 +38,9 @@ if ($ExpectedUserSid -and $ExpectedUserSid -ne $currentUserSid) {
 if ($Repair) { $Mode = 'Repair' }
 if ($Mode -eq 'Menu') {
     Write-Host ''
-    Write-Host '========== HypoMux 升级检查与修复工具 ==========' -ForegroundColor Cyan
+    Write-Host '========== LinkPilot 升级检查与修复工具 ==========' -ForegroundColor Cyan
     Write-Host '  1. 检查环境（不停止程序、不修改网络）'
-    Write-Host '  2. 修复清理（停止 HypoMux，恢复其网络设置，检查文件占用）'
+    Write-Host '  2. 修复清理（停止 LinkPilot，恢复其网络设置，检查文件占用）'
     Write-Host '  0. 退出'
     Write-Host '不会删除配置或缓存，不会重置整个网络，不会关闭 Clash 或杀毒软件。'
     do { $choice = Read-Host '请输入 1、2 或 0' } while ($choice -notin @('1', '2', '0'))
@@ -97,7 +97,7 @@ function Assert-SignedRecovery([string]$Path) {
 }
 
 function Get-OwnedProcesses([string[]]$Paths) {
-    foreach ($process in @(Get-Process -Name hypomux,hypomux-engine -ErrorAction SilentlyContinue)) {
+    foreach ($process in @(Get-Process -Name linkpilot,linkpilot-engine -ErrorAction SilentlyContinue)) {
         try { $processPath = $process.Path } catch { $processPath = $null }
         if (-not $processPath) {
             throw "无法核实进程路径： $($process.ProcessName) PID=$($process.Id); 不会仅凭进程名强制结束进程。"
@@ -113,7 +113,7 @@ function Stop-OwnedProcess($Process, [string[]]$Paths) {
         if ($Paths -notcontains [IO.Path]::GetFullPath($Process.Path)) {
             throw '进程路径发生变化。'
         }
-        Write-Host "正在停止已核实路径的 HypoMux 进程 PID=$($Process.Id): $($Process.Path)"
+        Write-Host "正在停止已核实路径的 LinkPilot 进程 PID=$($Process.Id): $($Process.Path)"
         $Process.Kill()
         if (-not $Process.WaitForExit(10000)) { throw '进程未在 10 秒内退出。' }
     } catch { throw "无法停止进程 PID=$($Process.Id): $($_.Exception.Message)" }
@@ -152,8 +152,8 @@ try {
     if (-not $InstallDir) {
         $candidates = @(
             foreach ($key in @(
-                'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\HypoMux',
-                'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\HypoMux'
+                'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LinkPilot',
+                'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LinkPilot'
             )) {
                 if (Test-Path $key) {
                     Get-ItemPropertyValue -LiteralPath $key -Name InstallLocation -ErrorAction SilentlyContinue
@@ -161,24 +161,24 @@ try {
             }
         ) | Where-Object { $_ } | Sort-Object -Unique
         if (@($candidates).Count -ne 1) {
-            Write-Host '未能唯一识别安装目录。请输入现有 HypoMux 的安装文件夹，例如 C:\Program Files\HypoMux。'
+            Write-Host '未能唯一识别安装目录。请输入现有 LinkPilot 的安装文件夹，例如 C:\Program Files\LinkPilot。'
             $InstallDir = (Read-Host '安装目录（直接回车取消）').Trim().Trim('"')
             if (-not $InstallDir) { throw '未选择安装目录，已停止。' }
         } else { $InstallDir = @($candidates)[0] }
     }
     $InstallDir = Assert-LocalPath $InstallDir
-    $desktopExe = Join-Path $InstallDir 'hypomux.exe'
-    $appCore = Join-Path $InstallDir 'bin\hypomux-engine.exe'
-    $protectedCore = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'HypoMux\Core\bin\hypomux-engine.exe'
+    $desktopExe = Join-Path $InstallDir 'linkpilot.exe'
+    $appCore = Join-Path $InstallDir 'bin\linkpilot-engine.exe'
+    $protectedCore = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'LinkPilot\Core\bin\linkpilot-engine.exe'
     $protectedCore = Assert-LocalPath $protectedCore
     foreach ($path in @($desktopExe, $appCore)) {
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "缺少预期的 Wails 安装文件： $path" }
         $null = Assert-LocalPath $path
     }
     $desktopVersion = (Get-Item -LiteralPath $desktopExe).VersionInfo
-    if ($desktopVersion.ProductName -ne 'HypoMux' -or $desktopVersion.FileMajorPart -lt 2 -or
+    if ($desktopVersion.ProductName -ne 'LinkPilot' -or $desktopVersion.FileMajorPart -lt 2 -or
         ($desktopVersion.FileMajorPart -eq 2 -and $desktopVersion.FileMinorPart -lt 5)) {
-        throw '本工具仅支持 HypoMux Wails 2.5 及以后版本，旧版需要单独处理。'
+        throw '本工具仅支持 LinkPilot Wails 2.5 及以后版本，旧版需要单独处理。'
     }
     $corePaths = @($appCore, $protectedCore) | Sort-Object -Unique
     $ownedPaths = @($desktopExe) + $corePaths
@@ -189,7 +189,7 @@ try {
             Write-Host "文件： $path；属性=$($item.Attributes)；数字签名=$((Get-AuthenticodeSignature -LiteralPath $path).Status)"
         }
     }
-    $serviceInfo = Get-CimInstance Win32_Service -Filter "Name='HypoMuxCore'"
+    $serviceInfo = Get-CimInstance Win32_Service -Filter "Name='LinkPilotCore'"
     if ($serviceInfo) {
         Write-Host "服务：状态=$($serviceInfo.State)；启动类型=$($serviceInfo.StartMode)；路径=$($serviceInfo.PathName)"
         $expectedCommands = foreach ($path in $corePaths) { "$path service"; ('"' + $path + '" service') }
@@ -203,17 +203,17 @@ try {
     if ($Repair) {
         $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
         if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-            throw '请使用运行 HypoMux 的同一个 Windows 账户，以管理员身份启动本工具。'
+            throw '请使用运行 LinkPilot 的同一个 Windows 账户，以管理员身份启动本工具。'
         }
         Assert-SignedRecovery $desktopExe
         $recoveryCore = if (Test-Path -LiteralPath $protectedCore -PathType Leaf) { $protectedCore } else { $appCore }
         Assert-SignedRecovery $recoveryCore
         $currentSession = (Get-Process -Id $PID).SessionId
         if (@($owned | Where-Object { $_.SessionId -ne 0 -and $_.SessionId -ne $currentSession }).Count) {
-            throw '其他 Windows 会话中正在运行 HypoMux，请让对应用户先退出。'
+            throw '其他 Windows 会话中正在运行 LinkPilot，请让对应用户先退出。'
         }
-        Write-Host '请先取消并关闭所有 HypoMux 安装器；尽量先正常停止加速。'
-        Write-Host '修复会停止本安装目录的 HypoMux 和 Core，正在进行的下载可能断开。'
+        Write-Host '请先取消并关闭所有 LinkPilot 安装器；尽量先正常停止加速。'
+        Write-Host '修复会停止本安装目录的 LinkPilot 和 Core，正在进行的下载可能断开。'
         Write-Host '不会删除配置或缓存，不会重置网络、修改目录权限或关闭安全软件。'
         if ((Read-Host '确认已关闭安装器并同意修复，请输入“确认”') -cne '确认') {
             $exitCode = 2
@@ -223,7 +223,7 @@ try {
                 if (-not $process.WaitForExit(5000)) { Stop-OwnedProcess $process @($desktopExe) }
             }
             if ($serviceInfo) {
-                $service = Get-Service -Name HypoMuxCore
+                $service = Get-Service -Name LinkPilotCore
                 if ($service.Status -ne 'Stopped') {
                     $service.Stop()
                     $service.WaitForStatus([ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(25))

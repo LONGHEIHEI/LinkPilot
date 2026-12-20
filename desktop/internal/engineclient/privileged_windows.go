@@ -24,8 +24,8 @@ import (
 
 const (
 	sessionProtocol        = 2
-	sessionAuthKind        = "hypomux.core.authenticate"
-	sessionReadyKind       = "hypomux.host.ready"
+	sessionAuthKind        = "linkpilot.core.authenticate"
+	sessionReadyKind       = "linkpilot.host.ready"
 	seeMaskNoCloseProcess  = 0x00000040
 	maxSessionMessageBytes = 4096
 	// coreTerminateWait bounds how long a failed launch waits for the core
@@ -137,7 +137,7 @@ func createAuthenticatedPipe() (*namedPipeServer, error) {
 	// process pinning (the host checks the client PID and image, the elevated
 	// core checks the pipe server image), so no credential travels on a
 	// command line that same-user processes can read.
-	name := `\\.\pipe\HypoMux-Core-` + hex.EncodeToString(random)
+	name := `\\.\pipe\LinkPilot-Core-` + hex.EncodeToString(random)
 
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {

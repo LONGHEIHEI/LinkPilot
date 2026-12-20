@@ -63,9 +63,9 @@ TUN resources, stops the sole outbound pool, and moves the engine to `failed`.
 
 Cleanup is intentionally narrower than a generic VPN sweep:
 
-- only default routes whose interface alias is exactly `HypoMux-Tun`;
+- only default routes whose interface alias is exactly `LinkPilot-Tun`;
 - both `0.0.0.0/0` and `::/0`;
-- only network devices whose friendly name is exactly `HypoMux-Tun` and whose
+- only network devices whose friendly name is exactly `LinkPilot-Tun` and whose
   instance ID identifies Wintun.
 
 The command does not remove other VPN adapters and does not perform an
@@ -80,7 +80,7 @@ activation, after every process exit, during `tun.deactivate`, during
 The Go host always stops resources in this order:
 
 1. close the Job/terminate the owned sing-box process tree;
-2. remove the exact HypoMux TUN default routes and Wintun device;
+2. remove the exact LinkPilot TUN default routes and Wintun device;
 3. close all Go TUN TCP/UDP listeners and flows;
 4. transition the engine to `stopped`, or `failed` if cleanup could not be
    completed.
@@ -111,9 +111,9 @@ consumed unchanged by the future WPF client.
 ## Rollback boundary
 
 The default `auto` backend selects this lifecycle when the complete capability
-set is negotiated. `HYPOMUX_NETWORK_BACKEND=python` selects the complete
+set is negotiated. `LINKPILOT_NETWORK_BACKEND=python` selects the complete
 Python pool and `TunManager` before resource acquisition, while
-`HYPOMUX_NETWORK_BACKEND=go` turns a missing capability into a visible
+`LINKPILOT_NETWORK_BACKEND=go` turns a missing capability into a visible
 pre-acquisition failure. Once the Go pool starts, all subsequent failures use
 Go rollback; no mixed-owner retry is allowed.
 

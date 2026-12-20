@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform"
 	"golang.org/x/net/idna"
 )
 
@@ -30,7 +30,7 @@ const (
 	RoutingBatchConflict  = "conflict"
 	RoutingBatchInvalid   = "invalid"
 
-	RoutingBackupFormat  = "hypomux-routing-rules"
+	RoutingBackupFormat  = "linkpilot-routing-rules"
 	RoutingBackupVersion = 3
 )
 
@@ -450,7 +450,7 @@ func (s *RoutingRuleService) ListProcessChoices() ([]RunningProcess, error) {
 }
 
 func (s *RoutingRuleService) Import() (RoutingSnapshot, error) {
-	path, err := s.desktop.OpenJSONFile("导入 HypoMux 分流规则")
+	path, err := s.desktop.OpenJSONFile("导入 LinkPilot 分流规则")
 	if err != nil {
 		return RoutingSnapshot{}, fmt.Errorf("打开导入文件失败：%w", err)
 	}
@@ -504,7 +504,7 @@ func (s *RoutingRuleService) ExportOrdered(rules []RoutingRule, order []string) 
 	if err != nil {
 		return "", err
 	}
-	path, err := s.desktop.SaveJSONFile("导出 HypoMux 分流规则", "hypomux-rules.json")
+	path, err := s.desktop.SaveJSONFile("导出 LinkPilot 分流规则", "linkpilot-rules.json")
 	if err != nil {
 		return "", fmt.Errorf("打开导出位置失败：%w", err)
 	}

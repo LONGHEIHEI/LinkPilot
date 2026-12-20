@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	CoreServiceName     = "HypoMuxCore"
-	CoreServicePipeName = `\\.\pipe\HypoMux-Core-Service`
+	CoreServiceName     = "LinkPilotCore"
+	CoreServicePipeName = `\\.\pipe\LinkPilot-Core-Service`
 )
 
 type windowsServiceLauncher struct{}
@@ -73,24 +73,24 @@ func (windowsServiceLauncher) Launch(ctx context.Context, _ string) (*coreSessio
 func allowAutomaticCoreFallbackPath(path string) error {
 	desktopPath, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("读取 HypoMux 安装路径失败：%w", err)
+		return fmt.Errorf("读取 LinkPilot 安装路径失败：%w", err)
 	}
 	actualInfo, err := os.Stat(path)
 	if err != nil {
 		return fmt.Errorf("待启动 Core 不可用：%w", err)
 	}
 	if !actualInfo.Mode().IsRegular() {
-		return errors.New("待启动 Core 不是当前 HypoMux 安装目录中的 bin\\hypomux-engine.exe")
+		return errors.New("待启动 Core 不是当前 LinkPilot 安装目录中的 bin\\linkpilot-engine.exe")
 	}
 	// The packaged layout keeps the desktop binary in <install> with
-	// bin\hypomux-engine.exe beside it; development builds place the desktop
+	// bin\linkpilot-engine.exe beside it; development builds place the desktop
 	// binary and the engine in one directory. Either way the engine must be a
 	// file in this desktop executable's own directory: a path chosen through
 	// the environment or a directory scan is refused even when the name fits.
 	desktopDir := filepath.Dir(desktopPath)
 	for _, candidate := range []string{
-		filepath.Join(desktopDir, "bin", "hypomux-engine.exe"),
-		filepath.Join(desktopDir, "hypomux-engine.exe"),
+		filepath.Join(desktopDir, "bin", "linkpilot-engine.exe"),
+		filepath.Join(desktopDir, "linkpilot-engine.exe"),
 	} {
 		expectedInfo, err := os.Stat(candidate)
 		if err != nil || !expectedInfo.Mode().IsRegular() {
@@ -100,7 +100,7 @@ func allowAutomaticCoreFallbackPath(path string) error {
 			return nil
 		}
 	}
-	return errors.New("待启动 Core 不是当前 HypoMux 安装目录中的 bin\\hypomux-engine.exe")
+	return errors.New("待启动 Core 不是当前 LinkPilot 安装目录中的 bin\\linkpilot-engine.exe")
 }
 
 func allowServicePostHandshakeFallback(session *coreSession, cause error) bool {
@@ -136,7 +136,7 @@ func queryCoreService() (pid int, installed bool, err error) {
 		return 0, false, nil
 	}
 	if err != nil {
-		return 0, false, fmt.Errorf("查询 HypoMux Core Service 失败：%w", err)
+		return 0, false, fmt.Errorf("查询 LinkPilot Core Service 失败：%w", err)
 	}
 	defer windows.CloseServiceHandle(service)
 
@@ -150,7 +150,7 @@ func queryCoreService() (pid int, installed bool, err error) {
 		&needed,
 	)
 	if err != nil {
-		return 0, true, fmt.Errorf("读取 HypoMux Core Service 状态失败：%w", err)
+		return 0, true, fmt.Errorf("读取 LinkPilot Core Service 状态失败：%w", err)
 	}
 	if status.CurrentState != windows.SERVICE_RUNNING || status.ProcessId == 0 {
 		return 0, true, nil
@@ -180,7 +180,7 @@ func connectCoreServicePipe(ctx context.Context, expectedPID int) (pipeFile, err
 			break
 		}
 		if !errors.Is(err, windows.ERROR_PIPE_BUSY) && !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
-			return nil, fmt.Errorf("连接 HypoMux Core Service 管道失败：%w", err)
+			return nil, fmt.Errorf("连接 LinkPilot Core Service 管道失败：%w", err)
 		}
 		select {
 		case <-ctx.Done():

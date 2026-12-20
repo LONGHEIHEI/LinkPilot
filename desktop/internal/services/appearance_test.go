@@ -17,7 +17,7 @@ import (
 )
 
 func TestAppearancePersistsBackgroundOutsideJSONAndReloadsIt(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	service := NewAppearanceService()
 	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
 	if err != nil {
@@ -85,7 +85,7 @@ func TestAppearancePersistsBackgroundOutsideJSONAndReloadsIt(t *testing.T) {
 }
 
 func TestAppearanceExposesStoredBackgroundPathWithoutPersistingIt(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	service := NewAppearanceService()
 	png := appearanceTestImage(t, color.RGBA{G: 200, A: 255})
 	loaded, err := service.Save(`{"backgroundSource":"local","localBackgroundPath":"C:\\forged\\wallpaper.png","localBackgroundUrl":"data:image/png;base64,` + base64.StdEncoding.EncodeToString(png) + `"}`)
@@ -139,7 +139,7 @@ func TestAppearanceExposesStoredBackgroundPathWithoutPersistingIt(t *testing.T) 
 }
 
 func TestAppearanceImportBackgroundStripsLocalBackgroundPath(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	service := NewAppearanceService()
 	source := filepath.Join(t.TempDir(), "wallpaper.png")
 	if err := os.WriteFile(source, appearanceTestImage(t, color.RGBA{R: 10, G: 20, B: 30, A: 255}), 0o600); err != nil {
@@ -173,7 +173,7 @@ func TestAppearanceImportBackgroundStripsLocalBackgroundPath(t *testing.T) {
 }
 
 func TestAppearanceRequiresBytesForFirstLocalBackgroundSave(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	service := NewAppearanceService()
 	_, err := service.Save(`{"backgroundSource":"local","mode":"dark"}`)
 	if err == nil || !strings.Contains(err.Error(), "本地背景设置缺少图片数据") {
@@ -182,7 +182,7 @@ func TestAppearanceRequiresBytesForFirstLocalBackgroundSave(t *testing.T) {
 }
 
 func TestAppearanceUsesActualBackgroundTypeWhenMIMEIsWrong(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	service := NewAppearanceService()
 	png := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 	loaded, err := service.Save(`{"backgroundSource":"local","localBackgroundUrl":"data:image/jpeg;base64,` + png + `"}`)
@@ -220,7 +220,7 @@ func appearanceTestPayload(content []byte) string {
 }
 
 func TestAppearanceJSONFailurePreservesOldBackgroundAndRestart(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	service := NewAppearanceService()
 	oldImage := appearanceTestImage(t, color.RGBA{B: 255, A: 255})
 	newImage := appearanceTestImage(t, color.RGBA{R: 255, A: 255})
@@ -266,7 +266,7 @@ func TestAppearanceJSONFailurePreservesOldBackgroundAndRestart(t *testing.T) {
 }
 
 func TestAppearanceSuccessfulReplacementAndLegacyBackground(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	service := NewAppearanceService()
 	oldImage := appearanceTestImage(t, color.RGBA{B: 255, A: 255})
 	legacy := appearanceDocument{Version: 1, Settings: map[string]any{"backgroundSource": "local"}, BackgroundFile: "background.png", BackgroundSHA256: "legacy-hash"}

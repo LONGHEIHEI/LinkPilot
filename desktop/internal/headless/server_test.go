@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/services"
 )
 
 type rpcMessage struct {
@@ -131,7 +131,7 @@ func (s *testSession) handshake() rpcMessage {
 func newTestServices(t *testing.T) (*Services, string) {
 	t.Helper()
 	dir := t.TempDir()
-	t.Setenv("HYPOMUX_DATA_DIR", dir)
+	t.Setenv("LINKPILOT_DATA_DIR", dir)
 	defaults := services.DefaultSettings()
 	defaults.Language = "en"
 	defaults.Mode = "proxy"
@@ -292,7 +292,7 @@ func TestRealServiceSnapshots(t *testing.T) {
 		t.Fatalf("appearance payload missing fixture preset: %q", appearance.Payload)
 	}
 
-	// engine.snapshot depends on the HypoMuxCore service. In an environment
+	// engine.snapshot depends on the LinkPilotCore service. In an environment
 	// without it the call must fail with the structured engine_unavailable
 	// error rather than crash or hang the protocol.
 	engineMsg := session.call(9, "engine.snapshot", nil, 12000)

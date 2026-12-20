@@ -1,4 +1,4 @@
-# HypoMux 正式视觉重构审查
+# LinkPilot 正式视觉重构审查
 
 > 审查日期：2026-07-31
 > 适用范围：`desktop` Wails 客户端

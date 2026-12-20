@@ -188,7 +188,7 @@ describe("AI assistant", () => {
     await screen.findByText("test-model");
     rerender(<AIAssistant open workspace={false} page="routing" onOpenChange={onOpenChange} />);
     expect(screen.getByText("Viewing: Routing rules")).toBeTruthy();
-    window.dispatchEvent(new CustomEvent("hypomux:ai-selection", { detail: { page: "routing", selection: '[{"value":"cs2.exe"}]' } }));
+    window.dispatchEvent(new CustomEvent("linkpilot:ai-selection", { detail: { page: "routing", selection: '[{"value":"cs2.exe"}]' } }));
     await screen.findByText("Rules selected");
     fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "make this direct" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));

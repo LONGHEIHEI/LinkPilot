@@ -42,7 +42,7 @@ func TestHotspotStatusLoggingIsDeduplicatedAndPrivate(t *testing.T) {
 }
 
 func TestHotspotConfigValidation(t *testing.T) {
-	valid := HotspotConfig{SSID: "HypoMux 手机", Password: "safe-'$`password", Band: "auto"}
+	valid := HotspotConfig{SSID: "LinkPilot 手机", Password: "safe-'$`password", Band: "auto"}
 	if err := validateHotspotConfig(valid); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestHotspotRetryRechecksLivePrerequisitesAfterFailedCleanup(t *testing.T) {
 	s := &EngineService{lifecycleGate: make(chan struct{}, 1), hotspot: &hotspotSession{
 		done: done, status: HotspotStatus{State: "failed", CleanupComplete: false, Message: "old cleanup error"},
 	}}
-	_, err := s.StartHotspot(HotspotConfig{SSID: "HypoMux", Password: "password123", Band: "auto"})
+	_, err := s.StartHotspot(HotspotConfig{SSID: "LinkPilot", Password: "password123", Band: "auto"})
 	if err == nil || !strings.Contains(err.Error(), "TUN 模式") {
 		t.Fatalf("retry should reach live prerequisites, got %v", err)
 	}
@@ -88,7 +88,7 @@ func TestHotspotRetryRechecksLivePrerequisitesAfterFailedCleanup(t *testing.T) {
 
 // Exercise the real subprocess/pipe lifecycle without changing host networking.
 func TestHotspotWorkerProcess(t *testing.T) {
-	mode := os.Getenv("HYPOMUX_HOTSPOT_TEST_WORKER")
+	mode := os.Getenv("LINKPILOT_HOTSPOT_TEST_WORKER")
 	if mode == "" {
 		return
 	}
@@ -103,7 +103,7 @@ func TestHotspotWorkerProcess(t *testing.T) {
 		_ = encoder.Encode(map[string]string{"kind": "inspect_sharing"})
 		line, _ := input.ReadBytes('\n')
 		var reply hotspotSharingReply
-		if json.Unmarshal(line, &reply) != nil || reply.Error != "" || len(reply.Connections) != 2 || reply.Connections[0].Name != "HypoMux-Tun" {
+		if json.Unmarshal(line, &reply) != nil || reply.Error != "" || len(reply.Connections) != 2 || reply.Connections[0].Name != "LinkPilot-Tun" {
 			os.Exit(4)
 		}
 	}
@@ -138,11 +138,11 @@ func TestHotspotWorkerProcess(t *testing.T) {
 func launchTestHotspot(t *testing.T, mode string, timeout time.Duration) (*hotspotSession, error) {
 	t.Helper()
 	command := exec.Command(os.Args[0], "-test.run=^TestHotspotWorkerProcess$")
-	command.Env = append(os.Environ(), "HYPOMUX_HOTSPOT_TEST_WORKER="+mode)
+	command.Env = append(os.Environ(), "LINKPILOT_HOTSPOT_TEST_WORKER="+mode)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	return launchHotspot(ctx, command, HotspotConfig{SSID: "HypoMux 手机", Password: "safe-'$`password", Band: "auto"}, func(context.Context) hotspotSharingReply {
-		return hotspotSharingReply{Connections: []hotspotSharingConnection{{Name: "HypoMux-Tun", Role: 0}, {Name: "Wi-Fi Direct", Role: 1}}}
+	return launchHotspot(ctx, command, HotspotConfig{SSID: "LinkPilot 手机", Password: "safe-'$`password", Band: "auto"}, func(context.Context) hotspotSharingReply {
+		return hotspotSharingReply{Connections: []hotspotSharingConnection{{Name: "LinkPilot-Tun", Role: 0}, {Name: "Wi-Fi Direct", Role: 1}}}
 	})
 }
 
@@ -163,7 +163,7 @@ func TestHotspotWorkerStopsOnPipeClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !h.snapshot().SharingVerified || h.snapshot().SSID != "HypoMux 手机" {
+	if !h.snapshot().SharingVerified || h.snapshot().SSID != "LinkPilot 手机" {
 		t.Fatal(h.snapshot())
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -277,7 +277,7 @@ func TestHotspotWorkerRejectsWrongSharedEgress(t *testing.T) {
 
 func TestHotspotPublishesStartingSessionBeforeReadiness(t *testing.T) {
 	command := exec.Command(os.Args[0], "-test.run=^TestHotspotWorkerProcess$")
-	command.Env = append(os.Environ(), "HYPOMUX_HOTSPOT_TEST_WORKER=normal")
+	command.Env = append(os.Environ(), "LINKPILOT_HOTSPOT_TEST_WORKER=normal")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	observed := false
@@ -341,7 +341,7 @@ func TestHotspotWorkerCrashClearsVerifiedState(t *testing.T) {
 
 func TestHotspotStartCancelRollsBackPendingWorker(t *testing.T) {
 	command := exec.Command(os.Args[0], "-test.run=^TestHotspotWorkerProcess$")
-	command.Env = append(os.Environ(), "HYPOMUX_HOTSPOT_TEST_WORKER=unverified")
+	command.Env = append(os.Environ(), "LINKPILOT_HOTSPOT_TEST_WORKER=unverified")
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(300*time.Millisecond, cancel)
 	h, err := launchHotspot(ctx, command, HotspotConfig{SSID: "test", Password: "safe-'$`password", Band: "auto"})
@@ -363,7 +363,7 @@ func TestHotspotStopCancelsStartWaitingForLifecycle(t *testing.T) {
 	s.lifecycleGate <- struct{}{}
 	result := make(chan error, 1)
 	go func() {
-		_, err := s.StartHotspot(HotspotConfig{SSID: "HypoMux", Password: "password123", Band: "auto"})
+		_, err := s.StartHotspot(HotspotConfig{SSID: "LinkPilot", Password: "password123", Band: "auto"})
 		result <- err
 	}()
 	deadline := time.Now().Add(5 * time.Second)

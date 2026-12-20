@@ -1,4 +1,4 @@
-# HypoMux Wails v3 迁移计划
+# LinkPilot Wails v3 迁移计划
 
 > 原则：功能与生命周期完整迁移，视觉全新设计；小步交付，每阶段有独立退出门禁。
 
@@ -60,7 +60,7 @@
 1. 建立独立 `desktop/`，不触碰现有 WPF。
 2. 锁定 Wails v3 Alpha、React、Vite、Fluent UI 版本。
 3. 建立 `platform` 接口和 Wails 适配器，即使原型只有 Window/Tray。
-4. 建立 FluentProvider 和 HypoMux 主题。
+4. 建立 FluentProvider 和 LinkPilot 主题。
 5. 实现标题栏与紧凑导航。
 6. 实现首页信息层级和两张模拟网卡。
 7. 实现模拟状态机和克制动效。
@@ -286,4 +286,4 @@ P0 文档、P1 技术原型、首页/聚合控制、分流规则和 P6 网络体
 
 P7 第二小批已完成 `CoreLauncher`、按需 `runas`、受限命名管道、双向 PID 校验、一次性令牌和 UAC 取消错误映射，证据记录在 `../validation/wails/batch-e.md`。P7 第三小批删除了重复权限确认 Dialog，完成真实风险 Dialog、取消 Toast 和“Service 优先、未安装时 runas 回退”的客户端边界，证据记录在 `../validation/wails/batch-f.md`。Wails/WebView2 Host 始终保持普通权限。
 
-P7 的 `HypoMuxCore` Windows Service 宿主、服务端 Named Pipe ACL/身份校验、安装/升级/卸载注册、WFP/BFE 最小修复和动态 DNS 豁免已经接线；TUN 外部联网证据、单次兼容重启和看门狗已有真实服务路径但仍需异常设备矩阵。下一批集中执行签名安装包、服务升级/卸载、真实 UAC 和网络恢复验收。未完成恢复矩阵前不得把 TUN 标记为 Verified。
+P7 的 `LinkPilotCore` Windows Service 宿主、服务端 Named Pipe ACL/身份校验、安装/升级/卸载注册、WFP/BFE 最小修复和动态 DNS 豁免已经接线；TUN 外部联网证据、单次兼容重启和看门狗已有真实服务路径但仍需异常设备矩阵。下一批集中执行签名安装包、服务升级/卸载、真实 UAC 和网络恢复验收。未完成恢复矩阵前不得把 TUN 标记为 Verified。

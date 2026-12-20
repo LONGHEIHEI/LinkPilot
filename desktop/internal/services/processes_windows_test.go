@@ -81,14 +81,14 @@ func TestListRunningProcessChoicesReturnsValidIcons(t *testing.T) {
 }
 
 func TestGenericAndUnavailableProcessIconsUseFallback(t *testing.T) {
-	generic := loadProcessIcon("hypomux-test-generic.exe", true)
+	generic := loadProcessIcon("linkpilot-test-generic.exe", true)
 	if generic == nil {
 		t.Fatal("Windows Shell did not return its generic executable icon")
 	}
 	if !isGenericProcessIcon(generic) {
 		t.Fatal("Windows generic executable icon was not recognized")
 	}
-	if icon := processIconDataURL(`Z:\hypomux-does-not-exist\missing.exe`); icon != "" {
+	if icon := processIconDataURL(`Z:\linkpilot-does-not-exist\missing.exe`); icon != "" {
 		t.Fatal("unavailable executable unexpectedly returned a custom icon")
 	}
 }

@@ -172,7 +172,7 @@ func TestAuthenticatedPipeRejectsUnexpectedClientImage(t *testing.T) {
 
 	// The pinned executable exists but is not the connecting process's image,
 	// which is exactly what a reused PID or forged client looks like.
-	other, err := os.CreateTemp(t.TempDir(), "hypomux-other-*.exe")
+	other, err := os.CreateTemp(t.TempDir(), "linkpilot-other-*.exe")
 	if err != nil {
 		t.Fatal(err)
 	}

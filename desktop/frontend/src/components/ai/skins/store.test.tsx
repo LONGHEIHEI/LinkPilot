@@ -61,7 +61,7 @@ it("migrates the legacy shared size without coupling later adjustments", async (
   const { result } = renderHook(useSkins);
   await act(() => installSkin(skin));
   await new Promise<void>((resolve, reject) => {
-    const request = indexedDB.open("hypomux-companion-skins", 1);
+    const request = indexedDB.open("linkpilot-companion-skins", 1);
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const db = request.result, tx = db.transaction("items", "readwrite");

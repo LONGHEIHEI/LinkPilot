@@ -42,7 +42,7 @@ def policy_routes(state):
         return (route['InterfaceAlias'] == 'Teredo Tunneling Pseudo-Interface'
                 and route['Protocol'] == 2 and route['DestinationPrefix'].endswith('/128'))
     return sorted(json.dumps(r, sort_keys=True) for r in state['routes']
-                  if r['InterfaceAlias'] != 'HypoMux-Tun' and not generated_teredo_host(r))
+                  if r['InterfaceAlias'] != 'LinkPilot-Tun' and not generated_teredo_host(r))
 
 
 def restored_snapshot(before):
@@ -60,7 +60,7 @@ def route_difference(before, after):
 
 
 def require_restored(before, after):
-    require(not any(a['Name'] == 'HypoMux-Tun' for a in after['adapters']), 'owned HypoMux-Tun remains')
+    require(not any(a['Name'] == 'LinkPilot-Tun' for a in after['adapters']), 'owned LinkPilot-Tun remains')
     require(policy_routes(before) == policy_routes(after), 'foreign/physical or Teredo policy routes changed')
     for adapter in before['adapters']:
         if adapter['Status'] == 'Up':
@@ -143,7 +143,7 @@ def main():
                 'configured physical source is no longer preferred')
         before = snapshot()
         report['before'] = before
-        require(not any(a['Name'] == 'HypoMux-Tun' for a in before['adapters']), 'refuse to disturb an existing HypoMux TUN')
+        require(not any(a['Name'] == 'LinkPilot-Tun' for a in before['adapters']), 'refuse to disturb an existing LinkPilot TUN')
         report['core_sha256'] = hashlib.sha256(pathlib.Path(prepared['core']).read_bytes()).hexdigest()
         core = Core(prepared['core'], output)
         hello = core.call('engine.hello')
@@ -178,10 +178,10 @@ def main():
         require(state['tun']['state'] == 'running' and (family == 'IPv4' or not state.get('ipv4_only_fallback', False)), 'strict activation failed or IPv6 fell back')
         record('strict_ipv6_tun_activate', state)
         report['running'] = snapshot()
-        require(any(a['Name'] == 'HypoMux-Tun' and a['Status'] == 'Up' for a in report['running']['adapters']), 'owned TUN is not active')
+        require(any(a['Name'] == 'LinkPilot-Tun' and a['Status'] == 'Up' for a in report['running']['adapters']), 'owned TUN is not active')
         if prepared.get('tun_mtu'):
             require(prepared['tun_mtu'] == 1280, 'only the explicit IPv6 minimum MTU test is supported')
-            mtu = powershell("Set-NetIPInterface -InterfaceAlias 'HypoMux-Tun' -AddressFamily IPv6 -NlMtuBytes 1280 -PolicyStore ActiveStore -ErrorAction Stop; Get-NetIPInterface -InterfaceAlias 'HypoMux-Tun' -AddressFamily IPv6 -PolicyStore ActiveStore | Select-Object InterfaceIndex,NlMtu | ConvertTo-Json -Compress")
+            mtu = powershell("Set-NetIPInterface -InterfaceAlias 'LinkPilot-Tun' -AddressFamily IPv6 -NlMtuBytes 1280 -PolicyStore ActiveStore -ErrorAction Stop; Get-NetIPInterface -InterfaceAlias 'LinkPilot-Tun' -AddressFamily IPv6 -PolicyStore ActiveStore | Select-Object InterfaceIndex,NlMtu | ConvertTo-Json -Compress")
             require(mtu['NlMtu'] == 1280, 'owned IPv6 TUN MTU did not change to 1280: ' + repr(mtu))
             record('owned_tun_ipv6_minimum_mtu', mtu)
         config = json.loads(config_path.read_text(encoding='utf-8'))
@@ -197,7 +197,7 @@ def main():
             reply = json.loads(udp_result.stdout)
             require(reply['event'] == 'udp_reply' and reply['request_verified'] and reply['peer'] == udp_target,
                     'independent UDP reply identity/correlation mismatch')
-            require(reply['source'].startswith(source_prefix), 'independent UDP bypassed the HypoMux TUN')
+            require(reply['source'].startswith(source_prefix), 'independent UDP bypassed the LinkPilot TUN')
             udp_telemetry = core.call('engine.telemetry', {'include_connections': True})
             udp_flows = [c for c in udp_telemetry.get('active_connections', [])
                          if c.get('adapter') == adapter['name'] and c.get('remote') == udp_target]
@@ -211,7 +211,7 @@ def main():
         )
         connected = json.loads(child.stdout.readline())
         require(connected['event'] == 'connected' and connected['certificate_verified'], 'independent client failed TLS verification')
-        require(connected['source'].startswith(source_prefix), 'independent client bypassed the HypoMux TUN')
+        require(connected['source'].startswith(source_prefix), 'independent client bypassed the LinkPilot TUN')
         telemetry = core.call('engine.telemetry', {'include_connections': True})
         flows = [c for c in telemetry.get('active_connections', []) if c.get('adapter') == adapter['name']
                  and c.get('remote') == endpoint(target[1], 443)]

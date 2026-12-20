@@ -55,7 +55,7 @@ func (s *Server) handleHTTP(reader *bufio.Reader, client net.Conn, session *conn
 	session.cdnObserver = s.newSteamObserver(session)
 	defer session.cdnObserver.close()
 	if request.connect {
-		if _, err := client.Write([]byte("HTTP/1.1 200 Connection Established\r\nProxy-Agent: HypoMux\r\n\r\n")); err != nil {
+		if _, err := client.Write([]byte("HTTP/1.1 200 Connection Established\r\nProxy-Agent: LinkPilot\r\n\r\n")); err != nil {
 			_ = upstream.Close()
 			return nil
 		}

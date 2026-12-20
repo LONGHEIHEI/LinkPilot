@@ -84,7 +84,7 @@ func (k *fakeProxyRegistry) DeleteValue(name string) error {
 
 func proxyRecoveryTestFixture(t *testing.T) (*fakeProxyRegistry, proxySnapshot, proxyRecoveryActions) {
 	t.Helper()
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	snapshot := proxySnapshot{Version: 2, State: "active", OwnedServer: "http=127.0.0.1:10801", OwnedOverride: systemProxyBypass,
 		HasProxyEnable: true, ProxyEnable: 0, HasProxyServer: true, ProxyServer: "original.example:8080", HasProxyOverride: true, ProxyOverride: "original-bypass.example"}
 	key := &fakeProxyRegistry{values: proxyRegistryValues{true, 1, true, snapshot.OwnedServer, true, systemProxyBypass}}

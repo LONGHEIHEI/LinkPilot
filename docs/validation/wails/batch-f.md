@@ -26,8 +26,8 @@
 
 ## Core Service 客户端边界
 
-- 服务名：`HypoMuxCore`。
-- 固定管道：`\\.\pipe\HypoMux-Core-Service`。
+- 服务名：`LinkPilotCore`。
+- 固定管道：`\\.\pipe\LinkPilot-Core-Service`。
 - 普通 UI 使用 `SERVICE_QUERY_STATUS` 查询服务状态，不申请服务控制权限。
 - UI 从 SCM 获取服务 PID，并用 `GetNamedPipeServerProcessId` 验证服务管道身份。
 - 服务未安装时才回退到现有一次性令牌 `runas` Core。
@@ -59,7 +59,7 @@
 
 ## 下一步
 
-1. 实现 `HypoMuxCore` Windows Service 宿主。
+1. 实现 `LinkPilotCore` Windows Service 宿主。
 2. 服务端创建带 ACL 的固定 Named Pipe，并验证客户端 PID、用户 SID、会话和安装身份。
 3. NSIS 安装、升级和卸载服务；处理服务恢复策略与版本一致性。
 4. 签名安装包内验证 UI `asInvoker`、服务权限和原生 UAC 回退。

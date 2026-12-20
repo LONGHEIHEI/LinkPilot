@@ -37,7 +37,7 @@
       "protocol": 1,
       "id": "fixture-hello",
       "result": {
-        "engine": "hypomux-engine",
+        "engine": "linkpilot-engine",
         "engine_version": "2.1.0",
         "commit": "0123456789abcdef",
         "protocol_version": 1,
@@ -328,8 +328,8 @@
       "id": "fixture-tun-activate",
       "method": "tun.activate",
       "params": {
-        "executable": "C:\\Program Files\\HypoMux\\bin\\sing-box.exe",
-        "config_path": "C:\\Users\\Example\\.hypomux\\singbox-config.json",
+        "executable": "C:\\Program Files\\LinkPilot\\bin\\sing-box.exe",
+        "config_path": "C:\\Users\\Example\\.linkpilot\\singbox-config.json",
         "config_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         "startup_timeout_ms": 1500,
         "strict_route": true
@@ -349,7 +349,7 @@
           "state": "running",
           "pid": 5432,
           "started_at": "2026-07-30T02:10:01Z",
-          "config_path": "C:\\Users\\Example\\.hypomux\\singbox-config.json"
+          "config_path": "C:\\Users\\Example\\.linkpilot\\singbox-config.json"
         }
       }
     }
@@ -375,7 +375,7 @@
         "state": "running",
         "pid": 5432,
         "started_at": "2026-07-30T02:10:01Z",
-        "config_path": "C:\\Users\\Example\\.hypomux\\singbox-config.json"
+        "config_path": "C:\\Users\\Example\\.linkpilot\\singbox-config.json"
       }
     }
   },

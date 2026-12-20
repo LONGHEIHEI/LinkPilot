@@ -25,7 +25,7 @@ func readMTU(ctx context.Context, id string) (MTUInfo, error) {
 	if err != nil {
 		return MTUInfo{}, err
 	}
-	if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || isHypoMuxManagedAdapter(id) {
+	if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || isLinkPilotManagedAdapter(id) {
 		return MTUInfo{}, errors.New("请选择已连接的外部网卡")
 	}
 	info := MTUInfo{AdapterID: id, IfIndex: iface.Index}

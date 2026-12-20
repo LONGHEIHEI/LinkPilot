@@ -11,8 +11,8 @@ import (
 )
 
 var (
-	ErrCoreServiceUnavailable = errors.New("HypoMux Core Service 未安装")
-	ErrCoreServiceNotRunning  = errors.New("HypoMux Core Service 已安装但未运行")
+	ErrCoreServiceUnavailable = errors.New("LinkPilot Core Service 未安装")
+	ErrCoreServiceNotRunning  = errors.New("LinkPilot Core Service 已安装但未运行")
 )
 
 type coreSessionSource string
@@ -144,7 +144,7 @@ func (stdioLauncher) Launch(_ context.Context, path string) (*coreSession, error
 		return nil, fmt.Errorf("连接聚合核心错误输出失败：%w", err)
 	}
 	if err := command.Start(); err != nil {
-		return nil, fmt.Errorf("启动 hypomux-engine.exe 失败：%w", err)
+		return nil, fmt.Errorf("启动 linkpilot-engine.exe 失败：%w", err)
 	}
 	go func() {
 		_, _ = io.Copy(io.Discard, stderr)

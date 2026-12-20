@@ -56,8 +56,8 @@
 
 已只读核对完整 SHA 对应的两个成功运行：
 
-- [Build Desktop #36303364047](https://github.com/Hypostasis-Cat/HypoMux/actions/runs/36303364047)：绑定生成、前端测试和构建、Go 验证、格式检查、Wails 构建及 NSIS 打包均成功。
-- [Validate Go Engine #36303364018](https://github.com/Hypostasis-Cat/HypoMux/actions/runs/36303364018)：成功。
+- [Build Desktop #36303364047](https://github.com/LONGHEIHEI/LinkPilot/actions/runs/36303364047)：绑定生成、前端测试和构建、Go 验证、格式检查、Wails 构建及 NSIS 打包均成功。
+- [Validate Go Engine #36303364018](https://github.com/LONGHEIHEI/LinkPilot/actions/runs/36303364018)：成功。
 
 Desktop CI 使用项目固定的 Node 22 / pnpm 10.34.5，因此本机 Node/pnpm 与 CI 的差异没有替代 CI 检查。本轮未重复本地 NSIS 打包。
 

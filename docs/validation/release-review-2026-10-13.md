@@ -1,4 +1,4 @@
-# HypoMux 发布前验收（2026-10-13）
+# LinkPilot 发布前验收（2026-10-13）
 
 **整改后结论：前端与依赖问题已修复，可以进入 RC 验收；正式版仍需最终签名安装包和真实 Windows 网络生命周期验收。** 按用户要求，本地版本暂时保持 2.7.0。下文保留验收时的问题和证据，并记录修复后的验证结果。
 
@@ -76,7 +76,7 @@ Go 数量来自 JSON 中测试及子测试的终态，父子分别计数，不�
 
 首次沙箱内测试遇到临时文件重命名、ACL/套接字等限制；以上测试结论使用正常权限复测结果。此前验收记录中的 IPv6 回环失败本轮未复现：两模块默认测试完整通过。
 
-当前提交的 [Build Desktop #38352517836](https://github.com/Hypostasis-Cat/HypoMux/actions/runs/38352517836) 成功。但它是 push 构建，Desktop/Core/installer 签名、签名后重新打包及 `Verify production installer trust policy` 都被跳过，不能把它当作正式签名包验收。
+当前提交的 [Build Desktop #38352517836](https://github.com/LONGHEIHEI/LinkPilot/actions/runs/38352517836) 成功。但它是 push 构建，Desktop/Core/installer 签名、签名后重新打包及 `Verify production installer trust policy` 都被跳过，不能把它当作正式签名包验收。
 
 ## 验收时的依赖告警（已清除）
 
@@ -97,7 +97,7 @@ Go 数量来自 JSON 中测试及子测试的终态，父子分别计数，不�
 
 1. **已完成：** 修复中文输入法、活动连接可访问性和搜索按钮语言问题，补回归验证。
 2. **已完成：** 处理前端和官网依赖告警，整改后测试、构建和审计通过。
-3. 使用新版本及对应发布说明。[GitHub 最新正式版](https://github.com/Hypostasis-Cat/HypoMux/releases/tag/v2.7.0) 仍为 2026-09-27 发布的 v2.7.0，本地版本也为 2.7.0。同版本无法正常向已有用户提示升级；发布工作流支持按新标签注入版本，开发阶段保持旧版本不属于独立代码缺陷。
+3. 使用新版本及对应发布说明。[GitHub 最新正式版](https://github.com/LONGHEIHEI/LinkPilot/releases/tag/v2.7.0) 仍为 2026-09-27 发布的 v2.7.0，本地版本也为 2.7.0。同版本无法正常向已有用户提示升级；发布工作流支持按新标签注入版本，开发阶段保持旧版本不属于独立代码缺陷。
 4. 用最终签名安装包完成 Windows 10/11 干净安装、v2.7.0 覆盖升级、自定义目录、UAC 取消、WebView2 缺失、Core 服务替换/恢复、卸载和完整自动更新。保留提交 SHA、包 SHA-256、签名、系统与结果；隔离 NSIS 夹具不能替代真实安装生命周期。
 5. 在真实双网卡环境验证代理与 TUN、DNS/DoH/DoT、IPv4/IPv6、网卡断开重连、第三方代理共存，以及正常停止/异常退出后的代理、DNS、路由恢复。真实 WFP、公共 IPv6/NAT64 等默认跳过项须在适用环境补齐。
 6. 保持聚合热点的实验性边界；若列为正式承诺，补手机联网、热点停止恢复及独立热点网卡实测。补原生 WebView2、托盘、窗口及 DPI 矩阵。

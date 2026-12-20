@@ -21,7 +21,7 @@ import (
 const (
 	maxBackgroundBytes       = 20 << 20
 	maxAppearancePayload     = 28 << 20
-	AppearanceBackgroundPath = "/hypomux/appearance/background"
+	AppearanceBackgroundPath = "/linkpilot/appearance/background"
 )
 
 type appearanceDocument struct {

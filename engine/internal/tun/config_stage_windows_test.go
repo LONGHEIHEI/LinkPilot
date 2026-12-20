@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/fileintegrity"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/fileintegrity"
 )
 
 func TestCopyPinnedConfigStagesExactBytesAndRemovesFile(t *testing.T) {

@@ -36,8 +36,8 @@ func TestRouteCollectionPreservesOtherFamilyOnFailure(t *testing.T) {
 }
 
 func TestReadOnlyNetworkRouteSnapshot(t *testing.T) {
-	if os.Getenv("HYPOMUX_RUN_TUN_PREFLIGHT_TEST") != "1" {
-		t.Skip("set HYPOMUX_RUN_TUN_PREFLIGHT_TEST=1 for native read-only route inspection")
+	if os.Getenv("LINKPILOT_RUN_TUN_PREFLIGHT_TEST") != "1" {
+		t.Skip("set LINKPILOT_RUN_TUN_PREFLIGHT_TEST=1 for native read-only route inspection")
 	}
 	routes, err := readNetworkRoutes()
 	if err != nil {

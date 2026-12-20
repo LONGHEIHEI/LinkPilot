@@ -12,7 +12,7 @@ import (
 )
 
 func TestSingBoxRuleSetPlanPreservesOverlappingRulePriority(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	rules, err := normalizeRulesStrict([]RoutingRule{
 		{MatchType: MatchDomain, Value: "a.example.com", Outbound: "nic_wifi"},
 		{MatchType: MatchDomain, Value: "example.com", Outbound: "direct"},
@@ -49,7 +49,7 @@ func TestSingBoxRuleSetPlanPreservesOverlappingRulePriority(t *testing.T) {
 }
 
 func TestRefreshSingBoxRuleSetsAtomicallyPublishesSavedRules(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	initial := []RoutingRule{{MatchType: MatchProcess, Value: "old.exe", Outbound: "direct"}}
 	plan, err := writeSingBoxRuleSetPlan(initial, nil, []string{"aggregation", "direct"}, true)
 	if err != nil {
@@ -114,7 +114,7 @@ func TestPublishRuleSetFilesRollsBackEveryReplacementOnFailure(t *testing.T) {
 }
 
 func TestRefreshRuleSetsRestoresFilesWhenSettingsCommitFails(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	initial := []RoutingRule{{MatchType: MatchProcess, Value: "old.exe", Outbound: "direct"}}
 	plan, err := writeSingBoxRuleSetPlan(initial, nil, []string{"aggregation", "direct"}, false)
 	if err != nil {
@@ -134,7 +134,7 @@ func TestRefreshRuleSetsRestoresFilesWhenSettingsCommitFails(t *testing.T) {
 }
 
 func TestRoutingSaveRestoresSettingsAndRuleSetsAfterPartialPublish(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	service := NewRoutingRuleService(settings, NewAdapterService(settings), nil)
 	initial := []RoutingRule{{MatchType: MatchProcess, Value: "old.exe", Outbound: "direct"}}
@@ -186,7 +186,7 @@ func TestRoutingSaveRestoresSettingsAndRuleSetsAfterPartialPublish(t *testing.T)
 }
 
 func TestRuleSetRestartRequirementDetectsFirstOffPolicyDomainRule(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	if _, err := writeSingBoxRuleSetPlan(nil, nil, []string{"aggregation", "direct"}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestExternalRuleSetTagAndPathStayStableAcrossURLEdits(t *testing.T) {
 	if firstTag != secondTag || firstPath != secondPath {
 		t.Fatalf("tag or path moved with the URL: %q/%q vs %q/%q", firstTag, firstPath, secondTag, secondPath)
 	}
-	if !strings.HasPrefix(firstTag, "hypomux-ext-") {
+	if !strings.HasPrefix(firstTag, "linkpilot-ext-") {
 		t.Fatalf("unexpected external rule-set tag %q", firstTag)
 	}
 	otherTag, otherPath := externalRuleSetBinding(RuleSet{ID: "google-id", Outbound: "direct"})
@@ -217,7 +217,7 @@ func TestExternalRuleSetTagAndPathStayStableAcrossURLEdits(t *testing.T) {
 }
 
 func TestSingBoxRuleSetPlanReferencesPublishedExternalRuleSet(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	set := RuleSet{
 		ID: "steam-id", Name: "Steam", URL: "https://a.example.test/steam.json",
 		Outbound: "nic_wifi", Priority: 50,
@@ -265,7 +265,7 @@ func TestSingBoxRuleSetPlanReferencesPublishedExternalRuleSet(t *testing.T) {
 }
 
 func TestSingBoxRuleSetPlanNeverReferencesAnExternalRuleSetWithoutAPublishedFile(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	set := RuleSet{
 		ID: "never-fetched", Name: "Fresh", URL: "https://a.example.test/fresh.json",
 		Outbound: "direct",
@@ -287,7 +287,7 @@ func TestSingBoxRuleSetPlanNeverReferencesAnExternalRuleSetWithoutAPublishedFile
 }
 
 func TestSingBoxRuleSetPlanSkipsDisabledExternalRuleSet(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	set := RuleSet{
 		ID: "steam-id", Name: "Steam", URL: "https://a.example.test/steam.json",
 		Outbound: "direct", Disabled: true,
@@ -309,7 +309,7 @@ func TestSingBoxRuleSetPlanSkipsDisabledExternalRuleSet(t *testing.T) {
 }
 
 func TestExternalRuleSetExcludesHigherPriorityManualRule(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	set := RuleSet{
 		ID: "steam-id", Name: "Steam", URL: "https://a.example.test/steam.json",
 		Outbound: "direct", Priority: 10,
@@ -359,7 +359,7 @@ func TestExternalRuleSetExcludesHigherPriorityManualRule(t *testing.T) {
 // re-prioritizing a list only reorders content-level carve-outs, so neither the
 // manifest nor the restart check may turn it into a restart.
 func TestExternalRuleSetPriorityChangeStaysHot(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	set := RuleSet{
 		ID: "steam-id", Name: "Steam", URL: "https://a.example.test/steam.json",
 		Outbound: "direct", Priority: 10,
@@ -434,7 +434,7 @@ func publishExternalRuleSetFixture(t *testing.T, set RuleSet, suffixes []string)
 }
 
 func TestSingBoxRuleSetManifestRecordsDeclaredExternalSets(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	set := RuleSet{
 		ID: "steam-id", Name: "Steam", URL: "https://a.example.test/steam.json", Outbound: "direct",
 	}
@@ -454,7 +454,7 @@ func TestSingBoxRuleSetManifestRecordsDeclaredExternalSets(t *testing.T) {
 }
 
 func TestRefreshNeverReferencesAnExternalRuleSetTheRunningConfigOmitted(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	// The engine started while no list was configured, so the pinned main
 	// configuration declares no external rule-set definition at all.
 	plan, err := writeSingBoxRuleSetPlan(nil, nil, []string{"aggregation", "direct"}, true)
@@ -482,7 +482,7 @@ func TestRefreshNeverReferencesAnExternalRuleSetTheRunningConfigOmitted(t *testi
 }
 
 func TestRuleSetRestartRequirementDetectsNewlyLiveExternalRuleSet(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	if _, err := writeSingBoxRuleSetPlan(nil, nil, []string{"aggregation", "direct"}, true); err != nil {
 		t.Fatal(err)
 	}
@@ -497,7 +497,7 @@ func TestRuleSetRestartRequirementDetectsNewlyLiveExternalRuleSet(t *testing.T) 
 }
 
 func TestRuleSetRestartRequirementDetectsARemovedExternalRuleSet(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	set := RuleSet{
 		ID: "steam-id", Name: "Steam", URL: "https://a.example.test/steam.json", Outbound: "direct",
 	}
@@ -519,7 +519,7 @@ func TestRuleSetRestartRequirementDetectsARemovedExternalRuleSet(t *testing.T) {
 }
 
 func TestRuleSetRestartRequirementFallsBackOnOlderManifestOnlyWhenAListIsLive(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	if _, err := writeSingBoxRuleSetPlan(nil, nil, []string{"aggregation", "direct"}, true); err != nil {
 		t.Fatal(err)
 	}
@@ -646,7 +646,7 @@ func readRuleSetFiles(t *testing.T, paths []string) map[string]string {
 
 func ruleSetPathFor(t *testing.T, plan singBoxRuleSetPlan, scope, outbound string) string {
 	t.Helper()
-	prefix := "hypomux-" + scope + "-"
+	prefix := "linkpilot-" + scope + "-"
 	for _, raw := range plan.Definitions {
 		definition := raw.(map[string]any)
 		if strings.HasPrefix(definition["tag"].(string), prefix) {
@@ -664,7 +664,7 @@ func ruleSetPathFor(t *testing.T, plan singBoxRuleSetPlan, scope, outbound strin
 }
 
 func TestCleanupKeepsDisabledSubscriptionPayloads(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	disabled := RuleSet{
 		ID: "off-id", Name: "Off", URL: "https://a.example.test/off.json",
 		Outbound: "direct", Disabled: true,

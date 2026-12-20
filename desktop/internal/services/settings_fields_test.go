@@ -10,7 +10,7 @@ import (
 
 func TestUpdateChannelPersistsAndDefaultsSafely(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("HYPOMUX_DATA_DIR", dir)
+	t.Setenv("LINKPILOT_DATA_DIR", dir)
 	s := NewSettingsService()
 	if s.Get().UpdateChannel != "stable" {
 		t.Fatal("fresh installs must use stable")
@@ -50,7 +50,7 @@ func TestUpdateChannelPersistsAndDefaultsSafely(t *testing.T) {
 }
 
 func TestSettingsFieldUpdatePreservesConcurrentOwners(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	s := NewSettingsService()
 	stale := s.Get()
 	current := cloneSettings(stale)
@@ -81,7 +81,7 @@ func TestSettingsFieldUpdatePreservesConcurrentOwners(t *testing.T) {
 }
 
 func TestSettingsFieldUpdatesMergeUnderLock(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	s := NewSettingsService()
 	a, b := s.Get(), s.Get()
 	a.Language = "en"
@@ -106,7 +106,7 @@ func TestSettingsFieldUpdatesMergeUnderLock(t *testing.T) {
 }
 
 func TestSettingsFieldUpdateRejectsInvalidOrForeignFieldsAtomically(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	s := NewSettingsService()
 	before := s.Get()
 	for _, fields := range [][]string{{"language", "routing_rules"}, {"mode"}, {"strategy"}, {"autostart"}, {"unknown"}, {"http_port"}} {

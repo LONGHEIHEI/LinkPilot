@@ -165,8 +165,8 @@ export function RoutingPage() {
   useEffect(() => {
     if (!pageActive) return;
     const selection = rules.filter(rule => selected.has(rule.id)).slice(0, 10).map(rule => ({ type: rule.match_type, value: rule.value, outbound: rule.outbound }));
-    window.dispatchEvent(new CustomEvent("hypomux:ai-selection", { detail: { page: "routing", selection: selection.length ? JSON.stringify(selection) : "" } }));
-    return () => { window.dispatchEvent(new CustomEvent("hypomux:ai-selection", { detail: { page: "routing", selection: "" } })); };
+    window.dispatchEvent(new CustomEvent("linkpilot:ai-selection", { detail: { page: "routing", selection: selection.length ? JSON.stringify(selection) : "" } }));
+    return () => { window.dispatchEvent(new CustomEvent("linkpilot:ai-selection", { detail: { page: "routing", selection: "" } })); };
   }, [rules, selected, pageActive]);
   const [newValue, setNewValue] = useState("");
   const [newOutbound, setNewOutbound] = useState("aggregation");
@@ -317,8 +317,8 @@ export function RoutingPage() {
         void load();
       }
     };
-    window.addEventListener("hypomux:ai-changed", changed);
-    return () => window.removeEventListener("hypomux:ai-changed", changed);
+    window.addEventListener("linkpilot:ai-changed", changed);
+    return () => window.removeEventListener("linkpilot:ai-changed", changed);
   }, [load, pendingSave, saving, notify, text]);
 
   useEffect(() => () => {

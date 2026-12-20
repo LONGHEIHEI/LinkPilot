@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/engineclient"
 )
 
 type engineState struct {
@@ -609,7 +609,7 @@ func (s *EngineService) RepairWFP() (WFPRepairResult, error) {
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
-		return WFPRepairResult{}, errors.New("HypoMux 正在退出")
+		return WFPRepairResult{}, errors.New("LinkPilot 正在退出")
 	}
 	s.mu.Unlock()
 	if hello := s.client.Hello(); hello.ProtocolVersion != 0 {
@@ -672,7 +672,7 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 	s.ipv4OnlyFallback = false
 	if s.closing {
 		s.mu.Unlock()
-		return EngineSnapshot{}, errors.New("HypoMux 正在退出")
+		return EngineSnapshot{}, errors.New("LinkPilot 正在退出")
 	}
 	if s.proxyRecoveryError != "" {
 		recoveryError := s.proxyRecoveryError
@@ -1098,7 +1098,7 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 		s.recordStartStage("tun_activated", nil)
 		if activated.RecoveredStaleAdapter && s.logs != nil {
 			s.logs.RecordEvent("tun_compatibility", "stale_adapter_recovered", map[string]any{
-				"adapter": "HypoMux-Tun",
+				"adapter": "LinkPilot-Tun",
 			})
 		}
 		s.mu.Lock()

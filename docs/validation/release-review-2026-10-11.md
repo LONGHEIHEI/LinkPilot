@@ -10,7 +10,7 @@
 
 ### 1. 当前候选版本的签名产物和安装生命周期证据
 
-当前提交的 [Build Desktop #38065266705](https://github.com/Hypostasis-Cat/HypoMux/actions/runs/38065266705) 成功，涵盖绑定生成、前端测试/构建、两模块 Go 测试/vet、格式检查、Wails/NSIS 打包及原生辅助入口。
+当前提交的 [Build Desktop #38065266705](https://github.com/LONGHEIHEI/LinkPilot/actions/runs/38065266705) 成功，涵盖绑定生成、前端测试/构建、两模块 Go 测试/vet、格式检查、Wails/NSIS 打包及原生辅助入口。
 
 但这是 `push` 构建，Desktop/Core/installer 签名、签名后重新打包及 `Verify production installer trust policy` 全部跳过。它证明未签名构建可完成，不证明正式签名产物已验收。
 
@@ -29,7 +29,7 @@
 - Core：`TestIPv6ICMPRealLoopback`、`TestIPv6DNSRealUDPAndTCPFallback`、`TestIPv6DoHRealTLSAndCacheIsolation`、`TestDNSPodDualStackIPv6BootstrapAndIPv4WinnerCancellation`。
 - Desktop：`TestDesktopIPv6ICMPRealLoopback`、`TestRuntimeBindingRealCoreIPv6Loopback`。
 
-独立于 HypoMux 的宿主系统检查也失败：`ping -6 ::1 -n 1` 返回 `General failure`；.NET TCP6 客户端连接独立 `::1` 监听器被 Windows 以套接字访问权限拒绝。这支持环境故障判断，不能证明产品 IPv6 实现有缺陷，也不能替代产品验收。当前提交 CI 的 Go 测试通过提供了其他环境的正向证据。
+独立于 LinkPilot 的宿主系统检查也失败：`ping -6 ::1 -n 1` 返回 `General failure`；.NET TCP6 客户端连接独立 `::1` 监听器被 Windows 以套接字访问权限拒绝。这支持环境故障判断，不能证明产品 IPv6 实现有缺陷，也不能替代产品验收。当前提交 CI 的 Go 测试通过提供了其他环境的正向证据。
 
 真实 WFP、物理 IPv6/NAT64、已安装服务客户端、代理接管/恢复和正式签名安装包等检查默认跳过。发布前仍须对候选包完成真实双网卡/TUN/FakeIP/自定义 DoT、网卡断开再加入、退出/崩溃后的 DNS/路由/代理恢复，以及第三方代理冲突检查。继续保留热点等实验性功能边界；若正式承诺支持，须补手机端共享与停止恢复实测。
 

@@ -18,7 +18,7 @@ import (
 
 func lifecycleAI(t *testing.T) *AIService {
 	t.Helper()
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	s := NewAIService(NewSettingsService(), nil, nil, nil, nil, nil, nil)
 	t.Cleanup(s.Shutdown)
 	return s

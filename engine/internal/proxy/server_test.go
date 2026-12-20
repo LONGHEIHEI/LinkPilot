@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/dns"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/dns"
 )
 
 func TestSOCKSAndHTTPConnectRelayAndTelemetry(t *testing.T) {

@@ -1,4 +1,4 @@
-// Package headless wires the existing HypoMux desktop business services without
+// Package headless wires the existing LinkPilot desktop business services without
 // Wails or a WebView. The Rust CPUI front end talks to a Server over stdio.
 package headless
 
@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/services"
 )
 
-// Services is the full HypoMux desktop service graph exposed by the headless
+// Services is the full LinkPilot desktop service graph exposed by the headless
 // backend. Every field points at the real desktop/internal/services
 // implementation; no business logic is duplicated here.
 type Services struct {

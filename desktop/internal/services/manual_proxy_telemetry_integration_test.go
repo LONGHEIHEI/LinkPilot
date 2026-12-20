@@ -12,17 +12,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/engineclient"
 )
 
 // Uses a built Core and loopback traffic only; no system-proxy or NIC changes.
 func TestManualProxyTelemetryIntegration(t *testing.T) {
-	path := os.Getenv("HYPOMUX_TEST_ENGINE_PATH")
+	path := os.Getenv("LINKPILOT_TEST_ENGINE_PATH")
 	if path == "" {
-		t.Skip("set HYPOMUX_TEST_ENGINE_PATH to a freshly built Core")
+		t.Skip("set LINKPILOT_TEST_ENGINE_PATH to a freshly built Core")
 	}
-	t.Setenv("HYPOMUX_ENGINE_PATH", path)
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_ENGINE_PATH", path)
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	values := settings.Get()
 	values.Mode, values.SystemProxyTakeover = "proxy", false

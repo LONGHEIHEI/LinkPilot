@@ -5,7 +5,7 @@
 //! the same places so the real vertical slice is exercised end to end.
 
 use cpui::{IconName, TableColumn, Tone, Ui};
-use hypomux_ipc::{BlockedDomainEntry, RoutingRule};
+use linkpilot_ipc::{BlockedDomainEntry, RoutingRule};
 use serde_json::{json, Value};
 
 pub(crate) use crate::design::{alert_error, field_label, loading_row};
@@ -1239,7 +1239,7 @@ impl UiApp {
                     .icon(IconName::Upload)
                     .clicked()
                 {
-                    match hypomux_ipc::validate_path(self.routing_import_path.trim()) {
+                    match linkpilot_ipc::validate_path(self.routing_import_path.trim()) {
                         Ok(()) => {
                             if self.routing_draft_is_dirty() {
                                 ui.open_dialog("confirm-routing-import");
@@ -1265,7 +1265,7 @@ impl UiApp {
                 {
                     let trimmed = self.routing_export_path.trim().to_string();
                     if !trimmed.is_empty() {
-                        if let Err(error) = hypomux_ipc::validate_path(&trimmed) {
+                        if let Err(error) = linkpilot_ipc::validate_path(&trimmed) {
                             self.toast_error(error);
                         } else {
                             self.start_op(OpTag::RoutingExport {

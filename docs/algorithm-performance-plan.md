@@ -71,7 +71,7 @@ go test ./internal/dns ./internal/proxy -run '^$' -bench 'BenchmarkResolverCache
 ### 本次验证状态
 
 - `go test ./internal/... -count=1 -timeout=45s` 通过，包含 DNS、代理、运行时和引擎服务层的全部内部包。
-- `go vet ./...`、命令入口测试编译（`go test ./cmd/hypomux-engine -run '^$'`）及 `git diff --check` 通过。
+- `go vet ./...`、命令入口测试编译（`go test ./cmd/linkpilot-engine -run '^$'`）及 `git diff --check` 通过。
 - 全量 `go test ./...` 未通过：Windows 命名管道用例 `TestCorePipeClientAuthenticatesExpectedDesktopHost` 超时；排除该项后 `TestCorePipeClientRejectsUnexpectedDesktopHostPID` 同样超时。两项都在由未修改 HEAD 导出的独立基线上复现，调用栈停留于 `ConnectNamedPipe`/句柄清理。本次未修改相关代码，不将全量回归标记为通过。
 - `go test -race` 未能运行：本机 `CGO_ENABLED=0` 且未找到 C 编译器。普通并发测试不等同于竞态检测；需在具备 CGO 工具链的环境补跑。
 - 未执行公网 DNS 性能测试、真实 Steam 下载对照或安装包发布。第二、第三阶段保持计划状态。

@@ -11,10 +11,10 @@ import (
 
 func TestHotspotPreferencesEncryptedRoundTrip(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("HYPOMUX_DATA_DIR", dir)
+	t.Setenv("LINKPILOT_DATA_DIR", dir)
 	s := &EngineService{lifecycleGate: make(chan struct{}, 1)}
 	config, err := s.HotspotPreferences()
-	if err != nil || config.SSID != "HypoMux" || config.Password != "" {
+	if err != nil || config.SSID != "LinkPilot" || config.Password != "" {
 		t.Fatalf("defaults: %v %v", config.SSID, err)
 	}
 	want := HotspotConfig{SSID: "Test hotspot", Password: "test-secret-123", Band: "5", AdapterID: "{00000000-0000-0000-0000-000000000001}"}

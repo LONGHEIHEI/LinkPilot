@@ -57,7 +57,7 @@ function Publish-State([string]$state, [string]$message, [bool]$verified) {
     if ($null -ne $config) { $ssid = [string]$config.ssid; $band = [string]$config.band; $adapterID = [string]$config.adapter_id }
     [Console]::WriteLine((@{
         state = $state; ssid = $ssid; band = $band; clients = $clients
-        shared_adapter = 'HypoMux-Tun'; sharing_verified = $verified; message = $message
+        shared_adapter = 'LinkPilot-Tun'; sharing_verified = $verified; message = $message
         cleanup_complete = (($state -eq 'stopped' -or $state -eq 'failed') -and -not $cleanupFailed)
         hotspot_off_confirmed = $hotspotOffConfirmed
         configuration_restored = $configurationRestored
@@ -142,7 +142,7 @@ function Shared-Connections {
     if (-not $script:stopSignal.Wait(105000)) { throw 'Core sharing inspection timed out' }
     $line = $script:stopSignal.Result
     if ($null -eq $line) { throw 'Desktop disconnected during sharing inspection' }
-    $script:stopSignal = [HypoMuxHotspotLifetime]::ReadStop()
+    $script:stopSignal = [LinkPilotHotspotLifetime]::ReadStop()
     $reply = $line | ConvertFrom-Json
     if ($reply.error) { $script:sharingQueryFailed = $true; throw ([string]$reply.error) }
     foreach ($connection in $reply.connections) {
@@ -274,7 +274,7 @@ function Test-HotspotNetwork([guid]$publicID) {
     $script:shareAdapters = $true; $script:adapterSnapshot = $null
     try {
         $publicReady = Test-PublicNetwork $publicID
-        if (-not $publicReady -and -not $script:networkQueryFailed) { throw 'HypoMux TUN stopped; hotspot is being closed' }
+        if (-not $publicReady -and -not $script:networkQueryFailed) { throw 'LinkPilot TUN stopped; hotspot is being closed' }
         return ($publicReady -and (Test-PrivateNetwork))
     } finally { $script:shareAdapters = $false; $script:adapterSnapshot = $null }
 }
@@ -342,7 +342,7 @@ function Read-TunProfile([guid]$publicID) {
         if ($null -ne $_.NetworkAdapter) { [string]$_.NetworkAdapter.NetworkAdapterId }
     }) -join ', ')
     $matches = @($observed | Where-Object { $null -ne $_.NetworkAdapter -and [guid]$_.NetworkAdapter.NetworkAdapterId -eq $publicID })
-    if ($matches.Count -gt 1) { throw 'Windows 返回了多个 HypoMux-Tun 连接配置，无法唯一确认共享出口。' }
+    if ($matches.Count -gt 1) { throw 'Windows 返回了多个 LinkPilot-Tun 连接配置，无法唯一确认共享出口。' }
     if ($matches.Count -eq 1) { return $matches[0] }
     # Windows 10 may omit the TUN from the global profile list while host IP
     # information still exposes its WinRT adapter. Query that SAME adapter.
@@ -356,7 +356,7 @@ function Read-TunProfile([guid]$publicID) {
     catch { $script:sharingDetail += '; connected_profile_error=' + $_.Exception.Message; return $null }
     if ($null -eq $profile) { return $null }
     if ($null -eq $profile.NetworkAdapter -or [guid]$profile.NetworkAdapter.NetworkAdapterId -ne $publicID) {
-        throw 'Windows 返回的连接配置不属于 HypoMux-Tun，已拒绝共享其他网卡。'
+        throw 'Windows 返回的连接配置不属于 LinkPilot-Tun，已拒绝共享其他网卡。'
     }
     $script:sharingDetail += '; profile_source=adapter_connected_profile'
     return $profile
@@ -368,12 +368,12 @@ function Wait-TunProfile([guid]$publicID, [int]$timeoutMs = 10000) {
         if ($script:stopSignal.IsCompleted) { throw 'Desktop closed during TUN profile discovery' }
         $profile = $null
         if (Test-PublicNetwork $publicID) { $profile = Read-TunProfile $publicID }
-        elseif (-not $script:networkQueryFailed) { throw 'HypoMux-Tun stopped during connection profile discovery' }
+        elseif (-not $script:networkQueryFailed) { throw 'LinkPilot-Tun stopped during connection profile discovery' }
         else { $script:sharingDetail = $script:privateNetworkDetail }
         if ($null -ne $profile) { return $profile }
         if ($script:stopSignal.Wait(500)) { throw 'Desktop closed during TUN profile discovery' }
     } while ([DateTime]::UtcNow -lt $deadline)
-    throw 'Windows 未提供 HypoMux-Tun 的连接配置，暂时无法开启聚合热点。请停止并重新启动 TUN 后重试；若仍失败，请复制共享诊断。'
+    throw 'Windows 未提供 LinkPilot-Tun 的连接配置，暂时无法开启聚合热点。请停止并重新启动 TUN 后重试；若仍失败，请复制共享诊断。'
 }
 
 function Set-HotspotBand($desired, [string]$band, [bool]$bandAvailable) {
@@ -496,17 +496,17 @@ try {
     Add-Type -TypeDefinition @'
 using System;
 using System.Threading.Tasks;
-public static class HypoMuxHotspotLifetime {
+public static class LinkPilotHotspotLifetime {
     public static Task<string> ReadStop() { return Task.Run(() => Console.ReadLine()); }
 }
 '@
-    $stopSignal = [HypoMuxHotspotLifetime]::ReadStop()
+    $stopSignal = [LinkPilotHotspotLifetime]::ReadStop()
     $network = [Windows.Networking.Connectivity.NetworkInformation, Windows.Networking.Connectivity, ContentType=WindowsRuntime]
     $tethering = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager, Windows.Networking.NetworkOperators, ContentType=WindowsRuntime]
     $resultType = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringOperationResult, Windows.Networking.NetworkOperators, ContentType=WindowsRuntime]
     $phase = 'TUN profile discovery'
-    $tun = @(Get-NetAdapter -IncludeHidden | Where-Object { $_.Name -eq 'HypoMux-Tun' -and $_.Status -eq 'Up' })
-    if ($tun.Count -ne 1) { throw 'A running HypoMux-Tun adapter is required' }
+    $tun = @(Get-NetAdapter -IncludeHidden | Where-Object { $_.Name -eq 'LinkPilot-Tun' -and $_.Status -eq 'Up' })
+    if ($tun.Count -ne 1) { throw 'A running LinkPilot-Tun adapter is required' }
     $publicID = [guid]$tun[0].InterfaceGuid
     $profile = Wait-TunProfile $publicID
     $phase = 'tethering capability'
@@ -514,7 +514,7 @@ public static class HypoMuxHotspotLifetime {
     if ([string]$capability -ne 'Enabled') { throw ('Tethering capability: ' + [string]$capability) }
     $phase = 'hotspot radio selection'
     $manager = Create-HotspotManager $profile ([string]$config.adapter_id)
-    if ([string]$manager.TetheringOperationalState -ne 'Off') { throw 'An existing Windows hotspot is active; turn it off before starting HypoMux hotspot' }
+    if ([string]$manager.TetheringOperationalState -ne 'Off') { throw 'An existing Windows hotspot is active; turn it off before starting LinkPilot hotspot' }
     $hotspotOffConfirmed = $true
     if (@(Shared-Connections).Count -ne 0) { throw 'Internet Connection Sharing is already in use; existing sharing was preserved' }
     $original = $manager.GetCurrentAccessPointConfiguration()
@@ -551,7 +551,7 @@ public static class HypoMuxHotspotLifetime {
     $networkFailures = 0
     $nextNetworkCheck = [DateTime]::UtcNow.AddSeconds(10)
     while (-not $stopSignal.Wait(3000)) {
-        # Not requested by HypoMux: power saving, Settings, radio off or sleep.
+        # Not requested by LinkPilot: power saving, Settings, radio off or sleep.
         if ([string]$manager.TetheringOperationalState -eq 'Off') { $stopReason = 'windows_off'; break }
         if (Test-NetworkDue $publicID) {
             if (-not (Test-HotspotNetwork $publicID)) {

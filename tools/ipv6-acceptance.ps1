@@ -27,7 +27,7 @@ $report = [ordered]@{
     remaining_system_checks = @('public IPv6 UDP if not requested', 'dual-stack asymmetric failures', 'IPv6-only physical network', 'strict TUN/WFP with public IPv6', 'sleep and adapter renumbering', 'IPv6 PMTU and UDP large packets', 'route/filter cleanup after stop and crash')
 }
 $exitCode = 2
-$previousConfig = $env:HYPOMUX_IPV6_ACCEPTANCE_CONFIG
+$previousConfig = $env:LINKPILOT_IPV6_ACCEPTANCE_CONFIG
 try {
     $eligible = @([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object {
         $_.OperationalStatus -eq 'Up' -and $_.NetworkInterfaceType -ne 'Loopback' -and
@@ -71,7 +71,7 @@ try {
             $report.reason = 'Provide -IPv4OnlyDomain: a controlled A-only HTTPS domain with a valid certificate, to verify domain synthesis as well as literal targets.'
         } else {
             $config = @{ adapter = @{ name = $chosen.Name; source_ipv6 = $source; ipv6_if_index = $index6; dns_servers = $servers }; dns_policy = $DNSPolicy; ipv6_udp = $IPv6UDP; ipv6_udp_protocol = $IPv6UDPProtocol; nat64_tcp = $NAT64TCP; nat64_udp = $NAT64UDP; nat64_server_name = $NAT64ServerName; ipv4_only_domain = $IPv4OnlyDomain }
-            $env:HYPOMUX_IPV6_ACCEPTANCE_CONFIG = ConvertTo-Json -InputObject $config -Depth 6 -Compress
+            $env:LINKPILOT_IPV6_ACCEPTANCE_CONFIG = ConvertTo-Json -InputObject $config -Depth 6 -Compress
             $expected = @('TestPublicIPv6NetworkAcceptance')
             if ($RequireUDP) { $expected += 'TestPublicIPv6UDPNetworkAcceptance' }
             if ($RequireNAT64) { $expected += 'TestPublicNAT64NetworkAcceptance' }
@@ -98,7 +98,7 @@ try {
 } catch {
     $report.network_status = 'failed'; $exitCode = 1; $report.reason = $_.Exception.Message
 } finally {
-    $env:HYPOMUX_IPV6_ACCEPTANCE_CONFIG = $previousConfig
+    $env:LINKPILOT_IPV6_ACCEPTANCE_CONFIG = $previousConfig
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($reportPath)) | Out-Null
     $report | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $reportPath -Encoding utf8
     Write-Host ($report.network_status + ': ' + $report.reason)

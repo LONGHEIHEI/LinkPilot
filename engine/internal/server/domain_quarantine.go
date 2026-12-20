@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/protocol"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/proxy"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/protocol"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/proxy"
 )
 
 func (s *Server) updateDomainQuarantines(request protocol.Request) protocol.Response {

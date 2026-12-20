@@ -12,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/envcompat"
 )
 
 const (
@@ -556,22 +558,22 @@ func (s *coreSession) closeTransport() error {
 
 func ResolveExecutable() (string, error) {
 	candidates := make([]string, 0, 16)
-	if configured := os.Getenv("HYPOMUX_ENGINE_PATH"); configured != "" {
+	if configured := envcompat.Getenv("ENGINE_PATH"); configured != "" {
 		candidates = append(candidates, os.ExpandEnv(configured))
 	}
 	if executable, err := os.Executable(); err == nil {
 		root := filepath.Dir(executable)
 		candidates = append(candidates,
-			filepath.Join(root, "bin", "hypomux-engine.exe"),
-			filepath.Join(root, "hypomux-engine.exe"),
+			filepath.Join(root, "bin", "linkpilot-engine.exe"),
+			filepath.Join(root, "linkpilot-engine.exe"),
 		)
 	}
 	if cwd, err := os.Getwd(); err == nil {
 		for current, count := cwd, 0; count < 6; count++ {
 			candidates = append(candidates,
-				filepath.Join(current, "hypomux-engine.exe"),
-				filepath.Join(current, "bin", "hypomux-engine.exe"),
-				filepath.Join(current, "dist", "hypomux-engine.exe"),
+				filepath.Join(current, "linkpilot-engine.exe"),
+				filepath.Join(current, "bin", "linkpilot-engine.exe"),
+				filepath.Join(current, "dist", "linkpilot-engine.exe"),
 			)
 			parent := filepath.Dir(current)
 			if parent == current {
@@ -595,5 +597,5 @@ func ResolveExecutable() (string, error) {
 			return absolute, nil
 		}
 	}
-	return "", errors.New("未找到 hypomux-engine.exe；可设置 HYPOMUX_ENGINE_PATH")
+	return "", errors.New("未找到 linkpilot-engine.exe；可设置 LINKPILOT_ENGINE_PATH")
 }

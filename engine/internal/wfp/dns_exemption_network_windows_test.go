@@ -22,7 +22,7 @@ import (
 // Opt-in: creates only dynamic, process/source/interface-scoped DNS filters.
 // It neither changes routes nor disables filters belonging to another program.
 func TestRealIPv6DNSExemptionLifecycle(t *testing.T) {
-	if os.Getenv("HYPOMUX_RUN_WFP_IPV6_NETWORK_TEST") != "1" {
+	if os.Getenv("LINKPILOT_RUN_WFP_IPV6_NETWORK_TEST") != "1" {
 		t.Skip("enable the elevated physical IPv6 WFP acceptance explicitly")
 	}
 	if !windows.GetCurrentProcessToken().IsElevated() {
@@ -36,7 +36,7 @@ func TestRealIPv6DNSExemptionLifecycle(t *testing.T) {
 		} `json:"adapter"`
 		IPv6UDP string `json:"ipv6_udp"`
 	}
-	if err := json.Unmarshal([]byte(os.Getenv("HYPOMUX_IPV6_ACCEPTANCE_CONFIG")), &cfg); err != nil {
+	if err := json.Unmarshal([]byte(os.Getenv("LINKPILOT_IPV6_ACCEPTANCE_CONFIG")), &cfg); err != nil {
 		t.Fatal(err)
 	}
 	source := net.ParseIP(cfg.Adapter.SourceIPv6)
@@ -185,13 +185,13 @@ func TestRealIPv6DNSExemptionLifecycle(t *testing.T) {
 // This checks the OS resource lifetime independently of public connectivity.
 // The owned helper permits DNS only from the actual IPv6 loopback interface.
 func TestRealIPv6DNSExemptionCrashCleanup(t *testing.T) {
-	if os.Getenv("HYPOMUX_RUN_WFP_IPV6_NETWORK_TEST") != "1" {
+	if os.Getenv("LINKPILOT_RUN_WFP_IPV6_NETWORK_TEST") != "1" {
 		t.Skip("enable the elevated native IPv6 WFP acceptance explicitly")
 	}
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		t.Fatal("real WFP registration requires an elevated test process")
 	}
-	if os.Getenv("HYPOMUX_WFP_CRASH_HELPER") == "1" {
+	if os.Getenv("LINKPILOT_WFP_CRASH_HELPER") == "1" {
 		session, err := OpenDNSExemption("", []Adapter{{Name: "loopback", SourceIPv6: "::1", IPv6IfIndex: 1}})
 		if err != nil {
 			t.Fatal(err)
@@ -208,7 +208,7 @@ func TestRealIPv6DNSExemptionCrashCleanup(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, executable, "-test.run=^TestRealIPv6DNSExemptionCrashCleanup$", "-test.timeout=30s")
-	command.Env = append(os.Environ(), "HYPOMUX_WFP_CRASH_HELPER=1")
+	command.Env = append(os.Environ(), "LINKPILOT_WFP_CRASH_HELPER=1")
 	command.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 	output, err := command.StdoutPipe()
 	if err != nil {

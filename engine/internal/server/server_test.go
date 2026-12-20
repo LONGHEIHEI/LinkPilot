@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	api "github.com/Hypostasis-Cat/HypoMux/engine/internal/api/v1"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/protocol"
-	engineRuntime "github.com/Hypostasis-Cat/HypoMux/engine/internal/runtime"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/tun"
+	api "github.com/LONGHEIHEI/LinkPilot/engine/internal/api/v1"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/protocol"
+	engineRuntime "github.com/LONGHEIHEI/LinkPilot/engine/internal/runtime"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/tun"
 )
 
 func TestDNSDiagnosticTimeoutDoesNotBlockFollowingRPC(t *testing.T) {
@@ -57,7 +57,7 @@ func TestServerHandshakeStatusAndShutdown(t *testing.T) {
 
 	var output bytes.Buffer
 	engineServer := New(strings.NewReader(input), &output, Metadata{
-		Name:    "hypomux-engine",
+		Name:    "linkpilot-engine",
 		Version: "test",
 		Commit:  "abc123",
 	})
@@ -171,7 +171,7 @@ type fakeTunController struct {
 	nextGeneration  uint64
 }
 
-const testTunExecutable = `C:\HypoMux\bin\sing-box.exe`
+const testTunExecutable = `C:\LinkPilot\bin\sing-box.exe`
 
 func testTunMetadata() Metadata {
 	return Metadata{Name: "test", TunExecutable: testTunExecutable}
@@ -272,8 +272,8 @@ func TestManagedTunLifecycleRequiresPreparedPoolAndStopsInOrder(t *testing.T) {
 			"id":"tun-activate",
 			"method":"tun.activate",
 			"params":{
-				"executable":"C:\\HypoMux\\bin\\sing-box.exe",
-				"config_path":"C:\\Users\\Example\\.hypomux\\singbox-config.json",
+				"executable":"C:\\LinkPilot\\bin\\sing-box.exe",
+				"config_path":"C:\\Users\\Example\\.linkpilot\\singbox-config.json",
 				"startup_timeout_ms":1500
 			}
 		}`),
@@ -324,7 +324,7 @@ func TestManagedTunActivationFailureRollsBackPreparedPool(t *testing.T) {
 			"protocol":1,
 			"id":"tun-activate",
 			"method":"tun.activate",
-			"params":{"executable":"C:\\HypoMux\\bin\\sing-box.exe","config_path":"y"}
+			"params":{"executable":"C:\\LinkPilot\\bin\\sing-box.exe","config_path":"y"}
 		}`),
 	)
 	if response.Error == nil || response.Error.Code != "tun_failed" {
@@ -394,7 +394,7 @@ func TestTunActivateRequiresConfigDigestForInstalledServicePolicy(t *testing.T) 
 			"id":"tun-config-pin",
 			"method":"tun.activate",
 			"params":{
-				"executable":"C:\\HypoMux\\bin\\sing-box.exe",
+				"executable":"C:\\LinkPilot\\bin\\sing-box.exe",
 				"config_path":"C:\\Users\\Example\\sing-box.json"
 			}
 		}`),
@@ -423,7 +423,7 @@ func TestTunActivatePinsConfigDigestForInstalledServicePolicy(t *testing.T) {
 		"id":"tun-config-pinned",
 		"method":"tun.activate",
 		"params":{
-			"executable":"C:\\HypoMux\\bin\\sing-box.exe",
+			"executable":"C:\\LinkPilot\\bin\\sing-box.exe",
 			"config_path":"C:\\Users\\Example\\sing-box.json",
 			"config_sha256":"%s"
 		}
@@ -443,7 +443,7 @@ func TestTunActivatePinsConfigDigestForInstalledServicePolicy(t *testing.T) {
 
 func TestTunActivateUsesProtectedPinnedExecutableWhenDesktopAssertsAppCopy(t *testing.T) {
 	metadata := testPinnedTunMetadata()
-	metadata.TunExecutable = `C:\ProgramData\HypoMux\Core\bin\sing-box.exe`
+	metadata.TunExecutable = `C:\ProgramData\LinkPilot\Core\bin\sing-box.exe`
 	engineServer := New(strings.NewReader(""), &bytes.Buffer{}, metadata)
 	controller := &fakeTunController{status: tun.Status{State: tun.StateStopped}}
 	engineServer.tun = controller
@@ -454,7 +454,7 @@ func TestTunActivateUsesProtectedPinnedExecutableWhenDesktopAssertsAppCopy(t *te
 		"id":"tun-protected-copy",
 		"method":"tun.activate",
 		"params":{
-			"executable":"D:\\Apps\\HypoMux\\bin\\sing-box.exe",
+			"executable":"D:\\Apps\\LinkPilot\\bin\\sing-box.exe",
 			"config_path":"C:\\Users\\Example\\sing-box.json",
 			"config_sha256":"%s"
 		}
@@ -491,7 +491,7 @@ func TestTunActivateRetriesWithIPv4OnlyConfigAfterIPv6SetupFailure(t *testing.T)
 			"id":"tun-activate",
 			"method":"tun.activate",
 			"params":{
-				"executable":"C:\\HypoMux\\bin\\sing-box.exe",
+				"executable":"C:\\LinkPilot\\bin\\sing-box.exe",
 				"config_path":"C:\\Users\\Example\\singbox-dual-stack.json",
 				"ipv4_fallback_config_path":"C:\\Users\\Example\\singbox-ipv4.json",
 				"startup_timeout_ms":1500
@@ -539,7 +539,7 @@ func TestTunActivateRecoversStaleWintunAdapterOnce(t *testing.T) {
 			"id":"tun-activate",
 			"method":"tun.activate",
 			"params":{
-				"executable":"C:\\HypoMux\\bin\\sing-box.exe",
+				"executable":"C:\\LinkPilot\\bin\\sing-box.exe",
 				"config_path":"C:\\Users\\Example\\singbox.json",
 				"startup_timeout_ms":20000
 			}
@@ -565,7 +565,7 @@ func TestStaleTunAdapterErrorClassificationIsNarrow(t *testing.T) {
 	for _, message := range []string{
 		"create adapter: Cannot create a file when that file already exists.",
 		"create adapter failed | open existing adapter: Element not found.",
-		"stale HypoMux-Tun device still exists: SWD\\WINTUN\\123",
+		"stale LinkPilot-Tun device still exists: SWD\\WINTUN\\123",
 	} {
 		if !isStaleTunAdapterError(errors.New(message)) {
 			t.Fatalf("stale adapter error was not recognized: %q", message)

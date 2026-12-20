@@ -13,15 +13,15 @@ import (
 	"sync"
 	"time"
 
-	api "github.com/Hypostasis-Cat/HypoMux/engine/internal/api/v1"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/diagnostic"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/dns"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/platform"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/protocol"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/proxy"
-	engineRuntime "github.com/Hypostasis-Cat/HypoMux/engine/internal/runtime"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/tun"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/wfp"
+	api "github.com/LONGHEIHEI/LinkPilot/engine/internal/api/v1"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/diagnostic"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/dns"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/platform"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/protocol"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/proxy"
+	engineRuntime "github.com/LONGHEIHEI/LinkPilot/engine/internal/runtime"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/tun"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/wfp"
 )
 
 type Metadata struct {
@@ -809,7 +809,7 @@ func isStaleTunAdapterError(err error) bool {
 		(strings.Contains(value, "create adapter") &&
 			strings.Contains(value, "open existing adapter") &&
 			strings.Contains(value, "element not found")) ||
-		strings.Contains(value, "stale hypomux-tun device still exists")
+		strings.Contains(value, "stale linkpilot-tun device still exists")
 }
 
 func (s *Server) deactivateTun(

@@ -7,14 +7,14 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 var _ platform.DesktopHost = (*DesktopHost)(nil)
 
-// DesktopHost contains every direct Wails desktop dependency used by HypoMux.
+// DesktopHost contains every direct Wails desktop dependency used by LinkPilot.
 // Future services should depend on platform.DesktopHost instead of Wails types.
 type DesktopHost struct {
 	app          *application.App
@@ -38,7 +38,7 @@ func NewDesktopHost(app *application.App, window application.Window, startSilent
 
 func (d *DesktopHost) ConfigureTray(icon []byte) {
 	d.trayWindow = d.app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name: "tray-menu", Title: "HypoMux", Width: 208, Height: 182,
+		Name: "tray-menu", Title: "LinkPilot", Width: 208, Height: 182,
 		Frameless: true, Hidden: true, AlwaysOnTop: true, HideOnFocusLost: true,
 		HideOnEscape: true, DisableResize: true,
 		MinimiseButtonState: application.ButtonHidden,
@@ -64,13 +64,13 @@ func (d *DesktopHost) ConfigureTray(icon []byte) {
 		d.HideToTray()
 	})
 	menu.AddSeparator()
-	menu.Add("退出 HypoMux").OnClick(func(_ *application.Context) {
+	menu.Add("退出 LinkPilot").OnClick(func(_ *application.Context) {
 		d.Quit()
 	})
 
 	d.tray = d.app.SystemTray.New()
 	d.tray.SetIcon(icon)
-	d.tray.SetTooltip("HypoMux · 聚合引擎未启动")
+	d.tray.SetTooltip("LinkPilot · 聚合引擎未启动")
 	d.tray.OnClick(func() {
 		d.Show()
 	})
@@ -150,7 +150,7 @@ func (d *DesktopHost) SetEngineTrayStatus(phase string, mode string) {
 		d.trayStatus.SetLabel(label)
 	}
 	if d.tray != nil {
-		d.tray.SetTooltip("HypoMux · " + label)
+		d.tray.SetTooltip("LinkPilot · " + label)
 	}
 }
 

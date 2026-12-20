@@ -1,4 +1,4 @@
-# HypoMux CPUI 重构 Phase 3 报告（运行时资源优化与统一 Fluent 界面打磨）
+# LinkPilot CPUI 重构 Phase 3 报告（运行时资源优化与统一 Fluent 界面打磨）
 
 - 分支：`LONGHEIHEI/cpui-refactor`（基线提交 `ef93515`）
 - 范围：Go 无头后端轮询/快照开销优化、Rust UI 启动与渲染缓存优化、统一 Fluent 设计令牌与可复用组件、13 页浅/深色与中/英文排版打磨、可复用安全测量脚本、前后对比测量、验证与文档同步
@@ -11,15 +11,15 @@ Phase 3 保持 Wails 入口、旧 React 前端、安装器/签名/资产名称�
 
 - **运行时资源优化**：Go 事件轮询从两个 ticker（400 ms 事件 + 2 s 引擎）合并为单 1 s ticker（引擎每 2 tick 轮询）；使用设置/外观/诊断/更新器 revision 与状态游标跳过未变化 tick 的克隆、哈希与壁纸文件读取；日志仅做 stat 且延迟构造 JSON 负载；`trackEvent` 缩短锁持有范围并在锁外构造/发送负载；`SettingsService` 增加 5 s 自启动注册表缓存、原子 revision 与 `Mode()`；`AppearanceService` 增加文件 stat 状态键和负载缓存；`DiagnosticsService` 增加 revision。Rust UI 增加 `Rc<AppearanceVisual>` 缓存与失效、启动仅加载 5 个跨页共享快照（其余页面按需加载）、壁纸位图移动而非克隆并在渲染后恢复、根背景使用 alpha、托盘菜单签名压缩为 `u8` 且主窗口隐藏时跳过重建、`engine_phase()` 辅助函数、Overview 未加载连接/拦截快照时显示 `—`。
 - **统一 Fluent 外观**：新增 `design.rs` 集中布局/颜色/圆角/字号/语义色/QR 常量与 `base_theme`、`tone_color`、`page_group`、`page_header`、`section_header`、`stat_tile`、`alert_error`、`loading_row`、`field_label`、`empty_state`、`appearance_preview_card` 等可复用组件；外壳标题栏/侧边栏/内容区与 13 页统一改为主题驱动，替换零散硬编码颜色/尺寸；新增外观草稿实时预览卡片与 DWM 诊断分区；优化空/加载/错误状态、表格列宽、设置分区、关于/更新、QR 与 Live2D 回退卡片；只保留轻量 spinner，无持续高 CPU 动画，无重型新依赖。
-- **测量结果**：使用 release 二进制、隔离不含引擎的临时目录与临时 `HYPOMUX_DATA_DIR`、普通可见窗口、正常 `WM_CLOSE`，每个场景 3 次运行（4 s 预热 + 15 s 空闲，1 s 采样）。默认外观下 backend Private 中位数 `48.55 → 47.89 MiB`（-1.4%）、WorkingSet `14.06 → 13.43 MiB`（-4.5%）、线程 `13 → 12`、句柄 `171 → 162`；壁纸+磨砂下 backend Private `53.66 → 49.95 MiB`（-6.9%）、WorkingSet `19.90 → 16.08 MiB`（-19.2%）、线程 `16 → 13`、句柄 `189 → 176`、空闲 CPU 增量中位数 `0.047 → 0 s`；启动中位数壁纸场景 `78.63 → 69.93 ms`（-11.1%）；UI 稳态 Private/WorkingSet 与空闲 CPU 无回退（默认 `8.62 → 8.63 MiB`，壁纸 `15.00 → 14.93 MiB`，空闲 CPU 均为 0）；全部退出码 0、无残留进程。
-- **验证**：Rust `fmt`/`clippy`/`cargo test --workspace --locked`（11 IPC 单元 + 10 IPC 集成 + 58 UI 单元，0 失败）/`cargo build --workspace --release --locked` 通过；Go 改动相关 `gofmt`/`go vet`/`go test`（`internal/headless`、`internal/services`、`internal/setup`、`internal/cpuipackaging`、`cmd/...`）通过；重建 release UI 与 `desktop/bin/hypomux-backend.exe`；在 1280×820 与 940×620、浅/深色、中/英文下对 13 页做隔离窗口截图检查并修复最小宽度下 NAT STUN 表格列裁切；新增可复用安全测量脚本 `ui/scripts/measure-resources.ps1`。
+- **测量结果**：使用 release 二进制、隔离不含引擎的临时目录与临时 `LINKPILOT_DATA_DIR`、普通可见窗口、正常 `WM_CLOSE`，每个场景 3 次运行（4 s 预热 + 15 s 空闲，1 s 采样）。默认外观下 backend Private 中位数 `48.55 → 47.89 MiB`（-1.4%）、WorkingSet `14.06 → 13.43 MiB`（-4.5%）、线程 `13 → 12`、句柄 `171 → 162`；壁纸+磨砂下 backend Private `53.66 → 49.95 MiB`（-6.9%）、WorkingSet `19.90 → 16.08 MiB`（-19.2%）、线程 `16 → 13`、句柄 `189 → 176`、空闲 CPU 增量中位数 `0.047 → 0 s`；启动中位数壁纸场景 `78.63 → 69.93 ms`（-11.1%）；UI 稳态 Private/WorkingSet 与空闲 CPU 无回退（默认 `8.62 → 8.63 MiB`，壁纸 `15.00 → 14.93 MiB`，空闲 CPU 均为 0）；全部退出码 0、无残留进程。
+- **验证**：Rust `fmt`/`clippy`/`cargo test --workspace --locked`（11 IPC 单元 + 10 IPC 集成 + 58 UI 单元，0 失败）/`cargo build --workspace --release --locked` 通过；Go 改动相关 `gofmt`/`go vet`/`go test`（`internal/headless`、`internal/services`、`internal/setup`、`internal/cpuipackaging`、`cmd/...`）通过；重建 release UI 与 `desktop/bin/linkpilot-backend.exe`；在 1280×820 与 940×620、浅/深色、中/英文下对 13 页做隔离窗口截图检查并修复最小宽度下 NAT STUN 表格列裁切；新增可复用安全测量脚本 `ui/scripts/measure-resources.ps1`。
 - **未验证/剩余**：受云主机 RDP 安全约束，未执行真实引擎/TUN/WFP/防火墙/路由/网卡/DNS/系统代理/网络服务/RDP 配置变更，未运行安装器/卸载器/真实服务注册或真实更新下载安装；DWM Mica/Acrylic/Mica Alt 与真实壁纸合成观感、多 DPI/输入法/托盘交互仍待本地桌面人工验收；真实引擎数据填充的表格目视矩阵待隔离实机验证；未在 GitHub Actions 实际运行。
 
 ## 1. 约束与安全边界
 
 - 最高优先级云主机 RDP 安全：全程未断开 RDP 或使主机不可达；未执行 `engine.start/stop`、真实代理/TUN/路由/网卡/DNS/系统代理/WFP/防火墙/3389/网络服务/RDP 变更，未关机/重启/注销，未杀 explorer/RDP 会话进程，未改 DPI/分辨率/全屏。
 - 未执行安装器/卸载器、真实服务注册/启动/停止/删除、真实更新检查下载或安装；未执行真实引擎/网络功能。自动化测试与测量只使用 mock、临时数据目录、只读快照、参数错误路径与隔离临时二进制副本。
-- 性能测量使用 release 二进制与临时 `HYPOMUX_DATA_DIR` fixture，复制到不含 `hypomux-engine.exe` 的隔离目录，设置不存在的 `HYPOMUX_ENGINE_PATH`；普通可见窗口，结束时只发送正常 `WM_CLOSE`，不触发全屏/DPI/分辨率修改。测量期间未并发启动第二个 UI 实例（遵守单实例）。
+- 性能测量使用 release 二进制与临时 `LINKPILOT_DATA_DIR` fixture，复制到不含 `linkpilot-engine.exe` 的隔离目录，设置不存在的 `LINKPILOT_ENGINE_PATH`；普通可见窗口，结束时只发送正常 `WM_CLOSE`，不触发全屏/DPI/分辨率修改。测量期间未并发启动第二个 UI 实例（遵守单实例）。
 - CPUI crates 继续精确锁定 `=0.4.0`，`ui/Cargo.lock` 保持锁定；未新增重型依赖；未修改 `engine/` 网络/代理/TUN/路由逻辑；未改 Wails 入口/前端/安装器/签名/资产名称。
 - 仅在 `LONGHEIHEI/cpui-refactor` 提交；未改 `main`，未 force push，未开 PR；未使用 `websearch`/`webfetch`。
 
@@ -43,20 +43,20 @@ Phase 3 保持 Wails 入口、旧 React 前端、安装器/签名/资产名称�
 
 | 热点 | 问题 | 措施 | 涉及文件 |
 | --- | --- | --- | --- |
-| 外观视觉重复解析 | 每帧/多次调用 `current_appearance_visual` 重建 `AppearanceVisual` | 增加 `Rc<AppearanceVisual>` 缓存（以 `appearance_base` 与背景 sha 为键），外观负载更新/失效时清理 | `ui/crates/hypomux-ui/src/main.rs` |
-| 启动加载过多 | 连接时同时请求自动启动、拦截、路由、外观等页面专属快照 | 抽出 `STARTUP_LOADS`（Settings/Engine/Tray/Adapters/Appearance），页面专属快照由 `load_page` 按需触发 | `ui/crates/hypomux-ui/src/main.rs` |
-| 壁纸位图克隆 | 渲染时复制整张壁纸位图 | 渲染路径移动位图，渲染后恢复缓存，避免重复大块像素复制 | `ui/crates/hypomux-ui/src/main.rs` |
-| 根背景/托盘开销 | 不透明背景重复合成；托盘菜单签名每次拼接字符串并隐藏时重建 | 根背景使用 alpha；托盘签名压缩为 `u8`；主窗口隐藏时跳过菜单重建 | `ui/crates/hypomux-ui/src/main.rs` |
-| 引擎阶段/概览占位 | 多处重复推导状态、未加载快照显示 0 易误导 | 增加 `engine_phase()`；Overview 的拦截域名/连接在快照加载前显示 `—` | `ui/crates/hypomux-ui/src/main.rs`、`pages.rs` |
+| 外观视觉重复解析 | 每帧/多次调用 `current_appearance_visual` 重建 `AppearanceVisual` | 增加 `Rc<AppearanceVisual>` 缓存（以 `appearance_base` 与背景 sha 为键），外观负载更新/失效时清理 | `ui/crates/linkpilot-ui/src/main.rs` |
+| 启动加载过多 | 连接时同时请求自动启动、拦截、路由、外观等页面专属快照 | 抽出 `STARTUP_LOADS`（Settings/Engine/Tray/Adapters/Appearance），页面专属快照由 `load_page` 按需触发 | `ui/crates/linkpilot-ui/src/main.rs` |
+| 壁纸位图克隆 | 渲染时复制整张壁纸位图 | 渲染路径移动位图，渲染后恢复缓存，避免重复大块像素复制 | `ui/crates/linkpilot-ui/src/main.rs` |
+| 根背景/托盘开销 | 不透明背景重复合成；托盘菜单签名每次拼接字符串并隐藏时重建 | 根背景使用 alpha；托盘签名压缩为 `u8`；主窗口隐藏时跳过菜单重建 | `ui/crates/linkpilot-ui/src/main.rs` |
+| 引擎阶段/概览占位 | 多处重复推导状态、未加载快照显示 0 易误导 | 增加 `engine_phase()`；Overview 的拦截域名/连接在快照加载前显示 `—` | `ui/crates/linkpilot-ui/src/main.rs`、`pages.rs` |
 
 新增 Rust 测试：`appearance_visual_cache_reuses_and_invalidates`、`startup_loads_defer_page_specific_snapshots`、`tray_signature_is_compact_and_tracks_phase`、`appearance_payload_updates_visual_and_clears_render_caches`，以及 `design.rs` 4 个令牌/预览/分组/QR 对比度测试。
 
 ## 3. 统一 Fluent 设计系统与逐页打磨
 
-### 3.1 设计令牌与可复用组件（`ui/crates/hypomux-ui/src/design.rs`）
+### 3.1 设计令牌与可复用组件（`ui/crates/linkpilot-ui/src/design.rs`）
 
 - 布局令牌：`TITLE_BAR_HEIGHT=44`、`SIDEBAR_WIDTH=214`、`SIDEBAR_COMPACT_WIDTH=58`、`SIDEBAR_PADDING=8`、`CONTENT_PADDING=22`、`CONTENT_GAP=14`、`PAGE_HEADER_ICON=44`、`STAT_TILE_MIN_WIDTH=160`、`KV_LABEL_WIDTH=190`、`PREVIEW_WIDTH=320`、`PREVIEW_HEIGHT=180`。
-- 主题令牌：`base_theme(dark)` 使用 `BaseColor::Slate`、`resolve_accent_rgb("hypomux", "")` 强调色、圆角 10、字号 14；`appearance::build_theme` 使用相同 Slate/字号 14 基础并叠加外观设置；回退主题统一走 `design::base_theme`。
+- 主题令牌：`base_theme(dark)` 使用 `BaseColor::Slate`、`resolve_accent_rgb("linkpilot", "")` 强调色、圆角 10、字号 14；`appearance::build_theme` 使用相同 Slate/字号 14 基础并叠加外观设置；回退主题统一走 `design::base_theme`。
 - 语义颜色/组件：`tone_color(theme, Tone)` 从主题取 neutral/accent/success/warning/danger；`page_group`、`page_header`（强调色图标块 + 标题 + 分组徽章 + 副标题）、`section_header`（细分隔条 + 标题 + 可选提示）、`stat_tile`（语义图标 + 等宽数字 + 可选提示）、`alert_error`、`loading_row`（仅在加载态显示 spinner 面板）、`field_label`（medium 字号）、`empty_state`、`appearance_preview_card`（近似预览强调色/语义色/圆角/控件状态，不伪造原生 DWM/壁纸模糊）、QR 常量（`QR_LIGHT=0xffffff`、`QR_DARK=0x09090b`、`QR_RADIUS=12`）。
 - 闪烁/动画控制：无持续骨架屏或循环动画，仅保留加载面板 spinner；所有颜色来自主题或语义色，仅 QR 固定黑白对比与外观调色板数据保留显式色值。
 
@@ -85,37 +85,37 @@ Phase 3 保持 Wails 入口、旧 React 前端、安装器/签名/资产名称�
 
 新增并提交 `ui/scripts/measure-resources.ps1`（Windows PowerShell 5.1+）：
 
-- 复制 release `hypomux-ui.exe` 与 `hypomux-backend.exe` 到临时目录，目录中**不含**引擎二进制；`HYPOMUX_ENGINE_PATH` 指向不存在路径；`HYPOMUX_DATA_DIR` 指向临时 profile；工作目录位于临时目录。
+- 复制 release `linkpilot-ui.exe` 与 `linkpilot-backend.exe` 到临时目录，目录中**不含**引擎二进制；`LINKPILOT_ENGINE_PATH` 指向不存在路径；`LINKPILOT_DATA_DIR` 指向临时 profile；工作目录位于临时目录。
 - 可生成默认外观或壁纸 fixture（确定性 1024×576 BMP、`material=acrylic`、`panelMaterial=blur`、`panelOpacity=82`、`panelBlur=16`、`backgroundSource=local`、`backgroundSha256` 等），并写入 UTF-8 无 BOM `appearance.json`。
-- 启动普通可见窗口（不传 `--silent`，不更改全屏/DPI/分辨率），等待窗口标题 `HypoMux` 与 backend 子进程；预热后按 1 s 间隔采样 `WorkingSet64`、`PrivateMemorySize64`、`TotalProcessorTime`、线程数与句柄数；结束时向该进程所有顶层窗口发送正常 `WM_CLOSE`，等待 UI/backend 退出并检查 `hypomux-ui`/`hypomux-backend`/`hypomux-engine`/`hypomux-engine.exe` 残留，仅清理本隔离目录产生的残留。
+- 启动普通可见窗口（不传 `--silent`，不更改全屏/DPI/分辨率），等待窗口标题 `LinkPilot` 与 backend 子进程；预热后按 1 s 间隔采样 `WorkingSet64`、`PrivateMemorySize64`、`TotalProcessorTime`、线程数与句柄数；结束时向该进程所有顶层窗口发送正常 `WM_CLOSE`，等待 UI/backend 退出并检查 `linkpilot-ui`/`linkpilot-backend`/`linkpilot-engine`/`linkpilot-engine.exe` 残留，仅清理本隔离目录产生的残留。
 - 输出 JSON 包含输入二进制路径/大小/SHA-256、每次运行明细（启动耗时、空闲中位数/范围、CPU 增量、首样本前累计 CPU、关闭耗时、退出码、残留列表）以及 cold/warm 汇总。
 
 测量命令（默认与壁纸场景使用同一参数，仅 `-Appearance`/输出路径不同）：
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ui\scripts\measure-resources.ps1 `
-  -UiPath ui\target\release\hypomux-ui.exe `
-  -BackendPath desktop\bin\hypomux-backend.exe `
+  -UiPath ui\target\release\linkpilot-ui.exe `
+  -BackendPath desktop\bin\linkpilot-backend.exe `
   -Runs 3 -WarmupSeconds 4 -IdleSeconds 15 -SampleIntervalMs 1000 `
   -Appearance default -Page overview -WindowMode normal `
   -Label optimized-default -OutputPath "$env:TEMP\opencode\cpui-phase3\results\optimized-default.json"
 
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ui\scripts\measure-resources.ps1 `
-  -UiPath ui\target\release\hypomux-ui.exe `
-  -BackendPath desktop\bin\hypomux-backend.exe `
+  -UiPath ui\target\release\linkpilot-ui.exe `
+  -BackendPath desktop\bin\linkpilot-backend.exe `
   -Runs 3 -WarmupSeconds 4 -IdleSeconds 15 -SampleIntervalMs 1000 `
   -Appearance wallpaper -Page overview -WindowMode normal `
   -Label optimized-wallpaper -OutputPath "$env:TEMP\opencode\cpui-phase3\results\optimized-wallpaper.json"
 ```
 
-环境：Windows 11 IoT Enterprise LTSC 10.0.26100（64-bit），AMD EPYC 9J14（4 核/8 逻辑处理器），PowerShell 5.1.26100.9818，日期 2026-12-20；`HYPOMUX_UI_PAGE=overview`，`HYPOMUX_UI_LANG=zh`，普通窗口。
+环境：Windows 11 IoT Enterprise LTSC 10.0.26100（64-bit），AMD EPYC 9J14（4 核/8 逻辑处理器），PowerShell 5.1.26100.9818，日期 2026-12-20；`LINKPILOT_UI_PAGE=overview`，`LINKPILOT_UI_LANG=zh`，普通窗口。
 
 二进制基线/优化后对照：
 
 | 二进制 | 基线（`ef93515` release） | 优化后（Phase 3 release） |
 | --- | --- | --- |
-| `hypomux-ui.exe` | 9,796,608 bytes，SHA-256 `e30892f382460b23da77388b9680f58661db916f598b8075ca62425f4cec0d97` | 9,984,512 bytes，SHA-256 `5f89627404bd7d80a021bbbb87e3aa08133d8d6741542cdf364b4db47ae657e4` |
-| `hypomux-backend.exe` | 10,756,096 bytes，SHA-256 `9b1a737657a4bf66bc93c1bd48e1a7317adf92ba918559a6e792e188a37733fe` | 10,769,408 bytes，SHA-256 `a43f2bd4e262496310915d7e3af67d2bfacefa3c2426436c9f6c542a5480d07d` |
+| `linkpilot-ui.exe` | 9,796,608 bytes，SHA-256 `e30892f382460b23da77388b9680f58661db916f598b8075ca62425f4cec0d97` | 9,984,512 bytes，SHA-256 `5f89627404bd7d80a021bbbb87e3aa08133d8d6741542cdf364b4db47ae657e4` |
+| `linkpilot-backend.exe` | 10,756,096 bytes，SHA-256 `9b1a737657a4bf66bc93c1bd48e1a7317adf92ba918559a6e792e188a37733fe` | 10,769,408 bytes，SHA-256 `a43f2bd4e262496310915d7e3af67d2bfacefa3c2426436c9f6c542a5480d07d` |
 
 > backend 使用与 `package.ps1` 一致的 `-trimpath -buildvcs=false -ldflags "-w -s"` 构建，避免未剥离符号导致体积不可比。基线 JSON/二进制保存在 `C:\Users\longqiuyu\AppData\Local\Temp\opencode\cpui-phase3\`（临时目录，不提交）。
 
@@ -165,12 +165,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File ui\scripts\measure-resou
 
 ## 5. 产物与视觉检查
 
-- 新增 `ui/crates/hypomux-ui/src/design.rs`；更新 `main.rs`、`pages.rs`、`pages_prefs.rs`、`pages_tools.rs`、`markdown.rs`、`appearance.rs`、`util.rs`。
-- 使用 release 二进制在隔离临时目录（无引擎二进制、临时 `HYPOMUX_DATA_DIR`、`HYPOMUX_ENGINE_PATH` 不存在）以 `HYPOMUX_UI_PAGE` 逐页启动普通窗口、正常 `WM_CLOSE` 截图检查：
+- 新增 `ui/crates/linkpilot-ui/src/design.rs`；更新 `main.rs`、`pages.rs`、`pages_prefs.rs`、`pages_tools.rs`、`markdown.rs`、`appearance.rs`、`util.rs`。
+- 使用 release 二进制在隔离临时目录（无引擎二进制、临时 `LINKPILOT_DATA_DIR`、`LINKPILOT_ENGINE_PATH` 不存在）以 `LINKPILOT_UI_PAGE` 逐页启动普通窗口、正常 `WM_CLOSE` 截图检查：
   - 13 页（overview、connections、blocked、routing、rulesets、diagnostics、health、mtu、nat、ai、settings、appearance、about）× 浅色/深色 × 中文/英文，1280×820；
   - 940×620 最小尺寸下检查 13 页浅色中文与深色英文；
   - 修复 940×620 下 NAT STUN 表格“操作”列被裁切的问题（列宽改为名称 140、地址弹性填充、来源 80、已选 80、操作 140），并同步压缩连接/拦截/路由/日志/STUN 表格列宽以适配最小宽度；
-  - 所有截图运行均以退出码 0 正常关闭，检查无残留 `hypomux-ui`/`hypomux-backend`/`hypomux-engine`/`hypomux-engine.exe` 进程。
+  - 所有截图运行均以退出码 0 正常关闭，检查无残留 `linkpilot-ui`/`linkpilot-backend`/`linkpilot-engine`/`linkpilot-engine.exe` 进程。
 - 截图位于临时目录 `C:\Users\longqiuyu\AppData\Local\Temp\opencode\cpui-phase3\shots\`，不提交仓库；DWM Mica/Acrylic 合成与真实壁纸磨砂最终观感仍以本地桌面为准。
 
 ## 6. 验证结果
@@ -180,11 +180,11 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File ui\scripts\measure-resou
 | Rust `cargo fmt --all -- --check` | 通过 |
 | Rust `cargo clippy --workspace --all-targets --locked -- -D warnings` | 通过（0 warning/error） |
 | Rust `cargo test --workspace --locked` | 通过：11 IPC 单元 + 10 IPC 集成 + 58 UI 单元 + 0 doc，0 失败 |
-| Rust `cargo build --workspace --release --locked` | 通过；`ui/target/release/hypomux-ui.exe` 9,984,512 bytes，SHA-256 `5f896274…` |
+| Rust `cargo build --workspace --release --locked` | 通过；`ui/target/release/linkpilot-ui.exe` 9,984,512 bytes，SHA-256 `5f896274…` |
 | Go `gofmt -l .`（`desktop/`） | 无输出 |
 | Go `go vet ./internal/headless ./internal/services ./internal/setup ./internal/cpuipackaging ./cmd/...` | 通过 |
 | Go `go test ./internal/headless ./internal/services ./internal/setup ./internal/cpuipackaging ./cmd/...` | 全部通过（`internal/services` 约 76 s 全量含新增 Phase 3 测试；`headless` 约 3.1 s 含新事件测试） |
-| Go backend 重建 | `desktop/bin/hypomux-backend.exe` 10,769,408 bytes，SHA-256 `a43f2bd4…`（与 `package.ps1` 相同 `-trimpath -buildvcs=false -ldflags "-w -s"`） |
+| Go backend 重建 | `desktop/bin/linkpilot-backend.exe` 10,769,408 bytes，SHA-256 `a43f2bd4…`（与 `package.ps1` 相同 `-trimpath -buildvcs=false -ldflags "-w -s"`） |
 | 安全资源测量 | 默认与壁纸场景各 3 次运行全部退出码 0、无残留；新增脚本 `ui/scripts/measure-resources.ps1` |
 | 视觉/布局检查 | 13 页 × 浅/深 × 中/英 1280×820；13 页 940×620 浅色中文与深色英文；隔离普通窗口 + 正常 `WM_CLOSE`；修复 NAT 表格最小宽度裁切 |
 | Engine Go | 未修改 `engine/`，本轮未重新运行 engine 全量测试（Phase 2b 基线通过） |
@@ -205,8 +205,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File ui\scripts\measure-resou
 
 | 路径 | 内容 |
 | --- | --- |
-| `ui/crates/hypomux-ui/src/design.rs` | Fluent 设计令牌、主题基线与可复用组件（页头/分区/指标/错误/加载/字段/空态/外观预览/QR 常量）及设计测试 |
-| `ui/crates/hypomux-ui/src/{main.rs,pages.rs,pages_prefs.rs,pages_tools.rs,markdown.rs,appearance.rs,util.rs}` | 统一外观集成、13 页打磨、Rust 运行时缓存/启动/壁纸/托盘优化与新增测试 |
+| `ui/crates/linkpilot-ui/src/design.rs` | Fluent 设计令牌、主题基线与可复用组件（页头/分区/指标/错误/加载/字段/空态/外观预览/QR 常量）及设计测试 |
+| `ui/crates/linkpilot-ui/src/{main.rs,pages.rs,pages_prefs.rs,pages_tools.rs,markdown.rs,appearance.rs,util.rs}` | 统一外观集成、13 页打磨、Rust 运行时缓存/启动/壁纸/托盘优化与新增测试 |
 | `desktop/internal/headless/{events.go,server.go,events_test.go}` | 单 ticker 事件轮询、revision/状态游标、懒日志负载、锁外构造发送与测试 |
 | `desktop/internal/services/{settings.go,appearance.go,diagnostics.go,tray.go,phase3_test.go}` | 自启动缓存/revision/`Mode()`、外观状态键缓存、诊断 revision、托盘轻量模式与测试 |
 | `ui/scripts/measure-resources.ps1` | 可复用、隔离且仅普通窗口/正常关闭的安全资源测量脚本 |

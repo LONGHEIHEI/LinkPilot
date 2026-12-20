@@ -261,10 +261,10 @@ func writeSingBoxRuleSetPlanLocked(
 			if active[record.Tag] {
 				continue
 			}
-			if !strings.HasPrefix(record.Tag, "hypomux-ext-") {
+			if !strings.HasPrefix(record.Tag, "linkpilot-ext-") {
 				continue
 			}
-			suffix := strings.TrimPrefix(record.Tag, "hypomux-ext-")
+			suffix := strings.TrimPrefix(record.Tag, "linkpilot-ext-")
 			if len(suffix) != 16 || strings.Trim(suffix, "0123456789abcdef") != "" {
 				continue
 			}
@@ -620,7 +620,7 @@ func newSingBoxRuleSetBinding(directory, scope, outbound string) singBoxRuleSetB
 	suffix := hex.EncodeToString(digest[:8])
 	return singBoxRuleSetBinding{
 		Scope: scope, Outbound: outbound,
-		Tag:  "hypomux-" + scope + "-" + suffix,
+		Tag:  "linkpilot-" + scope + "-" + suffix,
 		Path: filepath.Join(directory, scope+"-"+suffix+".json"),
 	}
 }

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { animate } from "motion/react";
 import { prefersReducedMotion, springs } from "../../theme/motion";
-import { HypoMuxMark } from "./HypoMuxMark";
+import { LinkPilotMark } from "./LinkPilotMark";
 
 const LAUNCHING_ATTRIBUTE = "launching";
 const EXHAUST_SPREAD = [-34, 0, 34];
@@ -131,7 +131,7 @@ export function LaunchOverlay({ ready, onEnter }: { ready: boolean; onEnter: () 
   if (done) return null;
   return (
     <div ref={overlayRef} className="launch-overlay" aria-hidden="true">
-      <HypoMuxMark ref={markRef} className="launch-mark" />
+      <LinkPilotMark ref={markRef} className="launch-mark" />
     </div>
   );
 }

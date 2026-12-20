@@ -1,6 +1,6 @@
 ﻿#requires -Version 5.1
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'Collect-HypoMuxNetworkDiagnostics.ps1') -LibraryOnly
+. (Join-Path $PSScriptRoot 'Collect-LinkPilotNetworkDiagnostics.ps1') -LibraryOnly
 function Assert($Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 
 $r = Invoke-PSProbe '[Console]::WriteLine("success"); [Console]::Error.WriteLine("diagnostic stderr"); exit 7' 8
@@ -11,7 +11,7 @@ Assert ($r.TimedOut -and $r.ExitCode -eq -2 -and $timer.Elapsed.TotalSeconds -lt
 $r = Invoke-BoundedProcess 'C:\not-a-real-executable\missing.exe' @() 1
 Assert ($r.ExitCode -eq -1 -and $r.Stderr) 'Missing tool not reported'
 
-$fixtureDir = Join-Path ([IO.Path]::GetTempPath()) ('HypoMux diagnostic argv ' + [guid]::NewGuid().ToString('N'))
+$fixtureDir = Join-Path ([IO.Path]::GetTempPath()) ('LinkPilot diagnostic argv ' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($fixtureDir) | Out-Null
 try {
     $fixture = Join-Path $fixtureDir 'argv fixture.ps1'

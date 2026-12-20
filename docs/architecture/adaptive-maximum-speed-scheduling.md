@@ -117,6 +117,6 @@ Steam CDN 选择与网卡选择分层：先选网卡，再在该网卡内由现�
 ## 理论参考与适用边界
 
 - [RFC 6356](https://www.rfc-editor.org/rfc/rfc6356.html)：讨论多路径资源共享与共享瓶颈，明确可靠识别共享瓶颈很困难。这里借鉴问题定义，不移植 TCP 拥塞控制公式。
-- [STMS, USENIX ATC 2018](https://www.usenix.org/conference/atc18/presentation/shi)：针对异构路径的 MPTCP 包调度与接收侧问题。HypoMux 是独立连接调度，不具备其 MPTCP 发送窗口与确认信息，不能直接照搬或声称同等收益。
+- [STMS, USENIX ATC 2018](https://www.usenix.org/conference/atc18/presentation/shi)：针对异构路径的 MPTCP 包调度与接收侧问题。LinkPilot 是独立连接调度，不具备其 MPTCP 发送窗口与确认信息，不能直接照搬或声称同等收益。
 
 本提案是针对现有代码约束的工程设计，不是已有实测结论，也不主张算法学术创新。

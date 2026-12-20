@@ -39,7 +39,7 @@ it("retries installer startup without downloading again, and allows a fresh down
   mocks.check.mockResolvedValue({ available: true, current_version: "2.7.0", release: {
     tag_name: "v2.7.1", installer_digest: "sha256:one", installer_size: 100, notes: "New release",
   } });
-  mocks.download.mockResolvedValue("C:/Temp/HypoMuxUpdate-test/HypoMux_Setup_2.7.1.exe");
+  mocks.download.mockResolvedValue("C:/Temp/LinkPilotUpdate-test/LinkPilot_Setup_2.7.1.exe");
   mocks.installAndQuit.mockRejectedValue(new Error("Could not start installer"));
   render(<FluentProvider theme={webLightTheme}><AboutPage /></FluentProvider>);
   fireEvent.click(screen.getByRole("button", { name: "about_check_update" }));
@@ -111,7 +111,7 @@ it.each([true, false])("opens and reopens notes at the top (footer link: %s)", a
     release: {
       tag_name: "v2.5.9",
       notes: "# What's new\n\n" + "Update details.\n\n".repeat(60) +
-        (hasLink ? "[Full changelog](https://github.com/Hypostasis-Cat/HypoMux/releases)" : "End of notes."),
+        (hasLink ? "[Full changelog](https://github.com/LONGHEIHEI/LinkPilot/releases)" : "End of notes."),
     },
   });
   render(<FluentProvider theme={webLightTheme}><AboutPage /></FluentProvider>);
@@ -139,7 +139,7 @@ it.each([true, false])("opens and reopens notes at the top (footer link: %s)", a
     expect(notes.scrollTop).toBe(400);
     if (hasLink) {
       fireEvent.click(within(dialog).getByRole("link", { name: "Full changelog" }));
-      expect(mocks.openURL).toHaveBeenCalledWith("https://github.com/Hypostasis-Cat/HypoMux/releases");
+      expect(mocks.openURL).toHaveBeenCalledWith("https://github.com/LONGHEIHEI/LinkPilot/releases");
     }
     fireEvent.click(within(dialog).getByRole("button", { name: "about_update_later" }));
     await waitFor(() => {

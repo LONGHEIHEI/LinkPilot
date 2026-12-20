@@ -33,7 +33,7 @@ pub(crate) const QR_RADIUS: f32 = 12.0;
 /// Baseline Fluent theme used before appearance settings arrive. Matches the
 /// default appearance preset so startup does not flash a different palette.
 pub(crate) fn base_theme(dark: bool) -> Theme {
-    let accent = crate::appearance::resolve_accent_rgb("hypomux", "");
+    let accent = crate::appearance::resolve_accent_rgb("linkpilot", "");
     let base = if dark { Theme::dark() } else { Theme::light() };
     base.with_base_color(BaseColor::Slate)
         .with_accent(Color::hex(accent))
@@ -262,7 +262,7 @@ pub(crate) fn appearance_preview_card(
                                     .h(10)
                                     .rounded_full()
                                     .bg(t.accent);
-                                ui.text("HypoMux")
+                                ui.text("LinkPilot")
                                     .text_sm()
                                     .font_semibold()
                                     .text_color(t.foreground);
@@ -370,8 +370,8 @@ pub(crate) fn appearance_preview_card(
                     ui.separator();
                     ui.text(tr(
                         lang,
-                        "界面字体 Aa · 正文与说明文字 · 等宽路径 C:\\HypoMux",
-                        "Interface Aa · body and caption text · mono path C:\\HypoMux",
+                        "界面字体 Aa · 正文与说明文字 · 等宽路径 C:\\LinkPilot",
+                        "Interface Aa · body and caption text · mono path C:\\LinkPilot",
                     ))
                     .text_sm()
                     .text_color(t.foreground);
@@ -405,7 +405,7 @@ mod tests {
             let theme = base_theme(dark);
             assert_eq!(
                 theme.accent,
-                Color::hex(crate::appearance::resolve_accent_rgb("hypomux", ""))
+                Color::hex(crate::appearance::resolve_accent_rgb("linkpilot", ""))
             );
             assert_eq!(theme.radius, 10.0);
             assert_eq!(theme.font_size, 14.0);

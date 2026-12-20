@@ -9,7 +9,7 @@
 - `sing-box.exe` SHA-256: `8f30682ee198855440d2a7fe070d5d3653793b2d01bb8c85eea88f93bbe7c8b9`
 - Upstream revision: `c005f35300ce76427dc285481ec5695f5b179cd2`
 
-The official binary includes gVisor support. HypoMux explicitly selects the
+The official binary includes gVisor support. LinkPilot explicitly selects the
 1.14+ TUN DNS mode: `disabled` for the system DNS policy and `hijack` for the
 other policies. Stop and restart TUN after upgrading to load the new core and
 regenerate its configuration.
@@ -42,7 +42,7 @@ certutil -hashfile bin\wintun.dll SHA256
 ```
 
 The official archive also contains `libcronet.dll`. It is not shipped: sing-box
-loads it only for the naive outbound, which HypoMux never configures, and the
+loads it only for the naive outbound, which LinkPilot never configures, and the
 core runs normally without it. Ship it again if a naive outbound is ever added.
 
 Windows packaging copies these runtime assets into `desktop/bin`. When testing

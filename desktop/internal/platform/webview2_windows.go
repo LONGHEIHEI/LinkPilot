@@ -43,9 +43,9 @@ func webView2Available(machineOnly bool) bool {
 
 func ShowWebView2MissingMessage() {
 	ShowErrorMessage(
-		"HypoMux - 缺少 WebView2 Runtime",
-		"未检测到 Microsoft Edge WebView2 Runtime，HypoMux 无法显示桌面界面。\n\n"+
-			"请重新运行 HypoMux 安装程序；安装程序会自动安装 WebView2 Runtime。安装完成后再启动 HypoMux。",
+		"LinkPilot - 缺少 WebView2 Runtime",
+		"未检测到 Microsoft Edge WebView2 Runtime，LinkPilot 无法显示桌面界面。\n\n"+
+			"请重新运行 LinkPilot 安装程序；安装程序会自动安装 WebView2 Runtime。安装完成后再启动 LinkPilot。",
 	)
 }
 

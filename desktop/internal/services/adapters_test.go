@@ -2,16 +2,16 @@ package services
 
 import "testing"
 
-func TestIsHypoMuxManagedAdapter(t *testing.T) {
+func TestIsLinkPilotManagedAdapter(t *testing.T) {
 	tests := map[string]bool{
-		"HypoMux-Tun":   true,
-		" hypomux-tun ": true,
+		"LinkPilot-Tun":   true,
+		" linkpilot-tun ": true,
 		"WLAN":          false,
 		"Other TUN":     false,
 	}
 	for name, expected := range tests {
-		if actual := isHypoMuxManagedAdapter(name); actual != expected {
-			t.Fatalf("isHypoMuxManagedAdapter(%q) = %v; want %v", name, actual, expected)
+		if actual := isLinkPilotManagedAdapter(name); actual != expected {
+			t.Fatalf("isLinkPilotManagedAdapter(%q) = %v; want %v", name, actual, expected)
 		}
 	}
 }

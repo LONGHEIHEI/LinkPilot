@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/engineclient"
 )
 
 type clashAPIConfig struct {
@@ -170,7 +170,7 @@ func writeSingBoxConfigWithOptions(
 		map[string]any{"action": "sniff", "timeout": "300ms"},
 		map[string]any{"process_path": processPaths, "outbound": "system-direct"},
 		map[string]any{
-			"process_name": []string{"HypoMux.exe", "hypomux-engine.exe", "sing-box.exe"},
+			"process_name": []string{"LinkPilot.exe", "linkpilot-engine.exe", "sing-box.exe"},
 			"outbound":     "system-direct",
 		},
 	}
@@ -279,7 +279,7 @@ func writeSingBoxConfigWithOptions(
 		address = append(address, ipv6Address)
 	}
 	tunInbound := map[string]any{
-		"type": "tun", "tag": "tun-in", "interface_name": "HypoMux-Tun",
+		"type": "tun", "tag": "tun-in", "interface_name": "LinkPilot-Tun",
 		"address": address,
 		"mtu":     1492, "auto_route": true, "strict_route": strictRoute, "stack": stack,
 	}

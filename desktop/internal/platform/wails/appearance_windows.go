@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform"
 	"golang.org/x/sys/windows"
 )
 

@@ -1,14 +1,14 @@
-//! Shared pure helpers for the HypoMux CPUI Phase 1 shell.
+//! Shared pure helpers for the LinkPilot CPUI Phase 1 shell.
 //!
 //! Kept free of backend state so the parsing/formatting logic can be unit
 //! tested without spawning the Go backend.
 
 use cpui::{Bitmap, IconName, Ui};
-use hypomux_ipc::{BlockedDomainEntry, IpcError};
+use linkpilot_ipc::{BlockedDomainEntry, IpcError};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-pub const APP_ID: &str = "com.hypomux.ui";
+pub const APP_ID: &str = "com.linkpilot.ui";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {
@@ -25,7 +25,7 @@ impl Lang {
     }
 }
 
-/// Parses `HYPOMUX_UI_LANG`. Returns `(lang, explicit)` where `explicit` tells
+/// Parses `LINKPILOT_UI_LANG`. Returns `(lang, explicit)` where `explicit` tells
 /// the shell whether the user pinned the interface language.
 pub fn parse_lang_env(value: &str) -> (Lang, bool) {
     match value.trim().to_ascii_lowercase().as_str() {
@@ -188,7 +188,7 @@ pub fn describe_error(error: &IpcError) -> String {
     }
 }
 
-/// Actionable hint shown when `hypomux-backend` cannot be found.
+/// Actionable hint shown when `linkpilot-backend` cannot be found.
 pub fn backend_not_found_hint(lang: Lang, searched: &[String]) -> String {
     let searched_text = if searched.is_empty() {
         tr(lang, "（未提供搜索路径）", "(no search paths recorded)").to_string()
@@ -199,8 +199,8 @@ pub fn backend_not_found_hint(lang: Lang, searched: &[String]) -> String {
         "{}\n{}\n{}",
         tr(
             lang,
-            "请将 hypomux-backend.exe 放在 hypomux-ui.exe 同目录，或设置环境变量 HYPOMUX_BACKEND 指向实际的 hypomux-backend.exe，然后重启应用。",
-            "Place hypomux-backend.exe next to hypomux-ui.exe, or set HYPOMUX_BACKEND to the real hypomux-backend.exe, then restart the app.",
+            "请将 linkpilot-backend.exe 放在 linkpilot-ui.exe 同目录，或设置环境变量 LINKPILOT_BACKEND 指向实际的 linkpilot-backend.exe，然后重启应用。",
+            "Place linkpilot-backend.exe next to linkpilot-ui.exe, or set LINKPILOT_BACKEND to the real linkpilot-backend.exe, then restart the app.",
         ),
         tr(lang, "已搜索路径：", "Searched paths:"),
         searched_text,
@@ -450,7 +450,7 @@ pub fn background_mime(url: &str) -> String {
             return header.trim_end_matches(";base64").to_string();
         }
     }
-    if url.starts_with("/hypomux/appearance/background") {
+    if url.starts_with("/linkpilot/appearance/background") {
         return "stored-background".into();
     }
     "unknown".into()
@@ -547,7 +547,7 @@ mod tests {
         assert_eq!(background_mime(jpeg), "image/jpeg");
         assert!(decode_png_data_url(jpeg).is_err());
         assert_eq!(
-            background_mime("/hypomux/appearance/background?v=abc"),
+            background_mime("/linkpilot/appearance/background?v=abc"),
             "stored-background"
         );
     }
@@ -568,12 +568,12 @@ mod tests {
 
     #[test]
     fn backend_missing_hint_names_env_and_searched_paths() {
-        let searched = vec!["C:\\app\\hypomux-backend.exe".to_string()];
+        let searched = vec!["C:\\app\\linkpilot-backend.exe".to_string()];
         let zh = backend_not_found_hint(Lang::Zh, &searched);
-        assert!(zh.contains("HYPOMUX_BACKEND"));
-        assert!(zh.contains("C:\\app\\hypomux-backend.exe"));
+        assert!(zh.contains("LINKPILOT_BACKEND"));
+        assert!(zh.contains("C:\\app\\linkpilot-backend.exe"));
         let en = backend_not_found_hint(Lang::En, &[]);
-        assert!(en.contains("HYPOMUX_BACKEND"));
+        assert!(en.contains("LINKPILOT_BACKEND"));
         assert!(en.contains("no search paths"));
     }
 

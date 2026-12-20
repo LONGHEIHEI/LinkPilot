@@ -5,7 +5,7 @@ package wails
 import (
 	"unsafe"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform"
 )
 
 func unsupportedAppearance() platform.NativeAppearanceResult {

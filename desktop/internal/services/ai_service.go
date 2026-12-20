@@ -327,7 +327,7 @@ func (s *AIService) summarizeAtLimit(ctx context.Context, c aiStoredConfig, mess
 	return nil
 }
 
-const aiRoundLimitPrompt = "HypoMux: the tool-call budget for this turn is exhausted. Do not call tools. Using only the tool results above, summarize what was completed, the current verified state, and what remains unfinished or unverified, then tell the user they can continue in a new message."
+const aiRoundLimitPrompt = "LinkPilot: the tool-call budget for this turn is exhausted. Do not call tools. Using only the tool results above, summarize what was completed, the current verified state, and what remains unfinished or unverified, then tell the user they can continue in a new message."
 
 func (s *AIService) Cancel() {
 	s.mu.Lock()

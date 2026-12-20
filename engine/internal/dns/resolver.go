@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/expiry"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/expiry"
 )
 
 const maxDNSMessageBytes = 64 * 1024
@@ -723,7 +723,7 @@ func (r *Resolver) queryDoH(
 	request.Host = endpoint.authority()
 	request.Header.Set("Accept", "application/dns-message")
 	request.Header.Set("Content-Type", "application/dns-message")
-	request.Header.Set("User-Agent", "HypoMux-Engine/1")
+	request.Header.Set("User-Agent", "LinkPilot-Engine/1")
 	transport, err := r.doHTransport(binding, endpoint)
 	if err != nil {
 		return Result{}, 0, err

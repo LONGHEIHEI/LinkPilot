@@ -667,7 +667,7 @@ impl UiApp {
                     ui.column().gap(4).w(440.0).children(|ui| {
                         field_label(ui, tr(lang, "导出到文件", "Export to file"));
                         ui.text_input(&mut self.logs_export_path)
-                            .placeholder("C:\\logs\\hypomux-support.log")
+                            .placeholder("C:\\logs\\linkpilot-support.log")
                             .mono()
                             .clearable()
                             .w_fill();
@@ -679,7 +679,7 @@ impl UiApp {
                         .clicked()
                     {
                         let path = self.logs_export_path.trim().to_string();
-                        match hypomux_ipc::validate_path(&path) {
+                        match linkpilot_ipc::validate_path(&path) {
                             Ok(()) => {
                                 self.logs_open_err = None;
                                 self.start_op(OpTag::DiagnosticsExportLogs { path });
@@ -1028,8 +1028,8 @@ impl UiApp {
                 tr(lang, "WFP 修复", "WFP repair"),
                 Some(tr(
                     lang,
-                    "修复操作会尝试重新启动基础筛选引擎并安装/修复 HypoMux 的 WFP 规则，需要管理员权限。",
-                    "Repair tries to restart the Base Filtering Engine and reinstall/repair HypoMux WFP filters; administrator rights are required.",
+                    "修复操作会尝试重新启动基础筛选引擎并安装/修复 LinkPilot 的 WFP 规则，需要管理员权限。",
+                    "Repair tries to restart the Base Filtering Engine and reinstall/repair LinkPilot WFP filters; administrator rights are required.",
                 )),
             );
             if let Some(error) = self.wfp_err.clone() {
@@ -1050,8 +1050,8 @@ impl UiApp {
                 )
                 .description(tr(
                     lang,
-                    "此操作会修改系统筛选引擎与 HypoMux 的 WFP 规则，可能短暂影响其他使用 WFP 的网络软件。",
-                    "This changes the Base Filtering Engine and HypoMux WFP filters, and may briefly affect other WFP-based network software.",
+                    "此操作会修改系统筛选引擎与 LinkPilot 的 WFP 规则，可能短暂影响其他使用 WFP 的网络软件。",
+                    "This changes the Base Filtering Engine and LinkPilot WFP filters, and may briefly affect other WFP-based network software.",
                 ))
                 .confirm(tr(lang, "确认修复", "Repair"))
                 .cancel(tr(lang, "取消", "Cancel"))
@@ -1931,7 +1931,7 @@ impl UiApp {
                             .muted();
                         } else if state.enabled && !state.allowed {
                             if ui
-                                .button(tr(lang, "允许 HypoMux 防火墙流量", "Allow HypoMux firewall traffic"))
+                                .button(tr(lang, "允许 LinkPilot 防火墙流量", "Allow LinkPilot firewall traffic"))
                                 .primary()
                                 .icon(IconName::ShieldCheck)
                                 .clicked()
@@ -1940,8 +1940,8 @@ impl UiApp {
                             }
                             ui.text(tr(
                                 lang,
-                                "需要管理员权限；只添加 HypoMux 的入站允许规则。",
-                                "Requires administrator rights; adds an inbound allow rule for HypoMux only.",
+                                "需要管理员权限；只添加 LinkPilot 的入站允许规则。",
+                                "Requires administrator rights; adds an inbound allow rule for LinkPilot only.",
                             ))
                             .text_sm()
                             .muted();
@@ -1956,12 +1956,12 @@ impl UiApp {
                 if ui
                     .alert_dialog(
                         "confirm-nat-firewall",
-                        tr(lang, "允许 HypoMux 通过防火墙？", "Allow HypoMux through the firewall?"),
+                        tr(lang, "允许 LinkPilot 通过防火墙？", "Allow LinkPilot through the firewall?"),
                     )
                     .description(tr(
                         lang,
-                        "将创建/启用 HypoMux 的 Windows 防火墙入站允许规则，用于接收 NAT 检测的 STUN 响应。",
-                        "Creates/enables a Windows Firewall inbound allow rule for HypoMux so NAT detection can receive STUN responses.",
+                        "将创建/启用 LinkPilot 的 Windows 防火墙入站允许规则，用于接收 NAT 检测的 STUN 响应。",
+                        "Creates/enables a Windows Firewall inbound allow rule for LinkPilot so NAT detection can receive STUN responses.",
                     ))
                     .confirm(tr(lang, "允许", "Allow"))
                     .cancel(tr(lang, "取消", "Cancel"))

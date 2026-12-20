@@ -7,22 +7,22 @@ import (
 )
 
 func TestRealProxyStartStopAndNetworkRestore(t *testing.T) {
-	if os.Getenv("HYPOMUX_RUN_NETWORK_TEST") != "1" {
-		t.Skip("set HYPOMUX_RUN_NETWORK_TEST=1 for the explicit Windows network lifecycle check")
+	if os.Getenv("LINKPILOT_RUN_NETWORK_TEST") != "1" {
+		t.Skip("set LINKPILOT_RUN_NETWORK_TEST=1 for the explicit Windows network lifecycle check")
 	}
-	enginePath := os.Getenv("HYPOMUX_NETWORK_TEST_ENGINE")
+	enginePath := os.Getenv("LINKPILOT_NETWORK_TEST_ENGINE")
 	if enginePath == "" {
-		enginePath = filepath.Clean(filepath.Join("..", "..", "..", "..", "hypomux-engine.exe"))
+		enginePath = filepath.Clean(filepath.Join("..", "..", "..", "..", "linkpilot-engine.exe"))
 	}
 	enginePath, err := filepath.Abs(enginePath)
 	if err != nil {
 		t.Fatalf("resolve real Core path: %v", err)
 	}
 	if _, err := os.Stat(enginePath); err != nil {
-		t.Skip("real hypomux-engine.exe is not available")
+		t.Skip("real linkpilot-engine.exe is not available")
 	}
-	t.Setenv("HYPOMUX_ENGINE_PATH", enginePath)
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_ENGINE_PATH", enginePath)
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	nextSettings := settings.Get()
 	nextSettings.SOCKSPort = 18080
@@ -39,7 +39,7 @@ func TestRealProxyStartStopAndNetworkRestore(t *testing.T) {
 	if len(available) == 0 {
 		t.Skip("no active IPv4 or IPv6 adapter is available")
 	}
-	if name := os.Getenv("HYPOMUX_NETWORK_TEST_ADAPTER"); name != "" {
+	if name := os.Getenv("LINKPILOT_NETWORK_TEST_ADAPTER"); name != "" {
 		found := false
 		for index, adapter := range available {
 			if adapter.Name == name {

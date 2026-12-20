@@ -260,7 +260,7 @@ func applyHostFirewallReliability(result *NATDetectionResult, firewall NATFirewa
 	result.FilteringBehavior = natBehaviorInconclusive
 	result.NATType = "inconclusive"
 	result.State = "inconclusive"
-	result.Detail = "Windows Firewall may have blocked STUN responses from the alternate endpoint; allow UDP replies for HypoMux and retry"
+	result.Detail = "Windows Firewall may have blocked STUN responses from the alternate endpoint; allow UDP replies for LinkPilot and retry"
 	return true
 }
 

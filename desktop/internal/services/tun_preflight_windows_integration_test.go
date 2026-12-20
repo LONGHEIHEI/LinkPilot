@@ -8,10 +8,10 @@ import (
 )
 
 func TestRealWindowsTunPreflightIsReadOnly(t *testing.T) {
-	if os.Getenv("HYPOMUX_RUN_TUN_PREFLIGHT_TEST") != "1" {
-		t.Skip("set HYPOMUX_RUN_TUN_PREFLIGHT_TEST=1 for the explicit read-only Windows TUN preflight")
+	if os.Getenv("LINKPILOT_RUN_TUN_PREFLIGHT_TEST") != "1" {
+		t.Skip("set LINKPILOT_RUN_TUN_PREFLIGHT_TEST=1 for the explicit read-only Windows TUN preflight")
 	}
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	adapters := NewAdapterService(settings)
 	available, err := adapters.List()

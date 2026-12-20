@@ -33,11 +33,11 @@
 
 本地环境为 Go 1.26.6、LLVM-MinGW、Wails 3.0.0-alpha2.119、pnpm 11.18.0。本机现有依赖目录使用 pnpm 11，打包时沿用此版本和锁文件；Node 路径以 Windows 短路径传入，规避任务脚本的空格转义问题。CI 固定 pnpm 10.34.5，本次工作区尚未触发新的 CI，因此旧 HEAD 的 CI 成功不能充当本次修复的 CI 结果。
 
-生成的本地验证包：`desktop/bin/hypomux-amd64-installer.exe`，32,546,407 字节，未签名，未安装或发布。
+生成的本地验证包：`desktop/bin/linkpilot-amd64-installer.exe`，32,546,407 字节，未签名，未安装或发布。
 
 SHA-256：`0EBE6770A14D875645C84B8F3E557C4B5A6CDF1C339C1D1C920B642620736F5B`。
 
-边界：全量测试中的显式安装服务和真实网络集成测试仍按默认条件跳过（`HYPOMUX_RUN_SERVICE_TEST`、`HYPOMUX_RUN_NETWORK_TEST` 未启用）。本次没有执行真实系统聚合、热点共享、安装、覆盖升级或卸载，也没有生产签名验证。上述自动检查不能替代本文末尾列出的最终发布验收。
+边界：全量测试中的显式安装服务和真实网络集成测试仍按默认条件跳过（`LINKPILOT_RUN_SERVICE_TEST`、`LINKPILOT_RUN_NETWORK_TEST` 未启用）。本次没有执行真实系统聚合、热点共享、安装、覆盖升级或卸载，也没有生产签名验证。上述自动检查不能替代本文末尾列出的最终发布验收。
 
 ## 原审查结论（修复前）
 
@@ -51,7 +51,7 @@ SHA-256：`0EBE6770A14D875645C84B8F3E557C4B5A6CDF1C339C1D1C920B642620736F5B`。
 
 - 位置：`desktop/frontend/src/pages/SettingsPage.tsx:392–416`；后端 `desktop/internal/services/settings.go:254–284`。
 - 触发：打开设置页；在不重新进入页面的情况下，由 AI/MCP 添加分流规则；随后切换“首页隐藏虚拟网卡”等无关偏好。
-- 设置页只在激活/重试时读取配置，没有监听 `hypomux:ai-changed`。保存时将旧 `settings` 快照整份提交，后端 `Update` 直接保存传入的 `RoutingRules`、网卡选择和策略等字段。
+- 设置页只在激活/重试时读取配置，没有监听 `linkpilot:ai-changed`。保存时将旧 `settings` 快照整份提交，后端 `Update` 直接保存传入的 `RoutingRules`、网卡选择和策略等字段。
 - 临时测试模拟后端新增 `cs2.exe → direct` 并发出 AI 变更事件，随后点击隐藏网卡开关；保存后的 `routing_rules` 实际变为 `[]`，保留规则断言失败。
 - 影响：已经成功保存的规则可能被静默删除；同样的整份写入还可能覆盖其他操作更新的配置。已运行的规则与磁盘配置也可能出现差异。
 - 修复方向：设置保存应在后端锁内只更新调用者负责的字段，保留路由和聚合选择，或使用完整的版本冲突检测。前端同步 AI 变更可以改善显示，但不能单独消除读后写之间的竞态。
@@ -88,7 +88,7 @@ SHA-256：`0EBE6770A14D875645C84B8F3E557C4B5A6CDF1C339C1D1C920B642620736F5B`。
 | 官网 `git submodule status` | 正常，提交 `21c179f8d7d3ab2fa258c55cfcfc5c4bccc29bfc` |
 | 三项临时组合场景回归 | 均失败，见上述实际值；只使用模拟服务 |
 
-CI：[Build Desktop #36161350608](https://github.com/Hypostasis-Cat/HypoMux/actions/runs/36161350608)。这是 push 触发的未签名构建，签名、生产安装包信任验证和发布步骤均跳过，不能用它证明正式签名包已经验收。
+CI：[Build Desktop #36161350608](https://github.com/LONGHEIHEI/LinkPilot/actions/runs/36161350608)。这是 push 触发的未签名构建，签名、生产安装包信任验证和发布步骤均跳过，不能用它证明正式签名包已经验收。
 
 首次沙箱运行出现 Vite 子进程 EPERM、Windows 命名管道/网卡查询拒绝访问及 Core 管道用例超时；正常权限复跑通过。这些首次失败未归为产品缺陷。
 

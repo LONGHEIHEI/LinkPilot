@@ -1,6 +1,6 @@
 //! Product Markdown / GFM rendering for Release Notes and documentation cards.
 //!
-//! Adapted from the Phase 0 `hypomux-poc` Markdown lab: `pulldown-cmark` parses
+//! Adapted from the Phase 0 `linkpilot-poc` Markdown lab: `pulldown-cmark` parses
 //! headings, paragraphs, emphasis, strikethrough, links, images, task lists,
 //! fenced code, block quotes, lists, GFM tables and rules into a small block
 //! model drawn with CPUI `rich_text`, `table` and containers.
@@ -773,7 +773,7 @@ mod tests {
 
     const SAMPLE: &str = r#"# Title
 
-Hello **bold**, *italic*, ~~strike~~ and `code` plus [link](https://hypomux.com).
+Hello **bold**, *italic*, ~~strike~~ and `code` plus [link](https://linkpilot.com).
 
 > Quote line
 
@@ -838,7 +838,7 @@ fn main() {}
                 _ => None,
             })
             .expect("link");
-        assert_eq!(link, "https://hypomux.com");
+        assert_eq!(link, "https://linkpilot.com");
         let text = markdown_to_text(SAMPLE);
         assert!(text.contains("Title"));
         assert!(text.contains("item two"));

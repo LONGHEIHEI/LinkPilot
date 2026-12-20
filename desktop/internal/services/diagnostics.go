@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform"
 )
 
 const diagnosticTargetIPv4 = "223.5.5.5"
@@ -397,7 +397,7 @@ func (s *DiagnosticsService) Logs() SupportLogSnapshot {
 }
 
 func (s *DiagnosticsService) ExportLogs() (string, error) {
-	path, err := s.desktop.SaveTextFile("导出 HypoMux 诊断日志", "hypomux-support.log")
+	path, err := s.desktop.SaveTextFile("导出 LinkPilot 诊断日志", "linkpilot-support.log")
 	if err != nil {
 		return "", fmt.Errorf("打开导出位置失败：%w", err)
 	}

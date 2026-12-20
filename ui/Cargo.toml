@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/hypomux-ipc",
-    "crates/hypomux-ui",
-    "crates/hypomux-poc",
+    "crates/linkpilot-ipc",
+    "crates/linkpilot-ui",
+    "crates/linkpilot-poc",
 ]
 
 [workspace.package]

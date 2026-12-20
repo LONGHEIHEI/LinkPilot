@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	supportLogMarker      = "=== HypoMux Acceleration Session |"
+	supportLogMarker      = "=== LinkPilot Acceleration Session |"
 	supportLogMaxSessions = 3
 	supportLogMaxBytes    = 5 * 1024 * 1024
 	supportLogRateWindow  = 10 * time.Second
@@ -149,7 +149,7 @@ func (s *SupportLogStore) Finish(reason string) {
 	}
 	s.flushRateLimitsLocked()
 	s.appendLocked(fmt.Sprintf(
-		"=== HypoMux Acceleration Session End | ended=%s | reason=%s ===",
+		"=== LinkPilot Acceleration Session End | ended=%s | reason=%s ===",
 		s.now().Local().Format(time.RFC3339), sanitizeLogText(reason),
 	))
 	s.active = false
@@ -343,7 +343,7 @@ func isKeySupportEvent(value string) bool {
 	lower := strings.ToLower(value)
 	for _, word := range []string{
 		"失败", "错误", "异常", "超时", "回滚", "启动", "停止", "验证",
-		"[tun]", "[hypomux]", "dns", "bind", "route", "wintun", "sing-box",
+		"[tun]", "[linkpilot]", "dns", "bind", "route", "wintun", "sing-box",
 		"error", "fail", "exception", "timeout", "fatal", "panic",
 	} {
 		if strings.Contains(lower, word) {
@@ -378,7 +378,7 @@ func parseSupportLogSession(text string) SupportLogSession {
 				}
 			}
 		}
-		if strings.HasPrefix(line, "=== HypoMux Acceleration Session End") {
+		if strings.HasPrefix(line, "=== LinkPilot Acceleration Session End") {
 			for _, field := range strings.Split(line, "|") {
 				field = strings.TrimSpace(strings.Trim(field, "="))
 				if strings.HasPrefix(field, "ended=") {

@@ -8,7 +8,7 @@ import (
 )
 
 func TestTUNStackSettingsRoundTrip(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	service := NewSettingsService()
 	if service.settings.TUNStack != "system" {
 		t.Fatal("fresh installs must retain the system stack")
@@ -38,7 +38,7 @@ func TestTUNStackSettingsRoundTrip(t *testing.T) {
 }
 
 func TestTUNStackLegacySettingsAndRollback(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	fields := map[string]any{}
 	data, _ := json.Marshal(DefaultSettings())
 	if err := json.Unmarshal(data, &fields); err != nil {

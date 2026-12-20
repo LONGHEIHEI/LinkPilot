@@ -6,7 +6,7 @@ import (
 )
 
 func TestRuleSetEntriesReadsDisabledCacheAndPaginates(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	set := RuleSet{ID: "inspect", Name: "Inspect", URL: "https://example.com/rules.json", Outbound: "direct", Disabled: true}
 	if err := settings.saveRuleSets([]RuleSet{set}); err != nil {
@@ -41,7 +41,7 @@ func TestRuleSetEntriesReadsDisabledCacheAndPaginates(t *testing.T) {
 }
 
 func TestRuleSetEntriesDistinguishesUnfetchedFromNoMatches(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	set := RuleSet{ID: "unfetched", Name: "Unfetched", URL: "https://example.com/rules.json", Outbound: "direct"}
 	if err := settings.saveRuleSets([]RuleSet{set}); err != nil {

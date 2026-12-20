@@ -1,7 +1,7 @@
 import { forwardRef, useId } from "react";
 
 /**
- * Stroke geometry of the HypoMux icon (public/support/icon.ico), traced on its
+ * Stroke geometry of the LinkPilot icon (public/support/icon.ico), traced on its
  * 256px grid so the launch animation can draw it. Grouped by the parts the
  * launch sequence moves: the laptop is drawn, the exhaust converges, the
  * rocket rises.
@@ -19,8 +19,8 @@ export const MARK_PATHS = {
 /** The icon's gradient, bottom-left cyan through violet to top-right pink. */
 const GRADIENT = ["#19bfe9", "#a480ec", "#e55b8d"] as const;
 
-export const HypoMuxMark = forwardRef<SVGSVGElement, { className?: string; strokeWidth?: number }>(
-  function HypoMuxMark({ className, strokeWidth = 14 }, ref) {
+export const LinkPilotMark = forwardRef<SVGSVGElement, { className?: string; strokeWidth?: number }>(
+  function LinkPilotMark({ className, strokeWidth = 14 }, ref) {
     const gradientId = `${useId().replace(/:/g, "")}-mark`;
     const stroke = { fill: "none", stroke: `url(#${gradientId})`, strokeWidth, strokeLinecap: "round", strokeLinejoin: "round" } as const;
     return (

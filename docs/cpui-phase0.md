@@ -1,4 +1,4 @@
-# HypoMux CPUI 重构 Phase 0 报告
+# LinkPilot CPUI 重构 Phase 0 报告
 
 - 分支：`LONGHEIHEI/cpui-refactor`（基于 `main` 的 `542703e`）
 - 范围：CPUI 0.4.0 Rust UI 工程、真实 Go 无头后端与 stdio JSONL IPC 垂直切片、PoC 验证矩阵
@@ -7,11 +7,11 @@
 
 ## 摘要
 
-Phase 0 验证了“保留 HypoMux 的真实 Go 业务服务、去掉 Wails/WebView2 壳、用 CPUI 0.4.0 以纯 CPU 绘制桌面 UI”的可行性：
+Phase 0 验证了“保留 LinkPilot 的真实 Go 业务服务、去掉 Wails/WebView2 壳、用 CPUI 0.4.0 以纯 CPU 绘制桌面 UI”的可行性：
 
-- Go 侧新增 `desktop/cmd/hypomux-backend` 与 `desktop/internal/headless`，复用现有 `desktop/internal/services` 服务图，在 stdin/stdout 上提供 11 个 JSON-RPC/JSONL 方法、1 个事件主题、握手/版本校验、超时/取消、并发调用与退出清理。6 个 Go 测试全部通过，`go vet` 与 `gofmt` 干净；未修改 `engine/` 或既有 Wails 入口。
-- Rust 侧新增顶层 `ui/` workspace（`hypomux-ipc`、`hypomux-ui`、`hypomux-poc`），`cpui`、`cpui-desktop`、`cpui-icons` 精确锁定为 `=0.4.0`，提交 `ui/Cargo.lock`。`cargo test --workspace` 6/6 通过，release 构建成功。
-- `hypomux-ui` 已实现无边框自定义标题栏、浅/深主题、中/英文切换和四个页面；概要、拦截域名、路由、设置均由真实后端快照驱动。真实 remove/clear 与事件推送由 Go/Rust 集成测试验证。
+- Go 侧新增 `desktop/cmd/linkpilot-backend` 与 `desktop/internal/headless`，复用现有 `desktop/internal/services` 服务图，在 stdin/stdout 上提供 11 个 JSON-RPC/JSONL 方法、1 个事件主题、握手/版本校验、超时/取消、并发调用与退出清理。6 个 Go 测试全部通过，`go vet` 与 `gofmt` 干净；未修改 `engine/` 或既有 Wails 入口。
+- Rust 侧新增顶层 `ui/` workspace（`linkpilot-ipc`、`linkpilot-ui`、`linkpilot-poc`），`cpui`、`cpui-desktop`、`cpui-icons` 精确锁定为 `=0.4.0`，提交 `ui/Cargo.lock`。`cargo test --workspace` 6/6 通过，release 构建成功。
+- `linkpilot-ui` 已实现无边框自定义标题栏、浅/深主题、中/英文切换和四个页面；概要、拦截域名、路由、设置均由真实后端快照驱动。真实 remove/clear 与事件推送由 Go/Rust 集成测试验证。
 - PoC 覆盖 DWM Mica/Acrylic/圆角/扩展框架属性、纯 CPU 磨砂面板近似、Markdown/GFM（`pulldown-cmark` 0.13 + CPUI `rich_text`）、QR 生成绘制、托盘原生菜单和 Live2D 最小调研。
 - 关键未完成项：**真实中文 IME 组合输入/候选/Enter 提交未完成人工验证**（仅验证了多字节文本进入 CPUI 输入框及 `changed` 计数）；**Wails 对比未在本机实测**（缺少 Node/pnpm/Wails 工具链、`desktop/frontend/dist` 与预构建产物）；**DWM 合成背景只能通过 HRESULT 与窗口样式确认，PrintWindow 无法捕获其视觉效果**。
 
@@ -28,12 +28,12 @@ Phase 0 验证了“保留 HypoMux 的真实 Go 业务服务、去掉 Wails/WebV
 
 | 路径 | 内容 |
 | --- | --- |
-| `desktop/cmd/hypomux-backend/main.go` | Go 无头后端入口；stdout 只写协议帧，日志写 stderr |
+| `desktop/cmd/linkpilot-backend/main.go` | Go 无头后端入口；stdout 只写协议帧，日志写 stderr |
 | `desktop/internal/headless/` | JSONL 服务器、真实服务接线、协议与集成测试 |
 | `ui/Cargo.toml`, `ui/Cargo.lock` | Rust workspace、CPUI 精确版本锁定与锁文件 |
-| `ui/crates/hypomux-ipc/` | 后端发现/启动、JSONL 客户端、类型、错误、mock backend、集成测试 |
-| `ui/crates/hypomux-ui/` | 主 UI 垂直切片（`hypomux-ui.exe`） |
-| `ui/crates/hypomux-poc/` | 能力验证 PoC（`hypomux-poc.exe`） |
+| `ui/crates/linkpilot-ipc/` | 后端发现/启动、JSONL 客户端、类型、错误、mock backend、集成测试 |
+| `ui/crates/linkpilot-ui/` | 主 UI 垂直切片（`linkpilot-ui.exe`） |
+| `ui/crates/linkpilot-poc/` | 能力验证 PoC（`linkpilot-poc.exe`） |
 | `ui/README.md` | 工作区构建/运行、环境变量与 IPC 摘要 |
 | `docs/cpui-phase0.md` | 本报告（完整 IPC 设计、实测结果、限制与 Phase 1 建议） |
 
@@ -57,7 +57,7 @@ RDP/非交互会话限制直接影响了 IME、托盘交互和 DWM 视觉验证�
 
 ### 3.1 架构
 
-- 入口：`desktop/cmd/hypomux-backend/main.go`。
+- 入口：`desktop/cmd/linkpilot-backend/main.go`。
 - 服务接线：`desktop/internal/headless/services.go` 中的 `NewServices()` 构造与 Wails 相同的真实服务对象：
   - `services.NewSettingsService()`
   - `services.NewAdapterService(settings)`
@@ -68,7 +68,7 @@ RDP/非交互会话限制直接影响了 IME、托盘交互和 DWM 视觉验证�
 - 没有在 headless 层复制/重写业务规则；所有快照、持久化和事件数据都来自既有服务实现。
 - 主循环：`Server.Serve(ctx, stdin, stdout)` 读取 JSONL；每个请求在独立 goroutine 中执行，写响应/事件时通过互斥锁串行化。协议错误、超时、取消、panic 都转换为结构化错误，不会破坏后续帧。
 - `main` 在启动时记录 `Settings.StartupError()` 到 stderr，但**不像 Wails 壳那样直接退出**，以允许 UI 通过 `settings.snapshot` 显示精确的启动错误。`system.shutdown` 或 stdin EOF 后 `Serve` 返回，`defer services.Shutdown()` 释放引擎资源，进程退出 0。
-- `HYPOMUX_DATA_DIR` 由后端进程继承，直接决定真实服务读取/写入的 profile 目录。
+- `LINKPILOT_DATA_DIR` 由后端进程继承，直接决定真实服务读取/写入的 profile 目录。
 
 ### 3.2 暴露方法
 
@@ -80,7 +80,7 @@ RDP/非交互会话限制直接影响了 IME、托盘交互和 DWM 视觉验证�
 | `system.ping` | 无/`null` | `{pong: true, timestamp}` | 握手前也允许，用于连通性检查 |
 | `system.shutdown` | 无/`null` | `{ok: true}` 后停止 `Serve` | 握手前也允许；取消在途请求并等待处理 |
 | `settings.snapshot` | 无/`null` | `{config_path, settings, migration, startup_error?, startup_error_path?}` | 读取真实 `SettingsService` |
-| `engine.snapshot` | 无/`null` | `EngineSnapshot` | 依赖本机 HypoMuxCore 服务；不可用时返回 `-32010 engine_unavailable` |
+| `engine.snapshot` | 无/`null` | `EngineSnapshot` | 依赖本机 LinkPilotCore 服务；不可用时返回 `-32010 engine_unavailable` |
 | `adapter.list` | 无/`null` | `{adapters: [...]}` | 始终返回数组（客户端也容忍 `null`） |
 | `blockedDomains.list` | 无/`null` | `BlockedDomainSnapshot` | `entries` 含域名、适配器、到期/剩余时间/永久标记 |
 | `blockedDomains.remove` | `{adapter, domain}` | `{ok: true}` + 事件 | 调用真实服务；域名大小写/尾点归一等规则由服务处理 |
@@ -102,9 +102,9 @@ RDP/非交互会话限制直接影响了 IME、托盘交互和 DWM 视觉验证�
 
 ```powershell
 go test ./internal/headless -count=1 -timeout 90s
-go vet ./internal/headless ./cmd/hypomux-backend
-gofmt -l ./internal/headless ./cmd/hypomux-backend
-go build -o bin\hypomux-backend.exe ./cmd/hypomux-backend
+go vet ./internal/headless ./cmd/linkpilot-backend
+gofmt -l ./internal/headless ./cmd/linkpilot-backend
+go build -o bin\linkpilot-backend.exe ./cmd/linkpilot-backend
 ```
 
 结果：
@@ -117,7 +117,7 @@ go build -o bin\hypomux-backend.exe ./cmd/hypomux-backend
   - `TestSystemShutdownEndsServe`
   - `TestLineTooLongIsRejectedThenProtocolContinues`
 - `go vet`：无输出；`gofmt -l`：无输出。
-- `go build -o bin\hypomux-backend.exe ./cmd/hypomux-backend`：成功，产物约 12.6 MiB（gitignored，位于 `desktop/bin/`）。
+- `go build -o bin\linkpilot-backend.exe ./cmd/linkpilot-backend`：成功，产物约 12.6 MiB（gitignored，位于 `desktop/bin/`）。
 - 既有 Wails 包 `desktop` 的 `go build ./...` 仍会因 `desktop/main.go` 中既有的 `//go:embed all:frontend/dist` 失败，因为本仓库状态没有 `desktop/frontend/dist`。这是 Phase 0 之前就存在的构建前置条件，不是本次新增代码引入；headless 包本身可独立构建与测试，Wails 入口未被修改。
 
 ## 4. Rust / CPUI 工程
@@ -134,10 +134,10 @@ go build -o bin\hypomux-backend.exe ./cmd/hypomux-backend
 
 | Crate / 二进制 | 作用 |
 | --- | --- |
-| `hypomux-ipc` | `BackendConfig`/`discover_backend` 启动后端；`BackendClient` 线程安全 JSONL 客户端；`IpcError`、wire types、typed helpers |
-| `hypomux-mock-backend` | 测试用 mock 后端（`test.echo`、`test.fail`、`test.sleep`、`test.emit`、`test.crash` 等），用于客户端故障注入测试 |
-| `hypomux-ui` (`hypomux-ui.exe`) | Phase 0 主 UI：无边框标题栏、主题/语言、真实数据页面、IME 测试卡 |
-| `hypomux-poc` (`hypomux-poc.exe`) | DWM/磨砂/Markdown/QR/Tray/Live2D 调研 PoC |
+| `linkpilot-ipc` | `BackendConfig`/`discover_backend` 启动后端；`BackendClient` 线程安全 JSONL 客户端；`IpcError`、wire types、typed helpers |
+| `linkpilot-mock-backend` | 测试用 mock 后端（`test.echo`、`test.fail`、`test.sleep`、`test.emit`、`test.crash` 等），用于客户端故障注入测试 |
+| `linkpilot-ui` (`linkpilot-ui.exe`) | Phase 0 主 UI：无边框标题栏、主题/语言、真实数据页面、IME 测试卡 |
+| `linkpilot-poc` (`linkpilot-poc.exe`) | DWM/磨砂/Markdown/QR/Tray/Live2D 调研 PoC |
 
 ### 4.3 客户端集成测试
 
@@ -148,9 +148,9 @@ go build -o bin\hypomux-backend.exe ./cmd/hypomux-backend
 - `events_are_delivered_in_order_with_sequence`
 - `backend_crash_surfaces_exit_code_and_stderr_tail`
 - `shutdown_sends_protocol_notice_and_terminates_backend`
-- `real_backend_vertical_slice`（发现 `desktop/bin/hypomux-backend.exe` 后执行：握手、settings/blocked/adapter/routing/appearance/engine 快照、真实 `blockedDomains.remove` + `blockedDomains.changed` 事件、非法参数 `-32602`、`blockedDomains.clear` + 事件、`system.ping`）
+- `real_backend_vertical_slice`（发现 `desktop/bin/linkpilot-backend.exe` 后执行：握手、settings/blocked/adapter/routing/appearance/engine 快照、真实 `blockedDomains.remove` + `blockedDomains.changed` 事件、非法参数 `-32602`、`blockedDomains.clear` + 事件、`system.ping`）
 
-`cargo build --workspace --release` 成功，产物（约）：`hypomux-ui.exe` 6.7 MiB、`hypomux-poc.exe` 5.8 MiB、`hypomux-mock-backend.exe` 0.29 MiB。
+`cargo build --workspace --release` 成功，产物（约）：`linkpilot-ui.exe` 6.7 MiB、`linkpilot-poc.exe` 5.8 MiB、`linkpilot-mock-backend.exe` 0.29 MiB。
 
 ## 5. IPC 协议设计（Protocol Version 1）
 
@@ -177,7 +177,7 @@ go build -o bin\hypomux-backend.exe ./cmd/hypomux-backend
 
 ### 5.2 握手与版本
 
-- 握手参数：`protocol_version`（客户端为 `1`）、`client_name`（`hypomux-ui`）、`client_version`。
+- 握手参数：`protocol_version`（客户端为 `1`）、`client_name`（`linkpilot-ui`）、`client_version`。
 - 握手结果包含：`protocol_version`、`backend_version`（`0.1.0-phase0`）、`go_version`、`os`、`arch`、`pid`、`started_at`、`methods`（11 个）、`events`（`["blockedDomains.changed"]`）、`config_path`。
 - 握手成功前只允许 `system.handshake`、`system.ping`、`system.shutdown`；其他方法返回 `-32003 handshake_required`。
 - 版本不匹配返回 `-32002 protocol_mismatch`，`data` 带 `supported: [1]` 与 `protocol_version: 1`。
@@ -216,7 +216,7 @@ go build -o bin\hypomux-backend.exe ./cmd/hypomux-backend
 | `-32000` | `timeout` | 服务端请求上下文超过 `timeout_ms`（默认 15 s，上限 120 s） |
 | `-32002` | `protocol_mismatch` | 握手 `protocol_version` 不匹配；`data.supported` 给出支持版本 |
 | `-32003` | `handshake_required` | 握手成功前调用其他方法 |
-| `-32010` | `engine_unavailable` | `engine.snapshot` 无法连接/读取 HypoMuxCore；`data.service="engine"` |
+| `-32010` | `engine_unavailable` | `engine.snapshot` 无法连接/读取 LinkPilotCore；`data.service="engine"` |
 | `-32011` | `service_error` | 真实服务返回错误，附加 `data.service`（`adapters`/`blocked_domains`/`routing`/`appearance`） |
 | `-32800` | `canceled` | 收到 `$/cancel` 后请求上下文被取消 |
 
@@ -254,15 +254,15 @@ go build -o bin\hypomux-backend.exe ./cmd/hypomux-backend
 
 - 当前信任模型是同一用户会话下的本地子进程 stdio 管道；没有额外认证/授权层。Phase 1 若增加本地 socket/多实例或跨权限调用，需要补充访问控制与输入校验（尤其是路径、URL、导入 JSON）。
 - 日志只写 stderr；协议保留 stdout 纯净。错误消息会透传服务错误字符串，UI 显示前按纯文本渲染。
-- 调试环境变量（`HYPOMUX_UI_PAGE`、`HYPOMUX_UI_DARK`、`HYPOMUX_UI_LANG`、`HYPOMUX_POC_TAB`、`HYPOMUX_POC_DARK`、`HYPOMUX_IPC_DEBUG`）用于无指针环境截图/排障，应视为调试钩子，正式发布前建议用编译特性或仅在 debug 构建启用。
+- 调试环境变量（`LINKPILOT_UI_PAGE`、`LINKPILOT_UI_DARK`、`LINKPILOT_UI_LANG`、`LINKPILOT_POC_TAB`、`LINKPILOT_POC_DARK`、`LINKPILOT_IPC_DEBUG`）用于无指针环境截图/排障，应视为调试钩子，正式发布前建议用编译特性或仅在 debug 构建启用。
 
-## 6. 主 UI（`hypomux-ui`）垂直切片
+## 6. 主 UI（`linkpilot-ui`）垂直切片
 
 ### 6.1 实现内容
 
 - 主窗口 1180×780（最小 960×640），`Options::decorations(false)`、自定义无边框标题栏：应用徽标、标题、主题切换（浅/深）、语言切换（中/EN）、最小化/最大化/关闭；标题栏可拖动。
 - 浅/深主题由 CPUI `Theme` 切换；语言切换覆盖侧栏、页面标题、按钮、空态与错误提示。后端 `settings.language` 可影响初始语言，但用户手动切换后不再被覆盖。
-- 侧栏显示真实 `HYPOMUX_DATA_DIR`（未设置时显示“平台默认目录 / platform default”），以及后端连接状态、PID/JSONL、握手耗时。
+- 侧栏显示真实 `LINKPILOT_DATA_DIR`（未设置时显示“平台默认目录 / platform default”），以及后端连接状态、PID/JSONL、握手耗时。
 - 四个页面：
   - **概览**：握手信息（协议版本、方法数、事件数、后端版本、Go 版本、OS/Arch、PID、配置路径、握手耗时、请求延迟）、引擎状态（Core 不可用时展示 `-32010` 警告而非断开）、设置摘要、适配器列表、外观/事件日志等真实数据。
   - **拦截域名**：真实 `blockedDomains.list` 表格（域名、适配器、剩余时间、到期时间、操作），过滤框、显示计数、刷新、单条移除、全部清除确认对话框；写操作经 worker 线程调用真实后端，并由 `blockedDomains.changed` 事件刷新。
@@ -282,13 +282,13 @@ go build -o bin\hypomux-backend.exe ./cmd/hypomux-backend
 - CPUI 暴露完整 UIA/accessibility 树（区域、按钮、链接、编辑框、表格、行、警报）；但在本会话中多次 `get-app-state`/点击后页面/语言偶发漂移，元素索引存在间歇偏移，`set-value` 读回存在延迟，`press-key` 因后台会话限制被拒绝。因此关键验证不依赖 UIA 点击，真实截图使用本地 `PrintWindow`。
 - 真实 `blockedDomains.remove/clear` + 事件刷新已由 Go 与 Rust 集成测试覆盖；UI 中对应按钮、确认对话框与事件处理代码已接线，但本无指针会话未完成鼠标端到端点击验证，需在 Phase 1 交互式环境补测。
 
-## 7. PoC 验证矩阵（`hypomux-poc`）
+## 7. PoC 验证矩阵（`linkpilot-poc`）
 
 PoC 为独立窗口（1120×780，无边框 + `transparent(true)`），标题栏可切换 Backdrop / Markdown / QR / Tray / Live2D 页；亮/暗主题与自定义标题栏复用主 UI 的窗口注册/关闭约束。
 
 ### 7.1 DWM backdrop、圆角与透明标题栏
 
-已实现（`ui/crates/hypomux-poc/src/main.rs`）：
+已实现（`ui/crates/linkpilot-poc/src/main.rs`）：
 
 - 通过 `Ui::window_handle()` 取得真实 HWND，调用：
   - `DwmSetWindowAttribute(DWMWA_USE_IMMERSIVE_DARK_MODE = 20)`
@@ -315,14 +315,14 @@ PoC 为独立窗口（1120×780，无边框 + `transparent(true)`），标题栏
 ### 7.4 QR 生成与绘制
 
 - 使用 `qrcode 0.14` 编码 UTF-8 字节，在 340×340 CPUI `canvas` 上以 `Painter::rect` 逐模块绘制到白色圆角卡片中；输入框实时更新。
-- 实测 URL `https://github.com/Hypostasis-Cat/HypoMux`：输入 41 字节，生成 29×29 modules，444 个 dark modules，绘制画布 340×340；截图显示模块清晰、留白与圆角卡片正常。空输入显示警告卡片；编码错误显示 danger 警报。
+- 实测 URL `https://github.com/LONGHEIHEI/LinkPilot`：输入 41 字节，生成 29×29 modules，444 个 dark modules，绘制画布 340×340；截图显示模块清晰、留白与圆角卡片正常。空输入显示警告卡片；编码错误显示 danger 警报。
 - 限制：仅验证生成/绘制与显示，未在本会话用实体手机扫描验证可读性；高密度二维码/长文本在 340 px 画布上的模块尺寸与扫描可靠性需在 Phase 1 实测或增加缩放/导出。
 
 ### 7.5 托盘（`cpui_desktop::Tray`）
 
-- 主线程 `App::update` 中创建 `Tray::new("com.hypomux.cpui-poc", &Bitmap)`，图标为运行时生成的 64×64 RGBA 位图；设置 tooltip 与原生菜单：`Show HypoMux PoC`、`Dark appearance`（带 checked 状态）、分隔符、`Quit`。
+- 主线程 `App::update` 中创建 `Tray::new("com.linkpilot.cpui-poc", &Bitmap)`，图标为运行时生成的 64×64 RGBA 位图；设置 tooltip 与原生菜单：`Show LinkPilot PoC`、`Dark appearance`（带 checked 状态）、分隔符、`Quit`。
 - 事件处理已实现：`TrayEvent::Clicked` / `show` 聚焦主窗口；`dark` 切换主题并同步菜单 checked；`quit` 退出应用；Tray 由应用状态持有，Drop 移除图标。
-- 实测：页面状态显示 `Tray icon active (com.hypomux.cpui-poc)`，事件日志记录 `Tray created: com.hypomux.cpui-poc (native menu registered)`。由于无指针/无法在通知区域交互，**未验证实际右键菜单点击/图标点击**，仅确认创建、原生菜单注册和事件接线代码。
+- 实测：页面状态显示 `Tray icon active (com.linkpilot.cpui-poc)`，事件日志记录 `Tray created: com.linkpilot.cpui-poc (native menu registered)`。由于无指针/无法在通知区域交互，**未验证实际右键菜单点击/图标点击**，仅确认创建、原生菜单注册和事件接线代码。
 
 ### 7.6 Live2D 最小调研
 
@@ -360,7 +360,7 @@ PoC 的 Live2D 页仅展示调研结论，不嵌入任何运行时：
 
 需在可交互的本地 Windows 桌面（非 RDP 后台会话）执行：
 
-1. 用 `HYPOMUX_BACKEND` 指向 `desktop/bin/hypomux-backend.exe`，可设 `HYPOMUX_DATA_DIR` 指向测试目录；启动 `ui/target/release/hypomux-ui.exe`。
+1. 用 `LINKPILOT_BACKEND` 指向 `desktop/bin/linkpilot-backend.exe`，可设 `LINKPILOT_DATA_DIR` 指向测试目录；启动 `ui/target/release/linkpilot-ui.exe`。
 2. 进入“设置与外观 / Settings & Appearance”，确认第一屏顶部“中文输入法（IME）最小测试”卡片可见。
 3. 切换系统输入法为简体中文 Microsoft Pinyin（或微软五笔/第三方中文 IME）。
 4. 点击输入框，键入拼音（例如 `zhongwen` 或 `中文` 对应编码），观察组合下划线/组合串与候选窗是否出现、位置是否跟随输入框。
@@ -380,7 +380,7 @@ PoC 的 Live2D 页仅展示调研结论，不嵌入任何运行时：
 
 ### 9.1 方法
 
-- 使用 release 构建：`ui/target/release/hypomux-ui.exe`、`ui/target/release/hypomux-poc.exe`、`desktop/bin/hypomux-backend.exe`。
+- 使用 release 构建：`ui/target/release/linkpilot-ui.exe`、`ui/target/release/linkpilot-poc.exe`、`desktop/bin/linkpilot-backend.exe`。
 - PowerShell `System.Diagnostics.Stopwatch` 启动计时，每 25 ms 轮询 `Get-Process` 的 `MainWindowHandle` 判断窗口出现；用 `Get-Process` 读取 `WorkingSet64`、`PrivateMemorySize64`、`TotalProcessorTime`、线程数。
 - 握手耗时来自 UI 的“握手/Handshake”显示值（后端口到端握手）和首轮汇总记录；关闭耗时用 `PostMessage(WM_CLOSE)` 后 `WaitForExit` 计时；检查 UI 退出后后端是否仍存活。
 - 5 秒空闲 CPU 增量在第 1 轮测量；后端进程通过 `Get-CimInstance Win32_Process` 的父子关系发现。
@@ -399,7 +399,7 @@ PoC 的 Live2D 页仅展示调研结论，不嵌入任何运行时：
 说明：
 
 - `WorkingSet64` 和 `PrivateMemorySize64` 不是 PSS；Go 后端出现 WorkingSet 约 12 MiB、Private 约 47 MiB 的差异，是本次 `Get-Process` 观测值，Phase 1 应以 PSS/ETW 并固定采样时点复核，不能直接与 Wails/WebView2 数据横向比较。
-- 关闭后检查未发现 `hypomux-backend` 子进程残留；关闭耗时包含 UI 执行同步 `system.shutdown` 并回收子进程的时间。
+- 关闭后检查未发现 `linkpilot-backend` 子进程残留；关闭耗时包含 UI 执行同步 `system.shutdown` 并回收子进程的时间。
 - 握手耗时 40–45 ms 与启动时间受 RDP/文件缓存/轮询粒度（25 ms）影响，样本量小，仅作初测。
 
 ### 9.3 PoC（无 Go 后端）
@@ -421,7 +421,7 @@ PoC 的 Live2D 页仅展示调研结论，不嵌入任何运行时：
 
 ### 10.2 同机对比方法（Phase 1 执行）
 
-1. **准备同等产物**：在具备 Node/pnpm/Wails 的环境中构建 Wails 发布版（真实前端 `pnpm install && pnpm build` 后 `wails build`，或使用 CI 生成的发布二进制）；CPUI 侧使用 `cargo build --release` + Go `-trimpath`/release 构建，固定 `HYPOMUX_DATA_DIR` 为同一测试 fixture。
+1. **准备同等产物**：在具备 Node/pnpm/Wails 的环境中构建 Wails 发布版（真实前端 `pnpm install && pnpm build` 后 `wails build`，或使用 CI 生成的发布二进制）；CPUI 侧使用 `cargo build --release` + Go `-trimpath`/release 构建，固定 `LINKPILOT_DATA_DIR` 为同一测试 fixture。
 2. **同条件测量**：同一台物理/虚拟 Windows 机器、同一用户会话（本地交互桌面，避免 RDP 合成差异）、相同分辨率/DPI、关闭无关应用；冷启动前清理文件缓存或统一预热策略；每种场景重复至少 5 次冷启动与 5 次暖启动，报告中位数与最小–最大值。
 3. **测量指标**：
    - 启动：`Start-Process` 到主窗口出现（25 ms 轮询 `MainWindowHandle`，并用 UI 内日志/ETW 辅助校准）的时间；后端/Go 初始化与首次真实数据加载完成时间。
@@ -465,7 +465,7 @@ PoC 的 Live2D 页仅展示调研结论，不嵌入任何运行时：
 4. **P1 — Live2D spike**
    - 做一个短周期 Option A 原型：透明 CPUI overlay + WebView2 子窗口运行 Cubism Web SDK，验证父子窗口同步、DPI、点击穿透/命中区域、焦点/IME 路由及 CPU/GPU 开销；若不稳定退回 Option C 预渲染帧。
 5. **P2 — 工程化交付**
-   - 打包/安装器/代码签名/自动更新：将 `hypomux-backend.exe` 与 UI 一起分发并验证相对路径发现/回退；单实例与托盘退出策略；崩溃重启退避。
+   - 打包/安装器/代码签名/自动更新：将 `linkpilot-backend.exe` 与 UI 一起分发并验证相对路径发现/回退；单实例与托盘退出策略；崩溃重启退避。
    - CI：Windows runner 上 Go `test/vet/gofmt`、Rust `fmt/clippy/test`（至少包含真实后端 vertical slice）、release 构建；交互式 runner 上增加 IME/UIA 冒烟与 Wails/CPUI 同机基准脚本，归档原始数据与截图证据。
    - 修复/隔离既有 Wails 前端构建前提（例如 CI 中先生成 `desktop/frontend/dist`），确保迁移期间两套壳都可验证，避免破坏现有发布链路。
 
@@ -474,22 +474,22 @@ PoC 的 Live2D 页仅展示调研结论，不嵌入任何运行时：
 ```powershell
 # 1. Go 无头后端测试与构建（在 desktop/ 下）
 go test ./internal/headless -count=1 -timeout 90s
-go vet ./internal/headless ./cmd/hypomux-backend
-go build -o bin\hypomux-backend.exe ./cmd/hypomux-backend
+go vet ./internal/headless ./cmd/linkpilot-backend
+go build -o bin\linkpilot-backend.exe ./cmd/linkpilot-backend
 
 # 2. Rust workspace 测试与 release 构建（在 ui/ 下）
 cargo test --workspace
 cargo build --workspace --release
 
 # 3. 运行主 UI（PowerShell）
-$env:HYPOMUX_BACKEND = "C:\path\to\HypoMux\desktop\bin\hypomux-backend.exe"
-$env:HYPOMUX_DATA_DIR = "C:\path\to\profile-or-fixture"
-.\ui\target\release\hypomux-ui.exe
+$env:LINKPILOT_BACKEND = "C:\path\to\LinkPilot\desktop\bin\linkpilot-backend.exe"
+$env:LINKPILOT_DATA_DIR = "C:\path\to\profile-or-fixture"
+.\ui\target\release\linkpilot-ui.exe
 
 # 4. 运行 PoC（可选初始页/暗色）
-$env:HYPOMUX_POC_TAB = "backdrop"   # backdrop | markdown | qr | tray | live2d
-$env:HYPOMUX_POC_DARK = "1"         # 可选
-.\ui\target\release\hypomux-poc.exe
+$env:LINKPILOT_POC_TAB = "backdrop"   # backdrop | markdown | qr | tray | live2d
+$env:LINKPILOT_POC_DARK = "1"         # 可选
+.\ui\target\release\linkpilot-poc.exe
 ```
 
 环境变量与 IPC 快速参考见 `ui/README.md`；本报告为 Phase 0 的最终验证记录。

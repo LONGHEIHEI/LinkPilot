@@ -12,7 +12,7 @@ function publish(next: Snapshot) { snapshot = next; listeners.forEach(listener =
 let database: Promise<IDBDatabase> | undefined;
 function db() {
   if (!database) database = new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("hypomux-companion-skins", 1);
+    const request = indexedDB.open("linkpilot-companion-skins", 1);
     request.onupgradeneeded = () => request.result.createObjectStore("items");
     request.onsuccess = () => { request.result.onversionchange = () => { request.result.close(); database = undefined; }; resolve(request.result); };
     request.onerror = () => reject(request.error);

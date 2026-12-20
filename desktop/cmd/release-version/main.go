@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/releaseversion"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/releaseversion"
 )
 
 func main() {

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/services"
 )
 
 // phase1Handlers maps every Phase 1 protocol method to its handler. The map is
@@ -1386,13 +1386,13 @@ func (s *Server) handleSystemAbout(ctx context.Context, params json.RawMessage) 
 		return nil, rpcErr, nil
 	}
 	return map[string]any{
-		"name":             "HypoMux",
+		"name":             "LinkPilot",
 		"version":          services.CurrentVersion,
 		"backend_version":  BackendVersion,
 		"protocol_version": ProtocolVersion,
-		"website":          "https://hypomux.com",
-		"repository":       "https://github.com/Hypostasis-Cat/HypoMux",
-		"releases":         "https://github.com/Hypostasis-Cat/HypoMux/releases/latest",
+		"website":          "https://linkpilot.com",
+		"repository":       "https://github.com/LONGHEIHEI/LinkPilot",
+		"releases":         "https://github.com/LONGHEIHEI/LinkPilot/releases/latest",
 		"license":          "GPL-3.0",
 	}, nil, nil
 }

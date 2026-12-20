@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/fileintegrity"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/fileintegrity"
 )
 
 type testContainment struct {
@@ -74,7 +74,7 @@ func TestSupervisorReturnsWhenTunInterfaceIsReady(t *testing.T) {
 	}
 	supervisor.readyStableFor = 20 * time.Millisecond
 	config := testConfig(t)
-	if err := os.WriteFile(config.ConfigPath, []byte(`{"inbounds":[{"type":"tun","interface_name":"HypoMux-Tun","address":["10.255.255.1/30","fdfe:dcba:9876::1/126"]}]}`), 0o600); err != nil {
+	if err := os.WriteFile(config.ConfigPath, []byte(`{"inbounds":[{"type":"tun","interface_name":"LinkPilot-Tun","address":["10.255.255.1/30","fdfe:dcba:9876::1/126"]}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	config.StartupTimeout = 900 * time.Millisecond
@@ -293,8 +293,8 @@ func testSupervisor(
 			// Race's default one-second exit sleep belongs to diagnostics,
 			// not the simulated sing-box config check's startup latency.
 			"GORACE="+os.Getenv("GORACE")+" atexit_sleep_ms=0",
-			"HYPOMUX_TUN_HELPER=1",
-			"HYPOMUX_TUN_HELPER_MODE="+mode,
+			"LINKPILOT_TUN_HELPER=1",
+			"LINKPILOT_TUN_HELPER_MODE="+mode,
 		)
 		return command
 	}
@@ -308,7 +308,7 @@ func testConfig(t *testing.T) Config {
 		t.Fatal(err)
 	}
 	configPath := t.TempDir() + string(os.PathSeparator) + "config.json"
-	if err := os.WriteFile(configPath, []byte(`{"inbounds":[{"type":"tun","interface_name":"HypoMux-Tun","address":["172.19.0.1/30"]}]}`), 0o600); err != nil {
+	if err := os.WriteFile(configPath, []byte(`{"inbounds":[{"type":"tun","interface_name":"LinkPilot-Tun","address":["172.19.0.1/30"]}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return Config{
@@ -325,7 +325,7 @@ func TestNormalizeConfigEnforcesPinnedExecutableDigest(t *testing.T) {
 	if err := os.WriteFile(executable, []byte("trusted-sidecar"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(configPath, []byte(`{"inbounds":[{"type":"tun","interface_name":"HypoMux-Tun","address":["172.19.0.1/30"]}]}`), 0o600); err != nil {
+	if err := os.WriteFile(configPath, []byte(`{"inbounds":[{"type":"tun","interface_name":"LinkPilot-Tun","address":["172.19.0.1/30"]}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	digest, err := fileintegrity.SHA256(executable)
@@ -368,7 +368,7 @@ func TestNormalizeConfigEnforcesPinnedConfigurationDigest(t *testing.T) {
 }
 
 func TestTunSidecarHelperProcess(t *testing.T) {
-	if os.Getenv("HYPOMUX_TUN_HELPER") != "1" {
+	if os.Getenv("LINKPILOT_TUN_HELPER") != "1" {
 		return
 	}
 	separator := -1
@@ -382,7 +382,7 @@ func TestTunSidecarHelperProcess(t *testing.T) {
 		os.Exit(90)
 	}
 	action := os.Args[separator+1]
-	mode := os.Getenv("HYPOMUX_TUN_HELPER_MODE")
+	mode := os.Getenv("LINKPILOT_TUN_HELPER_MODE")
 	switch action {
 	case "check":
 		if mode == "check-fails" {

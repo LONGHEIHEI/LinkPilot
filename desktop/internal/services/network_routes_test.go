@@ -37,7 +37,7 @@ func TestNetworkRouteTakeoverScenarios(t *testing.T) {
 		{"interface metric included", []networkRoute{physical, routeFixture("0.0.0.0/0", "Radmin VPN", 100)}, nil, false},
 		{"disconnected VPN", []networkRoute{physical, disconnected}, nil, false},
 		{"active proxy", []networkRoute{physical, routeFixture("0.0.0.0/0", "Mihomo", 1)}, []string{"Mihomo"}, true},
-		{"own stale backup", []networkRoute{physical, routeFixture("0.0.0.0/0", "HypoMux-Tun", 9257)}, []string{"HypoMux-Tun"}, false},
+		{"own stale backup", []networkRoute{physical, routeFixture("0.0.0.0/0", "LinkPilot-Tun", 9257)}, []string{"LinkPilot-Tun"}, false},
 		{"only VPN route", []networkRoute{routeFixture("0.0.0.0/0", "Radmin VPN", 9257)}, []string{"Radmin VPN"}, true},
 		{"no connected routes", []networkRoute{disconnected}, nil, false},
 		{"renamed VPN description", []networkRoute{physical, renamed}, []string{"工作网络"}, true},
@@ -73,7 +73,7 @@ func TestNetworkRouteTakeoverScenarios(t *testing.T) {
 			if err != nil || !snapshot.Ready {
 				t.Fatalf("ready=%t err=%v issues=%+v", snapshot.Ready, err, snapshot.Issues)
 			}
-			wantForeign := len(tc.want) > 0 && !reflect.DeepEqual(tc.want, []string{"HypoMux-Tun"})
+			wantForeign := len(tc.want) > 0 && !reflect.DeepEqual(tc.want, []string{"LinkPilot-Tun"})
 			if hasTunIssue(snapshot, "foreign_tun") != wantForeign {
 				t.Fatalf("lost route overlap advisory: %+v", snapshot.Issues)
 			}
@@ -89,7 +89,7 @@ func TestSpecificVPNRoutesReserveTunAddressSpace(t *testing.T) {
 		routeFixture("0.0.0.0/1", "VPN", 1),
 		routeFixture("128.0.0.0/1", "VPN", 1),
 		routeFixture("172.16.0.0/12", "VPN", 1),
-		routeFixture("10.255.255.0/30", "HypoMux-Tun", 1),
+		routeFixture("10.255.255.0/30", "LinkPilot-Tun", 1),
 		disconnected,
 	}
 	address, err := selectTunIPv4Address(occupiedRoutePrefixes(routes))

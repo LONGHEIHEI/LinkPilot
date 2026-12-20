@@ -39,8 +39,8 @@
 | 模拟 UAC 取消 | 返回取消错误，Core 未协商 |
 | 真实 Windows TUN 只读预检 | 通过，前后默认路由别名一致 |
 | `pnpm run build` | 通过，2194 modules |
-| Production-tag Go/Wails Host 编译 | 通过，生成 `bin/hypomux.exe` |
-| 独立 Core 编译与 hello 握手 | 通过，生成 `bin/hypomux-engine.exe` |
+| Production-tag Go/Wails Host 编译 | 通过，生成 `bin/linkpilot.exe` |
+| 独立 Core 编译与 hello 握手 | 通过，生成 `bin/linkpilot-engine.exe` |
 | 运行资源归位 | `sing-box.exe`、`wintun.dll`、`libcronet.dll` 均位于 `bin` |
 
 本轮环境未提供可调用的 `wails3` CLI 与 `makensis`，因此没有重复执行 Wails CLI 编排和 NSIS 安装器生成；生产标签 Host 编译、前端构建、Core 编译和 NSIS 输入文件已分别验证。安装包/UAC 实机项仍保持未完成。

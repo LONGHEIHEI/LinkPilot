@@ -19,7 +19,7 @@ type I18nContextValue = {
   t: (key: string, values?: MessageValues) => string;
 };
 
-const storageKey = "hypomux.language";
+const storageKey = "linkpilot.language";
 const messages = legacyMessages as Record<Locale, Record<string, string>>;
 const I18nContext = createContext<I18nContextValue | null>(null);
 

@@ -10,7 +10,7 @@ func TestRemoteErrorIncludesCoreFailureDetail(t *testing.T) {
 		Code:    "tun_failed",
 		Message: "could not activate managed TUN lifecycle",
 		Details: map[string]any{
-			"message": "TUN interface HypoMux-Tun did not become ready within 20s",
+			"message": "TUN interface LinkPilot-Tun did not become ready within 20s",
 		},
 	}).Error()
 	for _, fragment := range []string{"tun_failed", "could not activate", "did not become ready"} {

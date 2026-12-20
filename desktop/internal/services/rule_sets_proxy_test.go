@@ -76,7 +76,7 @@ func TestRuleSetFetchTunnelsThroughLoopbackProxy(t *testing.T) {
 	proxy, targets := startRuleSetConnectProxy(t, server.Listener.Addr().String())
 
 	// The name does not resolve here at all: the proxy must be the one to resolve it.
-	set := RuleSet{ID: "one", Name: "List", URL: "https://rules.hypomux-test.example/list.yaml"}
+	set := RuleSet{ID: "one", Name: "List", URL: "https://rules.linkpilot-test.example/list.yaml"}
 	result, err := fetchRuleSetOnce(context.Background(), set, insecureRuleSetProxyTransport(proxy))
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +84,7 @@ func TestRuleSetFetchTunnelsThroughLoopbackProxy(t *testing.T) {
 	if !strings.Contains(string(result.Body), "example.com") {
 		t.Fatalf("body = %q", result.Body)
 	}
-	if got := targets(); len(got) != 1 || got[0] != "rules.hypomux-test.example:443" {
+	if got := targets(); len(got) != 1 || got[0] != "rules.linkpilot-test.example:443" {
 		t.Fatalf("CONNECT targets = %v", got)
 	}
 }
@@ -105,7 +105,7 @@ func TestRuleSetProxyRefusesPrivateTargetsAndRedirects(t *testing.T) {
 	if got := targets(); len(got) != 0 {
 		t.Fatalf("private targets reached the proxy: %v", got)
 	}
-	_, err := fetchRuleSetOnce(context.Background(), RuleSet{URL: "https://rules.hypomux-test.example/a"}, insecureRuleSetProxyTransport(proxy))
+	_, err := fetchRuleSetOnce(context.Background(), RuleSet{URL: "https://rules.linkpilot-test.example/a"}, insecureRuleSetProxyTransport(proxy))
 	if !errors.Is(err, errRuleSetBlockedTarget) {
 		t.Fatalf("redirect to the LAN: err = %v", err)
 	}

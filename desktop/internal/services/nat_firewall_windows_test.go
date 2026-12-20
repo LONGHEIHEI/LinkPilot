@@ -8,8 +8,8 @@ import (
 )
 
 func TestFirewallRuleAllowsProgramUDP(t *testing.T) {
-	executable := `C:\Program Files\HypoMux\HypoMux.exe`
-	rule := `v2.35|Action=Allow|Active=TRUE|Dir=In|Protocol=17|App=C:\Program Files\HypoMux\HypoMux.exe|Name=HypoMux NAT Type Detection|`
+	executable := `C:\Program Files\LinkPilot\LinkPilot.exe`
+	rule := `v2.35|Action=Allow|Active=TRUE|Dir=In|Protocol=17|App=C:\Program Files\LinkPilot\LinkPilot.exe|Name=LinkPilot NAT Type Detection|`
 	if !firewallRuleAllowsProgramUDP(rule, executable) {
 		t.Fatal("expected matching inbound UDP rule")
 	}

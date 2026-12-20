@@ -6,9 +6,9 @@ import (
 )
 
 func TestWFPCompatibilityFailureIsDeviceOwnedAndClearedByExplicitRetry(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	originalFingerprint := currentWFPFingerprint
-	currentWFPFingerprint = func() string { return "windows-build|hypomux-build" }
+	currentWFPFingerprint = func() string { return "windows-build|linkpilot-build" }
 	t.Cleanup(func() { currentWFPFingerprint = originalFingerprint })
 
 	service := NewSettingsService()
@@ -48,7 +48,7 @@ func TestWFPCompatibilityFailureIsDeviceOwnedAndClearedByExplicitRetry(t *testin
 }
 
 func TestWFPCompatibilityFailureExpiresWhenEnvironmentChanges(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	originalFingerprint := currentWFPFingerprint
 	fingerprint := "before-update"
 	currentWFPFingerprint = func() string { return fingerprint }

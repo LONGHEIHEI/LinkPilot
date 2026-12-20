@@ -17,7 +17,7 @@ const (
 
 var (
 	DefaultTimeout = time.Second
-	probePayload   = []byte("HypoMux-Diagnostic-Probe")
+	probePayload   = []byte("LinkPilot-Diagnostic-Probe")
 )
 
 type Config struct {

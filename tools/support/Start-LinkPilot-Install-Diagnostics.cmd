@@ -1,14 +1,14 @@
 @echo off
 setlocal
-set "REPORT=%TEMP%\HypoMux-Install-Diagnostics-%RANDOM%-%RANDOM%"
+set "REPORT=%TEMP%\LinkPilot-Install-Diagnostics-%RANDOM%-%RANDOM%"
 mkdir "%REPORT%"
 if errorlevel 1 goto failed
 ver > "%REPORT%\launcher.log" 2>&1
 >> "%REPORT%\launcher.log" echo SystemRoot=%SystemRoot%
 >> "%REPORT%\launcher.log" echo TEMP=%TEMP%
-set "HYPOMUX_DIAG_ORIGINAL_PSModulePath=%PSModulePath%"
+set "LINKPILOT_DIAG_ORIGINAL_PSModulePath=%PSModulePath%"
 set "PSModulePath="
-"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0Collect-HypoMuxInstallDiagnostics.ps1" -ReportDir "%REPORT%" -NoPrompt > "%REPORT%\startup.log" 2>&1
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0Collect-LinkPilotInstallDiagnostics.ps1" -ReportDir "%REPORT%" -NoPrompt > "%REPORT%\startup.log" 2>&1
 set "RESULT=%ERRORLEVEL%"
 >> "%REPORT%\launcher.log" echo PowerShellExit=%RESULT%
 echo.

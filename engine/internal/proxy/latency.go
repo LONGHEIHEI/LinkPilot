@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/diagnostic"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/diagnostic"
 )
 
 const StrategyLatency = "latency-first"

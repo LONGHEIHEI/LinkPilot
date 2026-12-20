@@ -15,7 +15,7 @@ func TestSupportLogKeepsThreeSessionsAndRedactsSecrets(t *testing.T) {
 	for index := 0; index < 4; index++ {
 		if !store.Start("proxy", []string{"Ethernet"}, map[string]any{
 			"token": "secret-value",
-			"path":  `C:\Users\Alice\HypoMux`,
+			"path":  `C:\Users\Alice\LinkPilot`,
 		}) {
 			t.Fatal("expected a new log session")
 		}

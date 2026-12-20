@@ -8,7 +8,7 @@ import (
 )
 
 func TestDefaultOutboundSettings(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	s := NewSettingsService()
 	if s.Get().DefaultOutbound != "aggregation" {
 		t.Fatal("new installs must default to aggregation")
@@ -43,7 +43,7 @@ func TestDefaultOutboundSettings(t *testing.T) {
 }
 
 func TestDefaultOutboundLegacySettings(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	path := filepath.Join(settingsDirectory(), "settings.json")
 	if err := os.WriteFile(path, []byte(`{}`), 0600); err != nil {
 		t.Fatal(err)

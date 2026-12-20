@@ -4,18 +4,18 @@
 
 ## 故障证据
 
-经用户 UAC 确认，只读复制 `C:\ProgramData\HypoMux\SetupTransaction` 的安装日志、事务记录与服务状态到项目 `.tmp/upgrade-failure-2026-10-24/`，没有运行真实安装、恢复命令或更改服务。
+经用户 UAC 确认，只读复制 `C:\ProgramData\LinkPilot\SetupTransaction` 的安装日志、事务记录与服务状态到项目 `.tmp/upgrade-failure-2026-10-24/`，没有运行真实安装、恢复命令或更改服务。
 
 `setup.log` 显示：
 
 ```text
 2026-10-24T21:37:32+08:00 prepared
 2026-10-24T21:37:35+08:00 applying
-2026-10-24T21:37:35+08:00 replaced C:\Program Files\HypoMux\hypomux.exe
-2026-10-24T21:37:35+08:00 replaced C:\Program Files\HypoMux\bin\hypomux-engine.exe
-2026-10-24T21:37:35+08:00 replaced C:\ProgramData\HypoMux\Core\bin\hypomux-engine.exe
-2026-10-24T21:37:35+08:00 replaced C:\Program Files\HypoMux\bin\sing-box.exe
-2026-10-24T21:37:35+08:00 apply FAILED: replace C:\ProgramData\HypoMux\Core\bin\sing-box.exe: open C:\ProgramData\HypoMux\Core\bin\sing-box.exe: The process cannot access the file because it is being used by another process.
+2026-10-24T21:37:35+08:00 replaced C:\Program Files\LinkPilot\linkpilot.exe
+2026-10-24T21:37:35+08:00 replaced C:\Program Files\LinkPilot\bin\linkpilot-engine.exe
+2026-10-24T21:37:35+08:00 replaced C:\ProgramData\LinkPilot\Core\bin\linkpilot-engine.exe
+2026-10-24T21:37:35+08:00 replaced C:\Program Files\LinkPilot\bin\sing-box.exe
+2026-10-24T21:37:35+08:00 apply FAILED: replace C:\ProgramData\LinkPilot\Core\bin\sing-box.exe: open C:\ProgramData\LinkPilot\Core\bin\sing-box.exe: The process cannot access the file because it is being used by another process.
 2026-10-24T21:37:43+08:00 rolling back
 2026-10-24T21:37:44+08:00 rolled back
 ```
@@ -24,7 +24,7 @@
 
 ## 根因与修复
 
-旧升级脚本仅枚举并关闭路径匹配的 `hypomux-engine.exe`，也只检查该文件可写。旧服务停止后仍可能残留受保护 Core 目录下的 sing-box；安装器因此在已经替换桌面端和 Core 后才发现 sing-box 被占用。
+旧升级脚本仅枚举并关闭路径匹配的 `linkpilot-engine.exe`，也只检查该文件可写。旧服务停止后仍可能残留受保护 Core 目录下的 sing-box；安装器因此在已经替换桌面端和 Core 后才发现 sing-box 被占用。
 
 修复两处：
 
@@ -40,10 +40,10 @@
 - Windows 原生事务测试确认：后面的 sing-box 被锁时，前面的桌面端和 Core 字节均未替换，回滚后原服务状态恢复。
 - `go test ./internal/setup`、桌面根包测试、隔离 NSIS 升级/UI/WebView/目录控制流测试均通过。
 - `go vet ./...`、Desktop production 构建、原生辅助入口测试均通过。
-- 完整 NSIS 安装器编译成功，未执行真实安装。未签名本地复测包位于 `.tmp/upgrade-failure-2026-10-24/HypoMux_Setup_2.8.0_upgrade-fix_unsigned.exe`，46,520,312 字节，SHA-256 `657ca7c147b4d0a7ed0b546708429e979f01183e337911055aef4d6d51b0ae4f`。它不是正式签名发布产物。
+- 完整 NSIS 安装器编译成功，未执行真实安装。未签名本地复测包位于 `.tmp/upgrade-failure-2026-10-24/LinkPilot_Setup_2.8.0_upgrade-fix_unsigned.exe`，46,520,312 字节，SHA-256 `657ca7c147b4d0a7ed0b546708429e979f01183e337911055aef4d6d51b0ae4f`。它不是正式签名发布产物。
 
 下一次正式发布应使用包含修复提交的 v2.8.1 标签，重新签名并复测 v2.7.0 内更新。旧 Actions run 或仍指向 `36f8743` 的 v2.8.0 标签不会自动包含修复。
 
 ## 尚未执行的分发操作
 
-本轮只读查询确认：删除 GitHub Release 后，GitHub `update-channel/latest.json` 仍为 2.8.0，包含 CNB 与 GitHub 两个下载地址。删除 Release 不会自动撤回更新清单，也不能证明 CNB 镜像已撤回。正式分发状态需要另行同步处理；本轮没有修改远端渠道。
+本轮只读查询确认：删除 GitHub Release 后，GitHub `linkpilot-update-channel/latest.json` 仍为 2.8.0，包含 CNB 与 GitHub 两个下载地址。删除 Release 不会自动撤回更新清单，也不能证明 CNB 镜像已撤回。正式分发状态需要另行同步处理；本轮没有修改远端渠道。

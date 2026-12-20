@@ -3,7 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/engineclient"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -447,7 +447,7 @@ func TestAICancelErrorIsHonest(t *testing.T) {
 
 func TestAIApprovedRulePatchPreservesOtherRules(t *testing.T) {
 	s := testAIService(t)
-	t.Setenv("HYPOMUX_DATA_DIR", s.directory)
+	t.Setenv("LINKPILOT_DATA_DIR", s.directory)
 	s.settings.path = filepath.Join(s.directory, "settings.json")
 	s.settings.settings.RoutingRules = []RoutingRule{{MatchType: "process", Value: "other.exe", Outbound: "aggregation"}}
 	s.adapters = NewAdapterService(s.settings)
@@ -505,7 +505,7 @@ func TestAIRoutineApprovalPolicy(t *testing.T) {
 		}
 	}
 	s := testAIService(t)
-	t.Setenv("HYPOMUX_DATA_DIR", s.directory)
+	t.Setenv("LINKPILOT_DATA_DIR", s.directory)
 	s.settings.path = filepath.Join(s.directory, "settings.json")
 	s.adapters = NewAdapterService(s.settings)
 	s.routing = NewRoutingRuleService(s.settings, s.adapters, nil)
@@ -552,7 +552,7 @@ func TestAISchedulingValidationAndPersistence(t *testing.T) {
 		}
 	}
 	s := testAIService(t)
-	t.Setenv("HYPOMUX_DATA_DIR", s.directory)
+	t.Setenv("LINKPILOT_DATA_DIR", s.directory)
 	s.settings.path = filepath.Join(s.directory, "settings.json")
 	s.settings.settings.SelectedAdapterIDs = nil
 	s.adapters = NewAdapterService(s.settings)
@@ -617,7 +617,7 @@ func TestAICoverageTools(t *testing.T) {
 		t.Fatalf("unsafe summary: %s", encoded)
 	}
 	s := testAIService(t)
-	t.Setenv("HYPOMUX_DATA_DIR", s.directory)
+	t.Setenv("LINKPILOT_DATA_DIR", s.directory)
 	s.settings.path = filepath.Join(s.directory, "settings.json")
 	s.diagnostics = newTestDiagnostics(t, &fakeDiagnosticProbe{})
 	s.engine = &EngineService{settings: s.settings, client: engineclient.New(), lifecycleGate: make(chan struct{}, 1)}
