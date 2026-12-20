@@ -19,7 +19,7 @@ import (
 // and the Rust UI. Bump it for any incompatible request/response shape change.
 const (
 	ProtocolVersion = 1
-	BackendVersion  = "0.1.0-phase0"
+	BackendVersion  = "0.2.0-cpui-phase1"
 
 	// MaxRequestBytes bounds one incoming JSONL line. Large payloads (logs,
 	// exports, update packages) are passed by file path instead.
@@ -120,6 +120,9 @@ type Server struct {
 	handshaked   atomic.Bool
 	shutdownOnce sync.Once
 	shutdownCh   chan struct{}
+
+	trackMu  sync.Mutex
+	lastKeys map[string]string
 }
 
 // NewServer creates a server around the given service graph.
@@ -133,23 +136,113 @@ func NewServer(services *Services, logf func(format string, args ...any)) *Serve
 		logf:       logf,
 		cancels:    map[string]context.CancelFunc{},
 		shutdownCh: make(chan struct{}),
+		lastKeys:   map[string]string{},
 	}
+}
+
+// RequestShutdown asks Serve to stop as if system.shutdown had been received.
+// It is used by updater.launchInstaller and host.quit.
+func (s *Server) RequestShutdown() {
+	s.requestShutdown()
 }
 
 // SupportedMethods returns the protocol method whitelist in sorted order.
 func (s *Server) SupportedMethods() []string {
 	methods := []string{
 		"adapter.list",
+		"adapter.refresh",
+		"adapter.saveSelection",
+		"ai.cancel",
+		"ai.clearHistory",
+		"ai.config",
+		"ai.decide",
+		"ai.disableMcp",
+		"ai.enableMcp",
+		"ai.mcpStatus",
+		"ai.models",
+		"ai.saveConfig",
+		"ai.send",
+		"ai.snapshot",
+		"ai.testConnection",
+		"appearance.importWallpaper",
 		"appearance.load",
+		"appearance.snapshot",
+		"appearance.update",
+		"autostart.get",
+		"autostart.set",
+		"blockedDomains.add",
 		"blockedDomains.clear",
 		"blockedDomains.list",
 		"blockedDomains.remove",
+		"blockedDomains.replaceRuntime",
+		"diagnostics.cancel",
+		"diagnostics.exportLogs",
+		"diagnostics.latest",
+		"diagnostics.logs",
+		"diagnostics.nat.addServer",
+		"diagnostics.nat.allowFirewall",
+		"diagnostics.nat.cancel",
+		"diagnostics.nat.firewallState",
+		"diagnostics.nat.latest",
+		"diagnostics.nat.removeServer",
+		"diagnostics.nat.resetServers",
+		"diagnostics.nat.run",
+		"diagnostics.nat.selectServer",
+		"diagnostics.nat.servers",
+		"diagnostics.openLogDirectory",
+		"diagnostics.run",
+		"engine.connections",
+		"engine.hotspot.adapters",
+		"engine.hotspot.preferences",
+		"engine.hotspot.savePreferences",
+		"engine.hotspot.sessionConfig",
+		"engine.hotspot.start",
+		"engine.hotspot.status",
+		"engine.hotspot.stop",
+		"engine.saveScheduling",
 		"engine.snapshot",
+		"engine.steamCdn.setEnabled",
+		"engine.steamCdn.status",
+		"engine.start",
+		"engine.stop",
+		"engine.trayStatus",
+		"host.openDirectory",
+		"host.openURL",
+		"host.quit",
+		"mtu.apply",
+		"mtu.cancel",
+		"mtu.current",
+		"mtu.detect",
+		"mtu.restore",
+		"routing.export",
+		"routing.import",
+		"routing.listProcessChoices",
+		"routing.listProcesses",
+		"routing.previewBatch",
+		"routing.save",
 		"routing.snapshot",
+		"routing.validate",
+		"ruleSets.entries",
+		"ruleSets.list",
+		"ruleSets.save",
+		"ruleSets.update",
+		"settings.migrateLegacy",
+		"settings.rollbackLegacy",
+		"settings.setAutoStartEngine",
+		"settings.setAutostart",
 		"settings.snapshot",
+		"settings.update",
+		"system.about",
 		"system.handshake",
 		"system.ping",
 		"system.shutdown",
+		"tun.latest",
+		"tun.preflight",
+		"updater.check",
+		"updater.download",
+		"updater.launchInstaller",
+		"updater.progress",
+		"wfp.repair",
 	}
 	sort.Strings(methods)
 	return methods
@@ -157,7 +250,21 @@ func (s *Server) SupportedMethods() []string {
 
 // SupportedEvents returns the event topics this server can push.
 func (s *Server) SupportedEvents() []string {
-	return []string{"blockedDomains.changed"}
+	topics := []string{
+		"appearance.changed",
+		"blockedDomains.changed",
+		"diagnostics.progress",
+		"diagnostics.result",
+		"engine.status",
+		"logs.changed",
+		"nat.changed",
+		"routing.changed",
+		"ruleSets.changed",
+		"settings.changed",
+		"updater.progress",
+	}
+	sort.Strings(topics)
+	return topics
 }
 
 // Emit pushes a JSON-RPC notification to the peer. Safe for concurrent use.
@@ -189,6 +296,10 @@ func (s *Server) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 	s.writerMu.Lock()
 	s.writer = w
 	s.writerMu.Unlock()
+
+	pumpCtx, stopPump := context.WithCancel(ctx)
+	defer stopPump()
+	s.startEventPump(pumpCtx)
 
 	lines := make(chan lineResult)
 	go func() {
@@ -465,6 +576,9 @@ func (s *Server) dispatch(ctx context.Context, req *Request) (any, *RPCError, fu
 	if handler, ok := s.extra[req.Method]; ok {
 		return handler(ctx, req.Params)
 	}
+	if result, rpcErr, after, handled := s.dispatchPhase1(ctx, req); handled {
+		return result, rpcErr, after
+	}
 
 	switch req.Method {
 	case "system.handshake":
@@ -517,6 +631,7 @@ func (s *Server) handleHandshake(params json.RawMessage) (any, *RPCError, func()
 		), nil
 	}
 	s.handshaked.Store(true)
+	s.seedEventBaselines()
 	configPath := ""
 	if s.services != nil && s.services.Settings != nil {
 		configPath = s.services.Settings.ConfigPath()

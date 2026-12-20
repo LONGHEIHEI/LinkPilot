@@ -375,10 +375,10 @@ func primaryGateway(value string) string {
 }
 
 func cloneTunPreflight(value TunPreflightSnapshot) TunPreflightSnapshot {
-	value.SelectedAdapterIDs = append([]string(nil), value.SelectedAdapterIDs...)
-	value.SharedGatewayRisks = append([]string(nil), value.SharedGatewayRisks...)
-	value.NetworkRisks = append([]string(nil), value.NetworkRisks...)
-	value.Issues = append([]TunPreflightIssue(nil), value.Issues...)
+	value.SelectedAdapterIDs = append(make([]string, 0, len(value.SelectedAdapterIDs)), value.SelectedAdapterIDs...)
+	value.SharedGatewayRisks = append(make([]string, 0, len(value.SharedGatewayRisks)), value.SharedGatewayRisks...)
+	value.NetworkRisks = append(make([]string, 0, len(value.NetworkRisks)), value.NetworkRisks...)
+	value.Issues = append(make([]TunPreflightIssue, 0, len(value.Issues)), value.Issues...)
 	return value
 }
 

@@ -49,9 +49,14 @@ pub enum IpcError {
     /// The request exceeded its deadline. `$/cancel` was sent.
     Timeout { method: String, timeout_ms: u64 },
     /// The backend process exited (or the connection was closed) before replying.
-    BackendExited { code: Option<i32>, stderr_tail: String },
+    BackendExited {
+        code: Option<i32>,
+        stderr_tail: String,
+    },
     /// The client was shut down.
     Closed,
+    /// The request was rejected by client-side input validation.
+    Validation(String),
 }
 
 impl IpcError {
@@ -78,7 +83,10 @@ impl IpcError {
 
     /// True when the backend could not be contacted at all.
     pub fn is_connection_lost(&self) -> bool {
-        matches!(self, IpcError::BackendExited { .. } | IpcError::Closed | IpcError::Io(_))
+        matches!(
+            self,
+            IpcError::BackendExited { .. } | IpcError::Closed | IpcError::Io(_)
+        )
     }
 
     pub fn is_timeout(&self) -> bool {
@@ -102,6 +110,7 @@ impl IpcError {
             IpcError::Timeout { .. } => "timeout".into(),
             IpcError::BackendExited { .. } => "backend_exited".into(),
             IpcError::Closed => "closed".into(),
+            IpcError::Validation(_) => "validation_error".into(),
         }
     }
 }
@@ -128,6 +137,7 @@ impl fmt::Display for IpcError {
                 Ok(())
             }
             IpcError::Closed => write!(f, "backend client is closed"),
+            IpcError::Validation(message) => write!(f, "invalid input: {message}"),
         }
     }
 }

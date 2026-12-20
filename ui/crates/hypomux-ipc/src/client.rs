@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 
 use crate::error::{timeout_error, IpcError, RpcError};
 use crate::types::*;
+use crate::validate::{validate_directory_path, validate_path, validate_url};
 
 /// Default per-request deadline; mirrors the backend's `DefaultTimeout`.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -115,7 +116,12 @@ pub fn discover_backend() -> Result<PathBuf, IpcError> {
         if let Some(root) = PathBuf::from(manifest).ancestors().nth(3) {
             push(root.join("desktop").join("bin").join(exe_name));
             push(root.join("desktop").join(exe_name));
-            push(root.join("ui").join("target").join("release").join(exe_name));
+            push(
+                root.join("ui")
+                    .join("target")
+                    .join("release")
+                    .join(exe_name),
+            );
             push(root.join("ui").join("target").join("debug").join(exe_name));
         }
     }
@@ -206,11 +212,12 @@ impl Inner {
             return;
         };
         let outcome = if let Some(error) = object.get("error") {
-            let rpc: RpcError = serde_json::from_value(error.clone()).unwrap_or_else(|_| RpcError {
-                code: -32603,
-                message: error.to_string(),
-                data: None,
-            });
+            let rpc: RpcError =
+                serde_json::from_value(error.clone()).unwrap_or_else(|_| RpcError {
+                    code: -32603,
+                    message: error.to_string(),
+                    data: None,
+                });
             Err(IpcError::Rpc(rpc))
         } else {
             Ok(object.get("result").cloned().unwrap_or(Value::Null))
@@ -223,9 +230,7 @@ impl Inner {
         loop {
             {
                 let mut guard = self.child.lock().unwrap();
-                let Some(child) = guard.as_mut() else {
-                    return None;
-                };
+                let child = guard.as_mut()?;
                 match child.try_wait() {
                     Ok(Some(status)) => return status.code(),
                     Ok(None) => {}
@@ -260,10 +265,9 @@ impl Inner {
                 stderr_tail: stderr_tail.clone(),
             }));
         }
-        let _ = self.event_tx.send(BackendEvent::Closed {
-            code,
-            stderr_tail,
-        });
+        let _ = self
+            .event_tx
+            .send(BackendEvent::Closed { code, stderr_tail });
     }
 
     fn write_frame(&self, value: &Value) -> Result<(), IpcError> {
@@ -280,7 +284,12 @@ impl Inner {
             .map_err(|error| IpcError::Io(format!("write backend stdin: {error}")))
     }
 
-    fn request_raw(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, IpcError> {
+    fn request_raw(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, IpcError> {
         if self.closing.load(Ordering::SeqCst) {
             return Err(IpcError::Closed);
         }
@@ -288,10 +297,7 @@ impl Inner {
         let timeout_ms = (timeout.as_millis() as u64).max(1);
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
-        self.pending
-            .lock()
-            .unwrap()
-            .insert(id, Pending { tx });
+        self.pending.lock().unwrap().insert(id, Pending { tx });
 
         let frame = if params.is_null() {
             json!({
@@ -407,9 +413,7 @@ impl BackendClient {
     ///
     /// The returned receiver delivers backend events (`event` notifications)
     /// and one final [`BackendEvent::Closed`] when stdout reaches EOF.
-    pub fn spawn(
-        config: BackendConfig,
-    ) -> Result<(Self, Receiver<BackendEvent>), IpcError> {
+    pub fn spawn(config: BackendConfig) -> Result<(Self, Receiver<BackendEvent>), IpcError> {
         let mut command = Command::new(&config.program);
         command
             .args(&config.args)
@@ -422,10 +426,7 @@ impl BackendClient {
         configure_command(&mut command);
 
         let mut child = command.spawn().map_err(|error| {
-            IpcError::Io(format!(
-                "spawn {}: {error}",
-                config.program.display()
-            ))
+            IpcError::Io(format!("spawn {}: {error}", config.program.display()))
         })?;
         let pid = child.id();
         let stdin = child
@@ -507,11 +508,7 @@ impl BackendClient {
             "client_name": CLIENT_NAME,
             "client_version": env!("CARGO_PKG_VERSION"),
         });
-        let raw = match inner.request_raw(
-            "system.handshake",
-            params,
-            Duration::from_secs(5),
-        ) {
+        let raw = match inner.request_raw("system.handshake", params, Duration::from_secs(5)) {
             Ok(raw) => raw,
             Err(error) => {
                 inner.force_stop_child();
@@ -605,7 +602,8 @@ impl BackendClient {
     }
 
     pub fn adapter_list(&self) -> Result<Vec<AdapterView>, IpcError> {
-        let result: AdapterListResult = parse_result(self.request("adapter.list", Value::Null, None)?)?;
+        let result: AdapterListResult =
+            parse_result(self.request("adapter.list", Value::Null, None)?)?;
         Ok(result.adapters)
     }
 
@@ -623,9 +621,7 @@ impl BackendClient {
     }
 
     pub fn blocked_domains_clear(&self) -> Result<(), IpcError> {
-        let _: Value = parse_result(
-            self.request("blockedDomains.clear", Value::Null, None)?,
-        )?;
+        let _: Value = parse_result(self.request("blockedDomains.clear", Value::Null, None)?)?;
         Ok(())
     }
 
@@ -645,9 +641,10 @@ impl BackendClient {
             .map_err(|error| IpcError::Protocol(format!("appearance payload: {error}")))?;
         match value {
             Value::Object(map) => {
-                if let (Some(Value::Object(settings)), Some(version)) =
-                    (map.get("settings"), map.get("version").and_then(Value::as_i64))
-                {
+                if let (Some(Value::Object(settings)), Some(version)) = (
+                    map.get("settings"),
+                    map.get("version").and_then(Value::as_i64),
+                ) {
                     Ok(AppearanceDocument {
                         version: version as i32,
                         settings: Value::Object(settings.clone()),
@@ -676,6 +673,597 @@ impl BackendClient {
                 background_sha256: None,
             }),
         }
+    }
+
+    // ---- typed helpers for the Phase 1 method surface ------------------
+
+    fn phase1<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Option<Duration>,
+    ) -> Result<T, IpcError> {
+        parse_result(self.request(method, params, timeout)?)
+    }
+
+    fn phase1_ok(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Option<Duration>,
+    ) -> Result<Value, IpcError> {
+        self.request(method, params, timeout)
+    }
+
+    // Settings / autostart.
+
+    pub fn settings_update(
+        &self,
+        settings: &AppSettings,
+        fields: &[&str],
+    ) -> Result<SettingsSnapshot, IpcError> {
+        self.phase1(
+            "settings.update",
+            json!({"settings": settings, "fields": fields}),
+            None,
+        )
+    }
+
+    pub fn settings_set_autostart(&self, enabled: bool) -> Result<SettingsSnapshot, IpcError> {
+        self.phase1("settings.setAutostart", json!({"enabled": enabled}), None)
+    }
+
+    pub fn settings_set_auto_start_engine(
+        &self,
+        enabled: bool,
+    ) -> Result<SettingsSnapshot, IpcError> {
+        self.phase1(
+            "settings.setAutoStartEngine",
+            json!({"enabled": enabled}),
+            None,
+        )
+    }
+
+    pub fn settings_migrate_legacy(&self) -> Result<SettingsSnapshot, IpcError> {
+        self.phase1("settings.migrateLegacy", json!({}), None)
+    }
+
+    pub fn settings_rollback_legacy(&self) -> Result<SettingsSnapshot, IpcError> {
+        self.phase1("settings.rollbackLegacy", json!({}), None)
+    }
+
+    pub fn autostart_get(&self) -> Result<AutostartStatus, IpcError> {
+        self.phase1("autostart.get", json!({}), None)
+    }
+
+    pub fn autostart_set(&self, enabled: bool) -> Result<SettingsSnapshot, IpcError> {
+        self.phase1("autostart.set", json!({"enabled": enabled}), None)
+    }
+
+    // Engine.
+
+    pub fn engine_start(&self, mode: Option<&str>) -> Result<EngineSnapshot, IpcError> {
+        let params = match mode {
+            Some(mode) => json!({"mode": mode}),
+            None => json!({}),
+        };
+        self.phase1("engine.start", params, Some(Duration::from_secs(30)))
+    }
+
+    pub fn engine_stop(&self) -> Result<EngineSnapshot, IpcError> {
+        self.phase1("engine.stop", json!({}), Some(Duration::from_secs(30)))
+    }
+
+    pub fn engine_connections(&self) -> Result<Value, IpcError> {
+        self.phase1_ok(
+            "engine.connections",
+            json!({}),
+            Some(Duration::from_secs(20)),
+        )
+    }
+
+    pub fn engine_tray_status(&self) -> Result<Value, IpcError> {
+        self.phase1_ok(
+            "engine.trayStatus",
+            json!({}),
+            Some(Duration::from_secs(20)),
+        )
+    }
+
+    pub fn engine_save_scheduling(
+        &self,
+        mode: &str,
+        strategy: Option<&str>,
+        adapters: &[AdapterView],
+    ) -> Result<Vec<AdapterView>, IpcError> {
+        let params = json!({
+            "mode": mode,
+            "strategy": strategy.unwrap_or(""),
+            "adapters": adapters,
+        });
+        let result: AdapterListResult = self.phase1(
+            "engine.saveScheduling",
+            params,
+            Some(Duration::from_secs(20)),
+        )?;
+        Ok(result.adapters)
+    }
+
+    // Adapters.
+
+    pub fn adapter_refresh(&self) -> Result<Vec<AdapterView>, IpcError> {
+        let result: AdapterListResult =
+            self.phase1("adapter.refresh", json!({}), Some(Duration::from_secs(20)))?;
+        Ok(result.adapters)
+    }
+
+    pub fn adapter_save_selection(
+        &self,
+        mode: &str,
+        weighted: bool,
+        strategy: Option<&str>,
+        adapters: &[AdapterView],
+    ) -> Result<Vec<AdapterView>, IpcError> {
+        let mut params = json!({
+            "mode": mode,
+            "weighted": weighted,
+            "adapters": adapters,
+        });
+        if let Some(strategy) = strategy {
+            params["strategy"] = json!(strategy);
+        }
+        let result: AdapterListResult = self.phase1(
+            "adapter.saveSelection",
+            params,
+            Some(Duration::from_secs(20)),
+        )?;
+        Ok(result.adapters)
+    }
+
+    // Blocked domains.
+
+    pub fn blocked_domains_add(&self, adapter: &str, domain: &str) -> Result<(), IpcError> {
+        let _: Value = self.request(
+            "blockedDomains.add",
+            json!({"adapter": adapter, "domain": domain}),
+            None,
+        )?;
+        Ok(())
+    }
+
+    pub fn blocked_domains_replace_runtime(&self, entries: &[Value]) -> Result<(), IpcError> {
+        let _: Value = self.request(
+            "blockedDomains.replaceRuntime",
+            json!({"entries": entries}),
+            Some(Duration::from_secs(20)),
+        )?;
+        Ok(())
+    }
+
+    // Routing / rule sets.
+
+    pub fn routing_save(
+        &self,
+        rules: &[RoutingRule],
+        order: &[String],
+        revision: Option<&str>,
+    ) -> Result<RoutingSnapshot, IpcError> {
+        let mut params = json!({"rules": rules, "order": order});
+        if let Some(revision) = revision {
+            params["revision"] = json!(revision);
+        }
+        self.phase1("routing.save", params, Some(Duration::from_secs(20)))
+    }
+
+    pub fn routing_validate(
+        &self,
+        rule: &RoutingRule,
+        existing: &[RoutingRule],
+    ) -> Result<Value, IpcError> {
+        self.phase1_ok(
+            "routing.validate",
+            json!({"rule": rule, "existing": existing}),
+            None,
+        )
+    }
+
+    pub fn routing_list_processes(&self) -> Result<Vec<String>, IpcError> {
+        self.phase1(
+            "routing.listProcesses",
+            json!({}),
+            Some(Duration::from_secs(20)),
+        )
+    }
+
+    pub fn routing_import(&self, path: &str) -> Result<RoutingSnapshot, IpcError> {
+        validate_path(path).map_err(IpcError::Validation)?;
+        self.phase1(
+            "routing.import",
+            json!({"path": path.trim()}),
+            Some(Duration::from_secs(30)),
+        )
+    }
+
+    pub fn routing_export(
+        &self,
+        rules: &[RoutingRule],
+        order: &[String],
+        path: &str,
+    ) -> Result<String, IpcError> {
+        validate_path(path).map_err(IpcError::Validation)?;
+        let result: Value = self.request(
+            "routing.export",
+            json!({"rules": rules, "order": order, "path": path.trim()}),
+            Some(Duration::from_secs(30)),
+        )?;
+        result
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| IpcError::Protocol("routing.export result missing path".into()))
+    }
+
+    pub fn rulesets_list(&self) -> Result<Vec<Value>, IpcError> {
+        self.phase1("ruleSets.list", json!({}), None)
+    }
+
+    pub fn rulesets_entries(
+        &self,
+        id: &str,
+        query: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Value, IpcError> {
+        self.phase1_ok(
+            "ruleSets.entries",
+            json!({"id": id, "query": query, "offset": offset, "limit": limit}),
+            Some(Duration::from_secs(20)),
+        )
+    }
+
+    pub fn rulesets_save(&self, sets: &[Value]) -> Result<Vec<Value>, IpcError> {
+        self.phase1(
+            "ruleSets.save",
+            json!({"sets": sets}),
+            Some(Duration::from_secs(30)),
+        )
+    }
+
+    pub fn rulesets_update(&self, id: &str) -> Result<Vec<Value>, IpcError> {
+        self.phase1(
+            "ruleSets.update",
+            json!({"id": id}),
+            Some(Duration::from_secs(30)),
+        )
+    }
+
+    // Diagnostics / NAT.
+
+    pub fn diagnostics_latest(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("diagnostics.latest", json!({}), None)
+    }
+
+    pub fn diagnostics_run(&self, adapter_ids: &[String]) -> Result<Value, IpcError> {
+        self.request(
+            "diagnostics.run",
+            json!({"adapter_ids": adapter_ids}),
+            Some(Duration::from_secs(90)),
+        )
+    }
+
+    pub fn diagnostics_cancel(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("diagnostics.cancel", json!({}), None)
+    }
+
+    pub fn diagnostics_logs(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("diagnostics.logs", json!({}), None)
+    }
+
+    pub fn diagnostics_export_logs(&self, path: &str) -> Result<String, IpcError> {
+        validate_path(path).map_err(IpcError::Validation)?;
+        let result: Value =
+            self.request("diagnostics.exportLogs", json!({"path": path.trim()}), None)?;
+        result
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| IpcError::Protocol("diagnostics.exportLogs result missing path".into()))
+    }
+
+    pub fn diagnostics_open_log_directory(&self) -> Result<(), IpcError> {
+        let _: Value = self.request("diagnostics.openLogDirectory", json!({}), None)?;
+        Ok(())
+    }
+
+    pub fn nat_latest(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("diagnostics.nat.latest", json!({}), None)
+    }
+
+    pub fn nat_run(&self, adapter_id: &str, server_id: Option<&str>) -> Result<Value, IpcError> {
+        self.request(
+            "diagnostics.nat.run",
+            json!({"adapter_id": adapter_id, "server_id": server_id.unwrap_or("")}),
+            Some(Duration::from_secs(60)),
+        )
+    }
+
+    pub fn nat_cancel(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("diagnostics.nat.cancel", json!({}), None)
+    }
+
+    pub fn nat_servers(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("diagnostics.nat.servers", json!({}), None)
+    }
+
+    pub fn nat_select_server(&self, id: &str) -> Result<Value, IpcError> {
+        self.phase1_ok("diagnostics.nat.selectServer", json!({"id": id}), None)
+    }
+
+    pub fn nat_add_server(&self, name: &str, address: &str) -> Result<Value, IpcError> {
+        self.phase1_ok(
+            "diagnostics.nat.addServer",
+            json!({"name": name, "address": address}),
+            None,
+        )
+    }
+
+    pub fn nat_remove_server(&self, id: &str) -> Result<Value, IpcError> {
+        self.phase1_ok("diagnostics.nat.removeServer", json!({"id": id}), None)
+    }
+
+    pub fn nat_reset_servers(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("diagnostics.nat.resetServers", json!({}), None)
+    }
+
+    pub fn nat_firewall_state(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("diagnostics.nat.firewallState", json!({}), None)
+    }
+
+    pub fn nat_allow_firewall(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("diagnostics.nat.allowFirewall", json!({}), None)
+    }
+
+    // MTU / TUN / WFP.
+
+    pub fn mtu_current(&self, adapter_id: &str) -> Result<Value, IpcError> {
+        self.phase1_ok(
+            "mtu.current",
+            json!({"adapter_id": adapter_id}),
+            Some(Duration::from_secs(20)),
+        )
+    }
+
+    pub fn mtu_detect(&self, adapter_id: &str, target: &str) -> Result<Value, IpcError> {
+        self.request(
+            "mtu.detect",
+            json!({"adapter_id": adapter_id, "target": target}),
+            Some(Duration::from_secs(60)),
+        )
+    }
+
+    pub fn mtu_cancel(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("mtu.cancel", json!({}), None)
+    }
+
+    pub fn mtu_apply(&self, adapter_id: &str) -> Result<Value, IpcError> {
+        self.phase1_ok(
+            "mtu.apply",
+            json!({"adapter_id": adapter_id}),
+            Some(Duration::from_secs(20)),
+        )
+    }
+
+    pub fn mtu_restore(&self, adapter_id: &str) -> Result<Value, IpcError> {
+        self.phase1_ok(
+            "mtu.restore",
+            json!({"adapter_id": adapter_id}),
+            Some(Duration::from_secs(20)),
+        )
+    }
+
+    pub fn tun_preflight(&self, adapter_ids: &[String]) -> Result<Value, IpcError> {
+        self.phase1_ok(
+            "tun.preflight",
+            json!({"adapter_ids": adapter_ids}),
+            Some(Duration::from_secs(30)),
+        )
+    }
+
+    pub fn tun_latest(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("tun.latest", json!({}), None)
+    }
+
+    pub fn wfp_repair(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("wfp.repair", json!({}), Some(Duration::from_secs(30)))
+    }
+
+    // Appearance.
+
+    pub fn appearance_snapshot(&self) -> Result<String, IpcError> {
+        let result: Value = self.request("appearance.snapshot", json!({}), None)?;
+        result
+            .get("payload")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| IpcError::Protocol("appearance.snapshot result missing payload".into()))
+    }
+
+    pub fn appearance_update(&self, payload: &str) -> Result<String, IpcError> {
+        let result: Value = self.request(
+            "appearance.update",
+            json!({"payload": payload}),
+            Some(Duration::from_secs(20)),
+        )?;
+        result
+            .get("payload")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| IpcError::Protocol("appearance.update result missing payload".into()))
+    }
+
+    pub fn appearance_import_wallpaper(
+        &self,
+        path: &str,
+        payload: Option<&str>,
+    ) -> Result<String, IpcError> {
+        validate_path(path).map_err(IpcError::Validation)?;
+        let mut params = json!({"path": path.trim()});
+        if let Some(payload) = payload {
+            params["payload"] = json!(payload);
+        }
+        let result: Value = self.request(
+            "appearance.importWallpaper",
+            params,
+            Some(Duration::from_secs(30)),
+        )?;
+        result
+            .get("payload")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| {
+                IpcError::Protocol("appearance.importWallpaper result missing payload".into())
+            })
+    }
+
+    // Updater.
+
+    pub fn updater_check(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("updater.check", json!({}), Some(Duration::from_secs(30)))
+    }
+
+    pub fn updater_download(&self, release: &Value) -> Result<String, IpcError> {
+        let result = self.request(
+            "updater.download",
+            json!({"release": release}),
+            Some(Duration::from_secs(120)),
+        )?;
+        result
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| IpcError::Protocol("updater.download result missing path".into()))
+    }
+
+    pub fn updater_launch_installer(&self, path: &str) -> Result<(), IpcError> {
+        validate_path(path).map_err(IpcError::Validation)?;
+        let _: Value = self.request(
+            "updater.launchInstaller",
+            json!({"path": path.trim()}),
+            Some(Duration::from_secs(20)),
+        )?;
+        Ok(())
+    }
+
+    pub fn updater_progress(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("updater.progress", json!({}), None)
+    }
+
+    // Host / system.
+
+    pub fn host_open_directory(&self, path: &str) -> Result<(), IpcError> {
+        validate_directory_path(path).map_err(IpcError::Validation)?;
+        let _: Value = self.request("host.openDirectory", json!({"path": path.trim()}), None)?;
+        Ok(())
+    }
+
+    pub fn host_open_url(&self, url: &str) -> Result<(), IpcError> {
+        validate_url(url).map_err(IpcError::Validation)?;
+        let _: Value = self.request("host.openURL", json!({"url": url.trim()}), None)?;
+        Ok(())
+    }
+
+    pub fn host_quit(&self) -> Result<(), IpcError> {
+        let _: Value = self.request("host.quit", json!({}), None)?;
+        Ok(())
+    }
+
+    pub fn system_about(&self) -> Result<SystemAbout, IpcError> {
+        self.phase1("system.about", json!({}), None)
+    }
+
+    // AI assistant.
+
+    pub fn ai_config(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("ai.config", json!({}), None)
+    }
+
+    pub fn ai_save_config(
+        &self,
+        config: &Value,
+        key: Option<&str>,
+        clear_key: bool,
+    ) -> Result<Value, IpcError> {
+        self.phase1_ok(
+            "ai.saveConfig",
+            json!({"config": config, "key": key.unwrap_or(""), "clear_key": clear_key}),
+            None,
+        )
+    }
+
+    pub fn ai_models(
+        &self,
+        config: &Value,
+        key: Option<&str>,
+        clear_key: bool,
+    ) -> Result<Vec<Value>, IpcError> {
+        self.phase1(
+            "ai.models",
+            json!({"config": config, "key": key.unwrap_or(""), "clear_key": clear_key}),
+            Some(Duration::from_secs(30)),
+        )
+    }
+
+    pub fn ai_snapshot(&self, entries_version: u64) -> Result<Value, IpcError> {
+        let params = if entries_version == 0 {
+            json!({})
+        } else {
+            json!({"entries_version": entries_version})
+        };
+        self.phase1_ok("ai.snapshot", params, None)
+    }
+
+    pub fn ai_send(&self, text: &str, context: Option<&str>) -> Result<Value, IpcError> {
+        self.phase1_ok(
+            "ai.send",
+            json!({"text": text, "context": context.unwrap_or("")}),
+            Some(Duration::from_secs(90)),
+        )
+    }
+
+    pub fn ai_cancel(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("ai.cancel", json!({}), None)
+    }
+
+    pub fn ai_decide(&self, id: &str, allow: bool) -> Result<Value, IpcError> {
+        self.phase1_ok("ai.decide", json!({"id": id, "allow": allow}), None)
+    }
+
+    pub fn ai_clear_history(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("ai.clearHistory", json!({}), None)
+    }
+
+    pub fn ai_test_connection(&self) -> Result<Value, IpcError> {
+        self.phase1_ok(
+            "ai.testConnection",
+            json!({}),
+            Some(Duration::from_secs(30)),
+        )
+    }
+
+    pub fn ai_mcp_status(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("ai.mcpStatus", json!({}), None)
+    }
+
+    pub fn ai_enable_mcp(&self, port: i32, read_only: bool) -> Result<Value, IpcError> {
+        self.phase1_ok(
+            "ai.enableMcp",
+            json!({"port": port, "read_only": read_only}),
+            None,
+        )
+    }
+
+    pub fn ai_disable_mcp(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("ai.disableMcp", json!({}), None)
     }
 }
 

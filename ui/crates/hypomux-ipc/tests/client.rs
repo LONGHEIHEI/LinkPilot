@@ -1,8 +1,9 @@
-﻿use std::path::PathBuf;
+use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hypomux_ipc::{
-    discover_backend, BackendClient, BackendConfig, BackendEvent, IpcError, PROTOCOL_VERSION,
+    discover_backend, BackendClient, BackendConfig, BackendEvent, EventNotification, IpcError,
+    EVENT_TOPICS, PHASE1_METHODS, PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -10,12 +11,23 @@ fn mock_config() -> BackendConfig {
     BackendConfig::new(env!("CARGO_BIN_EXE_hypomux-mock-backend"))
 }
 
+fn next_event(
+    events: &std::sync::mpsc::Receiver<BackendEvent>,
+    context: &str,
+) -> EventNotification {
+    match events.recv_timeout(Duration::from_secs(5)) {
+        Ok(BackendEvent::Event(event)) => event,
+        Ok(BackendEvent::Closed { .. }) => panic!("{context}: backend closed early"),
+        Err(error) => panic!("{context}: {error}"),
+    }
+}
+
 #[test]
 fn handshake_echo_and_rpc_error() {
     let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
     let handshake = client.handshake();
     assert_eq!(handshake.protocol_version, PROTOCOL_VERSION);
-    assert_eq!(handshake.backend_version, "mock-0.1.0");
+    assert_eq!(handshake.backend_version, "mock-0.2.0");
     assert!(handshake.supports("settings.snapshot") || handshake.supports("test.echo"));
 
     let echoed = client
@@ -50,12 +62,22 @@ fn request_timeout_cancels_and_keeps_protocol_alive() {
     let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
     let started = Instant::now();
     let error = client
-        .request("test.sleep", json!({"ms": 5000}), Some(Duration::from_millis(120)))
+        .request(
+            "test.sleep",
+            json!({"ms": 5000}),
+            Some(Duration::from_millis(120)),
+        )
         .expect_err("must time out");
     assert!(error.is_timeout(), "unexpected error: {error}");
     let elapsed = started.elapsed();
-    assert!(elapsed >= Duration::from_millis(100), "returned too early: {elapsed:?}");
-    assert!(elapsed < Duration::from_secs(2), "timeout took too long: {elapsed:?}");
+    assert!(
+        elapsed >= Duration::from_millis(100),
+        "returned too early: {elapsed:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "timeout took too long: {elapsed:?}"
+    );
 
     // The client sent $/cancel; the backend stays usable for later requests.
     let echoed = client
@@ -65,7 +87,11 @@ fn request_timeout_cancels_and_keeps_protocol_alive() {
 
     // A request that finishes within its deadline succeeds.
     let slept = client
-        .request("test.sleep", json!({"ms": 40}), Some(Duration::from_millis(2000)))
+        .request(
+            "test.sleep",
+            json!({"ms": 40}),
+            Some(Duration::from_millis(2000)),
+        )
         .expect("short sleep");
     assert_eq!(slept["slept_ms"], 40);
     client.shutdown();
@@ -76,7 +102,11 @@ fn events_are_delivered_in_order_with_sequence() {
     let (client, events) = BackendClient::spawn(mock_config()).expect("spawn mock");
     for n in 1..=2 {
         let result = client
-            .request("test.emit", json!({"topic": "test.event", "data": {"n": n}}), None)
+            .request(
+                "test.emit",
+                json!({"topic": "test.event", "data": {"n": n}}),
+                None,
+            )
             .expect("emit");
         assert_eq!(result["emitted"], true);
     }
@@ -109,7 +139,10 @@ fn backend_crash_surfaces_exit_code_and_stderr_tail() {
         other => panic!("expected BackendExited, got {other:?}"),
     }
     assert!(error.is_connection_lost());
-    match events.recv_timeout(Duration::from_secs(3)).expect("closed event") {
+    match events
+        .recv_timeout(Duration::from_secs(3))
+        .expect("closed event")
+    {
         BackendEvent::Closed { code, .. } => assert_eq!(code, Some(7)),
         other => panic!("unexpected event: {other:?}"),
     }
@@ -137,10 +170,7 @@ fn unique_temp_dir(tag: &str) -> PathBuf {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    std::env::temp_dir().join(format!(
-        "hypomux-ipc-{tag}-{}-{stamp}",
-        std::process::id()
-    ))
+    std::env::temp_dir().join(format!("hypomux-ipc-{tag}-{}-{stamp}", std::process::id()))
 }
 
 fn expiry_seconds() -> i64 {
@@ -230,11 +260,24 @@ fn real_backend_vertical_slice() {
         assert!(handshake.supports("appearance.load"));
         assert!(handshake.supports("system.ping"));
         assert!(handshake.supports("system.shutdown"));
-        assert_eq!(handshake.events, vec!["blockedDomains.changed".to_string()]);
+        for method in PHASE1_METHODS {
+            assert!(
+                handshake.supports(method),
+                "real backend handshake missing Phase 1 method {method}"
+            );
+        }
+        for topic in EVENT_TOPICS {
+            assert!(
+                handshake.supports_event(topic),
+                "real backend handshake missing Phase 1 event topic {topic}"
+            );
+        }
         assert!(!handshake.go_version.is_empty(), "go_version missing");
         assert!(handshake.pid > 0);
         assert!(
-            handshake.config_path.starts_with(&dir.to_string_lossy().to_string()),
+            handshake
+                .config_path
+                .starts_with(&dir.to_string_lossy().to_string()),
             "config path {} not under {}",
             handshake.config_path,
             dir.display()
@@ -244,7 +287,9 @@ fn real_backend_vertical_slice() {
         assert_eq!(snapshot.settings.language, "en");
         assert_eq!(snapshot.settings.mode, "proxy");
         assert_eq!(snapshot.settings.socks_port, 12345);
-        assert!(snapshot.config_path.starts_with(&dir.to_string_lossy().to_string()));
+        assert!(snapshot
+            .config_path
+            .starts_with(&dir.to_string_lossy().to_string()));
         assert!(
             snapshot.startup_error.is_none(),
             "unexpected startup error: {:?} ({:?})",
@@ -254,7 +299,10 @@ fn real_backend_vertical_slice() {
 
         let domains = client.blocked_domains_list().expect("blockedDomains.list");
         assert_eq!(domains.entries.len(), 2, "entries: {:?}", domains.entries);
-        assert!(domains.entries.iter().any(|e| e.domain == "ads.example.com"));
+        assert!(domains
+            .entries
+            .iter()
+            .any(|e| e.domain == "ads.example.com"));
 
         let adapters = client.adapter_list().expect("adapter.list");
         let _ = adapters.len();
@@ -286,13 +334,7 @@ fn real_backend_vertical_slice() {
         client
             .blocked_domains_remove("Ethernet", "ADS.example.com.")
             .expect("blockedDomains.remove");
-        let event = loop {
-            match events.recv_timeout(Duration::from_secs(5)) {
-                Ok(BackendEvent::Event(event)) => break event,
-                Ok(BackendEvent::Closed { .. }) => panic!("backend closed early"),
-                Err(error) => panic!("no blockedDomains.changed event: {error}"),
-            }
-        };
+        let event = next_event(&events, "no blockedDomains.changed event");
         assert_eq!(event.topic, "blockedDomains.changed");
         assert_eq!(event.seq, 1);
         let after: Vec<String> = event.data["entries"]
@@ -308,17 +350,70 @@ fn real_backend_vertical_slice() {
             .expect_err("missing domain must fail");
         assert_eq!(invalid.code(), Some(-32602));
 
-        client.blocked_domains_clear().expect("blockedDomains.clear");
-        let cleared = loop {
-            match events.recv_timeout(Duration::from_secs(5)) {
-                Ok(BackendEvent::Event(event)) => break event,
-                Ok(BackendEvent::Closed { .. }) => panic!("backend closed early"),
-                Err(error) => panic!("no clear event: {error}"),
-            }
-        };
+        client
+            .blocked_domains_clear()
+            .expect("blockedDomains.clear");
+        let cleared = next_event(&events, "no clear event");
         assert_eq!(cleared.topic, "blockedDomains.changed");
         assert_eq!(cleared.seq, 2);
         assert_eq!(cleared.data["entries"].as_array().map(Vec::len), Some(0));
+
+        // Phase 1 read-only surface against the real Go service graph.
+        let about = client.system_about().expect("system.about");
+        assert_eq!(about.name, "HypoMux");
+        assert_eq!(about.protocol_version, PROTOCOL_VERSION);
+        assert_eq!(about.license, "GPL-3.0");
+        let appearance_payload = client.appearance_snapshot().expect("appearance.snapshot");
+        assert!(
+            !appearance_payload.trim().is_empty(),
+            "appearance snapshot payload empty"
+        );
+        client.rulesets_list().expect("ruleSets.list");
+        client.rulesets_entries("missing-set", "", 0, 10).ok();
+        client.diagnostics_latest().expect("diagnostics.latest");
+        client.diagnostics_logs().expect("diagnostics.logs");
+        client.nat_latest().expect("diagnostics.nat.latest");
+        client.nat_servers().expect("diagnostics.nat.servers");
+        client
+            .nat_firewall_state()
+            .expect("diagnostics.nat.firewallState");
+        client.tun_latest().expect("tun.latest");
+        client.ai_config().expect("ai.config");
+        client.ai_snapshot(0).expect("ai.snapshot");
+        client.ai_mcp_status().expect("ai.mcpStatus");
+        client.updater_progress().expect("updater.progress");
+
+        // Phase 1 real write + settings.changed event.
+        let updated = client
+            .settings_update(&snapshot.settings, &["language"])
+            .expect("settings.update");
+        assert_eq!(updated.settings.language, "en");
+        let changed = next_event(&events, "no settings.changed event");
+        assert_eq!(changed.topic, "settings.changed");
+        assert_eq!(changed.data["settings"]["language"], "en");
+
+        // Phase 1 blockedDomains.add + event after clearing.
+        client
+            .blocked_domains_add("Ethernet", "added.example.com")
+            .expect("blockedDomains.add");
+        let added = next_event(&events, "no blockedDomains.changed event after add");
+        assert_eq!(added.topic, "blockedDomains.changed");
+        assert_eq!(added.data["entries"][0]["domain"], "added.example.com");
+
+        // Validation errors are structured and never leak local paths.
+        let bad = client
+            .routing_import("")
+            .expect_err("empty import path must be rejected");
+        assert_eq!(bad.kind_label(), "validation_error");
+        let rpc_bad = client
+            .request(
+                "routing.export",
+                json!({"rules": [], "order": [], "path": ""}),
+                None,
+            )
+            .expect_err("missing export path must fail");
+        assert_eq!(rpc_bad.code(), Some(-32602));
+        assert_eq!(rpc_bad.kind(), Some("invalid_params"));
 
         let ping = client.ping().expect("system.ping");
         assert!(ping.pong);
@@ -329,4 +424,398 @@ fn real_backend_vertical_slice() {
     if let Err(payload) = result {
         std::panic::resume_unwind(payload);
     }
+}
+
+// ---- Phase 1 protocol: typed helpers, validation, events ----------------
+
+#[test]
+fn mock_handshake_advertises_phase1_surface() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    let handshake = client.handshake();
+    for method in PHASE1_METHODS {
+        assert!(
+            handshake.supports(method),
+            "mock handshake missing Phase 1 method {method}"
+        );
+    }
+    for topic in EVENT_TOPICS {
+        assert!(
+            handshake.supports_event(topic),
+            "mock handshake missing Phase 1 event topic {topic}"
+        );
+    }
+    client.shutdown();
+}
+
+#[test]
+fn phase1_typed_helpers_round_trip_against_mock() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+
+    // Settings / autostart.
+    let settings = client
+        .settings_update(&hypomux_ipc::AppSettings::default(), &["language"])
+        .expect("settings.update");
+    assert_eq!(settings.settings.language, "en");
+    assert_eq!(settings.config_path, "/mock/settings.json");
+    assert!(!client
+        .settings_set_autostart(true)
+        .expect("autostart")
+        .settings
+        .language
+        .is_empty());
+    assert!(client
+        .settings_set_auto_start_engine(false)
+        .expect("auto start engine")
+        .config_path
+        .contains("settings.json"));
+    assert!(client.settings_migrate_legacy().is_ok());
+    assert!(client.settings_rollback_legacy().is_ok());
+    let autostart = client.autostart_get().expect("autostart.get");
+    assert!(autostart.enabled);
+    assert!(autostart.configured);
+    assert!(client.autostart_set(false).is_ok());
+
+    // Engine / adapters.
+    assert_eq!(
+        client
+            .engine_start(Some("rule"))
+            .expect("engine.start")
+            .phase,
+        "stopped"
+    );
+    assert_eq!(client.engine_stop().expect("engine.stop").mode, "rule");
+    assert!(client.engine_connections().expect("engine.connections")["total"] == 0);
+    assert!(client.engine_tray_status().is_ok());
+    assert!(client.engine_save_scheduling("rule", None, &[]).is_ok());
+    assert!(client.engine_start(None).is_ok());
+    assert!(client.adapter_refresh().is_ok());
+    assert!(client
+        .adapter_save_selection("rule", false, None, &[])
+        .expect("adapter.saveSelection")
+        .is_empty());
+
+    // Blocked domains additions.
+    client
+        .blocked_domains_add("Ethernet", "ads.example.com")
+        .expect("blockedDomains.add");
+    client
+        .blocked_domains_replace_runtime(&[json!({
+            "adapter": "Ethernet",
+            "domain": "runtime.example.com",
+            "expires_at": "2026-12-20T00:00:00Z"
+        })])
+        .expect("blockedDomains.replaceRuntime");
+
+    // Routing / rule sets.
+    let rules = vec![hypomux_ipc::RoutingRule {
+        disabled: false,
+        priority: 10,
+        match_type: "domain".into(),
+        value: "example.com".into(),
+        outbound: "proxy".into(),
+    }];
+    let order = vec!["process".to_string(), "domain".to_string()];
+    let saved = client
+        .routing_save(&rules, &order, Some("mock-rev-1"))
+        .expect("routing.save");
+    assert_eq!(saved.revision, "mock-rev-1");
+    assert_eq!(saved.rules.len(), 1);
+    assert_eq!(saved.rules[0].value, "example.com");
+    assert!(client
+        .routing_validate(&rules[0], &[])
+        .expect("routing.validate")["valid"]
+        .as_bool()
+        .unwrap_or(false));
+    assert_eq!(
+        client
+            .routing_list_processes()
+            .expect("routing.listProcesses"),
+        vec!["mock.exe".to_string()]
+    );
+    assert!(client.routing_import("C:\\data\\rules.json").is_ok());
+    assert_eq!(
+        client
+            .routing_export(&rules, &order, "C:\\data\\rules-out.json")
+            .expect("routing.export"),
+        "C:\\data\\rules-out.json"
+    );
+    assert!(client.rulesets_list().expect("ruleSets.list").is_empty());
+    assert!(client
+        .rulesets_entries("set-1", "example", 0, 50)
+        .expect("ruleSets.entries")
+        .get("entries")
+        .is_some());
+    assert!(client.rulesets_save(&[json!({"id": "set-1"})]).is_ok());
+    assert!(client.rulesets_update("set-1").is_ok());
+
+    // Diagnostics / NAT / MTU / TUN / WFP.
+    assert_eq!(
+        client.diagnostics_latest().expect("diagnostics.latest")["state"],
+        "idle"
+    );
+    assert_eq!(
+        client
+            .diagnostics_run(&["Ethernet".to_string()])
+            .expect("diagnostics.run")["state"],
+        "completed"
+    );
+    assert!(client.diagnostics_cancel().is_ok());
+    assert!(client.diagnostics_logs().is_ok());
+    assert_eq!(
+        client
+            .diagnostics_export_logs("C:\\data\\logs.txt")
+            .expect("diagnostics.exportLogs"),
+        "C:\\data\\logs.txt"
+    );
+    assert!(client.diagnostics_open_log_directory().is_ok());
+    assert_eq!(client.nat_latest().expect("nat.latest")["state"], "idle");
+    assert_eq!(
+        client.nat_run("Ethernet", Some("s1")).expect("nat.run")["state"],
+        "completed"
+    );
+    assert!(client.nat_cancel().is_ok());
+    assert!(client
+        .nat_servers()
+        .expect("nat.servers")
+        .get("servers")
+        .is_some());
+    assert!(client.nat_select_server("s1").is_ok());
+    assert!(client
+        .nat_add_server("Test", "stun.example.com:3478")
+        .is_ok());
+    assert!(client.nat_remove_server("s1").is_ok());
+    assert!(client.nat_reset_servers().is_ok());
+    assert!(client.nat_firewall_state().is_ok());
+    assert!(client.nat_allow_firewall().is_ok());
+    assert_eq!(
+        client.mtu_current("Ethernet").expect("mtu.current")["mtu"],
+        1500
+    );
+    assert_eq!(
+        client
+            .mtu_detect("Ethernet", "1.1.1.1")
+            .expect("mtu.detect")["mtu"],
+        1480
+    );
+    assert!(client.mtu_cancel().is_ok());
+    assert!(client.mtu_apply("Ethernet").is_ok());
+    assert!(client.mtu_restore("Ethernet").is_ok());
+    assert!(client.tun_preflight(&[]).expect("tun.preflight")["ready"]
+        .as_bool()
+        .unwrap_or(false));
+    assert!(client
+        .tun_latest()
+        .expect("tun.latest")
+        .get("issues")
+        .is_some());
+    assert!(client.wfp_repair().expect("wfp.repair")["repaired"]
+        .as_bool()
+        .unwrap_or(false));
+
+    // Appearance / updater / host / about.
+    assert!(client
+        .appearance_snapshot()
+        .expect("appearance.snapshot")
+        .contains("preset"));
+    assert_eq!(
+        client
+            .appearance_update("{\"preset\":\"glass\"}")
+            .expect("appearance.update"),
+        "{\"preset\":\"glass\"}"
+    );
+    assert_eq!(
+        client
+            .appearance_import_wallpaper("C:\\data\\bg.png", Some("{\"preset\":\"custom\"}"))
+            .expect("appearance.importWallpaper"),
+        "{\"preset\":\"custom\"}"
+    );
+    let update = client.updater_check().expect("updater.check");
+    assert_eq!(update["current_version"], "2.9.0-beta.1");
+    assert_eq!(
+        client
+            .updater_download(&json!({"tag_name": "v2.9.0"}))
+            .expect("updater.download"),
+        "/mock/HypoMux-v2.9.0-Setup.exe"
+    );
+    assert!(client
+        .updater_launch_installer("C:\\data\\setup.exe")
+        .is_ok());
+    assert!(client.updater_progress().is_ok());
+    client
+        .host_open_directory("C:\\data")
+        .expect("host.openDirectory");
+    client
+        .host_open_url("https://hypomux.com")
+        .expect("host.openURL");
+    let about = client.system_about().expect("system.about");
+    assert_eq!(about.name, "HypoMux");
+    assert_eq!(about.protocol_version, PROTOCOL_VERSION);
+    assert_eq!(about.license, "GPL-3.0");
+
+    // AI.
+    assert!(client
+        .ai_config()
+        .expect("ai.config")
+        .get("config")
+        .is_some());
+    assert!(client
+        .ai_save_config(
+            &json!({"endpoint": "https://api.example.com", "model": "m"}),
+            Some("sk-mock"),
+            false
+        )
+        .expect("ai.saveConfig")
+        .get("config")
+        .is_some());
+    assert_eq!(
+        client
+            .ai_models(&json!({}), None, false)
+            .expect("ai.models")
+            .len(),
+        1
+    );
+    assert!(client
+        .ai_snapshot(0)
+        .expect("ai.snapshot")
+        .get("messages")
+        .is_some());
+    assert!(client
+        .ai_send("hello", Some("page:routing"))
+        .expect("ai.send")["ok"]
+        .as_bool()
+        .unwrap_or(false));
+    assert!(client.ai_cancel().is_ok());
+    assert!(client.ai_decide("pending-1", true).is_ok());
+    assert!(client.ai_clear_history().is_ok());
+    assert!(
+        client.ai_test_connection().expect("ai.testConnection")["ok"]
+            .as_bool()
+            .unwrap_or(false)
+    );
+    assert!(client.ai_mcp_status().is_ok());
+    assert!(client.ai_enable_mcp(0, true).is_ok());
+    assert!(client.ai_disable_mcp().is_ok());
+}
+
+#[test]
+fn validation_rejects_bad_inputs_on_client_and_backend() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+
+    // Client-side validation (IpcError::Validation).
+    for (label, result) in [
+        (
+            "empty routing import path",
+            client.routing_import("  ").map(|_| ()),
+        ),
+        (
+            "NUL diagnostics path",
+            client.diagnostics_export_logs("bad\0path").map(|_| ()),
+        ),
+        (
+            "relative openDirectory",
+            client.host_open_directory("relative\\dir").map(|_| ()),
+        ),
+        (
+            "ftp openURL",
+            client.host_open_url("ftp://example.com").map(|_| ()),
+        ),
+        (
+            "credentials openURL",
+            client
+                .host_open_url("https://user:pw@example.com")
+                .map(|_| ()),
+        ),
+        (
+            "empty wallpaper path",
+            client.appearance_import_wallpaper("", None).map(|_| ()),
+        ),
+        (
+            "empty installer path",
+            client.updater_launch_installer("").map(|_| ()),
+        ),
+    ] {
+        match result {
+            Err(error @ IpcError::Validation(_)) => {
+                assert_eq!(error.kind_label(), "validation_error", "{label}");
+                assert!(!error.is_connection_lost(), "{label}");
+            }
+            other => panic!("{label}: expected client validation error, got {other:?}"),
+        }
+    }
+
+    // Backend-side validation (JSON-RPC -32602 invalid_params).
+    for (method, params) in [
+        (
+            "routing.export",
+            json!({"rules": [], "order": [], "path": ""}),
+        ),
+        ("updater.launchInstaller", json!({"path": ""})),
+        ("host.openDirectory", json!({"path": "relative"})),
+        ("host.openURL", json!({"url": "javascript:alert(1)"})),
+        (
+            "blockedDomains.add",
+            json!({"adapter": "Ethernet", "domain": ""}),
+        ),
+        ("diagnostics.nat.run", json!({"adapter_id": ""})),
+        ("ai.decide", json!({"id": ""})),
+        ("test.invalid", json!({})),
+    ] {
+        let error = client
+            .request(method, params, None)
+            .expect_err("request must be rejected");
+        assert_eq!(error.code(), Some(-32602), "{method}: {error:?}");
+        assert_eq!(error.kind(), Some("invalid_params"), "{method}");
+    }
+
+    // Client-side validation must not have written anything or closed the
+    // connection: a regular request still works.
+    assert!(client.ping().expect("ping after rejections").pong);
+}
+
+#[test]
+fn phase1_event_topics_are_delivered_in_order() {
+    let (client, events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    let mut expected = EVENT_TOPICS.to_vec();
+    expected.push("test.event");
+    for (index, topic) in expected.iter().enumerate() {
+        let emitted = client
+            .request(
+                "test.emit",
+                json!({"topic": topic, "data": {"index": index, "topic": topic}}),
+                None,
+            )
+            .expect("test.emit");
+        assert_eq!(emitted["emitted"], true);
+    }
+    for (index, topic) in expected.iter().enumerate() {
+        let event = next_event(&events, &format!("missing event {topic}"));
+        assert_eq!(event.topic, *topic);
+        assert_eq!(event.seq, index as u64 + 1);
+        assert_eq!(event.data["index"], index);
+    }
+
+    // The blockedDomains.changed shape decodes into the typed snapshot.
+    client
+        .request(
+            "test.emit",
+            json!({"topic": "blockedDomains.changed", "data": {
+                "enabled": true, "use_expiry": false,
+                "entries": [{"adapter": "Ethernet", "domain": "ads.example.com", "permanent": true}]
+            }}),
+            None,
+        )
+        .expect("emit blockedDomains.changed");
+    let snapshot: hypomux_ipc::BlockedDomainSnapshot = loop {
+        match events.recv_timeout(Duration::from_secs(5)) {
+            Ok(BackendEvent::Event(event)) if event.topic == "blockedDomains.changed" => {
+                break serde_json::from_value(event.data).expect("decode snapshot")
+            }
+            Ok(_) => continue,
+            Err(error) => panic!("no blockedDomains.changed: {error}"),
+        }
+    };
+    assert_eq!(snapshot.entries.len(), 1);
+    assert_eq!(snapshot.entries[0].domain, "ads.example.com");
+    assert!(snapshot.entries[0].permanent);
+    client.shutdown();
 }

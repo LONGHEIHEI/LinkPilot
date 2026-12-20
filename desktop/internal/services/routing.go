@@ -457,6 +457,17 @@ func (s *RoutingRuleService) Import() (RoutingSnapshot, error) {
 	if path == "" {
 		return s.Snapshot()
 	}
+	return s.ImportPath(path)
+}
+
+// ImportPath parses a routing backup from an explicit path. The headless
+// desktop host cannot show native file dialogs, so the Rust shell chooses the
+// file and passes its path here.
+func (s *RoutingRuleService) ImportPath(path string) (RoutingSnapshot, error) {
+	path = strings.TrimSpace(path)
+	if path == "" || strings.ContainsRune(path, 0) {
+		return RoutingSnapshot{}, fmt.Errorf("规则文件路径无效")
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return RoutingSnapshot{}, fmt.Errorf("读取规则文件失败：%w", err)
@@ -500,6 +511,28 @@ func (s *RoutingRuleService) ExportOrdered(rules []RoutingRule, order []string) 
 	if path == "" {
 		return "", nil
 	}
+	return s.exportOrderedToPath(normalized, order, path)
+}
+
+// ExportPath writes a routing backup to an explicit path for hosts without a
+// native save dialog.
+func (s *RoutingRuleService) ExportPath(rules []RoutingRule, order []string, path string) (string, error) {
+	if !validMatchOrder(order) {
+		return "", fmt.Errorf("匹配顺序无效")
+	}
+	rules = rulesWithMatchOrder(rules, order)
+	normalized, err := normalizeRulesStrict(rules)
+	if err != nil {
+		return "", err
+	}
+	path = strings.TrimSpace(path)
+	if path == "" || strings.ContainsRune(path, 0) {
+		return "", fmt.Errorf("导出路径无效")
+	}
+	return s.exportOrderedToPath(normalized, order, path)
+}
+
+func (s *RoutingRuleService) exportOrderedToPath(normalized []RoutingRule, order []string, path string) (string, error) {
 	if filepath.Ext(path) == "" {
 		path += ".json"
 	}
@@ -513,6 +546,11 @@ func (s *RoutingRuleService) ExportOrdered(rules []RoutingRule, order []string) 
 	data, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
 		return "", fmt.Errorf("生成规则备份失败：%w", err)
+	}
+	if dir := filepath.Dir(path); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return "", fmt.Errorf("创建导出目录失败：%w", err)
+		}
 	}
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return "", fmt.Errorf("导出规则失败：%w", err)

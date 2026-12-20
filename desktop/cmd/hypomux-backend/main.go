@@ -38,6 +38,7 @@ func run(stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	server := headless.NewServer(services, logf)
+	services.SetQuit(server.RequestShutdown)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 

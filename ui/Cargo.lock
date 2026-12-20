@@ -973,8 +973,11 @@ name = "hypomux-ui"
 version = "0.1.0"
 dependencies = [
  "cpui",
+ "cpui-desktop",
  "cpui-icons",
  "hypomux-ipc",
+ "pulldown-cmark",
+ "qrcode",
  "serde",
  "serde_json",
 ]

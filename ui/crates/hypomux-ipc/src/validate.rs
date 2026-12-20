@@ -1,0 +1,139 @@
+//! Client-side mirrors of the backend's input validation.
+//!
+//! The Go headless handlers validate every request independently; these
+//! helpers let the UI reject obviously bad input before sending it and keep
+//! parity between both ends of the protocol (see `phase1Handlers` in
+//! `desktop/internal/headless/handlers.go`).
+
+/// Maximum accepted path length in bytes on both ends.
+pub const MAX_PATH_LEN: usize = 4096;
+/// Maximum accepted URL length in bytes.
+pub const MAX_URL_LEN: usize = 2048;
+
+/// Validates a file/directory path exchanged with the headless backend.
+///
+/// Rules shared with the Go handlers: trimmed value must be non-empty, must
+/// not contain NUL, and must be at most [`MAX_PATH_LEN`] bytes.
+pub fn validate_path(path: &str) -> Result<(), String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("path is required".into());
+    }
+    if trimmed.len() > MAX_PATH_LEN {
+        return Err(format!("path is longer than {MAX_PATH_LEN} bytes"));
+    }
+    if trimmed.contains('\0') {
+        return Err("path must not contain NUL".into());
+    }
+    Ok(())
+}
+
+/// Validates an absolute directory path for `host.openDirectory`.
+pub fn validate_directory_path(path: &str) -> Result<(), String> {
+    validate_path(path)?;
+    let trimmed = path.trim();
+    let absolute = trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || (trimmed.len() >= 3
+            && trimmed.as_bytes()[1] == b':'
+            && (trimmed.as_bytes()[2] == b'\\' || trimmed.as_bytes()[2] == b'/'));
+    if !absolute {
+        return Err("path must be an absolute directory path".into());
+    }
+    Ok(())
+}
+
+/// Validates an http(s) URL for `host.openURL`.
+///
+/// Rules mirror the Go handler: non-empty, at most [`MAX_URL_LEN`] bytes, no
+/// whitespace or control characters, scheme `http` or `https`, a host, and no
+/// embedded credentials (`user:pass@host`).
+pub fn validate_url(url: &str) -> Result<(), String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return Err("url is required".into());
+    }
+    if trimmed.len() > MAX_URL_LEN {
+        return Err(format!("url is longer than {MAX_URL_LEN} bytes"));
+    }
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("url contains invalid characters".into());
+    }
+    let rest = if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("http://") {
+        &trimmed[7..]
+    } else if trimmed.len() >= 8 && trimmed[..8].eq_ignore_ascii_case("https://") {
+        &trimmed[8..]
+    } else {
+        return Err("url must be an http(s) URL".into());
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty() {
+        return Err("url must include a host".into());
+    }
+    if authority.contains('@') {
+        return Err("url must not include credentials".into());
+    }
+    Ok(())
+}
+
+/// Validates a TCP/UDP port entered in the UI.
+pub fn validate_port(port: u16) -> Result<(), String> {
+    if port == 0 {
+        return Err("port must be between 1 and 65535".into());
+    }
+    Ok(())
+}
+
+/// Validates a non-empty name/label field.
+pub fn validate_required(field: &str, value: &str) -> Result<(), String> {
+    if value.trim().is_empty() {
+        return Err(format!("{field} is required"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_reject_empty_nul_and_oversize() {
+        assert!(validate_path("").is_err());
+        assert!(validate_path("   ").is_err());
+        assert!(validate_path("C:\\data\\settings.json").is_ok());
+        assert!(validate_path("C:\\bad\0path").is_err());
+        assert!(validate_path(&"a".repeat(MAX_PATH_LEN + 1)).is_err());
+        assert!(validate_path(&"a".repeat(MAX_PATH_LEN)).is_ok());
+    }
+
+    #[test]
+    fn directory_paths_must_be_absolute() {
+        assert!(validate_directory_path("C:\\Users\\me").is_ok());
+        assert!(validate_directory_path("/home/me").is_ok());
+        assert!(validate_directory_path("relative\\dir").is_err());
+        assert!(validate_directory_path("").is_err());
+    }
+
+    #[test]
+    fn urls_allow_only_http_and_https_without_credentials() {
+        assert!(validate_url("https://hypomux.com").is_ok());
+        assert!(validate_url("http://127.0.0.1:8080/path?q=1#x").is_ok());
+        assert!(validate_url("ftp://example.com").is_err());
+        assert!(validate_url("file:///C:/Windows").is_err());
+        let credentials = format!("https://user:{}@example.com", "pw");
+        assert!(validate_url(&credentials).is_err());
+        assert!(validate_url("https://example.com/a b").is_err());
+        assert!(validate_url("https://").is_err());
+        assert!(validate_url("").is_err());
+        assert!(validate_url(&format!("https://example.com/{}", "a".repeat(MAX_URL_LEN))).is_err());
+    }
+
+    #[test]
+    fn ports_and_required_fields() {
+        assert!(validate_port(0).is_err());
+        assert!(validate_port(7890).is_ok());
+        assert!(validate_required("name", "").is_err());
+        assert!(validate_required("name", "  ").is_err());
+        assert!(validate_required("name", "proxy").is_ok());
+    }
+}

@@ -123,6 +123,59 @@ func (s *AppearanceService) Save(payload string) (string, error) {
 	return s.loadLocked()
 }
 
+// ImportBackground reads a validated local image at path and stores it as the
+// appearance wallpaper. It is the explicit-path counterpart to the WebView's
+// Data URL Save flow for hosts that own the native file picker.
+func (s *AppearanceService) ImportBackground(path string, payload string) (string, error) {
+	path = strings.TrimSpace(path)
+	if path == "" || strings.ContainsRune(path, 0) {
+		return "", fmt.Errorf("背景图片路径无效")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", fmt.Errorf("读取背景图片失败：%w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("背景图片必须是普通文件")
+	}
+	if info.Size() <= 0 || info.Size() > maxBackgroundBytes {
+		return "", fmt.Errorf("背景图片为空或超过 %d MiB", maxBackgroundBytes>>20)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("读取背景图片失败：%w", err)
+	}
+	if len(content) == 0 || len(content) > maxBackgroundBytes {
+		return "", fmt.Errorf("背景图片为空或超过 %d MiB", maxBackgroundBytes>>20)
+	}
+	mimeType, _, valid := detectBackgroundType(content)
+	if !valid {
+		return "", fmt.Errorf("背景图片格式不支持")
+	}
+	if mimeType == "image/png" || mimeType == "image/jpeg" {
+		config, _, err := image.DecodeConfig(bytes.NewReader(content))
+		if err != nil || config.Width < 1 || config.Height < 1 || config.Width > 16384 || config.Height > 16384 {
+			return "", fmt.Errorf("背景图片内容损坏或尺寸超过 16384×16384")
+		}
+	}
+	var settings map[string]any
+	if strings.TrimSpace(payload) != "" {
+		if err := json.Unmarshal([]byte(payload), &settings); err != nil {
+			return "", fmt.Errorf("外观设置格式无效：%w", err)
+		}
+	}
+	if settings == nil {
+		settings = map[string]any{}
+	}
+	settings["backgroundSource"] = "local"
+	settings["localBackgroundUrl"] = "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(content)
+	data, err := json.Marshal(settings)
+	if err != nil {
+		return "", fmt.Errorf("序列化外观设置失败：%w", err)
+	}
+	return s.Save(string(data))
+}
+
 func (s *AppearanceService) loadLocked() (string, error) {
 	document, err := s.readDocumentLocked()
 	if os.IsNotExist(err) {

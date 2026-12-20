@@ -1,61 +1,58 @@
-# HypoMux CPUI UI (Phase 0)
+# HypoMux CPUI UI (Phase 1)
 
-This directory contains the Phase 0 CPUI 0.4.0 Rust UI workspace and the
-evaluation proof of concept for replacing the Wails + WebView desktop shell
-with a CPU-rendered CPUI shell backed by a headless Go process.
+This directory contains the CPUI 0.4.0 Rust UI workspace: `hypomux-ipc`, the full Phase 1 `hypomux-ui` shell, and the Phase 0 evaluation PoC `hypomux-poc`. The shell replaces Wails + WebView2 with a CPU-rendered CPUI UI backed by the headless Go process in `desktop/internal/headless`.
 
-The full Phase 0 report (measurements, PoC matrix, IME record, limitations and
-Phase 1 recommendations) is in [`../docs/cpui-phase0.md`](../docs/cpui-phase0.md).
-The IPC contract is documented in detail in that report and summarised below.
+The Phase 1 report (protocol coverage, pages, productization, verification results and gaps) is in [`../docs/cpui-phase1.md`](../docs/cpui-phase1.md). Phase 0 measurements and the original design record are in [`../docs/cpui-phase0.md`](../docs/cpui-phase0.md).
 
 ## Workspace layout
 
 | Path | Purpose |
 | --- | --- |
 | `Cargo.toml`, `Cargo.lock` | Workspace and committed lockfile. CPUI crates are pinned to exactly `=0.4.0`. |
-| `crates/hypomux-ipc/` | JSON-RPC-over-JSONL stdio client (`BackendClient`, `IpcError`), wire types, mock backend binary and integration tests. |
-| `crates/hypomux-ui/` | Minimal Phase 0 `hypomux-ui` shell: borderless custom title bar, light/dark and zh/en switching, real backend data pages, Blocked Domains mutations, IME smoke-test card. |
-| `crates/hypomux-poc/` | Standalone evaluation PoC: DWM backdrop + frosted-panel approximation, Markdown/GFM, QR codes, tray icon/menu, Live2D research page. |
+| `crates/hypomux-ipc/` | JSON-RPC-over-JSONL stdio client, Phase 1 wire types, client-side validation (`IpcError::Validation`), `WriteQueue`, mock backend and integration tests. |
+| `crates/hypomux-ui/` | Phase 1 `hypomux-ui` application: 13 pages, custom title bar, collapsible sidebar, zh/en, light/dark, toasts/loading/empty/error states, event-driven refreshes, save queues, pagination, confirmations, native tray, single instance, `--silent`, GFM Markdown and QR. |
+| `crates/hypomux-poc/` | Standalone Phase 0 PoC: DWM backdrop, Markdown/GFM, QR, tray and Live2D research page. |
 | `target/` | Cargo build output (ignored by git). |
 
 The Go headless backend lives outside this workspace:
 
 - `desktop/cmd/hypomux-backend/` — entry point; logs to stderr, protocol frames on stdout.
-- `desktop/internal/headless/` — stdio JSONL server and the service graph reusing the real `desktop/internal/services` implementations.
+- `desktop/internal/headless/` — stdio JSONL server, Phase 1 handlers/events and tests; reuses the real `desktop/internal/services` graph.
+- `desktop/bin/hypomux-backend.exe` — rebuilt backend binary.
 
 ## Toolchain
 
 - Rust 1.89+ (verified with `rustc 1.100.1` / `cargo 1.100.1`) with the MSVC toolchain and Windows 10/11 SDK.
 - Go 1.26+ for `desktop/` (verified with `go 1.27.5`, Windows amd64).
-- No Node.js/npm/Wails tooling is required for Phase 0.
+- No Node.js/npm/Wails tooling is required for the CPUI shell.
 
-`cpui`, `cpui-desktop` and `cpui-icons` are pinned to `=0.4.0` in
-`ui/Cargo.toml`; `ui/Cargo.lock` is committed.
+`cpui`, `cpui-desktop` and `cpui-icons` are pinned to `=0.4.0` in `ui/Cargo.toml`; `ui/Cargo.lock` is committed. `hypomux-ui` adds `pulldown-cmark` and `qrcode` for GFM release notes and QR codes.
 
 ## Build and test
 
 From the repository root, PowerShell:
 
 ```powershell
-# 1. Real Go headless backend (gitignored output path expected by the UI discovery order).
+# 1. Go headless backend and tests.
 Set-Location desktop
-go test ./internal/headless -count=1 -timeout 90s
+gofmt -l cmd internal
+go vet ./internal/headless ./internal/services/... ./cmd/hypomux-backend
+go test ./internal/headless ./internal/services/... -count=1 -timeout 180s
 go build -o bin\hypomux-backend.exe ./cmd/hypomux-backend
 
-# 2. Rust workspace: IPC tests, UI and PoC release binaries.
+# 2. Rust workspace: fmt, lint, tests and release binaries.
 Set-Location ..\ui
+cargo fmt --check
+cargo clippy --workspace --all-targets
 cargo test --workspace
-cargo build --workspace --release
+cargo build --release
 ```
+
+Verified results: Rust 50 tests passed (7 IPC library, 10 IPC integration including the real Go backend vertical slice, 33 UI tests), `cargo fmt --check` and `cargo clippy --workspace --all-targets` clean; Go `headless` (10 tests) and `services` packages passed with clean `gofmt` and `go vet`.
 
 Notes:
 
-- `go build ./...` inside `desktop/` currently fails on the pre-existing
-  `//go:embed all:frontend/dist` in `desktop/main.go` because
-  `desktop/frontend/dist` is not built in this repository state. The headless
-  backend and `desktop/internal/headless` build and test cleanly on their own.
-- `desktop/` has no Wails/WebView dependency in the headless path; the Wails
-  entry point is left untouched and still requires a frontend build.
+- `go build ./...` inside `desktop/` currently fails on the pre-existing `//go:embed all:frontend/dist` in `desktop/main.go` because `desktop/frontend/dist` is not built in this repository state. The Wails entry point and old React frontend are preserved untouched and still require a frontend/Wails build.
 - Release outputs:
   - `desktop/bin/hypomux-backend.exe`
   - `ui/target/release/hypomux-ui.exe`
@@ -70,97 +67,62 @@ $env:HYPOMUX_DATA_DIR = "C:\path\to\fixture-or-profile-dir"
 .\ui\target\release\hypomux-ui.exe
 ```
 
-`HYPOMUX_DATA_DIR` is inherited by the backend process and selects which
-profile directory `desktop/internal/services` reads/writes. If unset, the
-services use their normal platform default.
+Optional shell flags and environment variables:
 
-Environment variables:
-
-| Variable | Used by | Meaning |
+| Variable / flag | Used by | Meaning |
 | --- | --- | --- |
-| `HYPOMUX_BACKEND` | UI / tests | Absolute path to `hypomux-backend.exe`. If unset, the client searches next to the running executable, the repository `desktop/bin/` layout and the working directory (`BackendConfig::from_env` / `discover_backend`). |
+| `--silent` | UI | Start with the main window hidden; tray or a second instance can show it. |
+| `HYPOMUX_BACKEND` | UI / tests | Absolute path to `hypomux-backend.exe`. If unset, the client searches next to the running executable, the repository `desktop/bin/` layout and the working directory. |
 | `HYPOMUX_DATA_DIR` | Backend | Profile data directory for the reused HypoMux services. |
 | `HYPOMUX_IPC_DEBUG` | Client | When set, prints line-level IPC diagnostics to stderr. |
-| `HYPOMUX_UI_PAGE` | UI (debug) | Initial page: `overview` (default), `blocked`, `routing`, `settings`. |
-| `HYPOMUX_UI_DARK` | UI (debug) | `1`/`true`/`yes` starts in the dark theme. |
-| `HYPOMUX_UI_LANG` | UI (debug) | `zh` or `en` forces the initial shell language and marks it user-selected so the backend settings do not override it. |
+| `HYPOMUX_UI_PAGE` | UI (debug) | Initial page: `overview`, `connections`, `blocked`, `routing`, `rulesets`, `diagnostics`, `health`, `mtu`, `nat`, `ai`, `settings`, `appearance`, `about` (aliases such as `home`, `tun`, `updates` are accepted). |
+| `HYPOMUX_UI_DARK` | UI (debug) | `1`/`true`/`yes`/`dark` starts in the dark theme. |
+| `HYPOMUX_UI_LANG` | UI (debug) | `zh` or `en` forces the initial shell language and marks it user-selected. |
 | `HYPOMUX_POC_TAB` | PoC (debug) | Initial tab: `backdrop` (default), `markdown`, `qr`, `tray`, `live2d`. |
 | `HYPOMUX_POC_DARK` | PoC (debug) | `1`/`true`/`yes` starts in the dark theme. |
 
-The UI/PoC debug selectors exist so automated screenshot runs can land on a
-given page/theme without pointer input on a headless host. Normal launches use
-their defaults.
+The debug selectors exist so automated screenshot runs can land on a given page/theme without pointer input. Normal launches use their defaults.
+
+## Product behavior
+
+- **Pages:** Overview, Connections, Blocked Domains, Routing, Rule Sets, Diagnostics, Health, MTU, NAT, AI, Settings, Appearance, About/Updates. Each reads real backend snapshots and wires mutations through `hypomux-ipc`; list pages paginate and filter, and destructive actions use CPUI confirmation dialogs.
+- **Lifecycle:** `hypomux-ui.exe` acquires a single instance before `cpui::run`. A second instance forwards activation and exits; the primary shows/focuses the window and refreshes page data. The native tray menu has Show, Start engine, Stop engine and Quit; left-click shows the window. Close-to-tray hides the window only when enabled in settings and the tray exists. `--silent` starts hidden.
+- **Tray tradeoff:** The native Windows tray menu is used instead of a borderless CPUI popup so popup positioning, focus, DPI and dismissal stay OS-managed while the window is hidden. The tradeoff is that tray visuals are system-styled and cannot show CPUI-rich live content; live status stays in the main window.
+- **Release notes and QR:** GFM Markdown (tables, strikethrough, task lists, code, quotes, lists, links, headings) is rendered for release notes with `pulldown-cmark` + CPUI `rich_text`/tables. The About page draws QR codes for the website and latest release URLs.
+- **Live2D:** Option A (WebView2 overlay + Cubism SDK) could not be executed/verified here. The About page ships a clearly labeled **Option C** pre-rendered sprite fallback card with no bundled sprite assets and no Live2D runtime.
+- **Appearance limitation:** material/panel/accent/wallpaper settings are validated and persisted; local PNG wallpapers can be decoded for an in-page preview (JPEG/BMP/WebP are validated and saved but not pixel-previewed). The CPUI 0.4.0 borderless shell does not compose native DWM Mica or a full-window wallpaper background.
 
 ## IPC summary (protocol version 1)
 
-Canonical details, error codes and lifecycle rules are in
-[`../docs/cpui-phase0.md`](../docs/cpui-phase0.md); this is the quick reference.
+Canonical details, error codes and lifecycle rules are in [`../docs/cpui-phase0.md`](../docs/cpui-phase0.md) and [`../docs/cpui-phase1.md`](../docs/cpui-phase1.md); this is the quick reference.
 
-- Transport: UTF-8 newline-delimited JSON on the backend's stdin/stdout. One
-  JSON object per line. Max line size 8 MiB (`MaxRequestBytes`); oversized
-  lines are drained and rejected with `-32600` / `request_too_large` without
-  corrupting the stream. Backend logs go to stderr only.
-- Requests: `{"jsonrpc":"2.0","id":<u64>|string,"method":"...","params":...,"timeout_ms":N}`.
-  The Rust client sends numeric ids starting at 1. Missing/`null` ids are
-  notifications and receive no response.
-- Responses: `{"jsonrpc":"2.0","id":...,"result":...}` or
-  `{"jsonrpc":"2.0","id":...,"error":{"code":...,"message":"...","data":{"kind":"...",...}}}`.
-- Handshake: the first call must be `system.handshake` with
-  `protocol_version: 1`, `client_name`, `client_version`. Until it succeeds,
-  only `system.handshake`, `system.ping` and `system.shutdown` are accepted;
-  other methods return `-32003 handshake_required`. A wrong protocol version
-  returns `-32002 protocol_mismatch`.
-- Exposed methods: `system.handshake`, `system.ping`, `system.shutdown`,
-  `settings.snapshot`, `engine.snapshot`, `adapter.list`, `blockedDomains.list`,
-  `blockedDomains.remove`, `blockedDomains.clear`, `routing.snapshot`,
-  `appearance.load` (11 methods).
-- Events: backend-pushed notifications shaped
-  `{"jsonrpc":"2.0","method":"event","params":{"topic":"...","seq":N,"data":{...},"emitted_at":"<RFC3339Nano>"}}`.
-  Phase 0 emits `blockedDomains.changed` after a successful remove/clear.
-- Timeouts and cancellation: default 15 s, maximum 120 s (`timeout_ms` is
-  clamped). The client times out locally, drops the pending entry and sends
-  `{"jsonrpc":"2.0","method":"$/cancel","params":{"id":N}}`. The backend
-  cancels the handler context and returns `-32800 canceled`; the client
-  ignores the late reply. A timed-out request does not break the session.
-- Shutdown and exit cleanup: `system.shutdown` replies `{"ok":true}`, cancels
-  in-flight handlers, waits for them and ends `Serve`; the process then shuts
-  down the engine service and exits 0. The Rust client sends
-  `system.shutdown` (2 s wait), closes stdin, waits up to ~2.5 s and kills the
-  child if it is still alive. `Drop` runs the same idempotent shutdown. If the
-  backend crashes, pending requests fail with `BackendExited` including the
-  exit code and the last 40 stderr lines, and a `BackendEvent::Closed` is
-  delivered to the UI.
-- Large payloads: protocol lines are bounded at 8 MiB. Large data (logs,
-  exports, update packages, background images) must be exchanged by file path
-  or handled by the host UI; they are not embedded in JSONL frames. Phase 0
-  exposes no large-payload method.
-- Host-only operations: dialogs/window/tray/filesystem UI stay in the Rust
-  host. `desktop/internal/headless/services.go` supplies a no-op
-  `platform.DesktopHost` so routing import/export and other window-dependent
-  operations return a clear "headless backend" error until Phase 1 defines
-  host RPCs.
-- `engine.snapshot` on a machine without `hypomux-engine.exe` returns
-  `-32010 engine_unavailable` with `data.kind = "engine_unavailable"`; the UI
-  shows this as a warning card instead of a connection failure.
+- Transport: UTF-8 newline-delimited JSON on the backend's stdin/stdout. One JSON object per line. Max line size 8 MiB (`MaxRequestBytes`); oversized lines are drained and rejected with `-32600` / `request_too_large` without corrupting the stream. Backend logs go to stderr only.
+- Requests: `{"jsonrpc":"2.0","id":<u64>|string,"method":"...","params":...,"timeout_ms":N}`. Responses carry `result` or a structured `error`. Missing/`null` ids are notifications and receive no response.
+- Handshake: the first call must be `system.handshake` with `protocol_version: 1`; until then only `system.handshake`, `system.ping` and `system.shutdown` are accepted. The handshake advertises all supported methods and event topics.
+- Coverage: **94 methods** (3 system, 8 Phase 0, 83 Phase 1 — all 72 required Phase 1 methods plus 11 protocol extensions) and **11 event topics** (`engine.status`, `blockedDomains.changed`, `logs.changed`, `ruleSets.changed`, `diagnostics.progress`, `diagnostics.result`, `updater.progress`, `settings.changed`, `appearance.changed`, `routing.changed`, `nat.changed`).
+- Notable protocol and UI details:
+  - `tun.latest` returns the latest TUN preflight snapshot (used when the Health page loads); `tun.preflight` runs a new preflight.
+  - The Settings page uses `settings.setAutostart` and loads status with `autostart.get`. `autostart.set`, `blockedDomains.replaceRuntime` and `host.quit` are exposed and covered by protocol/client/backend tests but are not invoked directly by the UI.
+  - Hotspot, Steam CDN, `routing.previewBatch` and `routing.listProcessChoices` are present in the Go protocol whitelist as extensions without dedicated CPUI pages.
+- Events: backend-pushed notifications shaped `{"jsonrpc":"2.0","method":"event","params":{"topic":"...","seq":N,"data":{...},"emitted_at":"<RFC3339Nano>"}}`.
+- Timeouts and cancellation: default 15 s, maximum 120 s (`timeout_ms` is clamped). The client times out locally, drops the pending entry and sends `$/cancel`; the backend cancels the handler context and returns `-32800 canceled`. A timed-out request does not break the session.
+- Validation and errors: the Rust client pre-validates paths, directories, URLs, ports and required fields (`IpcError::Validation`); the backend returns `-32602 invalid_params` for bad requests, structured service errors, and redacts local paths in error messages.
+- Write ordering: `WriteQueue` serializes settings/routing/appearance saves and coalesces queued saves for the same key so the newest draft wins; the UI shows a writing badge while mutations are in flight.
+- Shutdown and exit cleanup: `system.shutdown` and `host.quit` cancel in-flight handlers, wait, and end `Serve`; `services.Shutdown()` then releases engine resources. The Rust client sends `system.shutdown`, closes stdin, waits, and kills the child if needed. Backend crash diagnostics include the exit code and last 40 stderr lines.
+- Large payloads: logs, exports, wallpapers and installers are exchanged by file path, not embedded in JSONL frames.
+- Host RPCs: `host.openDirectory` accepts only an absolute existing directory path; `host.openURL` accepts only credential-free `http(s)` URLs with no whitespace/control characters. Other host actions (dialogs/window/tray) remain in the Rust shell; `host.quit` ends the headless server through the normal shutdown path.
+- `engine.snapshot` on a machine without `hypomux-engine.exe` returns `-32010 engine_unavailable`; the UI shows this as a warning card instead of a connection failure.
 
 ## Testing
 
-- Go: `go test ./internal/headless -count=1 -timeout 90s` covers handshake and
-  pre-handshake guard, real service snapshots, blocked-domain mutation plus
-  events, errors/timeouts/cancel, shutdown, and over-long line recovery
-  (6 tests). `go vet ./internal/headless ./cmd/hypomux-backend` is clean.
-- Rust: `cargo test --workspace` runs 6 `hypomux-ipc` integration tests against
-  the mock backend and the real Go backend (`real_backend_vertical_slice`):
-  handshake/echo/RPC errors, event ordering, blocked-domain mutation events,
-  timeout+cancel, shutdown, and backend crash diagnostics.
+- Go: `go test ./internal/headless ./internal/services/... -count=1 -timeout 180s` covers Phase 0 and Phase 1 protocol behavior: handshake/pre-handshake guard, real service snapshots, blocked-domain mutations/events, errors/timeouts/cancel, shutdown, over-long line recovery, settings/appearance/host RPCs, routing/rule sets, diagnostics/NAT/MTU/AI, and `host.quit` ending `Serve` (10 tests in `internal/headless`; `phase1_test.go` adds 4 Phase 1 tests). `go vet` and `gofmt` are clean.
+- Rust: `cargo test --workspace` runs 7 IPC library tests (validation + queue), 10 IPC integration tests against the mock backend and the real Go backend (`real_backend_vertical_slice`), and 33 UI unit tests covering settings/DNS/appearance validators, routing/domain helpers, MTU/NAT/AI/MCP inputs, Markdown/GFM parsing, model decoding, formatting helpers, env/page parsing and queue behavior.
 
-## Requirements pinned for Phase 0
+## Requirements and known gaps
 
-- Windows 10 1809+ / Windows 11; DWM backdrop attributes require Windows 11
-  22H2 (build 22621+) and are probed opportunistically in the PoC.
-- Borderless windows use `Options::decorations(false)` plus CPUI's
-  `drag_window`, `minimize_window`, `set_window_maximized` and
-  `request_close`.
-- Applications that override `cpui::App::update` must quit explicitly when
-  the last window is gone (`if app.windows().is_empty() { app.quit(); }`);
-  both Phase 0 binaries do this.
+- Windows 10 1809+ / Windows 11; borderless windows use `Options::decorations(false)` plus CPUI window controls. Applications overriding `cpui::App::update` must quit when the last window is gone; `hypomux-ui` and `hypomux-poc` both do.
+- Live2D Option A is unverified; Option C is a labeled placeholder fallback without bundled sprite assets.
+- Interactive RDP checks for Chinese IME composition/candidates/Enter commit, real pointer/tray interaction, multi-DPI and screen-reader/high-contrast accessibility remain to be done in an interactive desktop session.
+- Destructive real-host operations (autostart writes, MTU apply/restore, WFP repair, firewall allow, real `host.openDirectory/openURL`, updater download/install, real profile wallpaper import) are covered by service/protocol tests but not manually exercised against a real host.
+- CPUI 0.4.0 does not render native DWM Mica or a full-window wallpaper in this shell; wallpapers are saved/validated with PNG-only page preview.
+- Wails comparison/build and installer/signing integration are outside this Phase 1 workspace; `desktop/frontend/dist` is still absent.

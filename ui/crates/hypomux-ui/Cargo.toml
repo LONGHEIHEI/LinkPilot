@@ -1,6 +1,6 @@
 [package]
 name = "hypomux-ui"
-description = "HypoMux desktop UI shell on CPUI (Phase 0 vertical slice)"
+description = "HypoMux desktop UI shell on CPUI (Phase 1 application)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,7 +13,10 @@ path = "src/main.rs"
 
 [dependencies]
 cpui.workspace = true
+cpui-desktop.workspace = true
 cpui-icons.workspace = true
 hypomux-ipc = { path = "../hypomux-ipc" }
+pulldown-cmark.workspace = true
+qrcode.workspace = true
 serde.workspace = true
 serde_json.workspace = true

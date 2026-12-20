@@ -134,8 +134,14 @@ enum MdInline {
     Strong(Vec<MdInline>),
     Emphasis(Vec<MdInline>),
     Strike(Vec<MdInline>),
-    Link { children: Vec<MdInline>, dest: String },
-    Image { children: Vec<MdInline>, dest: String },
+    Link {
+        children: Vec<MdInline>,
+        dest: String,
+    },
+    Image {
+        children: Vec<MdInline>,
+        dest: String,
+    },
     Break,
 }
 
@@ -143,8 +149,14 @@ enum InlineFrame {
     Strong(Vec<MdInline>),
     Emphasis(Vec<MdInline>),
     Strike(Vec<MdInline>),
-    Link { children: Vec<MdInline>, dest: String },
-    Image { children: Vec<MdInline>, dest: String },
+    Link {
+        children: Vec<MdInline>,
+        dest: String,
+    },
+    Image {
+        children: Vec<MdInline>,
+        dest: String,
+    },
 }
 
 impl InlineFrame {
@@ -270,16 +282,16 @@ fn parse_inlines_until<'a>(
                 push_inline(
                     &mut stack,
                     &mut root,
-                    MdInline::Text(if *checked { "☑ ".into() } else { "☐ ".into() }),
+                    MdInline::Text(if *checked {
+                        "☑ ".into()
+                    } else {
+                        "☐ ".into()
+                    }),
                 );
             }
             Event::FootnoteReference(name) => {
                 *pos += 1;
-                push_inline(
-                    &mut stack,
-                    &mut root,
-                    MdInline::Text(format!("[{name}]")),
-                );
+                push_inline(&mut stack, &mut root, MdInline::Text(format!("[{name}]")));
             }
             Event::Rule => {
                 *pos += 1;
@@ -332,11 +344,9 @@ fn parse_blocks<'a>(events: &[Event<'a>], pos: &mut usize) -> Vec<MdBlock> {
             }
             Event::Start(Tag::CodeBlock(kind)) => {
                 let lang = match kind {
-                    CodeBlockKind::Fenced(info) => info
-                        .split_whitespace()
-                        .next()
-                        .unwrap_or("")
-                        .to_string(),
+                    CodeBlockKind::Fenced(info) => {
+                        info.split_whitespace().next().unwrap_or("").to_string()
+                    }
                     CodeBlockKind::Indented => String::new(),
                 };
                 *pos += 1;
@@ -656,7 +666,9 @@ fn render_markdown_blocks(ui: &mut Ui<'_>, blocks: &[MdBlock]) {
                 .w_fill()
                 .selectable();
             }
-            MdBlock::Paragraph(inlines) => render_rich_paragraph(ui, inlines, InlineStyle::default()),
+            MdBlock::Paragraph(inlines) => {
+                render_rich_paragraph(ui, inlines, InlineStyle::default())
+            }
             MdBlock::Quote(inner) => {
                 ui.column()
                     .w_fill()
@@ -685,26 +697,22 @@ fn render_markdown_blocks(ui: &mut Ui<'_>, blocks: &[MdBlock]) {
                 start,
                 items,
             } => {
-                ui.column()
-                    .w_fill()
-                    .gap(6)
-                    .pl(4)
-                    .children(|ui| {
-                        for (index, item_blocks) in items.iter().enumerate() {
-                            let marker = if *ordered {
-                                format!("{}.", start + index as u64)
-                            } else {
-                                "•".to_string()
-                            };
-                            ui.row().w_fill().gap(8).items_start().children(|ui| {
-                                ui.text(marker).muted().w(26);
-                                ui.column()
-                                    .w_fill()
-                                    .gap(4)
-                                    .children(|ui| render_markdown_blocks(ui, item_blocks));
-                            });
-                        }
-                    });
+                ui.column().w_fill().gap(6).pl(4).children(|ui| {
+                    for (index, item_blocks) in items.iter().enumerate() {
+                        let marker = if *ordered {
+                            format!("{}.", start + index as u64)
+                        } else {
+                            "•".to_string()
+                        };
+                        ui.row().w_fill().gap(8).items_start().children(|ui| {
+                            ui.text(marker).muted().w(26);
+                            ui.column()
+                                .w_fill()
+                                .gap(4)
+                                .children(|ui| render_markdown_blocks(ui, item_blocks));
+                        });
+                    }
+                });
             }
             MdBlock::Table { header, rows } => {
                 let columns = header
@@ -893,16 +901,16 @@ impl PocApp {
             let raw = match ui.window_handle().map(|handle| handle.as_raw()) {
                 Ok(raw) => raw,
                 Err(error) => {
-                    self.dwm_log
-                        .push(format!("window_handle: could not obtain native handle ({error:?})"));
+                    self.dwm_log.push(format!(
+                        "window_handle: could not obtain native handle ({error:?})"
+                    ));
                     return;
                 }
             };
             let hwnd: HWND = match raw {
                 RawWindowHandle::Win32(win32) => win32.hwnd.get() as HWND,
                 _ => {
-                    self.dwm_log
-                        .push("window_handle: not a Win32 HWND".into());
+                    self.dwm_log.push("window_handle: not a Win32 HWND".into());
                     return;
                 }
             };
@@ -923,11 +931,7 @@ impl PocApp {
                         0,
                         0,
                         0,
-                        SWP_FRAMECHANGED
-                            | SWP_NOMOVE
-                            | SWP_NOSIZE
-                            | SWP_NOZORDER
-                            | SWP_NOACTIVATE,
+                        SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
                     );
                 }
             }
@@ -1037,11 +1041,7 @@ impl PocApp {
                         0,
                         0,
                         0,
-                        SWP_FRAMECHANGED
-                            | SWP_NOMOVE
-                            | SWP_NOSIZE
-                            | SWP_NOZORDER
-                            | SWP_NOACTIVATE,
+                        SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
                     );
                 }
                 self.dwm_log.push(format!(
@@ -1231,11 +1231,7 @@ impl PocApp {
                 );
                 p.circle((w * 0.72, h * 0.5), 46.0, 1.5, edge);
                 p.line((16.0, 1.5), (w - 16.0, 1.5), 1.5, edge);
-                p.icon(
-                    IconName::Layers,
-                    Rect::new(24.0, 22.0, 26.0, 26.0),
-                    accent,
-                );
+                p.icon(IconName::Layers, Rect::new(24.0, 22.0, 26.0, 26.0), accent);
                 p.text(
                     Font::ui(15.0),
                     (60.0, 24.0),
@@ -1271,7 +1267,8 @@ impl PocApp {
         .muted();
         ui.row().w_fill().gap(12).items_center().children(|ui| {
             ui.switch(&mut self.show_source, "Show raw Markdown source");
-            ui.badge("tables · strikethrough · tasklists").tone(Tone::Neutral);
+            ui.badge("tables · strikethrough · tasklists")
+                .tone(Tone::Neutral);
         });
 
         if self.show_source {
@@ -1408,7 +1405,8 @@ impl PocApp {
                 ui.text("Tray").muted().w(110);
                 ui.column().w_fill().gap(6).children(|ui| {
                     if self.tray.is_some() {
-                        ui.badge("Tray icon active (com.hypomux.cpui-poc)").success();
+                        ui.badge("Tray icon active (com.hypomux.cpui-poc)")
+                            .success();
                     } else if let Some(error) = &self.tray_error {
                         ui.badge(format!("Tray unavailable: {error}")).danger();
                     } else {
@@ -1455,11 +1453,9 @@ impl PocApp {
 
     fn page_live2d(&mut self, ui: &mut Ui<'_>) {
         ui.heading("Live2D feasibility survey (research only)");
-        ui.text(
-            "Phase 0 only surveys integration options; no Live2D runtime is embedded here.",
-        )
-        .text_sm()
-        .muted();
+        ui.text("Phase 0 only surveys integration options; no Live2D runtime is embedded here.")
+            .text_sm()
+            .muted();
 
         ui.card().children(|ui| {
             ui.heading("Constraints");
@@ -1580,7 +1576,8 @@ impl App for PocApp {
         for event in events {
             match event {
                 TrayEvent::Clicked => {
-                    self.tray_log.push("TrayEvent::Clicked → focus window".into());
+                    self.tray_log
+                        .push("TrayEvent::Clicked → focus window".into());
                     app.focus_window(Window::MAIN);
                 }
                 TrayEvent::Menu(id) => match id.as_str() {
@@ -1594,10 +1591,8 @@ impl App for PocApp {
                         if let Some(tray) = &self.tray {
                             tray.set_menu(&self.tray_menu());
                         }
-                        self.tray_log.push(format!(
-                            "TrayEvent::Menu(dark) → dark={}",
-                            self.dark
-                        ));
+                        self.tray_log
+                            .push(format!("TrayEvent::Menu(dark) → dark={}", self.dark));
                     }
                     "quit" => {
                         self.tray_log.push("TrayEvent::Menu(quit) → quit".into());
@@ -1619,7 +1614,8 @@ impl App for PocApp {
     }
 
     fn close_requested(&mut self, _window: Window) -> bool {
-        self.tray_log.push("close_requested → drop tray and exit".into());
+        self.tray_log
+            .push("close_requested → drop tray and exit".into());
         true
     }
 }
@@ -1628,8 +1624,7 @@ fn tray_icon() -> Bitmap {
     let mut rgba = Vec::with_capacity(64 * 64 * 4);
     for y in 0..64 {
         for x in 0..64 {
-            let distance =
-                ((f64::from(x) - 31.5).powi(2) + (f64::from(y) - 31.5).powi(2)).sqrt();
+            let distance = ((f64::from(x) - 31.5).powi(2) + (f64::from(y) - 31.5).powi(2)).sqrt();
             let alpha = (30.5 - distance).clamp(0.0, 1.0);
             let glyph = (9.5 - distance).clamp(0.0, 1.0);
             let blend = |blue: f64| (blue + (255.0 - blue) * glyph) as u8;

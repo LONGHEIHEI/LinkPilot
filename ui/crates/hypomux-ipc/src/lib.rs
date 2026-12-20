@@ -15,15 +15,20 @@
 
 mod client;
 mod error;
+mod queue;
 mod types;
+mod validate;
 
-pub use client::{
-    discover_backend, BackendClient, BackendConfig, DEFAULT_TIMEOUT, MAX_TIMEOUT,
-};
+pub use client::{discover_backend, BackendClient, BackendConfig, DEFAULT_TIMEOUT, MAX_TIMEOUT};
 pub use error::{IpcError, RpcError};
+pub use queue::WriteQueue;
 pub use types::{
-    AdapterView, AppearanceDocument, AppSettings, BackendEvent, BlockedDomainEntry,
-    BlockedDomainSnapshot, ConfigMigrationStatus, EngineSnapshot, EventNotification,
-    HandshakeResult, Outbound, PingResult, RoutingRule, RoutingSnapshot, SettingsSnapshot,
-    PROTOCOL_VERSION, CLIENT_NAME,
+    AdapterView, AppSettings, AppearanceDocument, AutostartStatus, BackendEvent,
+    BlockedDomainEntry, BlockedDomainSnapshot, ConfigMigrationStatus, EngineSnapshot,
+    EventNotification, HandshakeResult, Outbound, PingResult, RoutingRule, RoutingSnapshot,
+    SettingsSnapshot, SystemAbout, CLIENT_NAME, EVENT_TOPICS, PHASE1_METHODS, PROTOCOL_VERSION,
+};
+pub use validate::{
+    validate_directory_path, validate_path, validate_port, validate_required, validate_url,
+    MAX_PATH_LEN, MAX_URL_LEN,
 };

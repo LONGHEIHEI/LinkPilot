@@ -65,7 +65,10 @@ pub enum BackendEvent {
     /// A server-pushed event notification.
     Event(EventNotification),
     /// The stdout stream closed (process exited or crashed).
-    Closed { code: Option<i32>, stderr_tail: String },
+    Closed {
+        code: Option<i32>,
+        stderr_tail: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -227,7 +230,8 @@ pub struct Outbound {
     pub label: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct RoutingSnapshot {
     #[serde(default)]
     pub revision: String,
@@ -241,19 +245,6 @@ pub struct RoutingSnapshot {
     pub restart_required: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restart_reason: Option<String>,
-}
-
-impl Default for RoutingSnapshot {
-    fn default() -> Self {
-        Self {
-            revision: String::new(),
-            match_order: Vec::new(),
-            rules: Vec::new(),
-            outbounds: Vec::new(),
-            restart_required: false,
-            restart_reason: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -315,4 +306,135 @@ impl HandshakeResult {
     pub fn supports(&self, method: &str) -> bool {
         self.methods.iter().any(|entry| entry == method)
     }
+
+    /// Whether the backend advertises an event topic in its handshake.
+    pub fn supports_event(&self, topic: &str) -> bool {
+        self.events.iter().any(|entry| entry == topic)
+    }
+}
+
+/// Phase 1 method names (additive to the Phase 0 read-only surface).
+/// Kept in sync with `phase1Handlers` in `desktop/internal/headless/handlers.go`.
+pub const PHASE1_METHODS: &[&str] = &[
+    "settings.update",
+    "settings.setAutostart",
+    "settings.setAutoStartEngine",
+    "settings.migrateLegacy",
+    "settings.rollbackLegacy",
+    "autostart.get",
+    "autostart.set",
+    "engine.start",
+    "engine.stop",
+    "engine.connections",
+    "engine.trayStatus",
+    "engine.saveScheduling",
+    "engine.hotspot.adapters",
+    "engine.hotspot.status",
+    "engine.hotspot.preferences",
+    "engine.hotspot.savePreferences",
+    "engine.hotspot.sessionConfig",
+    "engine.hotspot.start",
+    "engine.hotspot.stop",
+    "engine.steamCdn.status",
+    "engine.steamCdn.setEnabled",
+    "adapter.refresh",
+    "adapter.saveSelection",
+    "blockedDomains.add",
+    "blockedDomains.replaceRuntime",
+    "routing.save",
+    "routing.validate",
+    "routing.previewBatch",
+    "routing.listProcesses",
+    "routing.listProcessChoices",
+    "routing.import",
+    "routing.export",
+    "ruleSets.list",
+    "ruleSets.entries",
+    "ruleSets.save",
+    "ruleSets.update",
+    "diagnostics.latest",
+    "diagnostics.run",
+    "diagnostics.cancel",
+    "diagnostics.logs",
+    "diagnostics.exportLogs",
+    "diagnostics.openLogDirectory",
+    "diagnostics.nat.latest",
+    "diagnostics.nat.run",
+    "diagnostics.nat.cancel",
+    "diagnostics.nat.servers",
+    "diagnostics.nat.selectServer",
+    "diagnostics.nat.addServer",
+    "diagnostics.nat.removeServer",
+    "diagnostics.nat.resetServers",
+    "diagnostics.nat.firewallState",
+    "diagnostics.nat.allowFirewall",
+    "mtu.current",
+    "mtu.detect",
+    "mtu.cancel",
+    "mtu.apply",
+    "mtu.restore",
+    "tun.preflight",
+    "tun.latest",
+    "wfp.repair",
+    "appearance.snapshot",
+    "appearance.update",
+    "appearance.importWallpaper",
+    "updater.check",
+    "updater.download",
+    "updater.launchInstaller",
+    "updater.progress",
+    "host.openDirectory",
+    "host.openURL",
+    "host.quit",
+    "system.about",
+    "ai.config",
+    "ai.saveConfig",
+    "ai.models",
+    "ai.snapshot",
+    "ai.send",
+    "ai.cancel",
+    "ai.decide",
+    "ai.clearHistory",
+    "ai.testConnection",
+    "ai.mcpStatus",
+    "ai.enableMcp",
+    "ai.disableMcp",
+];
+
+/// Backend event topics advertised by the Phase 1 headless server.
+pub const EVENT_TOPICS: &[&str] = &[
+    "engine.status",
+    "blockedDomains.changed",
+    "logs.changed",
+    "ruleSets.changed",
+    "diagnostics.progress",
+    "diagnostics.result",
+    "updater.progress",
+    "settings.changed",
+    "appearance.changed",
+    "routing.changed",
+    "nat.changed",
+];
+
+/// `autostart.get` result.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct AutostartStatus {
+    pub enabled: bool,
+    pub configured: bool,
+    pub auto_start_engine: bool,
+}
+
+/// `system.about` result.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SystemAbout {
+    pub name: String,
+    pub version: String,
+    pub backend_version: String,
+    pub protocol_version: i32,
+    pub website: String,
+    pub repository: String,
+    pub releases: String,
+    pub license: String,
 }

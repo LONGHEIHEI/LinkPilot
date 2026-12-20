@@ -154,3 +154,29 @@
 - `Wired`：已经连接真实 Go/平台服务；本表验收栏明确记录仍需补做的设备和异常验证。
 - `Verified`：沿用已有真实实机或异常路径证据，不因本轮快速迁移自动升级。
 - 本阶段不使用 Mock 冒充 `Wired`，Vite Chunk 警告与完整安装/DPI/网络矩阵留到里程碑统一验证。
+
+## CPUI 重构 Phase 1 页面映射
+
+> Phase 1 在 `LONGHEIHEI/cpui-refactor` 的 `ui/` workspace 中实现 CPUI 0.4.0 Rust 桌面壳，复用真实 `desktop/internal/services` 与无头 Go 后端。下表记录 CPUI 页面与既有功能矩阵的对应关系；不改变上方 Wails 条目的迁移状态，也不把未完成的人工设备/异常矩阵升级为 `Verified`。
+
+| CPUI 页面 | 对应旧版/矩阵功能 | 主要后端接口 | 当前状态 | 验收方式 |
+| --- | --- | --- | --- | --- |
+| App Shell（标题栏/侧边栏/托盘） | 应用壳层、紧凑导航、窗口/托盘/单实例 | `engine.trayStatus`、`settings.snapshot`、托盘原生菜单 | Wired | 无边框窗口、浅/深、中/英、侧边栏折叠、单实例、`--silent`、关闭到托盘代码路径已实现；真实 RDP 指针/托盘点击与多 DPI 人工验收待做 |
+| 概览 Overview | 首页引擎启停、调度模式与网卡选择 | `engine.snapshot/start/stop/saveScheduling`、`adapter.list/refresh/saveSelection`、`settings.snapshot` | Wired | UI 校验/展示与真实 Go 后端读写已接；停止确认、启停/调度真实引擎设备矩阵待实机复验 |
+| 连接 Connections | 连接列表与过滤 | `engine.connections` | Wired | 分页/过滤/空错误态 UI 测试；真实引擎连接快照待有引擎环境验证 |
+| 拦截域名 BlockedDomains | 拦截域名查询、添加、删除、清空 | `blockedDomains.list/add/remove/clear` | Wired | Go 真实服务测试与 Rust 真实后端垂直切片覆盖增删清与事件；UI 域名校验/分页/清空确认已实现 |
+| 路由 Routing | 分流规则编辑、校验、进程选择、导入/导出 | `routing.snapshot/save/validate/listProcesses/import/export` | Wired | UI 草稿/校验/确认/分页与真实路径参数测试；导出/导入文件交互与异常矩阵待人工复验 |
+| 规则集 RuleSets | 规则集启停、条目查看、更新 | `ruleSets.list/entries/save/update` | Wired | UI 条目分页/过滤/保存/更新；真实订阅下载、规则集服务依赖与网络矩阵待实机复验 |
+| 诊断 Diagnostics | 网络诊断、支持日志、事件记录 | `diagnostics.latest/run/cancel/logs/exportLogs/openLogDirectory` | Wired | 真实 Go 服务读取/导出路径测试、UI 进度/错误态；真实网络探测/导出对话框与主机交互待实机复验 |
+| 健康 Health | TUN 预检、WFP 修复 | `tun.latest/preflight`、`wfp.repair` | Wired | `tun.latest` 快照读取与 `tun.preflight`/WFP 错误路径测试；真实第三方 TUN/网关风险/WFP 故障设备矩阵待实机复验 |
+| MTU | 当前 MTU、探测、取消、应用、恢复 | `mtu.current/detect/cancel/apply/restore` | Wired | UI 目标/网卡校验、确认与错误路径；真实探测/修改/恢复仅避免于本机破坏性实测，设备矩阵待实机复验 |
+| NAT | NAT 检测、STUN 服务器管理、防火墙放行 | `diagnostics.nat.*` | Wired | Go 服务/协议测试、UI 输入校验/服务器增删选/防火墙状态；真实 STUN/NAT 网络与防火墙提权矩阵待实机复验 |
+| AI | AI 配置、模型发现、会话、工具决定、MCP | `ai.config/saveConfig/models/snapshot/send/cancel/decide/clearHistory/testConnection/mcpStatus/enableMcp/disableMcp` | Wired | Go 服务/协议测试与 UI 配置/端口校验；真实模型提供方、AI 流式网络与 MCP 外部会话测试待实机复验 |
+| 设置 Settings | 设置常规/启动/网络/DNS/引擎/托盘、旧版迁移 | `settings.snapshot/update/setAutostart/setAutoStartEngine/migrateLegacy/rollbackLegacy`、`autostart.get`、`host.openDirectory` | Wired | 脏字段保存、校验器多组单测、真实 `settings.update` + `settings.changed` 已测；真实自启动写注册表/旧版迁移文件矩阵待实机复验 |
+| 外观 Appearance | 外观预设、材质、强调色、本地壁纸 | `appearance.snapshot/update/importWallpaper` | Wired | 保留未知键、颜色/枚举/Data URL 校验与壁纸导入后端测试；CPUI 0.4.0 未实现原生 DWM Mica/全窗口壁纸合成，PNG 页内预览，JPEG/BMP/WebP 仅校验保存 |
+| 关于/更新 About | 版本信息、链接、更新检查/下载/安装、Live2D | `system.about`、`updater.check/download/launchInstaller/progress`、`host.openURL/openDirectory` | Wired | GFM 更新说明渲染、QR、产品元数据、更新进度/确认已实现；真实更新下载/安装器退出与 Live2D Option A 未验证，当前仅 Option C 明确标注回退 |
+
+补充说明：
+
+- 协议额外暴露但 CPUI 无独立页面的功能：`engine.hotspot.*`、`engine.steamCdn.status/setEnabled`、`routing.previewBatch`、`routing.listProcessChoices`；`autostart.set`、`blockedDomains.replaceRuntime`、`host.quit` 已由协议/客户端/后端测试覆盖，UI 不直接调用。
+- 详细方法/事件覆盖、托盘 vs CPUI 弹出层取舍、Live2D 决策、验证命令与差距见 [`docs/cpui-phase1.md`](../cpui-phase1.md)。

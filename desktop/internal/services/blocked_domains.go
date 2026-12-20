@@ -102,6 +102,44 @@ func (s *BlockedDomainService) List() (BlockedDomainSnapshot, error) {
 	return snapshot, nil
 }
 
+// Add records a domain quarantine entry. The engine protocol has no "add"
+// quarantine operation, so this only persists the record locally; a running
+// engine adopts it on its next telemetry/configuration synchronization.
+func (s *BlockedDomainService) Add(adapter string, domain string) error {
+	adapter = strings.TrimSpace(adapter)
+	domain = normalizeDomain(domain)
+	if adapter == "" || domain == "" {
+		return errors.New("网卡与域名不能为空")
+	}
+	if strings.ContainsAny(domain, " \t\r\n/\\") {
+		return errors.New("域名格式无效")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	if domains := s.entries[adapter]; domains != nil {
+		if _, exists := domains[domain]; exists {
+			return nil
+		}
+	}
+	expiry := now.Add(time.Hour * 24 * 365 * 100)
+	if s.settings.Get().BlockedDomainExpiry {
+		expiry = now.Add(blockedDomainExpiryTTL)
+	}
+	if s.entries[adapter] == nil {
+		s.entries[adapter] = map[string]float64{}
+	}
+	s.entries[adapter][domain] = float64(expiry.Unix())
+	if err := s.saveLocked(); err != nil {
+		delete(s.entries[adapter], domain)
+		if len(s.entries[adapter]) == 0 {
+			delete(s.entries, adapter)
+		}
+		return err
+	}
+	return nil
+}
+
 func (s *BlockedDomainService) Remove(adapter string, domain string) error {
 	adapter = strings.TrimSpace(adapter)
 	domain = normalizeDomain(domain)

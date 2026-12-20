@@ -1,10 +1,17 @@
-//! HypoMux desktop shell on CPUI 0.4.0 (Phase 0 vertical slice).
+//! HypoMux desktop shell on CPUI 0.4.0 (Phase 1 application).
 //!
-//! The UI is a pure CPU-rendered CPUI application. All HypoMux data comes
-//! from the real Go headless backend (`desktop/cmd/hypomux-backend`) over
-//! newline-delimited JSON-RPC on stdin/stdout, using the `hypomux-ipc` crate.
+//! Pure CPU-rendered CPUI application backed by the real Go headless backend
+//! (`desktop/cmd/hypomux-backend`) over newline-delimited JSON-RPC on
+//! stdin/stdout. Phase 1 migrates all desktop pages into this shell.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod markdown;
+mod models;
+mod pages;
+mod pages_prefs;
+mod pages_tools;
+mod util;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -12,45 +19,42 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use cpui::{
-    App, AppControl, Appearance, Color, IconName, Locale, Options, TableColumn, Theme, Tone, Ui,
-    Waker, Window,
+    App, AppControl, Appearance, Bitmap, Color, IconName, Locale, Options, Theme, Ui, Waker, Window,
 };
+use cpui_desktop::{Acquired, SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu};
 use hypomux_ipc::{
-    AdapterView, AppearanceDocument, BackendClient, BackendConfig, BackendEvent,
-    BlockedDomainEntry, BlockedDomainSnapshot, EngineSnapshot, EventNotification, HandshakeResult,
-    IpcError, RoutingSnapshot, SettingsSnapshot,
+    AdapterView, AppSettings, AppearanceDocument, AutostartStatus, BackendClient, BackendConfig,
+    BackendEvent, BlockedDomainSnapshot, EngineSnapshot, EventNotification, HandshakeResult,
+    IpcError, RoutingRule, RoutingSnapshot, SettingsSnapshot, SystemAbout, WriteQueue,
 };
-use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde::Serialize;
+use serde_json::{json, Value};
 
-const ACCENT: u32 = 0x2563eb;
+use models::*;
+use util::*;
 
 // ---------------------------------------------------------------------------
-// Small helpers
+// Load / operation plumbing
 // ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Lang {
-    Zh,
-    En,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Page {
-    Overview,
-    Blocked,
-    Routing,
-    Settings,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum LoadKind {
     Ping,
     Settings,
+    Autostart,
     Engine,
+    Tray,
     Adapters,
+    Connections,
     Blocked,
     Routing,
+    RuleSets,
+    Diagnostics,
+    Nat,
+    Tun,
+    Logs,
+    About,
+    Updater,
     Appearance,
 }
 
@@ -59,56 +63,273 @@ impl LoadKind {
         match self {
             LoadKind::Ping => "ping",
             LoadKind::Settings => "settings",
+            LoadKind::Autostart => "autostart",
             LoadKind::Engine => "engine",
+            LoadKind::Tray => "tray",
             LoadKind::Adapters => "adapters",
+            LoadKind::Connections => "connections",
             LoadKind::Blocked => "blocked",
             LoadKind::Routing => "routing",
+            LoadKind::RuleSets => "rulesets",
+            LoadKind::Diagnostics => "diagnostics",
+            LoadKind::Nat => "nat",
+            LoadKind::Tun => "tun",
+            LoadKind::Logs => "logs",
+            LoadKind::About => "about",
+            LoadKind::Updater => "updater",
             LoadKind::Appearance => "appearance",
         }
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-enum ToastKind {
-    Success,
-    Error,
-}
-
 #[derive(Clone, Debug)]
-struct EventLogEntry {
-    seq: u64,
-    topic: String,
-    emitted_at: String,
-    summary: String,
+#[allow(clippy::large_enum_variant)]
+enum OpTag {
+    SettingsUpdate {
+        settings: AppSettings,
+        fields: Vec<String>,
+    },
+    SettingsSetAutostart(bool),
+    SettingsSetAutoStartEngine(bool),
+    SettingsMigrateLegacy,
+    SettingsRollbackLegacy,
+    EngineStart {
+        mode: Option<String>,
+    },
+    EngineStop,
+    EngineSaveScheduling {
+        mode: String,
+        strategy: Option<String>,
+        adapters: Vec<AdapterView>,
+    },
+    AdapterRefresh,
+    AdapterSaveSelection {
+        mode: String,
+        weighted: bool,
+        strategy: Option<String>,
+        adapters: Vec<AdapterView>,
+    },
+    BlockedAdd {
+        adapter: String,
+        domain: String,
+    },
+    BlockedRemove {
+        adapter: String,
+        domain: String,
+    },
+    BlockedClear,
+    RoutingSave {
+        rules: Vec<RoutingRule>,
+        order: Vec<String>,
+        revision: Option<String>,
+    },
+    RoutingValidate {
+        rule: RoutingRule,
+        existing: Vec<RoutingRule>,
+    },
+    RoutingListProcesses,
+    RoutingImport {
+        path: String,
+    },
+    RoutingExport {
+        rules: Vec<RoutingRule>,
+        order: Vec<String>,
+        path: String,
+    },
+    RuleSetsEntries {
+        id: String,
+        query: String,
+        offset: usize,
+        limit: usize,
+    },
+    RuleSetsSave {
+        sets: Vec<Value>,
+    },
+    RuleSetsUpdate {
+        id: String,
+    },
+    DiagnosticsRun {
+        adapter_ids: Vec<String>,
+    },
+    DiagnosticsCancel,
+    DiagnosticsExportLogs {
+        path: String,
+    },
+    DiagnosticsOpenLogDir,
+    NatRun {
+        adapter_id: String,
+        server_id: Option<String>,
+    },
+    NatCancel,
+    NatServers,
+    NatSelectServer {
+        id: String,
+    },
+    NatAddServer {
+        name: String,
+        address: String,
+    },
+    NatRemoveServer {
+        id: String,
+    },
+    NatResetServers,
+    NatFirewallState,
+    NatAllowFirewall,
+    MtuCurrent {
+        adapter_id: String,
+    },
+    MtuDetect {
+        adapter_id: String,
+        target: String,
+    },
+    MtuCancel,
+    MtuApply {
+        adapter_id: String,
+    },
+    MtuRestore {
+        adapter_id: String,
+    },
+    TunPreflight {
+        adapter_ids: Vec<String>,
+    },
+    WfpRepair,
+    AppearanceUpdate {
+        payload: String,
+    },
+    AppearanceImportWallpaper {
+        path: String,
+        payload: Option<String>,
+    },
+    UpdaterCheck,
+    UpdaterDownload {
+        release: Value,
+    },
+    UpdaterLaunchInstaller {
+        path: String,
+    },
+    HostOpenDirectory {
+        path: String,
+    },
+    HostOpenUrl {
+        url: String,
+    },
+    AiConfig,
+    AiSaveConfig {
+        config: Value,
+        key: Option<String>,
+        clear_key: bool,
+    },
+    AiModels {
+        config: Value,
+        key: Option<String>,
+        clear_key: bool,
+    },
+    AiSnapshot {
+        entries_version: u64,
+    },
+    AiSend {
+        text: String,
+        context: Option<String>,
+    },
+    AiCancel,
+    AiDecide {
+        id: String,
+        allow: bool,
+    },
+    AiClearHistory,
+    AiTestConnection,
+    AiMcpStatus,
+    AiEnableMcp {
+        port: i32,
+        read_only: bool,
+    },
+    AiDisableMcp,
 }
 
+impl OpTag {
+    fn label(&self) -> &'static str {
+        match self {
+            OpTag::SettingsUpdate { .. } => "settings.update",
+            OpTag::SettingsSetAutostart(_) => "settings.setAutostart",
+            OpTag::SettingsSetAutoStartEngine(_) => "settings.setAutoStartEngine",
+            OpTag::SettingsMigrateLegacy => "settings.migrateLegacy",
+            OpTag::SettingsRollbackLegacy => "settings.rollbackLegacy",
+            OpTag::EngineStart { .. } => "engine.start",
+            OpTag::EngineStop => "engine.stop",
+            OpTag::EngineSaveScheduling { .. } => "engine.saveScheduling",
+            OpTag::AdapterRefresh => "adapter.refresh",
+            OpTag::AdapterSaveSelection { .. } => "adapter.saveSelection",
+            OpTag::BlockedAdd { .. } => "blockedDomains.add",
+            OpTag::BlockedRemove { .. } => "blockedDomains.remove",
+            OpTag::BlockedClear => "blockedDomains.clear",
+            OpTag::RoutingSave { .. } => "routing.save",
+            OpTag::RoutingValidate { .. } => "routing.validate",
+            OpTag::RoutingListProcesses => "routing.listProcesses",
+            OpTag::RoutingImport { .. } => "routing.import",
+            OpTag::RoutingExport { .. } => "routing.export",
+            OpTag::RuleSetsEntries { .. } => "ruleSets.entries",
+            OpTag::RuleSetsSave { .. } => "ruleSets.save",
+            OpTag::RuleSetsUpdate { .. } => "ruleSets.update",
+            OpTag::DiagnosticsRun { .. } => "diagnostics.run",
+            OpTag::DiagnosticsCancel => "diagnostics.cancel",
+            OpTag::DiagnosticsExportLogs { .. } => "diagnostics.exportLogs",
+            OpTag::DiagnosticsOpenLogDir => "diagnostics.openLogDirectory",
+            OpTag::NatRun { .. } => "diagnostics.nat.run",
+            OpTag::NatCancel => "diagnostics.nat.cancel",
+            OpTag::NatServers => "diagnostics.nat.servers",
+            OpTag::NatSelectServer { .. } => "diagnostics.nat.selectServer",
+            OpTag::NatAddServer { .. } => "diagnostics.nat.addServer",
+            OpTag::NatRemoveServer { .. } => "diagnostics.nat.removeServer",
+            OpTag::NatResetServers => "diagnostics.nat.resetServers",
+            OpTag::NatFirewallState => "diagnostics.nat.firewallState",
+            OpTag::NatAllowFirewall => "diagnostics.nat.allowFirewall",
+            OpTag::MtuCurrent { .. } => "mtu.current",
+            OpTag::MtuDetect { .. } => "mtu.detect",
+            OpTag::MtuCancel => "mtu.cancel",
+            OpTag::MtuApply { .. } => "mtu.apply",
+            OpTag::MtuRestore { .. } => "mtu.restore",
+            OpTag::TunPreflight { .. } => "tun.preflight",
+            OpTag::WfpRepair => "wfp.repair",
+            OpTag::AppearanceUpdate { .. } => "appearance.update",
+            OpTag::AppearanceImportWallpaper { .. } => "appearance.importWallpaper",
+            OpTag::UpdaterCheck => "updater.check",
+            OpTag::UpdaterDownload { .. } => "updater.download",
+            OpTag::UpdaterLaunchInstaller { .. } => "updater.launchInstaller",
+            OpTag::HostOpenDirectory { .. } => "host.openDirectory",
+            OpTag::HostOpenUrl { .. } => "host.openURL",
+            OpTag::AiConfig => "ai.config",
+            OpTag::AiSaveConfig { .. } => "ai.saveConfig",
+            OpTag::AiModels { .. } => "ai.models",
+            OpTag::AiSnapshot { .. } => "ai.snapshot",
+            OpTag::AiSend { .. } => "ai.send",
+            OpTag::AiCancel => "ai.cancel",
+            OpTag::AiDecide { .. } => "ai.decide",
+            OpTag::AiClearHistory => "ai.clearHistory",
+            OpTag::AiTestConnection => "ai.testConnection",
+            OpTag::AiMcpStatus => "ai.mcpStatus",
+            OpTag::AiEnableMcp { .. } => "ai.enableMcp",
+            OpTag::AiDisableMcp => "ai.disableMcp",
+        }
+    }
+}
+
+#[allow(clippy::large_enum_variant)]
 enum Msg {
     Reply {
         kind: LoadKind,
         elapsed_ms: u64,
         result: Result<Value, IpcError>,
     },
-    RemoveDone {
-        adapter: String,
-        domain: String,
-        result: Result<(), IpcError>,
-    },
-    ClearDone {
-        result: Result<(), IpcError>,
+    Done {
+        tag: OpTag,
+        elapsed_ms: u64,
+        result: Result<Value, IpcError>,
     },
     Event(EventNotification),
     Closed {
         code: Option<i32>,
         stderr_tail: String,
     },
-}
-
-fn tr(lang: Lang, zh: &'static str, en: &'static str) -> &'static str {
-    if lang == Lang::Zh {
-        zh
-    } else {
-        en
-    }
 }
 
 fn light_theme() -> Theme {
@@ -123,144 +344,356 @@ fn dark_theme() -> Theme {
         .with_radius(10.0)
 }
 
-fn describe_error(error: &IpcError) -> String {
-    match error {
-        IpcError::Rpc(rpc) => {
-            let kind = rpc.kind();
-            if kind.is_empty() {
-                format!("{} (code {})", rpc.message, rpc.code)
-            } else {
-                format!("{} (code {}, kind {})", rpc.message, rpc.code, kind)
-            }
-        }
-        other => other.to_string(),
-    }
+fn enc<T: Serialize>(label: &str, result: Result<T, IpcError>) -> Result<Value, IpcError> {
+    result.and_then(|value| {
+        serde_json::to_value(value)
+            .map_err(|error| IpcError::Protocol(format!("serialize {label}: {error}")))
+    })
 }
 
-fn decode_reply<T: DeserializeOwned>(result: Result<Value, IpcError>) -> Result<T, String> {
-    match result {
-        Ok(value) => serde_json::from_value(value)
-            .map_err(|error| format!("decode error: {error}")),
-        Err(error) => Err(describe_error(&error)),
-    }
+fn enc_unit(label: &str, result: Result<(), IpcError>) -> Result<Value, IpcError> {
+    result.map(|_| json!({})).map_err(|error| {
+        if matches!(error, IpcError::Protocol(_)) {
+            IpcError::Protocol(format!("{label}: {error}"))
+        } else {
+            error
+        }
+    })
 }
 
 fn fetch(client: &BackendClient, kind: LoadKind) -> Result<Value, IpcError> {
-    let encoded = match kind {
-        LoadKind::Ping => serde_json::to_value(client.ping()?),
-        LoadKind::Settings => serde_json::to_value(client.settings_snapshot()?),
-        LoadKind::Engine => {
-            serde_json::to_value(client.engine_snapshot_timeout(Duration::from_secs(16))?)
+    match kind {
+        LoadKind::Ping => enc("ping", client.ping()),
+        LoadKind::Settings => enc("settings.snapshot", client.settings_snapshot()),
+        LoadKind::Autostart => enc("autostart.get", client.autostart_get()),
+        LoadKind::Engine => enc(
+            "engine.snapshot",
+            client.engine_snapshot_timeout(Duration::from_secs(16)),
+        ),
+        LoadKind::Tray => client.engine_tray_status(),
+        LoadKind::Adapters => enc("adapter.list", client.adapter_list()),
+        LoadKind::Connections => client.engine_connections(),
+        LoadKind::Blocked => enc("blockedDomains.list", client.blocked_domains_list()),
+        LoadKind::Routing => enc("routing.snapshot", client.routing_snapshot()),
+        LoadKind::RuleSets => enc("ruleSets.list", client.rulesets_list()),
+        LoadKind::Diagnostics => client.diagnostics_latest(),
+        LoadKind::Nat => client.nat_latest(),
+        LoadKind::Tun => client.tun_latest(),
+        LoadKind::Logs => client.diagnostics_logs(),
+        LoadKind::About => enc("system.about", client.system_about()),
+        LoadKind::Updater => client.updater_progress(),
+        LoadKind::Appearance => enc("appearance.snapshot", client.appearance_snapshot()),
+    }
+}
+
+fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcError> {
+    match tag {
+        OpTag::SettingsUpdate { settings, fields } => {
+            let refs: Vec<&str> = fields.iter().map(String::as_str).collect();
+            enc("settings.update", client.settings_update(settings, &refs))
         }
-        LoadKind::Adapters => serde_json::to_value(client.adapter_list()?),
-        LoadKind::Blocked => serde_json::to_value(client.blocked_domains_list()?),
-        LoadKind::Routing => serde_json::to_value(client.routing_snapshot()?),
-        LoadKind::Appearance => serde_json::to_value(client.appearance_load()?),
-    };
-    encoded.map_err(|error| IpcError::Protocol(format!("serialize {}: {error}", kind.label())))
-}
-
-fn truncate_chars(text: &str, max: usize) -> String {
-    let mut out: String = text.chars().take(max).collect();
-    if text.chars().count() > max {
-        out.push('…');
+        OpTag::SettingsSetAutostart(enabled) => enc(
+            "settings.setAutostart",
+            client.settings_set_autostart(*enabled),
+        ),
+        OpTag::SettingsSetAutoStartEngine(enabled) => enc(
+            "settings.setAutoStartEngine",
+            client.settings_set_auto_start_engine(*enabled),
+        ),
+        OpTag::SettingsMigrateLegacy => {
+            enc("settings.migrateLegacy", client.settings_migrate_legacy())
+        }
+        OpTag::SettingsRollbackLegacy => {
+            enc("settings.rollbackLegacy", client.settings_rollback_legacy())
+        }
+        OpTag::EngineStart { mode } => enc("engine.start", client.engine_start(mode.as_deref())),
+        OpTag::EngineStop => enc("engine.stop", client.engine_stop()),
+        OpTag::EngineSaveScheduling {
+            mode,
+            strategy,
+            adapters,
+        } => enc(
+            "engine.saveScheduling",
+            client.engine_save_scheduling(mode, strategy.as_deref(), adapters),
+        ),
+        OpTag::AdapterRefresh => enc("adapter.refresh", client.adapter_refresh()),
+        OpTag::AdapterSaveSelection {
+            mode,
+            weighted,
+            strategy,
+            adapters,
+        } => enc(
+            "adapter.saveSelection",
+            client.adapter_save_selection(mode, *weighted, strategy.as_deref(), adapters),
+        ),
+        OpTag::BlockedAdd { adapter, domain } => enc_unit(
+            "blockedDomains.add",
+            client.blocked_domains_add(adapter, domain),
+        ),
+        OpTag::BlockedRemove { adapter, domain } => enc_unit(
+            "blockedDomains.remove",
+            client.blocked_domains_remove(adapter, domain),
+        ),
+        OpTag::BlockedClear => enc_unit("blockedDomains.clear", client.blocked_domains_clear()),
+        OpTag::RoutingSave {
+            rules,
+            order,
+            revision,
+        } => enc(
+            "routing.save",
+            client.routing_save(rules, order, revision.as_deref()),
+        ),
+        OpTag::RoutingValidate { rule, existing } => client.routing_validate(rule, existing),
+        OpTag::RoutingListProcesses => {
+            enc("routing.listProcesses", client.routing_list_processes())
+        }
+        OpTag::RoutingImport { path } => enc("routing.import", client.routing_import(path)),
+        OpTag::RoutingExport { rules, order, path } => {
+            enc("routing.export", client.routing_export(rules, order, path))
+        }
+        OpTag::RuleSetsEntries {
+            id,
+            query,
+            offset,
+            limit,
+        } => client.rulesets_entries(id, query, *offset, *limit),
+        OpTag::RuleSetsSave { sets } => enc("ruleSets.save", client.rulesets_save(sets)),
+        OpTag::RuleSetsUpdate { id } => enc("ruleSets.update", client.rulesets_update(id)),
+        OpTag::DiagnosticsRun { adapter_ids } => client.diagnostics_run(adapter_ids),
+        OpTag::DiagnosticsCancel => client.diagnostics_cancel(),
+        OpTag::DiagnosticsExportLogs { path } => enc(
+            "diagnostics.exportLogs",
+            client.diagnostics_export_logs(path),
+        ),
+        OpTag::DiagnosticsOpenLogDir => enc_unit(
+            "diagnostics.openLogDirectory",
+            client.diagnostics_open_log_directory(),
+        ),
+        OpTag::NatRun {
+            adapter_id,
+            server_id,
+        } => client.nat_run(adapter_id, server_id.as_deref()),
+        OpTag::NatCancel => client.nat_cancel(),
+        OpTag::NatServers => client.nat_servers(),
+        OpTag::NatSelectServer { id } => client.nat_select_server(id),
+        OpTag::NatAddServer { name, address } => client.nat_add_server(name, address),
+        OpTag::NatRemoveServer { id } => client.nat_remove_server(id),
+        OpTag::NatResetServers => client.nat_reset_servers(),
+        OpTag::NatFirewallState => client.nat_firewall_state(),
+        OpTag::NatAllowFirewall => client.nat_allow_firewall(),
+        OpTag::MtuCurrent { adapter_id } => client.mtu_current(adapter_id),
+        OpTag::MtuDetect { adapter_id, target } => client.mtu_detect(adapter_id, target),
+        OpTag::MtuCancel => client.mtu_cancel(),
+        OpTag::MtuApply { adapter_id } => client.mtu_apply(adapter_id),
+        OpTag::MtuRestore { adapter_id } => client.mtu_restore(adapter_id),
+        OpTag::TunPreflight { adapter_ids } => client.tun_preflight(adapter_ids),
+        OpTag::WfpRepair => client.wfp_repair(),
+        OpTag::AppearanceUpdate { payload } => {
+            enc("appearance.update", client.appearance_update(payload))
+        }
+        OpTag::AppearanceImportWallpaper { path, payload } => enc(
+            "appearance.importWallpaper",
+            client.appearance_import_wallpaper(path, payload.as_deref()),
+        ),
+        OpTag::UpdaterCheck => client.updater_check(),
+        OpTag::UpdaterDownload { release } => {
+            enc("updater.download", client.updater_download(release))
+        }
+        OpTag::UpdaterLaunchInstaller { path } => enc_unit(
+            "updater.launchInstaller",
+            client.updater_launch_installer(path),
+        ),
+        OpTag::HostOpenDirectory { path } => {
+            enc_unit("host.openDirectory", client.host_open_directory(path))
+        }
+        OpTag::HostOpenUrl { url } => enc_unit("host.openURL", client.host_open_url(url)),
+        OpTag::AiConfig => client.ai_config(),
+        OpTag::AiSaveConfig {
+            config,
+            key,
+            clear_key,
+        } => client.ai_save_config(config, key.as_deref(), *clear_key),
+        OpTag::AiModels {
+            config,
+            key,
+            clear_key,
+        } => enc(
+            "ai.models",
+            client.ai_models(config, key.as_deref(), *clear_key),
+        ),
+        OpTag::AiSnapshot { entries_version } => client.ai_snapshot(*entries_version),
+        OpTag::AiSend { text, context } => client.ai_send(text, context.as_deref()),
+        OpTag::AiCancel => client.ai_cancel(),
+        OpTag::AiDecide { id, allow } => client.ai_decide(id, *allow),
+        OpTag::AiClearHistory => client.ai_clear_history(),
+        OpTag::AiTestConnection => client.ai_test_connection(),
+        OpTag::AiMcpStatus => client.ai_mcp_status(),
+        OpTag::AiEnableMcp { port, read_only } => client.ai_enable_mcp(*port, *read_only),
+        OpTag::AiDisableMcp => client.ai_disable_mcp(),
     }
-    out
-}
-
-fn summarize_json(value: &Value, max: usize) -> String {
-    let compact = serde_json::to_string(value).unwrap_or_else(|_| "<unprintable>".into());
-    truncate_chars(&compact.replace('\n', " "), max)
-}
-
-fn format_bytes(bytes: i64) -> String {
-    if bytes <= 0 {
-        return "0 B".into();
-    }
-    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
-    let mut value = bytes as f64;
-    let mut unit = 0usize;
-    while value >= 1024.0 && unit + 1 < UNITS.len() {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{bytes} B")
-    } else {
-        format!("{value:.2} {}", UNITS[unit])
-    }
-}
-
-fn format_bps(bps: f64) -> String {
-    if !bps.is_finite() || bps <= 0.0 {
-        return "0 B/s".into();
-    }
-    const UNITS: [&str; 5] = ["B/s", "KiB/s", "MiB/s", "GiB/s", "TiB/s"];
-    let mut value = bps;
-    let mut unit = 0usize;
-    while value >= 1024.0 && unit + 1 < UNITS.len() {
-        value /= 1024.0;
-        unit += 1;
-    }
-    format!("{value:.1} {}", UNITS[unit])
-}
-
-fn format_remaining(entry: &BlockedDomainEntry, lang: Lang) -> String {
-    if entry.permanent {
-        return tr(lang, "永久", "Permanent").to_string();
-    }
-    let seconds = entry.remaining_seconds.max(0);
-    if seconds == 0 {
-        return tr(lang, "已到期", "Expired").to_string();
-    }
-    if seconds >= 3600 {
-        format!("{}h {:02}m", seconds / 3600, (seconds % 3600) / 60)
-    } else if seconds >= 60 {
-        format!("{}m {:02}s", seconds / 60, seconds % 60)
-    } else {
-        format!("{seconds}s")
-    }
-}
-
-fn kv(ui: &mut Ui<'_>, label: &str, value: impl std::fmt::Display) {
-    ui.row().w_fill().gap(12).items_start().children(|ui| {
-        ui.text(label).muted().w(190);
-        ui.text(value).w_fill().selectable();
-    });
-}
-
-fn kv_mono(ui: &mut Ui<'_>, label: &str, value: impl std::fmt::Display) {
-    ui.row().w_fill().gap(12).items_start().children(|ui| {
-        ui.text(label).muted().w(190);
-        ui.text(value).mono().text_sm().w_fill().selectable();
-    });
-}
-
-fn icon_button(ui: &mut Ui<'_>, icon: IconName, tooltip: &str) -> bool {
-    ui.button("")
-        .icon(icon)
-        .icon_only()
-        .ghost()
-        .small()
-        .tab_stop(false)
-        .tooltip(tooltip)
-        .clicked()
 }
 
 // ---------------------------------------------------------------------------
 // Application state
 // ---------------------------------------------------------------------------
 
-struct UiApp {
-    // Appearance / language / routing of the shell itself.
+pub(crate) const SETTINGS_FIELDS: &[&str] = &[
+    "ai_enabled",
+    "default_outbound",
+    "language",
+    "update_channel",
+    "socks_port",
+    "http_port",
+    "system_proxy_takeover",
+    "strict_route",
+    "tun_stack",
+    "force_tun_connectivity_bypass",
+    "blocked_domain_bypass",
+    "blocked_domain_expiry",
+    "close_to_tray",
+    "hide_virtual_adapters",
+    "auto_connect_wifi",
+    "dns_server",
+    "dns_servers",
+    "doh_servers",
+    "dot_servers",
+    "dns_policy",
+    "dns_egress_mode",
+    "dns_adapter_id",
+];
+
+pub(crate) fn normalize_list(value: &Option<Vec<String>>) -> Vec<String> {
+    value
+        .clone()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|item| item.trim().to_string())
+        .filter(|item| !item.is_empty())
+        .collect()
+}
+
+pub(crate) fn parse_csv(text: &str) -> Vec<String> {
+    text.split([',', ';', '\n'])
+        .map(|part| part.trim().to_string())
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+pub(crate) fn settings_dirty_fields(old: &AppSettings, draft: &AppSettings) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if old.ai_enabled != draft.ai_enabled {
+        out.push("ai_enabled");
+    }
+    if old.default_outbound != draft.default_outbound {
+        out.push("default_outbound");
+    }
+    if old.language != draft.language {
+        out.push("language");
+    }
+    if old.update_channel.clone().unwrap_or_default()
+        != draft.update_channel.clone().unwrap_or_default()
+    {
+        out.push("update_channel");
+    }
+    if old.socks_port != draft.socks_port {
+        out.push("socks_port");
+    }
+    if old.http_port != draft.http_port {
+        out.push("http_port");
+    }
+    if old.system_proxy_takeover != draft.system_proxy_takeover {
+        out.push("system_proxy_takeover");
+    }
+    if old.strict_route != draft.strict_route {
+        out.push("strict_route");
+    }
+    if old.tun_stack != draft.tun_stack {
+        out.push("tun_stack");
+    }
+    if old.force_tun_connectivity_bypass != draft.force_tun_connectivity_bypass {
+        out.push("force_tun_connectivity_bypass");
+    }
+    if old.blocked_domain_bypass != draft.blocked_domain_bypass {
+        out.push("blocked_domain_bypass");
+    }
+    if old.blocked_domain_expiry != draft.blocked_domain_expiry {
+        out.push("blocked_domain_expiry");
+    }
+    if old.close_to_tray != draft.close_to_tray {
+        out.push("close_to_tray");
+    }
+    if old.hide_virtual_adapters != draft.hide_virtual_adapters {
+        out.push("hide_virtual_adapters");
+    }
+    if old.auto_connect_wifi != draft.auto_connect_wifi {
+        out.push("auto_connect_wifi");
+    }
+    if old.dns_server != draft.dns_server {
+        out.push("dns_server");
+    }
+    if normalize_list(&old.dns_servers) != normalize_list(&draft.dns_servers) {
+        out.push("dns_servers");
+    }
+    if normalize_list(&old.doh_servers) != normalize_list(&draft.doh_servers) {
+        out.push("doh_servers");
+    }
+    if normalize_list(&old.dot_servers) != normalize_list(&draft.dot_servers) {
+        out.push("dot_servers");
+    }
+    if old.dns_policy != draft.dns_policy {
+        out.push("dns_policy");
+    }
+    if old.dns_egress_mode != draft.dns_egress_mode {
+        out.push("dns_egress_mode");
+    }
+    if old.dns_adapter_id.clone().unwrap_or_default()
+        != draft.dns_adapter_id.clone().unwrap_or_default()
+    {
+        out.push("dns_adapter_id");
+    }
+    out
+}
+
+pub(crate) fn copy_settings_field(draft: &mut AppSettings, source: &AppSettings, field: &str) {
+    match field {
+        "ai_enabled" => draft.ai_enabled = source.ai_enabled,
+        "default_outbound" => draft.default_outbound = source.default_outbound.clone(),
+        "language" => draft.language = source.language.clone(),
+        "update_channel" => draft.update_channel = source.update_channel.clone(),
+        "socks_port" => draft.socks_port = source.socks_port,
+        "http_port" => draft.http_port = source.http_port,
+        "system_proxy_takeover" => draft.system_proxy_takeover = source.system_proxy_takeover,
+        "strict_route" => draft.strict_route = source.strict_route,
+        "tun_stack" => draft.tun_stack = source.tun_stack.clone(),
+        "force_tun_connectivity_bypass" => {
+            draft.force_tun_connectivity_bypass = source.force_tun_connectivity_bypass
+        }
+        "blocked_domain_bypass" => draft.blocked_domain_bypass = source.blocked_domain_bypass,
+        "blocked_domain_expiry" => draft.blocked_domain_expiry = source.blocked_domain_expiry,
+        "close_to_tray" => draft.close_to_tray = source.close_to_tray,
+        "hide_virtual_adapters" => draft.hide_virtual_adapters = source.hide_virtual_adapters,
+        "auto_connect_wifi" => draft.auto_connect_wifi = source.auto_connect_wifi,
+        "dns_server" => draft.dns_server = source.dns_server.clone(),
+        "dns_servers" => draft.dns_servers = source.dns_servers.clone(),
+        "doh_servers" => draft.doh_servers = source.doh_servers.clone(),
+        "dot_servers" => draft.dot_servers = source.dot_servers.clone(),
+        "dns_policy" => draft.dns_policy = source.dns_policy.clone(),
+        "dns_egress_mode" => draft.dns_egress_mode = source.dns_egress_mode.clone(),
+        "dns_adapter_id" => draft.dns_adapter_id = source.dns_adapter_id.clone(),
+        _ => {}
+    }
+}
+
+pub(crate) struct UiApp {
     lang: Lang,
     lang_user_set: bool,
     dark: bool,
     applied_lang: Option<Lang>,
     applied_dark: Option<bool>,
     page: Page,
+    last_loaded_page: Option<Page>,
+    compact_nav: bool,
 
-    // Backend connection.
     started: bool,
     waker: Option<Waker>,
     tx: Sender<Msg>,
@@ -276,63 +709,202 @@ struct UiApp {
     request_count: u64,
     last_ping_ms: Option<u64>,
     last_error: Option<String>,
-    mutating: bool,
+    mutating: usize,
+    queue: WriteQueue,
 
-    // Real backend data.
+    instance: Option<SingleInstance>,
+    instance_error: Option<String>,
+    tray: Option<Tray>,
+    tray_tried: bool,
+    tray_error: Option<String>,
+    tray_menu_sig: String,
+    quitting: bool,
+    hide_pending: bool,
+    tray_status: Option<TraySnapshot>,
+    tray_status_err: Option<String>,
+
     settings: Option<SettingsSnapshot>,
     settings_err: Option<String>,
+    settings_draft: Option<AppSettings>,
+    socks_port_text: String,
+    http_port_text: String,
+    update_channel_text: String,
+    dns_servers_text: String,
+    doh_servers_text: String,
+    dot_servers_text: String,
+    dns_adapter_id_text: String,
+    autostart: Option<AutostartStatus>,
+    autostart_err: Option<String>,
     engine: Option<EngineSnapshot>,
     engine_err: Option<String>,
     engine_unavailable: bool,
     adapters: Vec<AdapterView>,
     adapters_err: Option<String>,
+    connections: Option<ConnectionListSnapshot>,
+    connections_err: Option<String>,
+    connections_filter: String,
+    connections_page: usize,
     blocked: Option<BlockedDomainSnapshot>,
     blocked_err: Option<String>,
+    blocked_filter: String,
+    blocked_adapter_draft: String,
+    blocked_domain_draft: String,
+    blocked_page: usize,
     routing: Option<RoutingSnapshot>,
     routing_err: Option<String>,
+    routing_filter: String,
+    routing_page: usize,
+    routing_draft_rules: Vec<RoutingRule>,
+    routing_draft_order: Vec<String>,
+    routing_draft_revision: String,
+    routing_draft_loaded: bool,
+    routing_new_match_type: String,
+    routing_new_value: String,
+    routing_new_outbound: String,
+    routing_new_priority: String,
+    routing_validate_msg: Option<String>,
+    routing_import_path: String,
+    routing_export_path: String,
+    routing_processes: Vec<String>,
+    routing_edit_index: Option<usize>,
+    rulesets: Vec<RuleSet>,
+    rulesets_err: Option<String>,
+    rulesets_loaded: bool,
+    rule_entries: Option<RuleSetEntries>,
+    rule_entries_err: Option<String>,
+    rule_entries_id: String,
+    rule_entries_query: String,
+    rule_entries_offset: usize,
+    rule_entries_limit: usize,
+    ruleset_new_name: String,
+    ruleset_new_url: String,
+    ruleset_new_outbound: String,
+    ruleset_new_priority: String,
+    ruleset_new_disabled: bool,
+    diagnostics: Option<DiagnosticSnapshot>,
+    diagnostics_err: Option<String>,
+    diag_selected: HashSet<String>,
+    logs: Option<SupportLogSnapshot>,
+    logs_err: Option<String>,
+    logs_export_path: String,
+    logs_open_err: Option<String>,
+    nat: Option<NATDetectionResult>,
+    nat_err: Option<String>,
+    nat_servers: Option<NATServerSnapshot>,
+    nat_servers_err: Option<String>,
+    nat_firewall: Option<NATFirewallState>,
+    nat_firewall_err: Option<String>,
+    nat_adapter_id: String,
+    nat_new_name: String,
+    nat_new_address: String,
+    mtu_current: Option<MTUInfo>,
+    mtu_result: Option<MTUResult>,
+    mtu_err: Option<String>,
+    mtu_adapter_id: String,
+    mtu_target: String,
+    mtu_apply_msg: Option<String>,
+    tun: Option<TunPreflightSnapshot>,
+    tun_err: Option<String>,
+    wfp_result: Option<WFPRepairResult>,
+    wfp_err: Option<String>,
     appearance: Option<AppearanceDocument>,
     appearance_err: Option<String>,
-
-    // Local UI inputs.
-    blocked_filter: String,
-    routing_filter: String,
-    ime_text: String,
-    ime_submits: u32,
-    ime_changes: u32,
-    ime_last_submitted: String,
-
-    // Logs / notifications.
+    appearance_base: Value,
+    appearance_editor: String,
+    appearance_editor_dirty: bool,
+    appearance_local_error: Option<String>,
+    appearance_dirty: bool,
+    appearance_preset: String,
+    appearance_material: String,
+    appearance_panel_material: String,
+    appearance_accent: String,
+    appearance_custom_accent: String,
+    appearance_background: String,
+    appearance_wallpaper_path: String,
+    appearance_preview: Option<Bitmap>,
+    ai_config: Option<AIConfig>,
+    ai_config_err: Option<String>,
+    ai_protocol: String,
+    ai_auth_mode: String,
+    ai_base_url: String,
+    ai_model: String,
+    ai_key_draft: String,
+    ai_clear_key: bool,
+    ai_models: Vec<AIModel>,
+    ai_models_err: Option<String>,
+    ai_snapshot: Option<AISnapshot>,
+    ai_err: Option<String>,
+    ai_input: String,
+    ai_test_result: Option<String>,
+    ai_mcp_status: Option<AIMCPStatus>,
+    ai_mcp_err: Option<String>,
+    ai_mcp_port: String,
+    ai_mcp_read_only: bool,
+    ai_mcp_token: Option<String>,
+    ai_auto_loaded: bool,
+    about: Option<SystemAbout>,
+    about_err: Option<String>,
+    update_result: Option<UpdateCheckResult>,
+    update_release_raw: Option<Value>,
+    update_err: Option<String>,
+    update_progress: Option<UpdateProgress>,
+    update_downloaded_path: Option<String>,
     events: VecDeque<EventLogEntry>,
     toasts: Vec<(String, ToastKind)>,
 }
+pub(crate) fn appearance_form_from_base(
+    base: &Value,
+) -> (String, String, String, String, String, String) {
+    let get = |key: &str, default: &str| -> String {
+        base.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or(default)
+            .to_string()
+    };
+    (
+        get("presetId", "windows-mica"),
+        get("material", "mica"),
+        get("panelMaterial", "blur"),
+        get("accentPreset", "hypomux"),
+        get("customAccent", "#1677D2"),
+        get("backgroundSource", "system"),
+    )
+}
+
+pub(crate) fn apply_appearance_form_to_base(
+    base: &Value,
+    preset: &str,
+    material: &str,
+    panel_material: &str,
+    accent: &str,
+    custom_accent: &str,
+    background: &str,
+) -> Value {
+    let mut map = base.as_object().cloned().unwrap_or_default();
+    map.insert("presetId".into(), json!(preset));
+    map.insert("material".into(), json!(material));
+    map.insert("panelMaterial".into(), json!(panel_material));
+    map.insert("accentPreset".into(), json!(accent));
+    map.insert("customAccent".into(), json!(custom_accent));
+    map.insert("backgroundSource".into(), json!(background));
+    if background != "local" {
+        map.remove("localBackgroundUrl");
+    }
+    Value::Object(map)
+}
 
 impl UiApp {
-    fn new() -> Self {
-        // Debug/screenshot hooks: pick the initial page, theme and language so
-        // each view can be captured without pointer input on a headless host.
-        let page = match std::env::var("HYPOMUX_UI_PAGE")
-            .unwrap_or_default()
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "blocked" => Page::Blocked,
-            "routing" => Page::Routing,
-            "settings" => Page::Settings,
-            _ => Page::Overview,
-        };
-        let dark = matches!(
-            std::env::var("HYPOMUX_UI_DARK").unwrap_or_default().as_str(),
-            "1" | "true" | "TRUE" | "yes"
-        );
-        let lang_env = std::env::var("HYPOMUX_UI_LANG")
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        let lang = match lang_env.as_str() {
-            "en" => Lang::En,
-            "zh" => Lang::Zh,
-            _ => Lang::Zh,
-        };
-        let lang_user_set = matches!(lang_env.as_str(), "en" | "zh");
+    fn new(instance: Option<SingleInstance>, instance_error: Option<String>) -> Self {
+        let page = std::env::var("HYPOMUX_UI_PAGE")
+            .ok()
+            .and_then(|value| Page::parse(&value))
+            .unwrap_or(Page::Overview);
+        let dark = std::env::var("HYPOMUX_UI_DARK")
+            .map(|value| parse_dark_env(&value))
+            .unwrap_or(false);
+        let (lang, lang_user_set) = std::env::var("HYPOMUX_UI_LANG")
+            .map(|value| parse_lang_env(&value))
+            .unwrap_or((Lang::Zh, false));
         let (tx, rx) = mpsc::channel();
         Self {
             lang,
@@ -341,6 +913,8 @@ impl UiApp {
             applied_lang: None,
             applied_dark: None,
             page,
+            last_loaded_page: None,
+            compact_nav: false,
             started: false,
             waker: None,
             tx,
@@ -356,26 +930,144 @@ impl UiApp {
             request_count: 0,
             last_ping_ms: None,
             last_error: None,
-            mutating: false,
+            mutating: 0,
+            queue: WriteQueue::new(),
+            instance,
+            instance_error,
+            tray: None,
+            tray_tried: false,
+            tray_error: None,
+            tray_menu_sig: String::new(),
+            quitting: false,
+            hide_pending: false,
+            tray_status: None,
+            tray_status_err: None,
             settings: None,
             settings_err: None,
+            settings_draft: None,
+            socks_port_text: String::new(),
+            http_port_text: String::new(),
+            update_channel_text: String::new(),
+            dns_servers_text: String::new(),
+            doh_servers_text: String::new(),
+            dot_servers_text: String::new(),
+            dns_adapter_id_text: String::new(),
+            autostart: None,
+            autostart_err: None,
             engine: None,
             engine_err: None,
             engine_unavailable: false,
             adapters: Vec::new(),
             adapters_err: None,
+            connections: None,
+            connections_err: None,
+            connections_filter: String::new(),
+            connections_page: 0,
             blocked: None,
             blocked_err: None,
+            blocked_filter: String::new(),
+            blocked_adapter_draft: String::new(),
+            blocked_domain_draft: String::new(),
+            blocked_page: 0,
             routing: None,
             routing_err: None,
+            routing_filter: String::new(),
+            routing_page: 0,
+            routing_draft_rules: Vec::new(),
+            routing_draft_order: Vec::new(),
+            routing_draft_revision: String::new(),
+            routing_draft_loaded: false,
+            routing_new_match_type: "domain".into(),
+            routing_new_value: String::new(),
+            routing_new_outbound: "direct".into(),
+            routing_new_priority: "0".into(),
+            routing_validate_msg: None,
+            routing_import_path: String::new(),
+            routing_export_path: String::new(),
+            routing_processes: Vec::new(),
+            routing_edit_index: None,
+            rulesets: Vec::new(),
+            rulesets_err: None,
+            rulesets_loaded: false,
+            rule_entries: None,
+            rule_entries_err: None,
+            rule_entries_id: String::new(),
+            rule_entries_query: String::new(),
+            rule_entries_offset: 0,
+            rule_entries_limit: 50,
+            ruleset_new_name: String::new(),
+            ruleset_new_url: String::new(),
+            ruleset_new_outbound: "direct".into(),
+            ruleset_new_priority: "0".into(),
+            ruleset_new_disabled: false,
+            diagnostics: None,
+            diagnostics_err: None,
+            diag_selected: HashSet::new(),
+            logs: None,
+            logs_err: None,
+            logs_export_path: String::new(),
+            logs_open_err: None,
+            nat: None,
+            nat_err: None,
+            nat_servers: None,
+            nat_servers_err: None,
+            nat_firewall: None,
+            nat_firewall_err: None,
+            nat_adapter_id: String::new(),
+            nat_new_name: String::new(),
+            nat_new_address: String::new(),
+            mtu_current: None,
+            mtu_result: None,
+            mtu_err: None,
+            mtu_adapter_id: String::new(),
+            mtu_target: "1.1.1.1".into(),
+            mtu_apply_msg: None,
+            tun: None,
+            tun_err: None,
+            wfp_result: None,
+            wfp_err: None,
             appearance: None,
             appearance_err: None,
-            blocked_filter: String::new(),
-            routing_filter: String::new(),
-            ime_text: String::new(),
-            ime_submits: 0,
-            ime_changes: 0,
-            ime_last_submitted: String::new(),
+            appearance_base: json!({}),
+            appearance_editor: String::new(),
+            appearance_editor_dirty: false,
+            appearance_local_error: None,
+            appearance_dirty: false,
+            appearance_preset: "windows-mica".into(),
+            appearance_material: "mica".into(),
+            appearance_panel_material: "blur".into(),
+            appearance_accent: "hypomux".into(),
+            appearance_custom_accent: "#1677D2".into(),
+            appearance_background: "system".into(),
+            appearance_wallpaper_path: String::new(),
+            appearance_preview: None,
+            ai_config: None,
+            ai_config_err: None,
+            ai_protocol: "openai".into(),
+            ai_auth_mode: String::new(),
+            ai_base_url: String::new(),
+            ai_model: String::new(),
+            ai_key_draft: String::new(),
+            ai_clear_key: false,
+            ai_models: Vec::new(),
+            ai_models_err: None,
+            ai_snapshot: None,
+            ai_err: None,
+            ai_input: String::new(),
+            ai_test_result: None,
+            ai_mcp_status: None,
+            ai_mcp_err: None,
+            ai_mcp_port: "17653".into(),
+            ai_mcp_read_only: true,
+            ai_mcp_token: None,
+            ai_auto_loaded: false,
+            about: None,
+            about_err: None,
+            update_result: None,
+            update_release_raw: None,
+            update_err: None,
+            update_progress: None,
+            update_downloaded_path: None,
             events: VecDeque::new(),
             toasts: Vec::new(),
         }
@@ -389,7 +1081,21 @@ impl UiApp {
         self.toasts.push((message.into(), kind));
     }
 
-    // -- backend lifecycle --------------------------------------------------
+    fn ok_toast(&mut self, zh: &'static str, en: &'static str) {
+        let message = tr(self.lang, zh, en).to_string();
+        self.push_toast(message, ToastKind::Success);
+    }
+
+    fn info_toast(&mut self, zh: &'static str, en: &'static str) {
+        let message = tr(self.lang, zh, en).to_string();
+        self.push_toast(message, ToastKind::Warning);
+    }
+
+    fn toast_error(&mut self, message: impl Into<String>) {
+        let text = message.into();
+        self.last_error = Some(text.clone());
+        self.push_toast(text, ToastKind::Error);
+    }
 
     fn reset_backend_state(&mut self) {
         self.handshake = None;
@@ -402,20 +1108,72 @@ impl UiApp {
         self.request_count = 0;
         self.last_ping_ms = None;
         self.last_error = None;
-        self.mutating = false;
+        self.mutating = 0;
+        self.queue.clear();
+        self.tray_status = None;
+        self.tray_status_err = None;
         self.settings = None;
         self.settings_err = None;
+        self.settings_draft = None;
+        self.autostart = None;
+        self.autostart_err = None;
         self.engine = None;
         self.engine_err = None;
         self.engine_unavailable = false;
         self.adapters.clear();
         self.adapters_err = None;
+        self.connections = None;
+        self.connections_err = None;
         self.blocked = None;
         self.blocked_err = None;
         self.routing = None;
         self.routing_err = None;
+        self.routing_draft_loaded = false;
+        self.routing_draft_rules.clear();
+        self.routing_draft_order.clear();
+        self.routing_draft_revision.clear();
+        self.rulesets.clear();
+        self.rulesets_err = None;
+        self.rulesets_loaded = false;
+        self.rule_entries = None;
+        self.rule_entries_err = None;
+        self.diagnostics = None;
+        self.diagnostics_err = None;
+        self.logs = None;
+        self.logs_err = None;
+        self.nat = None;
+        self.nat_err = None;
+        self.nat_servers = None;
+        self.nat_servers_err = None;
+        self.nat_firewall = None;
+        self.nat_firewall_err = None;
+        self.mtu_current = None;
+        self.mtu_result = None;
+        self.mtu_err = None;
+        self.tun = None;
+        self.tun_err = None;
+        self.wfp_result = None;
+        self.wfp_err = None;
         self.appearance = None;
         self.appearance_err = None;
+        self.appearance_preview = None;
+        self.ai_config = None;
+        self.ai_config_err = None;
+        self.ai_models.clear();
+        self.ai_models_err = None;
+        self.ai_snapshot = None;
+        self.ai_err = None;
+        self.ai_mcp_status = None;
+        self.ai_mcp_err = None;
+        self.ai_auto_loaded = false;
+        self.about = None;
+        self.about_err = None;
+        self.update_result = None;
+        self.update_release_raw = None;
+        self.update_err = None;
+        self.update_progress = None;
+        self.update_downloaded_path = None;
+        self.last_loaded_page = None;
     }
 
     fn spawn_backend(&mut self, waker: Waker) {
@@ -429,6 +1187,7 @@ impl UiApp {
         let started = Instant::now();
         match BackendClient::spawn(config) {
             Ok((client, events)) => {
+                self.waker = Some(waker.clone());
                 self.connect_ms = Some(started.elapsed().as_millis() as u64);
                 self.handshake = Some(client.handshake().clone());
                 self.backend_pid = Some(client.pid());
@@ -443,10 +1202,9 @@ impl UiApp {
                         for event in events {
                             let (message, closed) = match event {
                                 BackendEvent::Event(event) => (Msg::Event(event), false),
-                                BackendEvent::Closed { code, stderr_tail } => (
-                                    Msg::Closed { code, stderr_tail },
-                                    true,
-                                ),
+                                BackendEvent::Closed { code, stderr_tail } => {
+                                    (Msg::Closed { code, stderr_tail }, true)
+                                }
                             };
                             let _ = tx.send(message);
                             event_waker.wake();
@@ -464,6 +1222,7 @@ impl UiApp {
     }
 
     fn shutdown_backend_sync(&mut self) {
+        self.queue.clear();
         if let Some(client) = self.client.take() {
             client.shutdown();
         }
@@ -473,25 +1232,80 @@ impl UiApp {
         let Some(waker) = self.waker.clone() else {
             return;
         };
+        self.quit_backend_async();
+        self.reset_backend_state();
+        self.spawn_backend(waker);
+    }
+
+    fn quit_backend_async(&mut self) {
         if let Some(old) = self.client.take() {
             let _ = thread::Builder::new()
                 .name("hypomux-backend-stop".into())
                 .spawn(move || old.shutdown());
         }
-        self.reset_backend_state();
-        self.spawn_backend(waker);
     }
 
     fn refresh_all(&mut self) {
         for kind in [
             LoadKind::Settings,
+            LoadKind::Autostart,
             LoadKind::Engine,
+            LoadKind::Tray,
             LoadKind::Adapters,
             LoadKind::Blocked,
             LoadKind::Routing,
             LoadKind::Appearance,
         ] {
             self.start_load(kind);
+        }
+    }
+
+    fn load_page(&mut self, page: Page) {
+        match page {
+            Page::Overview => {
+                self.start_load(LoadKind::Engine);
+                self.start_load(LoadKind::Tray);
+                self.start_load(LoadKind::Adapters);
+            }
+            Page::Connections => {
+                self.start_load(LoadKind::Engine);
+                self.start_load(LoadKind::Connections);
+            }
+            Page::Blocked => self.start_load(LoadKind::Blocked),
+            Page::Routing => self.start_load(LoadKind::Routing),
+            Page::RuleSets => self.start_load(LoadKind::RuleSets),
+            Page::Diagnostics => {
+                self.start_load(LoadKind::Diagnostics);
+                self.start_load(LoadKind::Logs);
+            }
+            Page::Health => {
+                self.start_load(LoadKind::Adapters);
+                self.start_load(LoadKind::Engine);
+                self.start_load(LoadKind::Tun);
+            }
+            Page::Mtu => self.start_load(LoadKind::Adapters),
+            Page::Nat => {
+                self.start_load(LoadKind::Nat);
+                self.start_op(OpTag::NatServers);
+                self.start_op(OpTag::NatFirewallState);
+            }
+            Page::Ai => {
+                if !self.ai_auto_loaded {
+                    self.ai_auto_loaded = true;
+                    self.start_op(OpTag::AiConfig);
+                    self.start_op(OpTag::AiSnapshot { entries_version: 0 });
+                    self.start_op(OpTag::AiMcpStatus);
+                }
+            }
+            Page::Settings => {
+                self.start_load(LoadKind::Settings);
+                self.start_load(LoadKind::Autostart);
+            }
+            Page::Appearance => self.start_load(LoadKind::Appearance),
+            Page::About => {
+                self.start_load(LoadKind::About);
+                self.start_load(LoadKind::Updater);
+            }
         }
     }
 
@@ -521,48 +1335,388 @@ impl UiApp {
             });
     }
 
-    fn start_remove(&mut self, adapter: String, domain: String) {
-        if self.mutating || !self.connected() {
+    fn start_op(&mut self, tag: OpTag) {
+        if !self.connected() {
             return;
         }
         let (Some(client), Some(waker)) = (self.client.clone(), self.waker.clone()) else {
             return;
         };
-        self.mutating = true;
+        self.mutating += 1;
+        let label = tag.label();
         let tx = self.tx.clone();
         let _ = thread::Builder::new()
-            .name("hypomux-ipc-remove".into())
+            .name(format!("hypomux-op-{label}"))
             .spawn(move || {
-                let result = client.blocked_domains_remove(&adapter, &domain);
-                let _ = tx.send(Msg::RemoveDone {
-                    adapter,
-                    domain,
+                let started = Instant::now();
+                let result = run_op(&client, &tag);
+                let elapsed_ms = started.elapsed().as_millis() as u64;
+                let _ = tx.send(Msg::Done {
+                    tag,
+                    elapsed_ms,
                     result,
                 });
                 waker.wake();
             });
     }
 
-    fn start_clear(&mut self) {
-        if self.mutating || !self.connected() {
-            return;
-        }
-        let (Some(client), Some(waker)) = (self.client.clone(), self.waker.clone()) else {
+    fn sync_texts_from_draft(&mut self) {
+        let Some(draft) = self.settings_draft.clone() else {
             return;
         };
-        self.mutating = true;
-        let tx = self.tx.clone();
-        let _ = thread::Builder::new()
-            .name("hypomux-ipc-clear".into())
-            .spawn(move || {
-                let result = client.blocked_domains_clear();
-                let _ = tx.send(Msg::ClearDone { result });
-                waker.wake();
-            });
+        self.socks_port_text = draft.socks_port.to_string();
+        self.http_port_text = draft.http_port.to_string();
+        self.update_channel_text = draft.update_channel.clone().unwrap_or_default();
+        self.dns_servers_text = normalize_list(&draft.dns_servers).join(", ");
+        self.doh_servers_text = normalize_list(&draft.doh_servers).join(", ");
+        self.dot_servers_text = normalize_list(&draft.dot_servers).join(", ");
+        self.dns_adapter_id_text = draft.dns_adapter_id.clone().unwrap_or_default();
     }
 
-    // -- message pump -------------------------------------------------------
+    fn sync_settings_texts_to_draft(&mut self) -> Result<(), String> {
+        let Some(draft) = self.settings_draft.as_mut() else {
+            return Err("settings snapshot is not loaded".into());
+        };
+        let socks: u16 = self
+            .socks_port_text
+            .trim()
+            .parse()
+            .map_err(|_| "SOCKS port must be a number between 1 and 65534".to_string())?;
+        let http: u16 = self
+            .http_port_text
+            .trim()
+            .parse()
+            .map_err(|_| "HTTP port must be a number between 1 and 65534".to_string())?;
+        if !(1..=65534).contains(&socks) {
+            return Err("SOCKS port must be between 1 and 65534".into());
+        }
+        if !(1..=65534).contains(&http) {
+            return Err("HTTP port must be between 1 and 65534".into());
+        }
+        if socks == http {
+            return Err("SOCKS and HTTP ports must be different".into());
+        }
+        let channel = self.update_channel_text.trim();
+        let update_channel = if channel.is_empty() {
+            None
+        } else {
+            Some(channel.to_string())
+        };
+        let list = |text: &str| -> Option<Vec<String>> {
+            let items = parse_csv(text);
+            if items.is_empty() {
+                None
+            } else {
+                Some(items)
+            }
+        };
+        let dns_servers = list(&self.dns_servers_text);
+        let doh_servers = list(&self.doh_servers_text);
+        let dot_servers = list(&self.dot_servers_text);
+        let adapter = self.dns_adapter_id_text.trim();
+        let dns_adapter_id = if adapter.is_empty() {
+            None
+        } else {
+            Some(adapter.to_string())
+        };
+        draft.socks_port = socks;
+        draft.http_port = http;
+        draft.update_channel = update_channel;
+        draft.dns_servers = dns_servers;
+        draft.doh_servers = doh_servers;
+        draft.dot_servers = dot_servers;
+        draft.dns_adapter_id = dns_adapter_id;
+        crate::pages_prefs::validate_settings_draft(draft)
+    }
 
+    fn apply_settings_snapshot(&mut self, snapshot: SettingsSnapshot) {
+        if !self.lang_user_set {
+            let language = snapshot.settings.language.to_ascii_lowercase();
+            if language.starts_with("zh") {
+                self.lang = Lang::Zh;
+            } else if language.starts_with("en") {
+                self.lang = Lang::En;
+            }
+        }
+        let old_settings = self
+            .settings
+            .as_ref()
+            .map(|current| current.settings.clone());
+        let incoming = snapshot.settings.clone();
+        let dirty = match (&old_settings, &self.settings_draft) {
+            (Some(old), Some(draft)) => settings_dirty_fields(old, draft),
+            _ => Vec::new(),
+        };
+        if old_settings.is_none() {
+            self.settings_draft = Some(incoming.clone());
+            self.sync_texts_from_draft();
+        } else if let Some(draft) = self.settings_draft.as_mut() {
+            for field in SETTINGS_FIELDS {
+                if !dirty.iter().any(|entry| entry == field) {
+                    copy_settings_field(draft, &incoming, field);
+                }
+            }
+            let merged = draft.clone();
+            let has = |field: &'static str| dirty.contains(&field);
+            if !has("socks_port") {
+                self.socks_port_text = merged.socks_port.to_string();
+            }
+            if !has("http_port") {
+                self.http_port_text = merged.http_port.to_string();
+            }
+            if !has("update_channel") {
+                self.update_channel_text = merged.update_channel.clone().unwrap_or_default();
+            }
+            if !has("dns_servers") {
+                self.dns_servers_text = normalize_list(&merged.dns_servers).join(", ");
+            }
+            if !has("doh_servers") {
+                self.doh_servers_text = normalize_list(&merged.doh_servers).join(", ");
+            }
+            if !has("dot_servers") {
+                self.dot_servers_text = normalize_list(&merged.dot_servers).join(", ");
+            }
+            if !has("dns_adapter_id") {
+                self.dns_adapter_id_text = merged.dns_adapter_id.clone().unwrap_or_default();
+            }
+        } else {
+            self.settings_draft = Some(incoming.clone());
+            self.sync_texts_from_draft();
+        }
+        self.settings = Some(snapshot);
+        self.settings_err = None;
+    }
+
+    fn sync_routing_draft_from(&mut self, snapshot: &RoutingSnapshot) {
+        self.routing_draft_rules = snapshot.rules.clone();
+        self.routing_draft_order = snapshot.match_order.clone();
+        self.routing_draft_revision = snapshot.revision.clone();
+        self.routing_draft_loaded = true;
+        self.routing_validate_msg = None;
+        self.routing_edit_index = None;
+    }
+
+    fn routing_draft_is_dirty(&self) -> bool {
+        let Some(snapshot) = &self.routing else {
+            return false;
+        };
+        if !self.routing_draft_loaded {
+            return false;
+        }
+        let old_rules = serde_json::to_value(&snapshot.rules).unwrap_or(Value::Null);
+        let new_rules = serde_json::to_value(&self.routing_draft_rules).unwrap_or(Value::Null);
+        old_rules != new_rules
+            || snapshot.match_order != self.routing_draft_order
+            || snapshot.revision != self.routing_draft_revision
+    }
+
+    fn commit_routing_draft(&mut self) {
+        if let Some(snapshot) = self.routing.clone() {
+            if !self.routing_draft_loaded {
+                self.sync_routing_draft_from(&snapshot);
+            }
+        }
+    }
+
+    fn apply_routing_snapshot(&mut self, snapshot: RoutingSnapshot) {
+        let was_dirty = self.routing_draft_is_dirty();
+        self.routing = Some(snapshot.clone());
+        self.routing_err = None;
+        if !was_dirty || !self.routing_draft_loaded {
+            self.sync_routing_draft_from(&snapshot);
+        }
+    }
+
+    fn sync_appearance_form_from_base(&mut self) {
+        let (preset, material, panel, accent, custom, background) =
+            appearance_form_from_base(&self.appearance_base);
+        self.appearance_preset = preset;
+        self.appearance_material = material;
+        self.appearance_panel_material = panel;
+        self.appearance_accent = accent;
+        self.appearance_custom_accent = custom;
+        self.appearance_background = background;
+    }
+
+    fn refresh_appearance_preview(&mut self) {
+        let url = self
+            .appearance_base
+            .get("localBackgroundUrl")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        self.appearance_preview = decode_png_data_url(url).ok();
+    }
+
+    fn apply_appearance_payload(&mut self, payload: &str) -> Result<(), String> {
+        let (version, settings, background_file, background_sha256) = if payload.trim().is_empty() {
+            (1, json!({}), None, None)
+        } else {
+            let parsed: Value = serde_json::from_str(payload)
+                .map_err(|error| format!("appearance payload: {error}"))?;
+            match parsed {
+                Value::Object(map)
+                    if map.get("settings").map(Value::is_object).unwrap_or(false)
+                        && map.get("version").and_then(Value::as_i64).is_some() =>
+                {
+                    (
+                        map.get("version").and_then(Value::as_i64).unwrap_or(1) as i32,
+                        map.get("settings").cloned().unwrap_or_else(|| json!({})),
+                        map.get("background_file")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                        map.get("background_sha256")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                    )
+                }
+                other => (1, other, None, None),
+            }
+        };
+        let base = if settings.is_object() {
+            settings.clone()
+        } else {
+            json!({})
+        };
+        self.appearance_editor =
+            serde_json::to_string_pretty(&base).unwrap_or_else(|_| base.to_string());
+        self.appearance_editor_dirty = false;
+        self.appearance_dirty = false;
+        self.appearance_local_error = None;
+        self.appearance = Some(AppearanceDocument {
+            version,
+            settings,
+            background_file,
+            background_sha256,
+        });
+        self.appearance_base = base;
+        self.sync_appearance_form_from_base();
+        self.refresh_appearance_preview();
+        Ok(())
+    }
+
+    fn begin_settings_save(&mut self) {
+        if let Err(error) = self.sync_settings_texts_to_draft() {
+            self.toast_error(error);
+            return;
+        }
+        let Some(snapshot) = self.settings.clone() else {
+            self.toast_error("settings snapshot is not loaded");
+            return;
+        };
+        let Some(draft) = self.settings_draft.clone() else {
+            return;
+        };
+        let fields = settings_dirty_fields(&snapshot.settings, &draft);
+        if fields.is_empty() {
+            self.info_toast("没有需要保存的更改", "No unsaved settings changes");
+            return;
+        }
+        if self.queue.submit("settings").is_some() {
+            self.start_queued_save("settings");
+        } else {
+            self.info_toast("已排队保存设置", "Settings save queued");
+        }
+    }
+
+    fn begin_routing_save(&mut self) {
+        self.commit_routing_draft();
+        if self.routing.is_none() {
+            self.toast_error("routing snapshot is not loaded");
+            return;
+        }
+        if !self.routing_draft_is_dirty() {
+            self.info_toast("没有需要保存的路由更改", "No unsaved routing changes");
+            return;
+        }
+        if self.queue.submit("routing").is_some() {
+            self.start_queued_save("routing");
+        } else {
+            self.info_toast("已排队保存路由", "Routing save queued");
+        }
+    }
+
+    fn begin_appearance_save(&mut self) {
+        if self
+            .appearance_base
+            .as_object()
+            .map(|map| map.is_empty())
+            .unwrap_or(true)
+        {
+            self.toast_error("appearance payload must be a non-empty JSON object");
+            return;
+        }
+        if self.queue.submit("appearance").is_some() {
+            self.start_queued_save("appearance");
+        } else {
+            self.info_toast("已排队保存外观", "Appearance save queued");
+        }
+    }
+
+    fn skip_queued_key(&mut self) {
+        if let Some(next) = self.queue.complete() {
+            self.start_queued_save(&next);
+        }
+    }
+
+    fn start_queued_save(&mut self, key: &str) {
+        let tag = match key {
+            "settings" => {
+                if let Err(error) = self.sync_settings_texts_to_draft() {
+                    self.toast_error(error);
+                    self.skip_queued_key();
+                    return;
+                }
+                let Some(snapshot) = self.settings.clone() else {
+                    self.skip_queued_key();
+                    return;
+                };
+                let Some(draft) = self.settings_draft.clone() else {
+                    self.skip_queued_key();
+                    return;
+                };
+                let fields = settings_dirty_fields(&snapshot.settings, &draft);
+                if fields.is_empty() {
+                    self.skip_queued_key();
+                    return;
+                }
+                OpTag::SettingsUpdate {
+                    settings: draft,
+                    fields: fields.into_iter().map(String::from).collect(),
+                }
+            }
+            "routing" => OpTag::RoutingSave {
+                rules: self.routing_draft_rules.clone(),
+                order: self.routing_draft_order.clone(),
+                revision: if self.routing_draft_revision.is_empty() {
+                    None
+                } else {
+                    Some(self.routing_draft_revision.clone())
+                },
+            },
+            "appearance" => {
+                if self
+                    .appearance_base
+                    .as_object()
+                    .map(|map| map.is_empty())
+                    .unwrap_or(true)
+                {
+                    self.toast_error("appearance payload must be a non-empty JSON object");
+                    self.skip_queued_key();
+                    return;
+                }
+                let payload =
+                    serde_json::to_string(&self.appearance_base).unwrap_or_else(|_| "{}".into());
+                OpTag::AppearanceUpdate { payload }
+            }
+            _ => {
+                self.skip_queued_key();
+                return;
+            }
+        };
+        self.start_op(tag);
+    }
+}
+impl UiApp {
     fn poll_messages(&mut self) {
         while let Ok(message) = self.rx.try_recv() {
             self.handle_message(message);
@@ -570,258 +1724,1066 @@ impl UiApp {
     }
 
     fn handle_message(&mut self, message: Msg) {
-        let lang = self.lang;
         match message {
             Msg::Reply {
                 kind,
                 elapsed_ms,
                 result,
-            } => {
-                self.inflight.remove(&kind);
-                self.latencies.insert(kind, elapsed_ms);
-                self.request_count += 1;
-                match kind {
-                    LoadKind::Ping => match result {
-                        Ok(_) => {
-                            self.last_ping_ms = Some(elapsed_ms);
-                        }
-                        Err(error) => {
-                            let text = describe_error(&error);
-                            self.last_error = Some(text.clone());
-                            self.push_toast(text, ToastKind::Error);
-                        }
-                    },
-                    LoadKind::Settings => match decode_reply::<SettingsSnapshot>(result) {
-                        Ok(snapshot) => {
-                            if !self.lang_user_set {
-                                let language = snapshot.settings.language.to_ascii_lowercase();
-                                if language.starts_with("zh") {
-                                    self.lang = Lang::Zh;
-                                } else if language.starts_with("en") {
-                                    self.lang = Lang::En;
-                                }
-                            }
-                            self.settings = Some(snapshot);
-                            self.settings_err = None;
-                        }
-                        Err(error) => {
-                            self.settings = None;
-                            self.settings_err = Some(error);
-                        }
-                    },
-                    LoadKind::Engine => match result {
-                        Ok(value) => match serde_json::from_value::<EngineSnapshot>(value) {
-                            Ok(snapshot) => {
-                                self.engine = Some(snapshot);
-                                self.engine_err = None;
-                                self.engine_unavailable = false;
-                            }
-                            Err(error) => {
-                                self.engine = None;
-                                self.engine_unavailable = false;
-                                self.engine_err =
-                                    Some(format!("decode engine.snapshot: {error}"));
-                            }
-                        },
-                        Err(error) => {
-                            self.engine = None;
-                            self.engine_unavailable = error.is_engine_unavailable();
-                            self.engine_err = Some(describe_error(&error));
-                        }
-                    },
-                    LoadKind::Adapters => match decode_reply::<Vec<AdapterView>>(result) {
-                        Ok(adapters) => {
-                            self.adapters = adapters;
-                            self.adapters_err = None;
-                        }
-                        Err(error) => {
-                            self.adapters.clear();
-                            self.adapters_err = Some(error);
-                        }
-                    },
-                    LoadKind::Blocked => match decode_reply::<BlockedDomainSnapshot>(result) {
-                        Ok(snapshot) => {
-                            self.blocked = Some(snapshot);
-                            self.blocked_err = None;
-                        }
-                        Err(error) => {
-                            self.blocked = None;
-                            self.blocked_err = Some(error);
-                        }
-                    },
-                    LoadKind::Routing => match decode_reply::<RoutingSnapshot>(result) {
-                        Ok(snapshot) => {
-                            self.routing = Some(snapshot);
-                            self.routing_err = None;
-                        }
-                        Err(error) => {
-                            self.routing = None;
-                            self.routing_err = Some(error);
-                        }
-                    },
-                    LoadKind::Appearance => match decode_reply::<AppearanceDocument>(result) {
-                        Ok(document) => {
-                            self.appearance = Some(document);
-                            self.appearance_err = None;
-                        }
-                        Err(error) => {
-                            self.appearance = None;
-                            self.appearance_err = Some(error);
-                        }
-                    },
-                }
-            }
-            Msg::RemoveDone {
-                adapter,
-                domain,
+            } => self.handle_reply(kind, elapsed_ms, result),
+            Msg::Done {
+                tag,
+                elapsed_ms,
                 result,
             } => {
-                self.mutating = false;
-                match result {
-                    Ok(()) => {
-                        let message = format!(
-                            "{} · {} / {}",
-                            tr(lang, "已移除拦截域名", "Blocked domain removed"),
-                            adapter,
-                            domain
-                        );
-                        self.push_toast(message, ToastKind::Success);
-                        self.start_load(LoadKind::Blocked);
-                    }
-                    Err(error) => {
-                        let text = describe_error(&error);
-                        self.last_error = Some(text.clone());
-                        self.push_toast(text, ToastKind::Error);
-                    }
-                }
+                let _ = elapsed_ms;
+                self.mutating = self.mutating.saturating_sub(1);
+                self.handle_done(tag, result);
             }
-            Msg::ClearDone { result } => {
-                self.mutating = false;
-                match result {
-                    Ok(()) => {
-                        self.push_toast(
-                            tr(lang, "已清空全部拦截域名", "All blocked domains cleared"),
-                            ToastKind::Success,
-                        );
-                        self.start_load(LoadKind::Blocked);
-                    }
-                    Err(error) => {
-                        let text = describe_error(&error);
-                        self.last_error = Some(text.clone());
-                        self.push_toast(text, ToastKind::Error);
-                    }
-                }
-            }
-            Msg::Event(event) => {
-                self.events.push_front(EventLogEntry {
-                    seq: event.seq,
-                    topic: event.topic.clone(),
-                    emitted_at: event.emitted_at.clone(),
-                    summary: summarize_json(&event.data, 200),
-                });
-                while self.events.len() > 50 {
-                    self.events.pop_back();
-                }
-                if event.topic == "blockedDomains.changed" {
-                    match serde_json::from_value::<BlockedDomainSnapshot>(event.data.clone()) {
-                        Ok(snapshot) => {
-                            self.blocked = Some(snapshot);
-                            self.blocked_err = None;
-                        }
-                        Err(error) => {
-                            self.blocked_err =
-                                Some(format!("decode blockedDomains.changed: {error}"));
-                        }
-                    }
-                }
-            }
+            Msg::Event(event) => self.handle_event(event),
             Msg::Closed { code, stderr_tail } => {
                 if self.backend_closed.is_none() {
                     let mut text = format!(
                         "{} (code {})",
-                        tr(lang, "后端已退出", "Backend exited"),
+                        tr(self.lang, "后端已退出", "Backend exited"),
                         code.map(|value| value.to_string())
                             .unwrap_or_else(|| "?".into())
                     );
                     if !stderr_tail.is_empty() {
                         text.push_str(" · stderr: ");
-                        text.push_str(&truncate_chars(&stderr_tail.replace(['\r', '\n'], " "), 240));
+                        text.push_str(&truncate_chars(
+                            &stderr_tail.replace(['\r', '\n'], " "),
+                            240,
+                        ));
                     }
                     self.backend_closed = Some(text.clone());
                     self.last_error = Some(text.clone());
+                    self.queue.clear();
+                    self.mutating = 0;
                     self.push_toast(text, ToastKind::Error);
                 }
             }
         }
     }
 
-    // -- appearance / locale ------------------------------------------------
-
-    fn apply_settings(&mut self, ui: &mut Ui<'_>) {
-        if self.applied_lang != Some(self.lang) {
-            ui.set_locale(match self.lang {
-                Lang::Zh => Locale::zh_cn(),
-                Lang::En => Locale::en(),
-            });
-            self.applied_lang = Some(self.lang);
-        }
-        if self.applied_dark != Some(self.dark) {
-            ui.set_appearance(if self.dark {
-                Appearance::Dark
-            } else {
-                Appearance::Light
-            });
-            self.applied_dark = Some(self.dark);
+    fn handle_reply(&mut self, kind: LoadKind, elapsed_ms: u64, result: Result<Value, IpcError>) {
+        self.inflight.remove(&kind);
+        self.latencies.insert(kind, elapsed_ms);
+        self.request_count += 1;
+        match kind {
+            LoadKind::Ping => match result {
+                Ok(_) => self.last_ping_ms = Some(elapsed_ms),
+                Err(error) => self.toast_error(describe_error(&error)),
+            },
+            LoadKind::Settings => match decode_reply::<SettingsSnapshot>(result) {
+                Ok(snapshot) => self.apply_settings_snapshot(snapshot),
+                Err(error) => {
+                    self.settings = None;
+                    self.settings_err = Some(error);
+                }
+            },
+            LoadKind::Autostart => match decode_reply::<AutostartStatus>(result) {
+                Ok(status) => {
+                    self.autostart = Some(status);
+                    self.autostart_err = None;
+                }
+                Err(error) => {
+                    self.autostart = None;
+                    self.autostart_err = Some(error);
+                }
+            },
+            LoadKind::Engine => match result {
+                Ok(value) => match serde_json::from_value::<EngineSnapshot>(value) {
+                    Ok(snapshot) => {
+                        self.engine = Some(snapshot);
+                        self.engine_err = None;
+                        self.engine_unavailable = false;
+                    }
+                    Err(error) => {
+                        self.engine = None;
+                        self.engine_unavailable = false;
+                        self.engine_err = Some(format!("decode engine.snapshot: {error}"));
+                    }
+                },
+                Err(error) => {
+                    self.engine = None;
+                    self.engine_unavailable = error.is_engine_unavailable();
+                    self.engine_err = Some(describe_error(&error));
+                }
+            },
+            LoadKind::Tray => match decode_reply::<TraySnapshot>(result) {
+                Ok(tray) => {
+                    self.tray_status = Some(tray);
+                    self.tray_status_err = None;
+                }
+                Err(error) => {
+                    self.tray_status = None;
+                    self.tray_status_err = Some(error);
+                }
+            },
+            LoadKind::Adapters => match decode_reply::<Vec<AdapterView>>(result) {
+                Ok(adapters) => {
+                    for adapter in &adapters {
+                        if adapter.selected {
+                            self.diag_selected.insert(adapter.id.clone());
+                        }
+                    }
+                    if self.nat_adapter_id.is_empty() {
+                        if let Some(first) = adapters
+                            .iter()
+                            .find(|item| item.selected)
+                            .or_else(|| adapters.first())
+                        {
+                            self.nat_adapter_id = first.id.clone();
+                        }
+                    }
+                    if self.mtu_adapter_id.is_empty() {
+                        if let Some(first) = adapters
+                            .iter()
+                            .find(|item| item.selected)
+                            .or_else(|| adapters.first())
+                        {
+                            self.mtu_adapter_id = first.id.clone();
+                        }
+                    }
+                    self.adapters = adapters;
+                    self.adapters_err = None;
+                }
+                Err(error) => {
+                    self.adapters.clear();
+                    self.adapters_err = Some(error);
+                }
+            },
+            LoadKind::Connections => match decode_reply::<ConnectionListSnapshot>(result) {
+                Ok(snapshot) => {
+                    self.connections = Some(snapshot);
+                    self.connections_err = None;
+                }
+                Err(error) => {
+                    self.connections = None;
+                    self.connections_err = Some(error);
+                }
+            },
+            LoadKind::Blocked => match decode_reply::<BlockedDomainSnapshot>(result) {
+                Ok(snapshot) => {
+                    self.blocked = Some(snapshot);
+                    self.blocked_err = None;
+                }
+                Err(error) => {
+                    self.blocked = None;
+                    self.blocked_err = Some(error);
+                }
+            },
+            LoadKind::Routing => match decode_reply::<RoutingSnapshot>(result) {
+                Ok(snapshot) => self.apply_routing_snapshot(snapshot),
+                Err(error) => {
+                    self.routing = None;
+                    self.routing_err = Some(error);
+                }
+            },
+            LoadKind::RuleSets => match decode_reply::<Vec<RuleSet>>(result) {
+                Ok(sets) => {
+                    self.rulesets = sets;
+                    self.rulesets_err = None;
+                    self.rulesets_loaded = true;
+                }
+                Err(error) => {
+                    self.rulesets_err = Some(error);
+                    self.rulesets_loaded = true;
+                }
+            },
+            LoadKind::Diagnostics => match decode_reply::<DiagnosticSnapshot>(result) {
+                Ok(snapshot) => {
+                    self.diagnostics = Some(snapshot);
+                    self.diagnostics_err = None;
+                }
+                Err(error) => {
+                    self.diagnostics_err = Some(error);
+                }
+            },
+            LoadKind::Nat => match decode_reply::<NATDetectionResult>(result) {
+                Ok(nat) => {
+                    if !nat.state.is_empty() {
+                        self.nat = Some(nat);
+                    }
+                    self.nat_err = None;
+                }
+                Err(error) => {
+                    self.nat_err = Some(error);
+                }
+            },
+            LoadKind::Tun => match decode_reply::<Option<TunPreflightSnapshot>>(result) {
+                Ok(snapshot) => {
+                    self.tun = snapshot;
+                    self.tun_err = None;
+                }
+                Err(error) => {
+                    self.tun_err = Some(error);
+                }
+            },
+            LoadKind::Logs => match decode_reply::<SupportLogSnapshot>(result) {
+                Ok(snapshot) => {
+                    self.logs = Some(snapshot);
+                    self.logs_err = None;
+                }
+                Err(error) => {
+                    self.logs = None;
+                    self.logs_err = Some(error);
+                }
+            },
+            LoadKind::About => match decode_reply::<SystemAbout>(result) {
+                Ok(about) => {
+                    self.about = Some(about);
+                    self.about_err = None;
+                }
+                Err(error) => {
+                    self.about = None;
+                    self.about_err = Some(error);
+                }
+            },
+            LoadKind::Updater => match decode_reply::<UpdateProgress>(result) {
+                Ok(progress) => {
+                    self.update_progress = Some(progress);
+                }
+                Err(error) => {
+                    self.update_err = Some(error);
+                }
+            },
+            LoadKind::Appearance => match decode_reply::<String>(result) {
+                Ok(payload) => match self.apply_appearance_payload(&payload) {
+                    Ok(()) => self.appearance_err = None,
+                    Err(error) => self.appearance_err = Some(error),
+                },
+                Err(error) => {
+                    self.appearance = None;
+                    self.appearance_err = Some(error);
+                }
+            },
         }
     }
 
-    fn show_toasts(&mut self, ui: &mut Ui<'_>) {
-        for (message, kind) in self.toasts.drain(..) {
-            match kind {
-                ToastKind::Success => {
-                    ui.toast(message).success();
-                }
-                ToastKind::Error => {
-                    ui.toast(message).danger();
+    fn handle_event(&mut self, event: EventNotification) {
+        self.events.push_front(EventLogEntry {
+            seq: event.seq,
+            topic: event.topic.clone(),
+            emitted_at: event.emitted_at.clone(),
+            summary: summarize_json(&event.data, 200),
+        });
+        while self.events.len() > 100 {
+            self.events.pop_back();
+        }
+        let data = event.data.clone();
+        match event.topic.as_str() {
+            "blockedDomains.changed" => {
+                match serde_json::from_value::<BlockedDomainSnapshot>(data) {
+                    Ok(snapshot) => {
+                        self.blocked = Some(snapshot);
+                        self.blocked_err = None;
+                    }
+                    Err(error) => {
+                        self.blocked_err = Some(format!("decode blockedDomains.changed: {error}"));
+                    }
                 }
             }
+            "settings.changed" => {
+                if let Ok(snapshot) = serde_json::from_value::<SettingsSnapshot>(data) {
+                    self.apply_settings_snapshot(snapshot);
+                }
+            }
+            "routing.changed" => {
+                if let Ok(snapshot) = serde_json::from_value::<RoutingSnapshot>(data) {
+                    self.apply_routing_snapshot(snapshot);
+                }
+            }
+            "ruleSets.changed" => match serde_json::from_value::<Vec<RuleSet>>(data) {
+                Ok(sets) => {
+                    self.rulesets = sets;
+                    self.rulesets_err = None;
+                    self.rulesets_loaded = true;
+                }
+                Err(_) => self.start_load(LoadKind::RuleSets),
+            },
+            "appearance.changed" => {
+                if let Some(payload) = data.get("payload").and_then(Value::as_str) {
+                    if let Err(error) = self.apply_appearance_payload(payload) {
+                        self.appearance_err = Some(error);
+                    }
+                } else {
+                    self.start_load(LoadKind::Appearance);
+                }
+            }
+            "diagnostics.progress" | "diagnostics.result" => {
+                if let Ok(snapshot) = serde_json::from_value::<DiagnosticSnapshot>(data) {
+                    self.diagnostics = Some(snapshot);
+                    self.diagnostics_err = None;
+                }
+            }
+            "nat.changed" => {
+                if let Ok(nat) = serde_json::from_value::<NATDetectionResult>(data) {
+                    if !nat.state.is_empty() {
+                        self.nat = Some(nat);
+                    }
+                    self.nat_err = None;
+                }
+            }
+            "logs.changed" => self.start_load(LoadKind::Logs),
+            "updater.progress" => {
+                if let Ok(progress) = serde_json::from_value::<UpdateProgress>(data) {
+                    self.update_progress = Some(progress);
+                }
+            }
+            "engine.status" => {
+                if let Ok(tray) = serde_json::from_value::<TraySnapshot>(data) {
+                    if let Some(engine) = self.engine.as_mut() {
+                        if !tray.phase.is_empty() {
+                            engine.phase = tray.phase.clone();
+                        }
+                        if !tray.mode.is_empty() {
+                            engine.mode = tray.mode.clone();
+                        }
+                    }
+                    self.tray_status = Some(tray);
+                    self.tray_status_err = None;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+impl UiApp {
+    fn finish_queue_key(&mut self) {
+        if let Some(next) = self.queue.complete() {
+            self.start_queued_save(&next);
         }
     }
 
-    // -- chrome -------------------------------------------------------------
+    fn handle_done(&mut self, tag: OpTag, result: Result<Value, IpcError>) {
+        match tag {
+            OpTag::SettingsUpdate { .. } => {
+                match decode_reply::<SettingsSnapshot>(result) {
+                    Ok(snapshot) => {
+                        self.apply_settings_snapshot(snapshot);
+                        self.ok_toast("设置已保存", "Settings saved");
+                    }
+                    Err(error) => self.toast_error(error),
+                }
+                self.finish_queue_key();
+            }
+            OpTag::SettingsSetAutostart(enabled) => {
+                match decode_reply::<SettingsSnapshot>(result) {
+                    Ok(snapshot) => {
+                        self.apply_settings_snapshot(snapshot);
+                        self.ok_toast("开机自启动设置已保存", "Autostart setting saved");
+                        self.start_load(LoadKind::Autostart);
+                    }
+                    Err(error) => self.toast_error(error),
+                }
+                let _ = enabled;
+            }
+            OpTag::SettingsSetAutoStartEngine(enabled) => {
+                match decode_reply::<SettingsSnapshot>(result) {
+                    Ok(snapshot) => {
+                        self.apply_settings_snapshot(snapshot);
+                        self.ok_toast("引擎自启动设置已保存", "Engine autostart setting saved");
+                        self.start_load(LoadKind::Autostart);
+                    }
+                    Err(error) => self.toast_error(error),
+                }
+                let _ = enabled;
+            }
+            OpTag::SettingsMigrateLegacy => match decode_reply::<SettingsSnapshot>(result) {
+                Ok(snapshot) => {
+                    self.apply_settings_snapshot(snapshot);
+                    self.ok_toast("已迁移旧版配置", "Legacy configuration migrated");
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::SettingsRollbackLegacy => match decode_reply::<SettingsSnapshot>(result) {
+                Ok(snapshot) => {
+                    self.apply_settings_snapshot(snapshot);
+                    self.ok_toast("已回滚旧版配置迁移", "Legacy migration rolled back");
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::EngineStart { .. } => match decode_reply::<EngineSnapshot>(result) {
+                Ok(snapshot) => {
+                    let phase = snapshot.phase.clone();
+                    self.engine = Some(snapshot);
+                    self.engine_err = None;
+                    self.engine_unavailable = false;
+                    self.ok_toast("引擎启动请求已提交", "Engine start requested");
+                    self.push_toast(format!("engine phase: {phase}"), ToastKind::Success);
+                    self.start_load(LoadKind::Tray);
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::EngineStop => match decode_reply::<EngineSnapshot>(result) {
+                Ok(snapshot) => {
+                    let phase = snapshot.phase.clone();
+                    self.engine = Some(snapshot);
+                    self.engine_err = None;
+                    self.engine_unavailable = false;
+                    self.ok_toast("引擎已停止", "Engine stopped");
+                    self.push_toast(format!("engine phase: {phase}"), ToastKind::Success);
+                    self.start_load(LoadKind::Tray);
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::EngineSaveScheduling { .. } => match decode_reply::<Vec<AdapterView>>(result) {
+                Ok(adapters) => {
+                    self.adapters = adapters;
+                    self.adapters_err = None;
+                    self.ok_toast("调度设置已保存", "Scheduling settings saved");
+                    self.start_load(LoadKind::Engine);
+                    self.start_load(LoadKind::Settings);
+                    self.start_load(LoadKind::Tray);
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::AdapterRefresh => match decode_reply::<Vec<AdapterView>>(result) {
+                Ok(adapters) => {
+                    self.adapters = adapters;
+                    self.adapters_err = None;
+                    self.ok_toast("网卡列表已刷新", "Adapters refreshed");
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::AdapterSaveSelection { .. } => match decode_reply::<Vec<AdapterView>>(result) {
+                Ok(adapters) => {
+                    self.adapters = adapters;
+                    self.adapters_err = None;
+                    self.ok_toast("网卡选择已保存", "Adapter selection saved");
+                    self.start_load(LoadKind::Settings);
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::BlockedAdd { adapter, domain } => match result {
+                Ok(_) => {
+                    self.ok_toast("已添加拦截域名", "Blocked domain added");
+                    self.push_toast(format!("{adapter} · {domain}"), ToastKind::Success);
+                    self.start_load(LoadKind::Blocked);
+                }
+                Err(error) => self.toast_error(describe_error(&error)),
+            },
+            OpTag::BlockedRemove { adapter, domain } => match result {
+                Ok(_) => {
+                    self.ok_toast("已移除拦截域名", "Blocked domain removed");
+                    self.push_toast(format!("{adapter} · {domain}"), ToastKind::Success);
+                    self.start_load(LoadKind::Blocked);
+                }
+                Err(error) => self.toast_error(describe_error(&error)),
+            },
+            OpTag::BlockedClear => match result {
+                Ok(_) => {
+                    self.ok_toast("已清空全部拦截域名", "All blocked domains cleared");
+                    self.start_load(LoadKind::Blocked);
+                }
+                Err(error) => self.toast_error(describe_error(&error)),
+            },
+            OpTag::RoutingSave { .. } => {
+                match decode_reply::<RoutingSnapshot>(result) {
+                    Ok(snapshot) => {
+                        self.apply_routing_snapshot(snapshot);
+                        self.routing_draft_loaded = true;
+                        self.routing_validate_msg = None;
+                        self.ok_toast("路由规则已保存", "Routing rules saved");
+                        self.start_load(LoadKind::Settings);
+                    }
+                    Err(error) => self.toast_error(error),
+                }
+                self.finish_queue_key();
+            }
+            OpTag::RoutingValidate { .. } => match result {
+                Ok(value) => {
+                    let valid = value.get("valid").and_then(Value::as_bool).unwrap_or(false);
+                    let duplicate = value
+                        .get("duplicate")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let message = value
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    let text = if valid {
+                        tr(self.lang, "规则校验通过", "Rule validation passed").to_string()
+                    } else if duplicate {
+                        format!(
+                            "{} · {}",
+                            tr(self.lang, "规则重复", "Duplicate rule"),
+                            message
+                        )
+                    } else if message.is_empty() {
+                        tr(self.lang, "规则校验失败", "Rule validation failed").to_string()
+                    } else {
+                        message.to_string()
+                    };
+                    self.routing_validate_msg = Some(text);
+                }
+                Err(error) => {
+                    let text = describe_error(&error);
+                    self.routing_validate_msg = Some(text);
+                }
+            },
+            OpTag::RoutingListProcesses => match decode_reply::<Vec<String>>(result) {
+                Ok(processes) => {
+                    let count = processes.len();
+                    self.routing_processes = processes;
+                    self.ok_toast("进程列表已刷新", "Process list refreshed");
+                    self.push_toast(format!("{count} processes"), ToastKind::Success);
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::RoutingImport { .. } => match decode_reply::<RoutingSnapshot>(result) {
+                Ok(snapshot) => {
+                    self.apply_routing_snapshot(snapshot);
+                    self.routing_draft_loaded = true;
+                    self.ok_toast("路由规则已导入", "Routing rules imported");
+                    self.start_load(LoadKind::Settings);
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::RoutingExport { .. } => match decode_reply::<String>(result) {
+                Ok(path) => {
+                    self.ok_toast("路由规则已导出", "Routing rules exported");
+                    self.push_toast(path, ToastKind::Success);
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::RuleSetsEntries {
+                id,
+                query,
+                offset,
+                limit,
+            } => {
+                let _ = (query, limit);
+                match decode_reply::<RuleSetEntries>(result) {
+                    Ok(entries) => {
+                        self.rule_entries = Some(entries);
+                        self.rule_entries_err = None;
+                        self.rule_entries_id = id;
+                        self.rule_entries_offset = offset;
+                    }
+                    Err(error) => {
+                        self.rule_entries = None;
+                        self.rule_entries_err = Some(error);
+                    }
+                }
+            }
+            OpTag::RuleSetsSave { .. } => match decode_reply::<Vec<RuleSet>>(result) {
+                Ok(sets) => {
+                    self.rulesets = sets;
+                    self.rulesets_err = None;
+                    self.rulesets_loaded = true;
+                    self.ok_toast("规则集已保存", "Rule sets saved");
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::RuleSetsUpdate { id } => match decode_reply::<Vec<RuleSet>>(result) {
+                Ok(sets) => {
+                    self.rulesets = sets;
+                    self.rulesets_err = None;
+                    self.rulesets_loaded = true;
+                    self.ok_toast("规则集已更新", "Rule set updated");
+                    if self.rule_entries_id == id {
+                        self.start_op(OpTag::RuleSetsEntries {
+                            id,
+                            query: self.rule_entries_query.clone(),
+                            offset: self.rule_entries_offset,
+                            limit: self.rule_entries_limit,
+                        });
+                    }
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::DiagnosticsRun { .. } => match decode_reply::<DiagnosticSnapshot>(result) {
+                Ok(snapshot) => {
+                    self.diagnostics = Some(snapshot);
+                    self.diagnostics_err = None;
+                    self.ok_toast("网络诊断已完成", "Diagnostics completed");
+                    self.start_load(LoadKind::Logs);
+                }
+                Err(error) => {
+                    self.diagnostics_err = Some(error.clone());
+                    self.toast_error(error);
+                    self.start_load(LoadKind::Diagnostics);
+                }
+            },
+            OpTag::DiagnosticsCancel => {
+                match decode_reply::<DiagnosticSnapshot>(result.clone()) {
+                    Ok(snapshot) => {
+                        self.diagnostics = Some(snapshot);
+                        self.diagnostics_err = None;
+                    }
+                    Err(error) => self.toast_error(error),
+                }
+                if result.is_ok() {
+                    self.ok_toast("诊断已取消", "Diagnostics cancelled");
+                }
+            }
+            OpTag::DiagnosticsExportLogs { .. } => match decode_reply::<String>(result) {
+                Ok(path) => {
+                    self.ok_toast("日志已导出", "Logs exported");
+                    self.push_toast(path, ToastKind::Success);
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::DiagnosticsOpenLogDir => match result {
+                Ok(_) => self.ok_toast("已打开日志目录", "Log directory opened"),
+                Err(error) => self.toast_error(describe_error(&error)),
+            },
+            OpTag::NatRun { .. } => match decode_reply::<NATDetectionResult>(result) {
+                Ok(nat) => {
+                    self.nat = Some(nat);
+                    self.nat_err = None;
+                    self.ok_toast("NAT 检测已完成", "NAT detection completed");
+                }
+                Err(error) => {
+                    self.nat_err = Some(error.clone());
+                    self.toast_error(error);
+                    self.start_load(LoadKind::Nat);
+                }
+            },
+            OpTag::NatCancel => match result {
+                Ok(_) => {
+                    self.ok_toast("NAT 检测已取消", "NAT detection cancelled");
+                    self.start_load(LoadKind::Nat);
+                }
+                Err(error) => self.toast_error(describe_error(&error)),
+            },
+            OpTag::NatServers => match decode_reply::<NATServerSnapshot>(result) {
+                Ok(snapshot) => {
+                    self.nat_servers = Some(snapshot);
+                    self.nat_servers_err = None;
+                }
+                Err(error) => {
+                    self.nat_servers = None;
+                    self.nat_servers_err = Some(error);
+                }
+            },
+            OpTag::NatSelectServer { id } => match decode_reply::<NATServerSnapshot>(result) {
+                Ok(snapshot) => {
+                    self.nat_servers = Some(snapshot);
+                    self.nat_servers_err = None;
+                    self.ok_toast("已选择 NAT 服务器", "NAT server selected");
+                    self.push_toast(id, ToastKind::Success);
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::NatAddServer { .. } => match decode_reply::<NATServerSnapshot>(result) {
+                Ok(snapshot) => {
+                    self.nat_servers = Some(snapshot);
+                    self.nat_servers_err = None;
+                    self.nat_new_name.clear();
+                    self.nat_new_address.clear();
+                    self.ok_toast("NAT 服务器已添加", "NAT server added");
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::NatRemoveServer { .. } => match decode_reply::<NATServerSnapshot>(result) {
+                Ok(snapshot) => {
+                    self.nat_servers = Some(snapshot);
+                    self.nat_servers_err = None;
+                    self.ok_toast("NAT 服务器已移除", "NAT server removed");
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::NatResetServers => match decode_reply::<NATServerSnapshot>(result) {
+                Ok(snapshot) => {
+                    self.nat_servers = Some(snapshot);
+                    self.nat_servers_err = None;
+                    self.ok_toast("NAT 服务器已重置", "NAT servers reset");
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::NatFirewallState => match decode_reply::<NATFirewallState>(result) {
+                Ok(state) => {
+                    self.nat_firewall = Some(state);
+                    self.nat_firewall_err = None;
+                }
+                Err(error) => {
+                    self.nat_firewall = None;
+                    self.nat_firewall_err = Some(error);
+                }
+            },
+            OpTag::NatAllowFirewall => match decode_reply::<NATFirewallState>(result) {
+                Ok(state) => {
+                    self.nat_firewall = Some(state);
+                    self.nat_firewall_err = None;
+                    self.ok_toast("已放行防火墙", "Firewall rule allowed");
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::MtuCurrent { .. } => match decode_reply::<MTUInfo>(result) {
+                Ok(info) => {
+                    self.mtu_current = Some(info);
+                    self.mtu_err = None;
+                }
+                Err(error) => {
+                    self.mtu_err = Some(error.clone());
+                    self.toast_error(error);
+                }
+            },
+            OpTag::MtuDetect { .. } => match decode_reply::<MTUResult>(result) {
+                Ok(mtu) => {
+                    self.mtu_current = Some(mtu.info.clone());
+                    self.mtu_result = Some(mtu);
+                    self.mtu_err = None;
+                    self.ok_toast("MTU 探测已完成", "MTU detection completed");
+                }
+                Err(error) => {
+                    self.mtu_err = Some(error.clone());
+                    self.toast_error(error);
+                }
+            },
+            OpTag::MtuCancel => match result {
+                Ok(_) => self.ok_toast("MTU 探测已取消", "MTU detection cancelled"),
+                Err(error) => self.toast_error(describe_error(&error)),
+            },
+            OpTag::MtuApply { .. } => match decode_reply::<MTUInfo>(result) {
+                Ok(info) => {
+                    self.mtu_current = Some(info.clone());
+                    self.mtu_apply_msg = Some(format!("MTU applied: {}", info.current));
+                    self.mtu_err = None;
+                    self.ok_toast("MTU 已应用", "MTU applied");
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::MtuRestore { .. } => match decode_reply::<MTUInfo>(result) {
+                Ok(info) => {
+                    self.mtu_current = Some(info.clone());
+                    self.mtu_apply_msg = Some(format!("MTU restored: {}", info.current));
+                    self.mtu_err = None;
+                    self.ok_toast("MTU 已恢复", "MTU restored");
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::TunPreflight { .. } => match decode_reply::<TunPreflightSnapshot>(result) {
+                Ok(snapshot) => {
+                    self.tun = Some(snapshot);
+                    self.tun_err = None;
+                }
+                Err(error) => {
+                    self.tun_err = Some(error.clone());
+                }
+            },
+            OpTag::WfpRepair => match decode_reply::<WFPRepairResult>(result) {
+                Ok(repair) => {
+                    let repaired = repair.repaired;
+                    self.wfp_result = Some(repair);
+                    self.wfp_err = None;
+                    if repaired {
+                        self.ok_toast("WFP 修复成功", "WFP repaired");
+                    } else {
+                        self.info_toast("WFP 修复未完成", "WFP repair did not complete");
+                    }
+                }
+                Err(error) => {
+                    self.wfp_err = Some(error.clone());
+                    self.toast_error(error);
+                }
+            },
+            OpTag::AppearanceUpdate { .. } => {
+                match decode_reply::<String>(result) {
+                    Ok(payload) => match self.apply_appearance_payload(&payload) {
+                        Ok(()) => {
+                            self.appearance_err = None;
+                            self.ok_toast("外观设置已保存", "Appearance saved");
+                        }
+                        Err(error) => self.toast_error(error),
+                    },
+                    Err(error) => self.toast_error(error),
+                }
+                self.finish_queue_key();
+            }
+            OpTag::AppearanceImportWallpaper { .. } => match decode_reply::<String>(result) {
+                Ok(payload) => match self.apply_appearance_payload(&payload) {
+                    Ok(()) => {
+                        self.appearance_err = None;
+                        self.ok_toast("壁纸已导入", "Wallpaper imported");
+                    }
+                    Err(error) => self.toast_error(error),
+                },
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::UpdaterCheck => {
+                let release_raw = result
+                    .as_ref()
+                    .ok()
+                    .and_then(|value| value.get("release").cloned());
+                match decode_reply::<UpdateCheckResult>(result) {
+                    Ok(check) => {
+                        let available = check.available;
+                        self.update_result = Some(check);
+                        self.update_release_raw = release_raw;
+                        self.update_err = None;
+                        if available {
+                            self.ok_toast("发现新版本", "Update available");
+                        } else {
+                            self.info_toast("当前已是最新版本", "Already up to date");
+                        }
+                    }
+                    Err(error) => {
+                        self.update_err = Some(error.clone());
+                        self.toast_error(error);
+                    }
+                }
+            }
+            OpTag::UpdaterDownload { .. } => match decode_reply::<String>(result) {
+                Ok(path) => {
+                    self.update_downloaded_path = Some(path.clone());
+                    self.ok_toast("安装包已下载", "Installer downloaded");
+                    self.push_toast(path, ToastKind::Success);
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::UpdaterLaunchInstaller { .. } => match result {
+                Ok(_) => self.ok_toast("正在启动安装程序", "Launching installer"),
+                Err(error) => self.toast_error(describe_error(&error)),
+            },
+            OpTag::HostOpenDirectory { .. } | OpTag::HostOpenUrl { .. } => match result {
+                Ok(_) => self.ok_toast("已打开", "Opened"),
+                Err(error) => self.toast_error(describe_error(&error)),
+            },
+            OpTag::AiConfig => match decode_reply::<AIConfig>(result) {
+                Ok(config) => {
+                    self.apply_ai_config(&config);
+                    self.ai_config_err = None;
+                }
+                Err(error) => self.ai_config_err = Some(error),
+            },
+            OpTag::AiSaveConfig { .. } => match decode_reply::<AIConfig>(result) {
+                Ok(config) => {
+                    self.apply_ai_config(&config);
+                    self.ai_config_err = None;
+                    self.ai_key_draft.clear();
+                    self.ai_clear_key = false;
+                    self.ai_err = None;
+                    self.ok_toast("AI 配置已保存", "AI configuration saved");
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::AiModels { .. } => match decode_reply::<Vec<AIModel>>(result) {
+                Ok(models) => {
+                    let count = models.len();
+                    self.ai_models = models;
+                    self.ai_models_err = None;
+                    self.ok_toast("模型列表已更新", "Model list refreshed");
+                    self.push_toast(format!("{count} models"), ToastKind::Success);
+                }
+                Err(error) => {
+                    self.ai_models_err = Some(error.clone());
+                    self.toast_error(error);
+                }
+            },
+            OpTag::AiSnapshot { .. } => match decode_reply::<AISnapshot>(result) {
+                Ok(mut snapshot) => {
+                    if snapshot.entries_unchanged {
+                        if let Some(previous) = &self.ai_snapshot {
+                            if previous.entries_version == snapshot.entries_version {
+                                snapshot.entries = previous.entries.clone();
+                            }
+                        }
+                    }
+                    self.ai_snapshot = Some(snapshot);
+                    self.ai_err = None;
+                }
+                Err(error) => {
+                    self.ai_snapshot = None;
+                    self.ai_err = Some(error);
+                }
+            },
+            OpTag::AiSend { .. } => match result {
+                Ok(_) => {
+                    self.ai_key_draft.clear();
+                    self.ai_input.clear();
+                    self.ok_toast("消息已发送", "Message sent");
+                    self.start_op(OpTag::AiSnapshot { entries_version: 0 });
+                }
+                Err(error) => {
+                    let text = describe_error(&error);
+                    self.ai_err = Some(text.clone());
+                    self.toast_error(text);
+                    self.start_op(OpTag::AiSnapshot { entries_version: 0 });
+                }
+            },
+            OpTag::AiCancel => match result {
+                Ok(_) => {
+                    self.ok_toast("已取消生成", "Generation cancelled");
+                    self.start_op(OpTag::AiSnapshot { entries_version: 0 });
+                }
+                Err(error) => self.toast_error(describe_error(&error)),
+            },
+            OpTag::AiDecide { id, allow } => match result {
+                Ok(_) => {
+                    self.ok_toast(
+                        if allow {
+                            "已允许工具调用"
+                        } else {
+                            "已拒绝工具调用"
+                        },
+                        if allow {
+                            "Tool call approved"
+                        } else {
+                            "Tool call denied"
+                        },
+                    );
+                    self.ai_snapshot = None;
+                    self.start_op(OpTag::AiSnapshot { entries_version: 0 });
+                    self.push_toast(format!("{id}: {allow}"), ToastKind::Success);
+                }
+                Err(error) => self.toast_error(describe_error(&error)),
+            },
+            OpTag::AiClearHistory => match result {
+                Ok(_) => {
+                    self.ai_snapshot = None;
+                    self.ai_models.clear();
+                    self.ok_toast("对话历史已清空", "Conversation history cleared");
+                    self.start_op(OpTag::AiSnapshot { entries_version: 0 });
+                }
+                Err(error) => self.toast_error(describe_error(&error)),
+            },
+            OpTag::AiTestConnection => match result {
+                Ok(value) => {
+                    let text = match value {
+                        Value::String(message) => message,
+                        other => summarize_json(&other, 300),
+                    };
+                    self.ai_test_result = Some(text);
+                    self.ai_err = None;
+                }
+                Err(error) => {
+                    let text = describe_error(&error);
+                    self.ai_test_result = Some(text.clone());
+                    self.toast_error(text);
+                }
+            },
+            OpTag::AiMcpStatus => match decode_reply::<AIMCPStatus>(result) {
+                Ok(status) => {
+                    self.ai_mcp_status = Some(status);
+                    self.ai_mcp_err = None;
+                }
+                Err(error) => {
+                    self.ai_mcp_err = Some(error);
+                }
+            },
+            OpTag::AiEnableMcp { .. } => match decode_reply::<AIMCPConnection>(result) {
+                Ok(connection) => {
+                    self.ai_mcp_status = Some(connection.status);
+                    self.ai_mcp_token = Some(connection.token);
+                    self.ai_mcp_err = None;
+                    self.ok_toast("MCP 服务已启用", "MCP server enabled");
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::AiDisableMcp => match result {
+                Ok(_) => {
+                    if let Some(status) = self.ai_mcp_status.as_mut() {
+                        status.enabled = false;
+                        status.url.clear();
+                    }
+                    self.ai_mcp_token = None;
+                    self.ok_toast("MCP 服务已停用", "MCP server disabled");
+                    self.start_op(OpTag::AiMcpStatus);
+                }
+                Err(error) => self.toast_error(describe_error(&error)),
+            },
+        }
+    }
 
+    fn apply_ai_config(&mut self, config: &AIConfig) {
+        self.ai_config = Some(config.clone());
+        self.ai_protocol = if config.protocol.is_empty() {
+            "openai".into()
+        } else {
+            config.protocol.clone()
+        };
+        self.ai_auth_mode = config.auth_mode.clone();
+        self.ai_base_url = config.base_url.clone();
+        self.ai_model = config.model.clone();
+    }
+}
+impl UiApp {
     fn title_bar(&mut self, ui: &mut Ui<'_>) {
+        let maximized = ui.window_maximized();
         let lang = self.lang;
-        let focused = ui.window_focused();
         ui.row()
             .w_fill()
             .h(44)
-            .pl(14)
-            .pr(6)
+            .px(12)
             .gap(8)
             .items_center()
             .bg_surface()
             .drag_window()
             .children(|ui| {
-                ui.badge("HM").primary();
-                ui.text("HypoMux").font_semibold().text_size(15.0);
-                ui.badge("CPUI 0.4.0 · Phase 0").tone(Tone::Neutral);
-                if !focused {
-                    ui.text(tr(lang, "未聚焦", "unfocused")).text_sm().muted();
+                ui.badge("CPUI").primary();
+                ui.text("HypoMux").font_semibold();
+                ui.text("·").muted();
+                ui.text(self.page.label(lang)).muted();
+                let status = if self.connected() {
+                    format!(
+                        "{} · {}",
+                        tr(lang, "已连接", "connected"),
+                        self.handshake
+                            .as_ref()
+                            .map(|h| h.backend_version.clone())
+                            .unwrap_or_default()
+                    )
+                } else if self.backend_closed.is_some() {
+                    tr(lang, "后端已退出", "backend exited").to_string()
+                } else if self.backend_error.is_some() {
+                    tr(lang, "后端不可用", "backend unavailable").to_string()
+                } else {
+                    tr(lang, "启动中", "starting").to_string()
+                };
+                let badge = ui.badge(status);
+                if self.connected() {
+                    badge.success();
+                } else if self.backend_error.is_some() || self.backend_closed.is_some() {
+                    badge.danger();
+                } else {
+                    badge.warning();
                 }
                 ui.spacer();
+                if self.mutating > 0 {
+                    ui.badge(tr(lang, "写入中…", "writing…")).warning();
+                }
                 if ui
-                    .button(tr(lang, "EN", "中文"))
+                    .button("")
+                    .icon(if self.compact_nav {
+                        IconName::Sidebar
+                    } else {
+                        IconName::SidebarCollapsed
+                    })
+                    .icon_only()
                     .small()
                     .ghost()
                     .tab_stop(false)
-                    .tooltip(tr(lang, "切换界面语言", "Switch interface language"))
+                    .tooltip(tr(lang, "切换侧边栏", "Toggle sidebar"))
                     .clicked()
                 {
-                    self.lang = match lang {
-                        Lang::Zh => Lang::En,
-                        Lang::En => Lang::Zh,
-                    };
+                    self.compact_nav = !self.compact_nav;
+                }
+                if ui
+                    .button("")
+                    .icon(IconName::Refresh)
+                    .icon_only()
+                    .small()
+                    .ghost()
+                    .tab_stop(false)
+                    .tooltip(tr(lang, "刷新", "Refresh"))
+                    .clicked()
+                {
+                    self.refresh_all();
+                    self.load_page(self.page);
+                }
+                if ui
+                    .button(if lang == Lang::Zh { "EN" } else { "中" })
+                    .small()
+                    .ghost()
+                    .tab_stop(false)
+                    .tooltip(tr(lang, "切换语言", "Switch language"))
+                    .clicked()
+                {
+                    self.lang = lang.toggle();
                     self.lang_user_set = true;
                 }
                 let theme_icon = if self.dark {
@@ -829,17 +2791,31 @@ impl UiApp {
                 } else {
                     IconName::Moon
                 };
-                if icon_button(
-                    ui,
-                    theme_icon,
-                    tr(lang, "切换浅色/深色主题", "Toggle light/dark theme"),
-                ) {
+                if ui
+                    .button("")
+                    .icon(theme_icon)
+                    .icon_only()
+                    .small()
+                    .ghost()
+                    .tab_stop(false)
+                    .tooltip(tr(lang, "切换明暗主题", "Toggle light/dark"))
+                    .clicked()
+                {
                     self.dark = !self.dark;
                 }
-                if icon_button(ui, IconName::Minus, tr(lang, "最小化", "Minimize")) {
+                ui.separator();
+                if ui
+                    .button("")
+                    .icon(IconName::Minus)
+                    .icon_only()
+                    .small()
+                    .ghost()
+                    .tab_stop(false)
+                    .tooltip(tr(lang, "最小化", "Minimize"))
+                    .clicked()
+                {
                     ui.minimize_window();
                 }
-                let maximized = ui.window_maximized();
                 let max_button = ui
                     .button("")
                     .icon(if maximized {
@@ -848,8 +2824,8 @@ impl UiApp {
                         IconName::WindowMaximize
                     })
                     .icon_only()
-                    .ghost()
                     .small()
+                    .ghost()
                     .tab_stop(false)
                     .maximize_button()
                     .tooltip(if maximized {
@@ -860,7 +2836,17 @@ impl UiApp {
                 if max_button.clicked() {
                     ui.set_window_maximized(!maximized);
                 }
-                if icon_button(ui, IconName::Close, tr(lang, "关闭", "Close")) {
+                if ui
+                    .button("")
+                    .icon(IconName::Close)
+                    .icon_only()
+                    .small()
+                    .ghost()
+                    .tab_stop(false)
+                    .tooltip(tr(lang, "关闭", "Close"))
+                    .clicked()
+                {
+                    self.hide_pending = false;
                     ui.request_close();
                 }
             });
@@ -868,1143 +2854,190 @@ impl UiApp {
 
     fn sidebar(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
-        let connected = self.connected();
-        let has_client = self.client.is_some();
-        let failed = self.backend_error.is_some() || self.backend_closed.is_some();
-        let pid = self.backend_pid;
-        let connect_ms = self.connect_ms;
-        let blocked_count = self.blocked.as_ref().map(|b| b.entries.len()).unwrap_or(0);
+        let width = if self.compact_nav { 58.0 } else { 214.0 };
+        let mut target = self.page;
         ui.column()
-            .w(216)
+            .w(width)
             .h_fill()
-            .p(12)
-            .gap(4)
-            .bg_muted()
+            .p(8)
+            .gap(2)
+            .bg_surface()
             .children(|ui| {
-                ui.sidebar_label(tr(lang, "工作区", "WORKSPACE"));
-                let mut page = self.page;
-                let entries = [
-                    (
+                if self.compact_nav {
+                    for page in Page::ALL {
+                        let button = ui
+                            .button("")
+                            .icon(page.icon())
+                            .icon_only()
+                            .ghost()
+                            .w_fill()
+                            .tab_stop(true)
+                            .tooltip(page.label(lang));
+                        if button.clicked() && target != page {
+                            target = page;
+                        }
+                    }
+                } else {
+                    ui.sidebar_label(tr(lang, "工作台", "Workspace"));
+                    for page in [
                         Page::Overview,
-                        IconName::Home,
-                        tr(lang, "概览", "Overview"),
-                    ),
-                    (
+                        Page::Connections,
                         Page::Blocked,
-                        IconName::Shield,
-                        tr(lang, "拦截域名", "Blocked Domains"),
-                    ),
-                    (Page::Routing, IconName::Globe, tr(lang, "路由", "Routing")),
-                    (
-                        Page::Settings,
-                        IconName::Settings,
-                        tr(lang, "设置与外观", "Settings & Appearance"),
-                    ),
-                ];
-                for (value, icon, label) in entries {
-                    let item = ui.sidebar_item(&mut page, value, label).icon(icon);
-                    if value == Page::Blocked && blocked_count > 0 {
-                        item.badge(blocked_count);
+                        Page::Routing,
+                        Page::RuleSets,
+                    ] {
+                        let item = ui
+                            .sidebar_item(&mut target, page, page.label(lang))
+                            .icon(page.icon());
+                        if page == Page::Blocked {
+                            if let Some(snapshot) = &self.blocked {
+                                if !snapshot.entries.is_empty() {
+                                    item.badge(snapshot.entries.len());
+                                }
+                            }
+                        }
+                    }
+                    ui.sidebar_label(tr(lang, "网络与工具", "Network & Tools"));
+                    for page in [
+                        Page::Diagnostics,
+                        Page::Health,
+                        Page::Mtu,
+                        Page::Nat,
+                        Page::Ai,
+                    ] {
+                        ui.sidebar_item(&mut target, page, page.label(lang))
+                            .icon(page.icon());
+                    }
+                    ui.sidebar_label(tr(lang, "应用", "Application"));
+                    for page in [Page::Settings, Page::Appearance, Page::About] {
+                        ui.sidebar_item(&mut target, page, page.label(lang))
+                            .icon(page.icon());
                     }
                 }
-                self.page = page;
-
                 ui.spacer();
                 ui.separator();
-                if connected {
-                    ui.badge(tr(lang, "后端已连接", "Backend connected")).success();
-                } else if failed {
-                    ui.badge(tr(lang, "后端不可用", "Backend unavailable")).danger();
-                } else if has_client {
-                    ui.badge(tr(lang, "后端已退出", "Backend exited")).danger();
-                } else {
-                    ui.badge(tr(lang, "正在连接…", "Connecting…")).tone(Tone::Neutral);
-                }
-                if let Some(pid) = pid {
-                    ui.text(format!("PID {pid} · JSONL stdio"))
-                        .text_sm()
+                if self.compact_nav {
+                    ui.text("H")
+                        .font_bold()
                         .muted()
-                        .mono();
-                }
-                if let Some(ms) = connect_ms {
-                    ui.text(format!(
-                        "{} {ms} ms",
-                        tr(lang, "握手", "Handshake")
-                    ))
-                    .text_sm()
-                    .muted();
-                }
-                let data_dir = std::env::var("HYPOMUX_DATA_DIR")
-                    .unwrap_or_else(|_| tr(lang, "平台默认目录", "platform default").into());
-                ui.text(format!(
-                    "{} {data_dir}",
-                    tr(lang, "配置目录", "Data dir")
-                ))
-                .text_sm()
-                .muted()
-                .truncate();
-            });
-    }
-
-    // -- pages --------------------------------------------------------------
-
-    fn page_overview(&mut self, ui: &mut Ui<'_>) {
-        let lang = self.lang;
-        let connected = self.connected();
-        let busy_ping = self.inflight.contains(&LoadKind::Ping);
-        let busy_engine = self.inflight.contains(&LoadKind::Engine);
-        let backend_error = self.backend_error.clone();
-        let backend_closed = self.backend_closed.clone();
-        let last_error = self.last_error.clone();
-        let handshake = self.handshake.clone();
-        let connect_ms = self.connect_ms;
-        let last_ping_ms = self.last_ping_ms;
-        let request_count = self.request_count;
-        let latencies = self.latencies.clone();
-        let engine = self.engine.clone();
-        let engine_err = self.engine_err.clone();
-        let engine_unavailable = self.engine_unavailable;
-        let adapters = self.adapters.clone();
-        let adapters_err = self.adapters_err.clone();
-        let settings = self.settings.clone();
-        let settings_err = self.settings_err.clone();
-        let events: Vec<EventLogEntry> = self.events.iter().cloned().collect();
-
-        ui.scroll()
-            .w_fill()
-            .h_fill()
-            .p(20)
-            .gap(14)
-            .children(|ui| {
-                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    ui.title(tr(lang, "概览", "Overview"));
-                    ui.text(tr(
-                        lang,
-                        "真实 Go 无头后端 · stdio JSONL IPC",
-                        "Real Go headless backend · stdio JSONL IPC",
-                    ))
-                    .muted();
-                    ui.spacer();
-                    if ui
-                        .button(tr(lang, "全部刷新", "Refresh all"))
-                        .icon(IconName::Refresh)
-                        .disabled(!connected)
-                        .clicked()
-                    {
-                        self.refresh_all();
-                    }
-                    if ui
-                        .button(if busy_ping {
-                            tr(lang, "Ping 中…", "Pinging…")
-                        } else {
-                            "Ping"
-                        })
-                        .icon(IconName::Play)
-                        .outline()
-                        .disabled(!connected || busy_ping)
-                        .clicked()
-                    {
-                        self.start_load(LoadKind::Ping);
-                    }
-                });
-
-                if let Some(error) = backend_error.clone() {
-                    ui.alert(error)
-                        .title(tr(lang, "后端启动失败", "Backend failed to start"))
-                        .danger();
-                    if ui
-                        .button(tr(lang, "重试连接", "Retry connection"))
-                        .primary()
-                        .clicked()
-                    {
-                        self.restart_backend();
-                    }
-                } else if let Some(closed) = backend_closed.clone() {
-                    ui.alert(closed)
-                        .title(tr(lang, "后端已退出", "Backend exited"))
-                        .danger();
-                    if ui
-                        .button(tr(lang, "重新启动后端", "Restart backend"))
-                        .primary()
-                        .clicked()
-                    {
-                        self.restart_backend();
-                    }
-                }
-                if let Some(error) = last_error.clone() {
-                    if backend_error.is_none() && backend_closed.is_none() {
-                        ui.alert(error)
-                            .title(tr(lang, "最近一次错误", "Last error"))
-                            .danger();
-                    }
-                }
-
-                // Backend handshake card.
-                ui.card().children(|ui| {
-                    ui.heading(tr(lang, "后端握手", "Backend handshake"));
-                    if let Some(hs) = handshake.clone() {
-                        ui.row().gap(8).children(|ui| {
-                            ui.badge(tr(lang, "已握手", "Handshaken")).success();
-                            ui.badge(format!("protocol v{}", hs.protocol_version)).primary();
-                            ui.badge(format!("{} methods", hs.methods.len()));
-                            ui.badge(format!("{} events", hs.events.len()));
-                        });
-                        kv(ui, tr(lang, "后端版本", "Backend version"), &hs.backend_version);
-                        kv(ui, "Go", &hs.go_version);
-                        kv(ui, tr(lang, "平台", "OS / Arch"), format!("{} / {}", hs.os, hs.arch));
-                        kv(ui, "PID", hs.pid);
-                        kv(ui, tr(lang, "启动时间", "Started at"), &hs.started_at);
-                        kv(ui, tr(lang, "配置文件", "Config path"), &hs.config_path);
-                    } else {
-                        ui.row().gap(8).items_center().children(|ui| {
-                            ui.spinner().size(16.0);
-                            ui.text(tr(lang, "等待后端握手…", "Waiting for backend handshake…"))
-                                .muted();
-                        });
-                    }
-                    let ping_latency = last_ping_ms
-                        .or_else(|| latencies.get(&LoadKind::Ping).copied())
-                        .map(|ms| format!("{ms} ms"))
-                        .unwrap_or_else(|| "—".into());
-                    let mut lat = String::new();
-                    for (kind, ms) in &latencies {
-                        if !lat.is_empty() {
-                            lat.push_str(" · ");
-                        }
-                        lat.push_str(&format!("{} {ms}ms", kind.label()));
-                    }
-                    if lat.is_empty() {
-                        lat.push('—');
-                    }
-                    kv(
-                        ui,
-                        tr(lang, "握手耗时", "Handshake time"),
-                        connect_ms
-                            .map(|ms| format!("{ms} ms"))
-                            .unwrap_or_else(|| "—".into()),
-                    );
-                    kv(ui, tr(lang, "最近 Ping 延迟", "Last ping latency"), ping_latency);
-                    kv(ui, tr(lang, "已完成请求", "Requests completed"), request_count);
-                    kv(ui, tr(lang, "各请求耗时", "Per-request latency"), lat);
-                });
-
-                // Engine card.
-                ui.card().children(|ui| {
-                    ui.row().w_fill().items_center().gap(8).children(|ui| {
-                        ui.heading(tr(lang, "引擎状态", "Engine status"));
-                        ui.spacer();
-                        if busy_engine {
-                            ui.spinner().size(16.0);
-                            ui.text(tr(lang, "查询中…", "Querying…")).text_sm().muted();
-                        }
-                    });
-                    if let Some(error) = engine_err.clone() {
-                        if engine_unavailable {
-                            ui.alert(error)
-                                .title("HypoMuxCore unavailable (code -32010)")
-                                .warning();
-                        } else {
-                            ui.alert(error)
-                                .title(tr(lang, "engine.snapshot 失败", "engine.snapshot failed"))
-                                .danger();
-                        }
-                        if ui
-                            .button(tr(lang, "重试", "Retry"))
-                            .outline()
-                            .small()
-                            .disabled(!connected || busy_engine)
-                            .clicked()
-                        {
-                            self.start_load(LoadKind::Engine);
-                        }
-                    } else if let Some(engine) = engine.clone() {
-                        ui.row().gap(8).children(|ui| {
-                            ui.badge(engine.phase.clone()).primary();
-                            ui.badge(format!("mode {}", engine.mode));
-                            if engine.weighted {
-                                ui.badge("weighted").tone(Tone::Neutral);
-                            }
-                            if let Some(strategy) = &engine.strategy {
-                                ui.badge(strategy.clone()).tone(Tone::Neutral);
-                            }
-                            if engine.core_connected {
-                                ui.badge(tr(lang, "Core 已连接", "Core connected")).success();
-                            } else {
-                                ui.badge(tr(lang, "Core 未连接", "Core disconnected")).warning();
-                            }
-                            if engine.core_elevated {
-                                ui.badge("elevated").warning();
-                            }
-                            if engine.ipv4_only_fallback {
-                                ui.badge("IPv4-only fallback").warning();
-                            }
-                        });
-                        kv(
-                            ui,
-                            tr(lang, "Core 版本", "Core version"),
-                            engine.core_version.clone().unwrap_or_else(|| "—".into()),
-                        );
-                        if let Some(reason) = &engine.reason {
-                            kv(ui, tr(lang, "原因", "Reason"), reason);
-                        }
-                        kv(
-                            ui,
-                            tr(lang, "下载 / 上传", "Download / upload"),
-                            format!(
-                                "{} / {}",
-                                format_bps(engine.download_bps),
-                                format_bps(engine.upload_bps)
-                            ),
-                        );
-                        kv(ui, tr(lang, "连接数", "Connections"), engine.connections);
-                        kv(
-                            ui,
-                            tr(lang, "会话流量", "Session bytes"),
-                            format!(
-                                "{} ({} B)",
-                                format_bytes(engine.session_bytes),
-                                engine.session_bytes
-                            ),
-                        );
-                        if let Some(profile) = &engine.tcp_profile {
-                            kv(ui, "TCP profile", profile);
-                        }
-                        kv(ui, tr(lang, "采样时间", "Sampled at"), &engine.sampled_at);
-                    } else {
-                        ui.text(if busy_engine {
-                            tr(
-                                lang,
-                                "首次探测 engine.snapshot 时若 Core 服务未运行，约需 8 秒返回 -32010…",
-                                "The first engine.snapshot probe waits about 8 s for the Core service before returning -32010…",
-                            )
-                        } else {
-                            tr(lang, "暂无引擎数据", "No engine data yet")
-                        })
-                        .muted();
-                    }
-                });
-
-                // Settings summary.
-                ui.card().children(|ui| {
-                    ui.heading(tr(lang, "设置摘要", "Settings snapshot"));
-                    if let Some(error) = settings_err.clone() {
-                        ui.alert(error)
-                            .title(tr(lang, "settings.snapshot 失败", "settings.snapshot failed"))
-                            .danger();
-                    } else if let Some(snapshot) = settings.clone() {
-                        let s = &snapshot.settings;
-                        if let Some(error) = &snapshot.startup_error {
-                            ui.alert(error.clone())
-                                .title(tr(lang, "配置加载告警", "Config startup error"))
-                                .warning();
-                        }
-                        ui.row().gap(8).children(|ui| {
-                            ui.badge(format!("mode {}", s.mode)).primary();
-                            ui.badge(format!("language {}", s.language));
-                            ui.badge(format!("SOCKS :{}", s.socks_port)).tone(Tone::Neutral);
-                            ui.badge(format!("HTTP :{}", s.http_port)).tone(Tone::Neutral);
-                            if s.strict_route {
-                                ui.badge("strict_route").warning();
-                            }
-                            if s.blocked_domain_bypass {
-                                ui.badge("blocked_domain_bypass").tone(Tone::Neutral);
-                            }
-                            if s.blocked_domain_expiry {
-                                ui.badge("blocked_domain_expiry").tone(Tone::Neutral);
-                            }
-                        });
-                        kv(ui, tr(lang, "默认出口", "Default outbound"), &s.default_outbound);
-                        kv(
-                            ui,
-                            tr(lang, "已选网卡", "Selected adapters"),
-                            if s.selected_adapter_ids.is_empty() {
-                                "—".into()
-                            } else {
-                                s.selected_adapter_ids.join(", ")
-                            },
-                        );
-                        kv(
-                            ui,
-                            tr(lang, "路由规则", "Routing rules"),
-                            s.routing_rules.len(),
-                        );
-                        kv(ui, tr(lang, "DNS 服务器", "DNS server"), &s.dns_server);
-                    } else {
-                        ui.text(tr(lang, "暂无设置数据", "No settings yet")).muted();
-                    }
-                });
-
-                // Adapters table.
-                ui.card().children(|ui| {
-                    ui.row().w_fill().items_center().gap(8).children(|ui| {
-                        ui.heading(tr(lang, "网卡", "Adapters"));
-                        ui.badge(format!("{}", adapters.len())).tone(Tone::Neutral);
-                        ui.spacer();
-                        if ui
-                            .button(tr(lang, "刷新网卡", "Refresh adapters"))
-                            .outline()
-                            .small()
-                            .disabled(!connected)
-                            .clicked()
-                        {
-                            self.start_load(LoadKind::Adapters);
-                        }
-                    });
-                    if let Some(error) = adapters_err.clone() {
-                        ui.alert(error)
-                            .title(tr(lang, "adapter.list 失败", "adapter.list failed"))
-                            .danger();
-                    } else if adapters.is_empty() {
-                        ui.empty(tr(lang, "没有网卡数据", "No adapters reported"))
-                            .icon(IconName::Server)
-                            .description(tr(
-                                lang,
-                                "后端 adapter.list 返回空列表。",
-                                "The backend adapter.list returned an empty list.",
-                            ));
-                    } else {
-                        let columns = [
-                            TableColumn::new(tr(lang, "名称", "Name")).w_fill(),
-                            TableColumn::new(tr(lang, "地址", "Address")).w(180),
-                            TableColumn::new(tr(lang, "类型", "Kind")).w(100),
-                            TableColumn::new(tr(lang, "选中", "Selected")).w(90),
-                            TableColumn::new(tr(lang, "权重", "Weight")).w(80),
-                            TableColumn::new(tr(lang, "状态", "Operational")).w(120),
-                        ];
-                        ui.table(&columns, adapters.len()).h(220).show(|row, index| {
-                            let adapter = &adapters[index];
-                            row.text(adapter.name.clone()).text_sm();
-                            row.text(adapter.address.clone()).mono().text_sm();
-                            row.text(adapter.kind.clone()).text_sm().muted();
-                            row.cell(|ui| {
-                                if adapter.selected {
-                                    ui.badge(tr(lang, "已选", "Yes")).success();
-                                } else {
-                                    ui.text("—").muted();
-                                }
-                            });
-                            row.text(adapter.weight).text_sm();
-                            row.cell(|ui| {
-                                if adapter.operational {
-                                    ui.badge(tr(lang, "在线", "Up")).success();
-                                } else {
-                                    ui.badge(tr(lang, "离线", "Down")).danger();
-                                }
-                            });
-                        });
-                    }
-                });
-
-                // Event log.
-                ui.card().children(|ui| {
-                    ui.row().w_fill().items_center().gap(8).children(|ui| {
-                        ui.heading(tr(lang, "事件日志", "Event log"));
-                        ui.badge(format!("{}", events.len())).tone(Tone::Neutral);
-                        ui.spacer();
-                        ui.text(tr(
-                            lang,
-                            "最新在前 · 最多保留 50 条",
-                            "Newest first · last 50 kept",
-                        ))
+                        .w_fill()
+                        .text_align(cpui::Align::Center);
+                } else {
+                    let phase = self
+                        .engine
+                        .as_ref()
+                        .map(|engine| engine.phase.clone())
+                        .or_else(|| self.tray_status.as_ref().map(|tray| tray.phase.clone()))
+                        .unwrap_or_else(|| "unknown".into());
+                    ui.text(format!("{}: {phase}", tr(lang, "引擎", "Engine")))
                         .text_sm()
                         .muted();
-                    });
-                    if events.is_empty() {
-                        ui.text(tr(
-                            lang,
-                            "尚无后端推送事件。移除拦截域名时会收到 blockedDomains.changed。",
-                            "No backend events yet. Removing a blocked domain emits blockedDomains.changed.",
-                        ))
-                        .muted();
-                    } else {
-                        for entry in &events {
-                            ui.column().w_fill().gap(2).children(|ui| {
-                                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                                    ui.badge(format!("#{}", entry.seq)).tone(Tone::Neutral);
-                                    ui.text(entry.topic.clone()).mono().text_sm();
-                                    ui.spacer();
-                                    ui.text(entry.emitted_at.clone()).text_sm().muted();
-                                });
-                                ui.text(entry.summary.clone())
-                                    .text_sm()
-                                    .muted()
-                                    .w_fill()
-                                    .truncate();
-                            });
-                        }
-                    }
-                });
-            });
-    }
-
-    fn page_blocked(&mut self, ui: &mut Ui<'_>) {
-        let lang = self.lang;
-        let connected = self.connected();
-        let mutating = self.mutating;
-        let loading = self.inflight.contains(&LoadKind::Blocked);
-        let entries = self
-            .blocked
-            .as_ref()
-            .map(|snapshot| snapshot.entries.clone())
-            .unwrap_or_default();
-        let enabled = self.blocked.as_ref().map(|snapshot| snapshot.enabled);
-        let use_expiry = self.blocked.as_ref().map(|snapshot| snapshot.use_expiry);
-        let blocked_err = self.blocked_err.clone();
-        let mut do_remove: Option<(String, String)> = None;
-        let mut do_refresh = false;
-        let mut open_clear = false;
-        let mut confirmed_clear = false;
-
-        ui.scroll()
-            .w_fill()
-            .h_fill()
-            .p(20)
-            .gap(14)
-            .children(|ui| {
-                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    ui.title(tr(lang, "拦截域名", "Blocked Domains"));
-                    ui.badge(format!("{}", entries.len())).primary();
-                    if let Some(enabled) = enabled {
-                        if enabled {
-                            ui.badge(tr(lang, "规则已启用", "Rule enabled")).success();
-                        } else {
-                            ui.badge(tr(lang, "规则未启用", "Rule disabled"))
-                                .tone(Tone::Neutral);
-                        }
-                    }
-                    if let Some(use_expiry) = use_expiry {
-                        ui.badge(if use_expiry {
-                            tr(lang, "到期自动解除", "Use expiry")
-                        } else {
-                            tr(lang, "无到期时间", "No expiry")
-                        })
-                        .tone(Tone::Neutral);
-                    }
-                    ui.spacer();
-                    if ui
-                        .button(tr(lang, "刷新", "Refresh"))
-                        .icon(IconName::Refresh)
-                        .outline()
-                        .disabled(!connected || loading)
-                        .clicked()
-                    {
-                        do_refresh = true;
-                    }
-                    if ui
-                        .button(tr(lang, "全部清除", "Clear all"))
-                        .icon(IconName::Trash)
-                        .danger()
-                        .disabled(!connected || entries.is_empty() || mutating)
-                        .clicked()
-                    {
-                        open_clear = true;
-                    }
-                });
-
-                ui.alert(tr(
-                    lang,
-                    "本页由真实后端方法 blockedDomains.list / blockedDomains.remove / blockedDomains.clear 驱动；写操作完成后由 blockedDomains.changed 事件刷新表格。",
-                    "This page is driven by the real backend methods blockedDomains.list / blockedDomains.remove / blockedDomains.clear; after a mutation the blockedDomains.changed event refreshes the table.",
-                ))
-                .title(tr(lang, "真实数据 · 真实变更", "Real data · real mutations"))
-                .primary();
-
-                if let Some(error) = blocked_err.clone() {
-                    ui.alert(error)
-                        .title(tr(lang, "blockedDomains 请求失败", "blockedDomains request failed"))
-                        .danger();
-                }
-
-                ui.row().w_fill().gap(8).items_center().children(|ui| {
-                    ui.text_input(&mut self.blocked_filter)
-                        .placeholder(tr(
-                            lang,
-                            "按域名或网卡过滤…",
-                            "Filter by domain or adapter…",
-                        ))
-                        .icon(IconName::Search)
-                        .clearable()
-                        .w(340);
-                    let filter = self.blocked_filter.trim().to_lowercase();
-                    let shown = entries
-                        .iter()
-                        .filter(|entry| {
-                            filter.is_empty()
-                                || entry.domain.to_lowercase().contains(&filter)
-                                || entry.adapter.to_lowercase().contains(&filter)
-                        })
-                        .count();
-                    ui.text(format!(
-                        "{} {shown} / {}",
-                        tr(lang, "显示", "Showing"),
-                        entries.len()
-                    ))
-                    .text_sm()
-                    .muted();
-                    if loading || mutating {
-                        ui.spinner().size(16.0);
-                    }
-                });
-
-                if open_clear {
-                    ui.open_dialog("clear-blocked");
-                }
-                if ui
-                    .alert_dialog(
-                        "clear-blocked",
-                        tr(lang, "清除全部拦截域名？", "Clear all blocked domains?"),
-                    )
-                    .description(tr(
-                        lang,
-                        "将调用 blockedDomains.clear 删除全部拦截记录，此操作不可撤销。",
-                        "This calls blockedDomains.clear and removes every blocked entry. It cannot be undone.",
-                    ))
-                    .confirm(tr(lang, "全部清除", "Clear all"))
-                    .cancel(tr(lang, "取消", "Cancel"))
-                    .danger()
-                    .confirmed()
-                {
-                    confirmed_clear = true;
-                }
-
-                let filter = self.blocked_filter.trim().to_lowercase();
-                let visible: Vec<BlockedDomainEntry> = entries
-                    .iter()
-                    .filter(|entry| {
-                        filter.is_empty()
-                            || entry.domain.to_lowercase().contains(&filter)
-                            || entry.adapter.to_lowercase().contains(&filter)
-                    })
-                    .cloned()
-                    .collect();
-
-                if entries.is_empty() {
-                    ui.empty(tr(lang, "没有拦截域名", "No blocked domains"))
-                        .icon(IconName::Shield)
-                        .description(tr(
-                            lang,
-                            "后端 blockedDomains.list 返回了空列表。",
-                            "The backend blockedDomains.list returned an empty list.",
-                        ));
-                } else if visible.is_empty() {
-                    ui.empty(tr(lang, "没有匹配项", "No matches"))
-                        .icon(IconName::Search)
-                        .description(tr(
-                            lang,
-                            "请调整过滤条件。",
-                            "Adjust the filter text.",
-                        ));
-                } else {
-                    let can_mutate = connected && !mutating;
-                    let columns = [
-                        TableColumn::new(tr(lang, "域名", "Domain")).w_fill(),
-                        TableColumn::new(tr(lang, "网卡", "Adapter")).w(150),
-                        TableColumn::new(tr(lang, "剩余时间", "Remaining")).w(130),
-                        TableColumn::new(tr(lang, "到期时间", "Expires at")).w(210),
-                        TableColumn::new(tr(lang, "操作", "Action")).w(110),
-                    ];
-                    ui.table(&columns, visible.len()).h(340).show(|row, index| {
-                        let entry = &visible[index];
-                        row.text(entry.domain.clone()).mono().text_sm();
-                        row.text(entry.adapter.clone()).text_sm().muted();
-                        row.text(format_remaining(entry, lang)).text_sm();
-                        row.text(entry.expires_at.clone()).text_sm().muted();
-                        row.cell(|ui| {
-                            if ui
-                                .button(tr(lang, "移除", "Remove"))
-                                .small()
-                                .danger()
-                                .disabled(!can_mutate)
-                                .clicked()
-                            {
-                                do_remove = Some((entry.adapter.clone(), entry.domain.clone()));
-                            }
-                        });
-                    });
-                }
-            });
-
-        if do_refresh {
-            self.start_load(LoadKind::Blocked);
-        }
-        if confirmed_clear {
-            self.start_clear();
-        }
-        if let Some((adapter, domain)) = do_remove {
-            self.start_remove(adapter, domain);
-        }
-    }
-
-    fn page_routing(&mut self, ui: &mut Ui<'_>) {
-        let lang = self.lang;
-        let connected = self.connected();
-        let loading = self.inflight.contains(&LoadKind::Routing);
-        let routing = self.routing.clone();
-        let routing_err = self.routing_err.clone();
-        let mut do_refresh = false;
-
-        ui.scroll()
-            .w_fill()
-            .h_fill()
-            .p(20)
-            .gap(14)
-            .children(|ui| {
-                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    ui.title(tr(lang, "路由", "Routing"));
-                    ui.spacer();
-                    if ui
-                        .button(tr(lang, "刷新路由", "Refresh routing"))
-                        .icon(IconName::Refresh)
-                        .outline()
-                        .disabled(!connected || loading)
-                        .clicked()
-                    {
-                        do_refresh = true;
-                    }
-                });
-
-                if let Some(error) = routing_err.clone() {
-                    ui.alert(error)
-                        .title(tr(lang, "routing.snapshot 失败", "routing.snapshot failed"))
-                        .danger();
-                }
-
-                if let Some(snapshot) = routing.clone() {
-                    if snapshot.restart_required {
-                        let mut description = String::new();
-                        if let Some(reason) = &snapshot.restart_reason {
-                            description.push_str(reason);
-                            description.push_str(" · ");
-                        }
-                        description.push_str(tr(
-                            lang,
-                            "路由变更需要重启引擎后生效（Phase 0 无写入接口）。",
-                            "Routing changes take effect after an engine restart (read-only in Phase 0).",
-                        ));
-                        ui.alert(description)
-                            .title(tr(lang, "需要重启引擎", "Restart required"))
-                            .warning();
-                    }
-
-                    ui.card().children(|ui| {
-                        ui.heading(tr(lang, "路由快照", "Routing snapshot"));
-                        kv_mono(ui, tr(lang, "修订", "Revision"), &snapshot.revision);
-                        ui.row().w_fill().gap(12).items_start().children(|ui| {
-                            ui.text(tr(lang, "匹配顺序", "Match order")).muted().w(190);
-                            ui.flow().gap(6).children(|ui| {
-                                if snapshot.match_order.is_empty() {
-                                    ui.text("—").muted();
-                                } else {
-                                    for item in &snapshot.match_order {
-                                        ui.badge(item.clone()).primary();
-                                    }
-                                }
-                            });
-                        });
-                        ui.row().w_fill().gap(12).items_start().children(|ui| {
-                            ui.text(tr(lang, "出口列表", "Outbounds")).muted().w(190);
-                            ui.flow().gap(6).children(|ui| {
-                                if snapshot.outbounds.is_empty() {
-                                    ui.text("—").muted();
-                                } else {
-                                    for outbound in &snapshot.outbounds {
-                                        ui.badge(format!("{} · {}", outbound.id, outbound.label))
-                                            .tone(Tone::Neutral);
-                                    }
-                                }
-                            });
-                        });
-                        kv(
-                            ui,
-                            tr(lang, "规则数量", "Rule count"),
-                            snapshot.rules.len(),
-                        );
-                    });
-
-                    ui.card().children(|ui| {
-                        ui.row().w_fill().items_center().gap(8).children(|ui| {
-                            ui.heading(tr(lang, "路由规则", "Routing rules"));
-                            ui.badge(format!("{}", snapshot.rules.len())).tone(Tone::Neutral);
-                        });
-                        ui.text_input(&mut self.routing_filter)
-                            .placeholder(tr(
-                                lang,
-                                "按匹配值 / 出口 / 类型过滤…",
-                                "Filter by value / outbound / type…",
-                            ))
-                            .icon(IconName::Search)
-                            .clearable()
-                            .w(340);
-                        let filter = self.routing_filter.trim().to_lowercase();
-                        let visible: Vec<_> = snapshot
-                            .rules
-                            .iter()
-                            .filter(|rule| {
-                                filter.is_empty()
-                                    || rule.value.to_lowercase().contains(&filter)
-                                    || rule.outbound.to_lowercase().contains(&filter)
-                                    || rule.match_type.to_lowercase().contains(&filter)
-                            })
-                            .cloned()
-                            .collect();
-                        if visible.is_empty() {
-                            ui.empty(tr(lang, "没有匹配的路由规则", "No matching routing rules"))
-                                .icon(IconName::Filter)
-                                .description(tr(
-                                    lang,
-                                    "调整过滤条件，或后端没有配置规则。",
-                                    "Adjust the filter, or the backend has no configured rules.",
-                                ));
-                        } else {
-                            let columns = [
-                                TableColumn::new(tr(lang, "优先级", "Priority")).w(90),
-                                TableColumn::new(tr(lang, "匹配类型", "Match type")).w(130),
-                                TableColumn::new(tr(lang, "匹配值", "Value")).w_fill(),
-                                TableColumn::new(tr(lang, "出口", "Outbound")).w(170),
-                                TableColumn::new(tr(lang, "状态", "State")).w(100),
-                            ];
-                            ui.table(&columns, visible.len()).h(320).show(|row, index| {
-                                let rule = &visible[index];
-                                row.text(rule.priority).text_sm();
-                                row.text(rule.match_type.clone()).text_sm().muted();
-                                row.text(rule.value.clone()).mono().text_sm();
-                                row.text(rule.outbound.clone()).text_sm();
-                                row.cell(|ui| {
-                                    if rule.disabled {
-                                        ui.badge(tr(lang, "已禁用", "Disabled")).warning();
-                                    } else {
-                                        ui.badge(tr(lang, "启用", "Enabled")).success();
-                                    }
-                                });
-                            });
-                        }
-                    });
-                } else if loading {
-                    ui.row().gap(8).items_center().children(|ui| {
-                        ui.spinner().size(16.0);
-                        ui.text(tr(lang, "正在读取 routing.snapshot…", "Loading routing.snapshot…"))
+                    if let Some(handshake) = &self.handshake {
+                        ui.text(format!("PID {}", handshake.pid))
+                            .text_sm()
+                            .mono()
                             .muted();
-                    });
-                } else {
-                    ui.empty(tr(lang, "暂无路由数据", "No routing data"))
-                        .icon(IconName::Globe)
-                        .description(tr(
-                            lang,
-                            "点击“刷新路由”从后端读取 routing.snapshot。",
-                            "Click “Refresh routing” to read routing.snapshot from the backend.",
-                        ));
+                    } else {
+                        ui.text(tr(lang, "等待后端…", "Waiting for backend…"))
+                            .text_sm()
+                            .muted();
+                    }
+                    if let Some(ms) = self.last_ping_ms {
+                        ui.text(format!("ping {ms} ms · {} req", self.request_count))
+                            .text_sm()
+                            .muted();
+                    }
                 }
             });
-
-        if do_refresh {
-            self.start_load(LoadKind::Routing);
+        if target != self.page {
+            self.page = target;
+            self.last_loaded_page = None;
         }
     }
 
-    fn page_settings(&mut self, ui: &mut Ui<'_>) {
+    fn page_banner(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
-        let connected = self.connected();
-        let loading = self.inflight.contains(&LoadKind::Settings);
-        let settings = self.settings.clone();
-        let settings_err = self.settings_err.clone();
-        let appearance = self.appearance.clone();
-        let appearance_err = self.appearance_err.clone();
-        let startup_error = settings
-            .as_ref()
-            .and_then(|snapshot| snapshot.startup_error.clone());
-        let mut do_refresh = false;
-        let mut copied_config = false;
-
-        ui.scroll()
-            .w_fill()
-            .h_fill()
-            .p(20)
-            .gap(14)
-            .children(|ui| {
-                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    ui.title(tr(lang, "设置与外观", "Settings & Appearance"));
-                    ui.spacer();
-                    if ui
-                        .button(tr(lang, "刷新设置", "Refresh settings"))
-                        .icon(IconName::Refresh)
-                        .outline()
-                        .disabled(!connected || loading)
-                        .clicked()
-                    {
-                        do_refresh = true;
-                    }
-                });
-
-                // Chinese IME manual test card: placed first so the field and
-                // live counters are visible without scrolling.
-                ui.card().children(|ui| {
-                    ui.heading(tr(
-                        lang,
-                        "中文输入法（IME）最小测试",
-                        "Chinese IME smoke test",
-                    ));
-                    ui.text(tr(
-                        lang,
-                        "下面是一个真实的 CPUI 文本输入框。请切换到中文输入法，组合输入并在候选窗中选词提交到输入框；下方计数会实时更新，用于记录中文 IME 组合输入是否可用。",
-                        "This is a real CPUI text input. Switch to a Chinese IME, compose text, and commit a candidate into the field; the counters below update live so the manual IME check can be recorded.",
-                    ))
-                    .text_sm()
-                    .muted();
-                    let response = ui
-                        .text_input(&mut self.ime_text)
-                        .placeholder(tr(
-                            lang,
-                            "在此输入中文测试 IME 组合输入…（回车提交计数）",
-                            "Type here to test IME composition… (press Enter to count a submit)",
-                        ))
-                        .w_fill()
-                        .icon(IconName::Edit)
-                        .clearable()
-                        .response();
-                    if response.changed() {
-                        self.ime_changes += 1;
-                    }
-                    if response.submitted() {
-                        self.ime_submits += 1;
-                        self.ime_last_submitted = self.ime_text.clone();
-                    }
-                    ui.row().gap(8).items_center().children(|ui| {
-                        ui.badge(format!(
-                            "{} {}",
-                            tr(lang, "字符数", "Chars"),
-                            self.ime_text.chars().count()
-                        ))
-                        .tone(Tone::Neutral);
-                        ui.badge(format!(
-                            "{} {}",
-                            tr(lang, "UTF-8 字节", "UTF-8 bytes"),
-                            self.ime_text.len()
-                        ))
-                        .tone(Tone::Neutral);
-                        ui.badge(format!(
-                            "{} {}",
-                            tr(lang, "编辑事件", "Edit events"),
-                            self.ime_changes
-                        ))
-                        .tone(Tone::Neutral);
-                        ui.badge(format!(
-                            "{} {}",
-                            tr(lang, "提交次数", "Submits"),
-                            self.ime_submits
-                        ))
-                        .primary();
-                    });
-                    kv(
-                        ui,
-                        tr(lang, "最近一次提交", "Last submitted"),
-                        if self.ime_last_submitted.is_empty() {
-                            "—".into()
-                        } else {
-                            self.ime_last_submitted.clone()
-                        },
-                    );
-                    kv(
-                        ui,
-                        tr(lang, "手工验证记录", "Manual check log"),
-                        tr(
-                            lang,
-                            "（由测试者在 docs/cpui-phase0.md 中填写：输入法、组合串、候选词、最终文本）",
-                            "(Filled in by the tester in docs/cpui-phase0.md: IME, composition, candidate, final text)",
-                        ),
-                    );
-                });
-
-                if let Some(error) = startup_error.clone() {
-                    let description = settings
-                        .as_ref()
-                        .and_then(|snapshot| snapshot.startup_error_path.clone())
-                        .map(|path| format!("{error} · {path}"))
-                        .unwrap_or(error);
-                    ui.alert(description)
-                        .title(tr(lang, "配置加载告警", "Config startup error"))
-                        .warning();
+        if let Some(error) = self.backend_error.clone() {
+            ui.alert(error)
+                .title(tr(lang, "无法启动后端", "Backend failed to start"))
+                .danger();
+            if ui.button(tr(lang, "重试连接", "Retry")).primary().clicked() {
+                if let Some(waker) = self.waker.clone() {
+                    self.reset_backend_state();
+                    self.spawn_backend(waker);
+                } else {
+                    self.restart_backend();
                 }
-                if let Some(error) = settings_err.clone() {
-                    ui.alert(error)
-                        .title(tr(lang, "settings.snapshot 失败", "settings.snapshot failed"))
-                        .danger();
-                }
-
-                ui.card().children(|ui| {
-                    ui.row().w_fill().items_center().gap(8).children(|ui| {
-                        ui.heading(tr(lang, "设置快照", "Settings snapshot"));
-                        ui.spacer();
-                        if let Some(snapshot) = &settings {
-                            if ui
-                                .button(tr(lang, "复制配置路径", "Copy config path"))
-                                .icon(IconName::Copy)
-                                .small()
-                                .outline()
-                                .clicked()
-                            {
-                                ui.copy_text(snapshot.config_path.clone());
-                                copied_config = true;
-                            }
-                        }
-                    });
-                    if let Some(snapshot) = settings.clone() {
-                        let s = &snapshot.settings;
-                        kv_mono(ui, tr(lang, "配置文件", "Config path"), &snapshot.config_path);
-                        ui.row().gap(8).children(|ui| {
-                            ui.badge(format!("mode {}", s.mode)).primary();
-                            ui.badge(format!("language {}", s.language));
-                            ui.badge(format!("SOCKS :{}", s.socks_port)).tone(Tone::Neutral);
-                            ui.badge(format!("HTTP :{}", s.http_port)).tone(Tone::Neutral);
-                            if s.system_proxy_takeover {
-                                ui.badge("system_proxy_takeover").warning();
-                            }
-                        });
-                        kv(ui, "mode", &s.mode);
-                        kv(ui, "language", &s.language);
-                        kv(ui, "socks_port", s.socks_port);
-                        kv(ui, "http_port", s.http_port);
-                        kv(
-                            ui,
-                            "system_proxy_takeover",
-                            s.system_proxy_takeover,
-                        );
-                        kv(ui, "strict_route", s.strict_route);
-                        kv(ui, "tun_stack", &s.tun_stack);
-                        kv(ui, "dns_server", &s.dns_server);
-                        kv(
-                            ui,
-                            "dns_servers",
-                            s.dns_servers
-                                .as_ref()
-                                .filter(|servers| !servers.is_empty())
-                                .map(|servers| servers.join(", "))
-                                .unwrap_or_else(|| "—".into()),
-                        );
-                        kv(ui, "dns_policy", &s.dns_policy);
-                        kv(ui, "dns_egress_mode", &s.dns_egress_mode);
-                        kv(ui, "blocked_domain_bypass", s.blocked_domain_bypass);
-                        kv(ui, "blocked_domain_expiry", s.blocked_domain_expiry);
-                        kv(ui, "auto_start_engine", s.auto_start_engine);
-                        kv(ui, "close_to_tray", s.close_to_tray);
-                        kv(ui, "default_outbound", &s.default_outbound);
-                        kv(
-                            ui,
-                            "selected_adapter_ids",
-                            if s.selected_adapter_ids.is_empty() {
-                                "—".into()
-                            } else {
-                                s.selected_adapter_ids.join(", ")
-                            },
-                        );
-                        kv(
-                            ui,
-                            "adapter_weights",
-                            if s.adapter_weights.is_empty() {
-                                "—".into()
-                            } else {
-                                let mut pairs: Vec<String> = s
-                                    .adapter_weights
-                                    .iter()
-                                    .map(|(id, weight)| format!("{id}={weight}"))
-                                    .collect();
-                                pairs.sort();
-                                pairs.join(", ")
-                            },
-                        );
-                        kv(
-                            ui,
-                            tr(lang, "路由规则数", "routing_rules"),
-                            s.routing_rules.len(),
-                        );
-                        ui.separator();
-                        ui.row().gap(8).items_center().children(|ui| {
-                            ui.text(tr(lang, "配置迁移", "Config migration")).font_semibold();
-                            if snapshot.migration.legacy_found {
-                                ui.badge("legacy_found").warning();
-                            }
-                            if snapshot.migration.applied {
-                                ui.badge("applied").success();
-                            }
-                            if !snapshot.migration.legacy_found && !snapshot.migration.applied {
-                                ui.badge(tr(lang, "无需迁移", "Nothing to migrate"))
-                                    .tone(Tone::Neutral);
-                            }
-                        });
-                        kv(
-                            ui,
-                            "legacy_path",
-                            if snapshot.migration.legacy_path.is_empty() {
-                                "—".into()
-                            } else {
-                                snapshot.migration.legacy_path.clone()
-                            },
-                        );
-                        if let Some(backup) = &snapshot.migration.backup_path {
-                            kv_mono(ui, "backup_path", backup);
-                        }
-                        if !snapshot.migration.message.is_empty() {
-                            kv(ui, "migration.message", &snapshot.migration.message);
-                        }
-                    } else {
-                        ui.text(tr(lang, "暂无设置数据", "No settings data yet")).muted();
-                    }
-                });
-
-                ui.card().children(|ui| {
-                    ui.heading(tr(lang, "外观文件", "Appearance document"));
-                    ui.text(tr(
-                        lang,
-                        "来自后端 appearance.load：返回持久化的 appearance.json 设置映射（解析为 JSON 后展示）。",
-                        "From the backend appearance.load: the persisted appearance.json settings map, parsed and shown as JSON.",
-                    ))
-                    .text_sm()
-                    .muted();
-                    if let Some(error) = appearance_err.clone() {
-                        ui.alert(error)
-                            .title(tr(lang, "appearance.load 失败", "appearance.load failed"))
-                            .danger();
-                    } else if let Some(document) = appearance.clone() {
-                        ui.row().gap(8).children(|ui| {
-                            ui.badge(format!("version {}", document.version)).primary();
-                            if let Some(file) = &document.background_file {
-                                ui.badge(format!("background_file {file}"))
-                                    .tone(Tone::Neutral);
-                            }
-                            if let Some(hash) = &document.background_sha256 {
-                                ui.badge(format!("sha256 {}", truncate_chars(hash, 12)))
-                                    .tone(Tone::Neutral);
-                            }
-                        });
-                        let pretty = serde_json::to_string_pretty(&document.settings)
-                            .unwrap_or_else(|_| document.settings.to_string());
-                        ui.column()
-                            .w_fill()
-                            .p(10)
-                            .rounded_md()
-                            .bg_muted()
-                            .children(|ui| {
-                                ui.text(pretty)
-                                    .mono()
-                                    .text_sm()
-                                    .selectable()
-                                    .w_fill();
-                            });
-                    } else {
-                        ui.text(tr(lang, "暂无外观数据", "No appearance data yet")).muted();
-                    }
-                });
-
-            });
-
-        if do_refresh {
-            self.start_load(LoadKind::Settings);
-            self.start_load(LoadKind::Appearance);
+            }
+            return;
         }
-        if copied_config {
-            self.push_toast(
-                tr(lang, "已复制配置路径", "Config path copied"),
-                ToastKind::Success,
-            );
+        if let Some(closed) = self.backend_closed.clone() {
+            ui.alert(closed)
+                .title(tr(lang, "后端连接已断开", "Backend connection closed"))
+                .danger();
+            if ui
+                .button(tr(lang, "重新启动后端", "Restart backend"))
+                .primary()
+                .clicked()
+            {
+                self.restart_backend();
+            }
+            return;
+        }
+        if !self.connected() {
+            ui.row().gap(10).items_center().children(|ui| {
+                ui.spinner();
+                ui.text(tr(lang, "正在连接后端…", "Connecting to backend…"))
+                    .muted();
+            });
+            return;
+        }
+        if let Some(error) = self.instance_error.clone() {
+            ui.alert(error)
+                .title(tr(lang, "单实例初始化失败", "Single-instance setup failed"))
+                .warning();
+        }
+        if let Some(error) = self.last_error.clone() {
+            ui.alert(error)
+                .title(tr(lang, "最近一次错误", "Last error"))
+                .warning()
+                .closable()
+                .closed();
+        }
+    }
+
+    fn page_header(&self, ui: &mut Ui<'_>, subtitle_zh: &'static str, subtitle_en: &'static str) {
+        let lang = self.lang;
+        ui.column().w_fill().gap(2).children(|ui| {
+            ui.heading(self.page.label(lang));
+            ui.text(tr(lang, subtitle_zh, subtitle_en))
+                .text_sm()
+                .muted();
+        });
+    }
+
+    fn render_toasts(&mut self, ui: &mut Ui<'_>) {
+        if self.toasts.is_empty() {
+            return;
+        }
+        ui.set_toast_position(cpui::ToastPosition::BottomRight);
+        let toasts = std::mem::take(&mut self.toasts);
+        for (index, (message, kind)) in toasts.into_iter().enumerate().rev() {
+            let toast = ui
+                .toast(message.clone())
+                .key(("hypomux-toast", index, message))
+                .duration(Duration::from_millis(4200));
+            match kind {
+                ToastKind::Success => {
+                    toast.success();
+                }
+                ToastKind::Warning => {
+                    toast.warning();
+                }
+                ToastKind::Error => {
+                    toast.danger();
+                }
+            }
         }
     }
 }
@@ -2012,76 +3045,385 @@ impl UiApp {
 impl App for UiApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.poll_messages();
-        self.apply_settings(ui);
-
-        let page = self.page;
+        if self.applied_dark != Some(self.dark) {
+            ui.set_appearance(if self.dark {
+                Appearance::Dark
+            } else {
+                Appearance::Light
+            });
+            self.applied_dark = Some(self.dark);
+        }
+        if self.applied_lang != Some(self.lang) {
+            ui.set_locale(if self.lang == Lang::Zh {
+                Locale::zh_cn()
+            } else {
+                Locale::en()
+            });
+            self.applied_lang = Some(self.lang);
+        }
+        if self.connected() && self.last_loaded_page != Some(self.page) {
+            self.last_loaded_page = Some(self.page);
+            let page = self.page;
+            self.load_page(page);
+        }
         ui.column().fill().children(|ui| {
             self.title_bar(ui);
-            ui.row()
-                .w_fill()
-                .h_fill()
-                .overflow_hidden()
-                .children(|ui| {
-                    self.sidebar(ui);
-                    ui.column()
-                        .w_fill()
-                        .h_fill()
-                        .overflow_hidden()
-                        .children(|ui| match page {
-                            Page::Overview => self.page_overview(ui),
-                            Page::Blocked => self.page_blocked(ui),
-                            Page::Routing => self.page_routing(ui),
-                            Page::Settings => self.page_settings(ui),
+            ui.row().fill().children(|ui| {
+                self.sidebar(ui);
+                ui.column().fill().w_fill().children(|ui| {
+                    ui.scroll().fill().p(22).gap(14).children(|ui| {
+                        ui.column().w_fill().gap(14).children(|ui| {
+                            self.page_banner(ui);
+                            self.render_page(ui);
                         });
+                    });
                 });
+            });
         });
-
-        // Pick up anything that arrived while drawing (and surface its toasts now).
-        self.poll_messages();
-        self.show_toasts(ui);
-
-        // An engine probe can take ~8 s when HypoMuxCore is absent; keep the
-        // "Querying…" spinner alive without blocking the UI thread.
-        if self.inflight.contains(&LoadKind::Engine) {
-            ui.request_repaint_after(Duration::from_millis(250));
-        }
+        self.render_toasts(ui);
     }
 
     fn update(&mut self, app: &mut AppControl<'_>) {
-        let waker = app.waker();
-        self.waker = Some(waker.clone());
         if !self.started {
             self.started = true;
+            self.waker = Some(app.waker());
+            let waker = app.waker();
             self.spawn_backend(waker);
         }
-        self.poll_messages();
-        // The default App::update quits once the last window closes; this override
-        // must keep that behaviour or the process lingers with no window.
+        if let Some(instance) = &self.instance {
+            let pending = instance.activations().count();
+            if pending > 0 {
+                self.last_loaded_page = None;
+            }
+            if (pending > 0 || self.hide_pending) && app.windows().contains(&Window::MAIN) {
+                self.hide_pending = false;
+                app.show_window(Window::MAIN);
+                app.focus_window(Window::MAIN);
+            }
+        }
+        if !self.tray_tried {
+            self.tray_tried = true;
+            if let Some(icon) = tray_icon() {
+                match Tray::new(APP_ID, &icon) {
+                    Ok(tray) => {
+                        tray.wake_with(app.waker());
+                        tray.set_tooltip("HypoMux");
+                        tray.set_menu(&self.tray_menu());
+                        self.tray_menu_sig = self.tray_signature();
+                        self.tray = Some(tray);
+                    }
+                    Err(error) => {
+                        self.tray_error = Some(format!("{error}"));
+                    }
+                }
+            } else {
+                self.tray_error = Some("tray icon could not be generated".into());
+            }
+        }
+        if self.tray.is_some() {
+            let signature = self.tray_signature();
+            if signature != self.tray_menu_sig {
+                self.tray_menu_sig = signature;
+                if let Some(tray) = &self.tray {
+                    tray.set_menu(&self.tray_menu());
+                }
+            }
+        }
+        let events: Vec<TrayEvent> = match &self.tray {
+            Some(tray) => tray.events().collect(),
+            None => Vec::new(),
+        };
+        let mut quit_now = false;
+        for event in events {
+            match event {
+                TrayEvent::Clicked => {
+                    app.show_window(Window::MAIN);
+                    app.focus_window(Window::MAIN);
+                }
+                TrayEvent::Menu(id) => match id.as_str() {
+                    "show" => {
+                        app.show_window(Window::MAIN);
+                        app.focus_window(Window::MAIN);
+                    }
+                    "start" => {
+                        let mode = self
+                            .engine
+                            .as_ref()
+                            .map(|engine| engine.mode.clone())
+                            .filter(|mode| !mode.is_empty());
+                        self.start_op(OpTag::EngineStart { mode });
+                    }
+                    "stop" => self.start_op(OpTag::EngineStop),
+                    "quit" => {
+                        quit_now = true;
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        if quit_now {
+            self.quitting = true;
+            self.shutdown_backend_sync();
+            app.quit();
+            return;
+        }
+        if self.hide_pending {
+            self.hide_pending = false;
+            app.hide_window(Window::MAIN);
+        }
         if app.windows().is_empty() {
             app.quit();
         }
     }
 
-    fn close_requested(&mut self, _window: Window) -> bool {
-        self.shutdown_backend_sync();
+    fn close_requested(&mut self, window: Window) -> bool {
+        if self.quitting || window != Window::MAIN {
+            return true;
+        }
+        let close_to_tray = self
+            .settings
+            .as_ref()
+            .map(|snapshot| snapshot.settings.close_to_tray)
+            .unwrap_or(false);
+        if close_to_tray && self.tray.is_some() {
+            self.hide_pending = true;
+            return false;
+        }
         true
+    }
+}
+
+impl UiApp {
+    fn tray_menu(&self) -> TrayMenu {
+        let lang = self.lang;
+        let ready = self.connected();
+        let phase = self
+            .engine
+            .as_ref()
+            .map(|engine| engine.phase.clone())
+            .or_else(|| self.tray_status.as_ref().map(|tray| tray.phase.clone()))
+            .unwrap_or_default();
+        TrayMenu::new()
+            .item(TrayItem::new(
+                "show",
+                tr(lang, "显示 HypoMux", "Show HypoMux"),
+            ))
+            .separator()
+            .item(
+                TrayItem::new("start", tr(lang, "启动引擎", "Start engine"))
+                    .disabled(!ready || phase == "running"),
+            )
+            .item(
+                TrayItem::new("stop", tr(lang, "停止引擎", "Stop engine"))
+                    .disabled(!ready || phase != "running"),
+            )
+            .separator()
+            .item(TrayItem::new("quit", tr(lang, "退出", "Quit")))
+    }
+
+    fn tray_signature(&self) -> String {
+        let lang = self.lang;
+        let ready = self.connected();
+        let phase = self
+            .engine
+            .as_ref()
+            .map(|engine| engine.phase.clone())
+            .or_else(|| self.tray_status.as_ref().map(|tray| tray.phase.clone()))
+            .unwrap_or_default();
+        format!("{lang:?}|{ready}|{phase}")
     }
 }
 
 impl Drop for UiApp {
     fn drop(&mut self) {
-        // Normal close already went through close_requested; this covers exits
-        // through other paths and guarantees the backend process is reaped.
         self.shutdown_backend_sync();
     }
 }
 
 fn main() -> Result<(), cpui::Error> {
-    let options = Options::new("HypoMux")
-        .size(1180, 780)
-        .min_size(960, 640)
+    let silent = std::env::args().any(|arg| arg == "--silent");
+    let (instance, instance_error) = match SingleInstance::acquire(APP_ID) {
+        Ok(Acquired::Held(instance)) => (Some(instance), None),
+        Ok(Acquired::Forwarded) => return Ok(()),
+        Err(error) => (None, Some(format!("{error}"))),
+    };
+    let mut options = Options::new("HypoMux")
+        .size(1280, 820)
+        .min_size(940, 620)
+        .centered()
         .decorations(false)
+        .visible(!silent)
         .themes(light_theme(), dark_theme())
-        .app_id("com.hypomux.ui");
-    cpui::run(options, UiApp::new())
+        .app_id(APP_ID);
+    if let Some(icon) = tray_icon() {
+        options = options.icon(icon);
+    }
+    cpui::run(options, UiApp::new(instance, instance_error))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pages::validate_routing_draft;
+
+    fn settings_with(update: impl FnOnce(&mut AppSettings)) -> AppSettings {
+        let mut settings = AppSettings::default();
+        update(&mut settings);
+        settings
+    }
+
+    #[test]
+    fn settings_dirty_fields_detects_changes_and_normalizes_lists() {
+        let base = settings_with(|s| {
+            s.socks_port = 7890;
+            s.dns_servers = Some(vec!["1.1.1.1".into(), " ".into()]);
+        });
+        let same = settings_with(|s| {
+            s.socks_port = 7890;
+            s.dns_servers = Some(vec![" 1.1.1.1 ".into(), "".into()]);
+        });
+        assert!(settings_dirty_fields(&base, &same).is_empty());
+        let changed = settings_with(|s| {
+            s.socks_port = 7891;
+            s.dns_servers = Some(vec!["8.8.8.8".into()]);
+            s.close_to_tray = true;
+        });
+        let dirty = settings_dirty_fields(&base, &changed);
+        assert!(dirty.contains(&"socks_port"));
+        assert!(dirty.contains(&"dns_servers"));
+        assert!(dirty.contains(&"close_to_tray"));
+        assert!(!dirty.contains(&"http_port"));
+    }
+
+    #[test]
+    fn copy_settings_field_merges_non_dirty_values() {
+        let source = settings_with(|s| {
+            s.socks_port = 1080;
+            s.close_to_tray = true;
+        });
+        let mut draft = settings_with(|s| {
+            s.socks_port = 7890;
+            s.close_to_tray = false;
+        });
+        copy_settings_field(&mut draft, &source, "close_to_tray");
+        assert_eq!(draft.socks_port, 7890);
+        assert!(draft.close_to_tray);
+    }
+
+    #[test]
+    fn appearance_form_preserves_unknown_keys_and_local_url() {
+        let base = json!({
+            "presetId": "fluent-solid",
+            "material": "solid",
+            "accentPreset": "cyan",
+            "backgroundSource": "local",
+            "localBackgroundUrl": "data:image/png;base64,abc",
+            "customVendorKey": {"keep": true}
+        });
+        let (preset, material, panel, accent, custom, background) =
+            appearance_form_from_base(&base);
+        assert_eq!(preset, "fluent-solid");
+        assert_eq!(material, "solid");
+        assert_eq!(panel, "blur");
+        assert_eq!(accent, "cyan");
+        assert_eq!(custom, "#1677D2");
+        assert_eq!(background, "local");
+        let updated = apply_appearance_form_to_base(
+            &base,
+            "windows-mica",
+            "mica",
+            "blur",
+            "orange",
+            "#112233",
+            "system",
+        );
+        assert_eq!(updated["presetId"], "windows-mica");
+        assert_eq!(updated["customVendorKey"]["keep"], true);
+        assert!(updated.get("localBackgroundUrl").is_none());
+        let local = apply_appearance_form_to_base(
+            &base,
+            "windows-mica",
+            "mica",
+            "blur",
+            "orange",
+            "#112233",
+            "local",
+        );
+        assert_eq!(local["localBackgroundUrl"], "data:image/png;base64,abc");
+    }
+
+    #[test]
+    fn appearance_payload_accepts_wrapped_and_raw_objects() {
+        let mut app = UiApp::new(None, None);
+        app.apply_appearance_payload(r#"{"version":2,"settings":{"presetId":"pure-performance"},"background_file":"bg.png"}"#)
+            .unwrap();
+        assert_eq!(app.appearance_preset, "pure-performance");
+        assert_eq!(app.appearance.as_ref().unwrap().version, 2);
+        assert_eq!(
+            app.appearance.as_ref().unwrap().background_file.as_deref(),
+            Some("bg.png")
+        );
+        app.apply_appearance_payload(r#"{"presetId":"windows-mica","accentPreset":"purple"}"#)
+            .unwrap();
+        assert_eq!(app.appearance_preset, "windows-mica");
+        assert_eq!(app.appearance_accent, "purple");
+        assert!(app.apply_appearance_payload("{bad json").is_err());
+    }
+
+    #[test]
+    fn queue_serializes_same_key_and_separate_keys() {
+        let mut queue = WriteQueue::new();
+        assert_eq!(queue.submit("settings"), Some("settings".to_string()));
+        assert_eq!(queue.submit("settings"), None);
+        assert_eq!(queue.submit("routing"), None);
+        assert_eq!(queue.complete().as_deref(), Some("settings"));
+        assert_eq!(queue.complete().as_deref(), Some("routing"));
+        assert_eq!(queue.complete(), None);
+    }
+
+    #[test]
+    fn blocked_and_routing_filters_are_case_insensitive() {
+        assert!(contains_ignore_case("Example.COM", "example"));
+        assert!(!contains_ignore_case("example.com", "other"));
+        assert_eq!(
+            parse_csv(" 1.1.1.1, 8.8.8.8; 9.9.9.9 \n"),
+            vec![
+                "1.1.1.1".to_string(),
+                "8.8.8.8".to_string(),
+                "9.9.9.9".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn domain_and_rule_validation_helpers() {
+        assert_eq!(
+            validate_domain_input(" Example.COM. ").unwrap(),
+            "example.com"
+        );
+        assert!(validate_domain_input("").is_err());
+        assert!(validate_domain_input("https://example.com").is_err());
+        assert!(validate_domain_input("bad domain").is_err());
+        assert!(validate_routing_draft("domain", "example.com", "direct").is_ok());
+        assert!(validate_routing_draft("ip", "1.1.1.1/24", "direct").is_ok());
+        assert!(validate_routing_draft("process", "", "direct").is_err());
+        assert!(validate_routing_draft("domain", "a b", "direct").is_err());
+        assert!(validate_routing_draft("domain", "example.com", "").is_err());
+    }
+
+    #[test]
+    fn ai_config_application_sets_form_fields() {
+        let mut app = UiApp::new(None, None);
+        app.apply_ai_config(&AIConfig {
+            protocol: "anthropic".into(),
+            auth_mode: "x-api-key".into(),
+            base_url: "https://api.example".into(),
+            model: "claude".into(),
+            has_key: true,
+        });
+        assert_eq!(app.ai_protocol, "anthropic");
+        assert_eq!(app.ai_base_url, "https://api.example");
+        assert_eq!(app.ai_model, "claude");
+    }
 }

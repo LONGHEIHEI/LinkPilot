@@ -105,7 +105,16 @@ func (s *testSession) call(id int, method string, params any, timeoutMS int) rpc
 		req["timeout_ms"] = timeoutMS
 	}
 	s.send(req)
-	return s.read(10 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		msg := s.read(time.Until(deadline))
+		// Background state events may interleave with a response; callers that
+		// assert on events use read() directly.
+		if msg.Method == "event" {
+			continue
+		}
+		return msg
+	}
 }
 
 func (s *testSession) handshake() rpcMessage {

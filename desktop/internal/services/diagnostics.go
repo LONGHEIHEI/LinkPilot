@@ -379,10 +379,6 @@ func (s *DiagnosticsService) Logs() SupportLogSnapshot {
 }
 
 func (s *DiagnosticsService) ExportLogs() (string, error) {
-	data, err := s.logs.Raw()
-	if err != nil {
-		return "", fmt.Errorf("读取诊断日志失败：%w", err)
-	}
 	path, err := s.desktop.SaveTextFile("导出 HypoMux 诊断日志", "hypomux-support.log")
 	if err != nil {
 		return "", fmt.Errorf("打开导出位置失败：%w", err)
@@ -390,13 +386,43 @@ func (s *DiagnosticsService) ExportLogs() (string, error) {
 	if path == "" {
 		return "", nil
 	}
+	return s.ExportLogsTo(path)
+}
+
+// ExportLogsTo writes the raw support log to an explicit path for hosts
+// without a native save dialog.
+func (s *DiagnosticsService) ExportLogsTo(path string) (string, error) {
+	path = strings.TrimSpace(path)
+	if path == "" || strings.ContainsRune(path, 0) {
+		return "", fmt.Errorf("导出路径无效")
+	}
+	data, err := s.logs.Raw()
+	if err != nil {
+		return "", fmt.Errorf("读取诊断日志失败：%w", err)
+	}
 	if filepath.Ext(path) == "" {
 		path += ".log"
+	}
+	if dir := filepath.Dir(path); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return "", fmt.Errorf("创建导出目录失败：%w", err)
+		}
 	}
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return "", fmt.Errorf("写入诊断日志失败：%w", err)
 	}
 	return path, nil
+}
+
+// RawLogs returns the support log bytes for the headless log stream. It is
+// bounded by the support log store's own size limit.
+func (s *DiagnosticsService) RawLogs() ([]byte, error) {
+	return s.logs.Raw()
+}
+
+// LogDirectory returns the directory that contains support logs.
+func (s *DiagnosticsService) LogDirectory() string {
+	return s.logs.Directory()
 }
 
 func (s *DiagnosticsService) OpenLogDirectory() error {
@@ -582,7 +608,9 @@ func (s *DiagnosticsService) failRun(err error) (DiagnosticSnapshot, error) {
 }
 
 func cloneDiagnosticSnapshot(value DiagnosticSnapshot) DiagnosticSnapshot {
-	value.Results = append([]DiagnosticResult(nil), value.Results...)
+	results := make([]DiagnosticResult, len(value.Results))
+	copy(results, value.Results)
+	value.Results = results
 	for index := range value.Results {
 		value.Results[index].Checks = append([]DiagnosticCheck(nil), value.Results[index].Checks...)
 	}

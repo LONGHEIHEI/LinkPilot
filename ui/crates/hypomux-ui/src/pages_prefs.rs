@@ -1,0 +1,2651 @@
+//! Preference pages: Settings, Appearance and About & Updates.
+//!
+//! Validation mirrors the Go backend rules in `desktop/internal/services`
+//! (`validateSettings`, `normalizeDNSSettings`, `AppearanceService.Save`) so bad
+//! input is rejected before an RPC is sent. Writes go through the shell's
+//! `WriteQueue` via `begin_settings_save` / `begin_appearance_save`; startup,
+//! migration and updater actions use their dedicated Phase 1 methods.
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::path::Path;
+
+use cpui::{Color, IconName, Rect, Tone, Ui};
+use hypomux_ipc::{
+    validate_directory_path, validate_path, validate_url, AppSettings, SettingsSnapshot,
+};
+use serde_json::Value;
+
+use crate::pages::{alert_error, field_label, loading_row};
+use crate::util::*;
+use crate::{
+    appearance_form_from_base, apply_appearance_form_to_base, normalize_list, LoadKind, OpTag,
+    UiApp, SETTINGS_FIELDS,
+};
+
+pub(crate) const APPEARANCE_MAX_BYTES: usize = 28 << 20;
+pub(crate) const WALLPAPER_MAX_BYTES: usize = 20 << 20;
+
+const ALLOWED_TUN_STACKS: [&str; 3] = ["system", "mixed", "gvisor"];
+const ALLOWED_DNS_POLICIES: [&str; 8] = [
+    "auto", "off", "system", "alidns", "dnspod", "google", "custom", "dot",
+];
+const ALLOWED_EGRESS_MODES: [&str; 3] = ["auto", "system", "adapter"];
+const ALLOWED_LANGUAGES: [&str; 2] = ["zh", "en"];
+const ALLOWED_UPDATE_CHANNELS: [&str; 2] = ["stable", "preview"];
+const ALLOWED_MATERIALS: [&str; 2] = ["mica", "solid"];
+const ALLOWED_PANEL_MATERIALS: [&str; 2] = ["blur", "solid"];
+const ALLOWED_ACCENTS: [&str; 7] = [
+    "system", "hypomux", "cyan", "purple", "orange", "green", "custom",
+];
+const ALLOWED_BACKGROUNDS: [&str; 5] = ["system", "builtin", "local", "solid", "gradient"];
+const ALLOWED_PRESETS: [&str; 3] = ["windows-mica", "fluent-solid", "pure-performance"];
+
+const LANGUAGE_OPTIONS: [(&str, &str, &str); 2] =
+    [("zh", "简体中文", "简体中文"), ("en", "English", "English")];
+const UPDATE_CHANNEL_OPTIONS: [(&str, &str, &str); 2] = [
+    ("stable", "稳定版", "Stable"),
+    ("preview", "预览版", "Preview"),
+];
+const TUN_STACK_OPTIONS: [(&str, &str, &str); 3] = [
+    ("system", "System", "System"),
+    ("mixed", "Mixed", "Mixed"),
+    ("gvisor", "gVisor", "gVisor"),
+];
+const DNS_POLICY_OPTIONS: [(&str, &str, &str); 8] = [
+    ("auto", "自动", "Auto"),
+    ("off", "关闭", "Off"),
+    ("system", "系统 DNS", "System DNS"),
+    ("alidns", "阿里 DNS", "AliDNS"),
+    ("dnspod", "DNSPod", "DNSPod"),
+    ("google", "Google DNS", "Google DNS"),
+    ("custom", "自定义 DoH", "Custom DoH"),
+    ("dot", "DoT", "DoT"),
+];
+const DNS_EGRESS_OPTIONS: [(&str, &str, &str); 3] = [
+    ("auto", "自动", "Auto"),
+    ("system", "系统路由", "System routing"),
+    ("adapter", "指定网卡", "Specific adapter"),
+];
+const APPEARANCE_PRESET_OPTIONS: [(&str, &str, &str); 3] = [
+    ("windows-mica", "Windows Mica", "Windows Mica"),
+    ("fluent-solid", "Fluent Solid", "Fluent Solid"),
+    ("pure-performance", "纯性能", "Pure Performance"),
+];
+const APPEARANCE_MATERIAL_OPTIONS: [(&str, &str, &str); 2] =
+    [("mica", "Mica", "Mica"), ("solid", "纯色", "Solid")];
+const APPEARANCE_PANEL_OPTIONS: [(&str, &str, &str); 2] =
+    [("blur", "模糊", "Blur"), ("solid", "纯色", "Solid")];
+const APPEARANCE_ACCENT_OPTIONS: [(&str, &str, &str); 7] = [
+    ("system", "跟随系统", "System"),
+    ("hypomux", "HypoMux 蓝", "HypoMux blue"),
+    ("cyan", "青色", "Cyan"),
+    ("purple", "紫色", "Purple"),
+    ("orange", "橙色", "Orange"),
+    ("green", "绿色", "Green"),
+    ("custom", "自定义", "Custom"),
+];
+const APPEARANCE_BACKGROUND_OPTIONS: [(&str, &str, &str); 5] = [
+    ("system", "跟随系统", "System"),
+    ("builtin", "内置背景", "Built-in"),
+    ("local", "本地壁纸", "Local wallpaper"),
+    ("solid", "纯色", "Solid color"),
+    ("gradient", "渐变", "Gradient"),
+];
+
+fn select_options(
+    items: &[(&str, &'static str, &'static str)],
+    lang: Lang,
+) -> Vec<(String, String)> {
+    items
+        .iter()
+        .map(|(value, zh, en)| ((*value).to_string(), tr(lang, zh, en).to_string()))
+        .collect()
+}
+
+fn allowed_or_err(value: &str, allowed: &[&str], label: &str) -> Result<(), String> {
+    if allowed.contains(&value) {
+        Ok(())
+    } else {
+        Err(format!("unsupported {label}: {value}"))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Settings validation
+// ---------------------------------------------------------------------------
+
+fn is_valid_outbound(value: &str) -> bool {
+    matches!(
+        value,
+        "aggregation" | "direct" | "reject" | "nic_ethernet" | "nic_wifi"
+    ) || (value.starts_with("nic_") && value.len() > 4)
+}
+
+fn normalize_default_outbound(value: &str) -> Result<&str, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok("aggregation");
+    }
+    if !is_valid_outbound(trimmed)
+        || trimmed.len() > 260
+        || trimmed.contains(['\0', '\r', '\n', '\t'])
+    {
+        return Err(format!("invalid default outbound: {trimmed:?}"));
+    }
+    Ok(trimmed)
+}
+
+fn valid_unicast_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4 != Ipv4Addr::UNSPECIFIED && !v4.is_multicast() && !v4.is_link_local(),
+        IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            v6 != Ipv6Addr::UNSPECIFIED && !v6.is_multicast() && (first & 0xffc0) != 0xfe80
+        }
+    }
+}
+
+fn valid_hostname(host: &str) -> bool {
+    if host.is_empty() || host.len() > 253 {
+        return false;
+    }
+    let trimmed = host.strip_suffix('.').unwrap_or(host);
+    if trimmed.is_empty() {
+        return false;
+    }
+    trimmed.split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    })
+}
+
+fn parse_port_text(text: &str, label: &str) -> Result<u16, String> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(format!("{label} port must be a number between 1 and 65535"));
+    }
+    let port: u32 = text
+        .parse()
+        .map_err(|_| format!("{label} port must be a number between 1 and 65535"))?;
+    if !(1..=65535).contains(&port) {
+        return Err(format!("{label} port must be between 1 and 65535"));
+    }
+    Ok(port as u16)
+}
+
+/// Splits a URL authority into `(host, optional port)`. Bracketed IPv6 hosts
+/// keep their brackets stripped; malformed brackets/trailing colons fail.
+fn split_authority(authority: &str, label: &str) -> Result<(String, Option<u16>), String> {
+    if let Some(rest) = authority.strip_prefix('[') {
+        let Some((host, after)) = rest.split_once(']') else {
+            return Err(format!("{label} address has an invalid IPv6 host"));
+        };
+        if host.parse::<Ipv6Addr>().is_err() {
+            return Err(format!("{label} address has an invalid IPv6 host"));
+        }
+        if after.is_empty() {
+            return Ok((host.to_string(), None));
+        }
+        let Some(port_text) = after.strip_prefix(':') else {
+            return Err(format!("{label} address has an invalid host suffix"));
+        };
+        if port_text.is_empty() {
+            return Err(format!("{label} port must be between 1 and 65535"));
+        }
+        return Ok((host.to_string(), Some(parse_port_text(port_text, label)?)));
+    }
+    if authority.matches(':').count() > 1 {
+        return Err(format!("{label} address must bracket IPv6 hosts"));
+    }
+    if let Some((host, port_text)) = authority.rsplit_once(':') {
+        if host.is_empty() {
+            return Err(format!("{label} address is missing a host"));
+        }
+        if port_text.is_empty() {
+            return Err(format!("{label} port must be between 1 and 65535"));
+        }
+        return Ok((host.to_string(), Some(parse_port_text(port_text, label)?)));
+    }
+    if authority.is_empty() {
+        return Err(format!("{label} address is missing a host"));
+    }
+    Ok((authority.to_string(), None))
+}
+
+fn validate_host_address(host: &str, label: &str, reject_numeric_host: bool) -> Result<(), String> {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        if !valid_unicast_ip(ip) {
+            return Err(format!("{label} IP address is not a valid unicast address"));
+        }
+        return Ok(());
+    }
+    if reject_numeric_host
+        && host
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'.')
+    {
+        return Err(format!("{label} host is not a valid hostname"));
+    }
+    if !valid_hostname(host) {
+        return Err(format!("{label} hostname is invalid"));
+    }
+    Ok(())
+}
+
+fn strip_prefix_ci<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = value.get(..prefix.len())?;
+    if head.eq_ignore_ascii_case(prefix) {
+        value.get(prefix.len()..)
+    } else {
+        None
+    }
+}
+
+fn validate_doh_url(value: &str) -> Result<(), String> {
+    if value.len() > 2048 {
+        return Err("DoH URL is longer than 2048 bytes".into());
+    }
+    if value
+        .chars()
+        .any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        return Err("DoH URL contains invalid characters".into());
+    }
+    if value.contains('#') {
+        return Err("DoH URL must not contain a fragment".into());
+    }
+    let Some(rest) = strip_prefix_ci(value, "https://") else {
+        return Err("DoH URL must use https://".into());
+    };
+    let authority = rest.split(['/', '?']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return Err("DoH URL must not contain credentials".into());
+    }
+    let (host, _port) = split_authority(authority, "DoH")?;
+    validate_host_address(&host, "DoH", false)
+}
+
+fn validate_dot_url(value: &str) -> Result<(), String> {
+    if value.len() > 2048 {
+        return Err("DoT address is longer than 2048 bytes".into());
+    }
+    if value
+        .chars()
+        .any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        return Err("DoT address contains invalid characters".into());
+    }
+    if value.contains(['?', '#']) {
+        return Err("DoT address must not contain a query or fragment".into());
+    }
+    let Some(rest) = strip_prefix_ci(value, "tls://") else {
+        return Err("DoT address must use tls://".into());
+    };
+    if rest.is_empty() {
+        return Err("DoT address is missing a host".into());
+    }
+    if rest.contains('/') {
+        return Err("DoT address must not contain a path".into());
+    }
+    if rest.contains('@') {
+        return Err("DoT address must not contain credentials".into());
+    }
+    let (host, _port) = split_authority(rest, "DoT")?;
+    validate_host_address(&host, "DoT", true)
+}
+
+fn validate_dns_settings(settings: &AppSettings) -> Result<(), String> {
+    let dns_servers: Vec<String> = match &settings.dns_servers {
+        Some(list) => list.clone(),
+        None => vec![settings.dns_server.clone()],
+    };
+    if dns_servers.is_empty() || dns_servers.len() > 16 {
+        return Err("configure between 1 and 16 classic DNS servers".into());
+    }
+    for (index, value) in dns_servers.iter().enumerate() {
+        let trimmed = value.trim();
+        let ip: IpAddr = trimmed.parse().map_err(|_| {
+            format!(
+                "DNS server #{} is not a valid IPv4 or IPv6 address",
+                index + 1
+            )
+        })?;
+        if !valid_unicast_ip(ip) {
+            return Err(format!(
+                "DNS server #{} must be a unicast address (not unspecified, multicast or link-local)",
+                index + 1
+            ));
+        }
+    }
+    let doh = settings.doh_servers.clone().unwrap_or_default();
+    if doh.len() > 16 {
+        return Err("at most 16 DoH servers are supported".into());
+    }
+    for (index, value) in doh.iter().enumerate() {
+        validate_doh_url(value.trim())
+            .map_err(|error| format!("DoH server #{}: {error}", index + 1))?;
+    }
+    if settings.dns_policy == "custom" && doh.is_empty() {
+        return Err("custom DoH policy requires at least one HTTPS server".into());
+    }
+    let dot = settings.dot_servers.clone().unwrap_or_default();
+    if dot.len() > 16 {
+        return Err("at most 16 DoT servers are supported".into());
+    }
+    for (index, value) in dot.iter().enumerate() {
+        validate_dot_url(value.trim())
+            .map_err(|error| format!("DoT server #{}: {error}", index + 1))?;
+    }
+    if settings.dns_policy == "dot" && dot.is_empty() {
+        return Err("DoT policy requires at least one tls:// server".into());
+    }
+    Ok(())
+}
+
+/// Mirrors the backend `validateSettings` + `normalizeDNSSettings` checks for
+/// the fields the Settings page can edit.
+pub(crate) fn validate_settings_draft(draft: &AppSettings) -> Result<(), String> {
+    normalize_default_outbound(&draft.default_outbound)?;
+    if let Some(channel) = draft.update_channel.as_deref() {
+        if !channel.is_empty() {
+            allowed_or_err(channel, &ALLOWED_UPDATE_CHANNELS, "update channel")?;
+        }
+    }
+    let stack = draft.tun_stack.trim().to_ascii_lowercase();
+    if !stack.is_empty() {
+        allowed_or_err(&stack, &ALLOWED_TUN_STACKS, "TUN stack")?;
+    }
+    allowed_or_err(&draft.mode, &["proxy", "tun"], "run mode")?;
+    allowed_or_err(&draft.language, &ALLOWED_LANGUAGES, "language")?;
+    if draft.auto_start_engine && !draft.autostart {
+        return Err("auto-starting the engine requires system autostart to be enabled".into());
+    }
+    if !(1..=65534).contains(&draft.socks_port) {
+        return Err("SOCKS5 port must be between 1 and 65534".into());
+    }
+    if !(1..=65534).contains(&draft.http_port) {
+        return Err("HTTP port must be between 1 and 65534".into());
+    }
+    if draft.socks_port == draft.http_port {
+        return Err("SOCKS5 and HTTP ports must be different".into());
+    }
+    validate_dns_settings(draft)?;
+    allowed_or_err(&draft.dns_policy, &ALLOWED_DNS_POLICIES, "DNS policy")?;
+    allowed_or_err(
+        &draft.dns_egress_mode,
+        &ALLOWED_EGRESS_MODES,
+        "DNS egress mode",
+    )?;
+    let adapter = draft.dns_adapter_id.as_deref().unwrap_or("");
+    if draft.dns_egress_mode == "adapter" && adapter.trim().is_empty() {
+        return Err("DNS egress mode 'adapter' requires selecting an adapter id".into());
+    }
+    if adapter.len() > 256 || adapter.contains('\0') {
+        return Err("DNS adapter id is invalid".into());
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Appearance validation helpers
+// ---------------------------------------------------------------------------
+
+pub(crate) fn validate_hex_color(value: &str) -> Result<String, String> {
+    let trimmed = value.trim();
+    let Some(hex) = trimmed.strip_prefix('#') else {
+        return Err("accent color must use #RRGGBB format".into());
+    };
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("accent color must use #RRGGBB format".into());
+    }
+    Ok(format!("#{}", hex.to_ascii_uppercase()))
+}
+
+pub(crate) fn appearance_preset_fields(
+    preset: &str,
+) -> Option<(&'static str, &'static str, &'static str)> {
+    match preset {
+        "windows-mica" => Some(("mica", "blur", "system")),
+        "fluent-solid" => Some(("solid", "blur", "system")),
+        "pure-performance" => Some(("solid", "solid", "solid")),
+        _ => None,
+    }
+}
+
+pub(crate) fn validate_appearance_json(text: &str) -> Result<Value, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err("appearance JSON is required".into());
+    }
+    let value: Value = serde_json::from_str(trimmed)
+        .map_err(|error| format!("appearance JSON is invalid: {error}"))?;
+    let Some(map) = value.as_object() else {
+        return Err("appearance payload must be a JSON object".into());
+    };
+    if map.is_empty() {
+        return Err("appearance payload must be a non-empty JSON object".into());
+    }
+    let bytes = serde_json::to_string(&value)
+        .map(|serialized| serialized.len())
+        .unwrap_or(usize::MAX);
+    if bytes > APPEARANCE_MAX_BYTES {
+        return Err(format!(
+            "appearance payload exceeds {} MiB",
+            APPEARANCE_MAX_BYTES >> 20
+        ));
+    }
+    Ok(value)
+}
+
+fn detect_background_magic(content: &[u8]) -> Option<&'static str> {
+    if content.len() >= 8 && content[..8] == *b"\x89PNG\r\n\x1a\n" {
+        Some("image/png")
+    } else if content.len() >= 3 && content[..3] == [0xff, 0xd8, 0xff] {
+        Some("image/jpeg")
+    } else if content.len() >= 26 && content.starts_with(b"BM") {
+        Some("image/bmp")
+    } else if content.len() >= 30 && content[..4] == *b"RIFF" && content[8..12] == *b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+pub(crate) fn validate_background_data_url(url: &str) -> Result<(), String> {
+    let Some((header, payload)) = url.split_once(',') else {
+        return Err("local background must be a base64 data URL".into());
+    };
+    let header_lower = header.trim().to_ascii_lowercase();
+    if !header_lower.starts_with("data:") || !header_lower.ends_with(";base64") {
+        return Err("local background must be a base64 data URL".into());
+    }
+    let bytes = base64_decode(payload)?;
+    if bytes.is_empty() || bytes.len() > WALLPAPER_MAX_BYTES {
+        return Err(format!(
+            "background image is empty or exceeds {} MiB",
+            WALLPAPER_MAX_BYTES >> 20
+        ));
+    }
+    detect_background_magic(&bytes).ok_or_else(|| {
+        "unsupported background image format (PNG, JPEG, BMP or WebP)".to_string()
+    })?;
+    Ok(())
+}
+
+fn check_appearance_enum(base: &Value, key: &str, allowed: &[&str]) -> Result<(), String> {
+    match base.get(key) {
+        None => Ok(()),
+        Some(Value::String(value)) if allowed.contains(&value.as_str()) => Ok(()),
+        Some(_) => Err(format!("invalid appearance value for {key}")),
+    }
+}
+
+pub(crate) fn validate_appearance_base(
+    base: &Value,
+    has_stored_background: bool,
+) -> Result<(), String> {
+    let Some(map) = base.as_object() else {
+        return Err("appearance payload must be a JSON object".into());
+    };
+    if map.is_empty() {
+        return Err("appearance payload must be a non-empty JSON object".into());
+    }
+    let bytes = serde_json::to_string(base)
+        .map(|serialized| serialized.len())
+        .unwrap_or(usize::MAX);
+    if bytes > APPEARANCE_MAX_BYTES {
+        return Err(format!(
+            "appearance payload exceeds {} MiB",
+            APPEARANCE_MAX_BYTES >> 20
+        ));
+    }
+    check_appearance_enum(base, "presetId", &ALLOWED_PRESETS)?;
+    check_appearance_enum(base, "material", &ALLOWED_MATERIALS)?;
+    check_appearance_enum(base, "panelMaterial", &ALLOWED_PANEL_MATERIALS)?;
+    check_appearance_enum(base, "accentPreset", &ALLOWED_ACCENTS)?;
+    check_appearance_enum(base, "backgroundSource", &ALLOWED_BACKGROUNDS)?;
+
+    let accent = base
+        .get("accentPreset")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    match base.get("customAccent") {
+        Some(Value::String(value)) => {
+            validate_hex_color(value)?;
+        }
+        Some(_) => return Err("customAccent must be a #RRGGBB string".into()),
+        None if accent == "custom" => {
+            return Err("custom accent requires customAccent in #RRGGBB format".into());
+        }
+        None => {}
+    }
+
+    if base.get("backgroundSource").and_then(Value::as_str) == Some("local") {
+        let url = base
+            .get("localBackgroundUrl")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if url.starts_with("data:") {
+            validate_background_data_url(url)?;
+        } else if !has_stored_background {
+            return Err("local background needs an image data URL or a stored background".into());
+        }
+    }
+    Ok(())
+}
+
+fn pretty_appearance_json(base: &Value) -> String {
+    serde_json::to_string_pretty(base).unwrap_or_else(|_| base.to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_form_edit(
+    base: &mut Value,
+    preset: &str,
+    material: &str,
+    panel_material: &str,
+    accent: &str,
+    custom_accent: &str,
+    background: &str,
+    editor: &mut String,
+    editor_dirty: bool,
+    dirty: &mut bool,
+) {
+    *base = apply_appearance_form_to_base(
+        base,
+        preset,
+        material,
+        panel_material,
+        accent,
+        custom_accent,
+        background,
+    );
+    if !editor_dirty {
+        *editor = pretty_appearance_json(base);
+    }
+    *dirty = true;
+}
+
+// ---------------------------------------------------------------------------
+// Settings page
+// ---------------------------------------------------------------------------
+
+enum SettingsAction {
+    Save,
+    Reload,
+    Discard,
+    OpenDirectory(String),
+    SetAutostart(bool),
+    SetAutoStartEngine(bool),
+    MigrateLegacy,
+    RollbackLegacy,
+}
+
+impl UiApp {
+    fn settings_texts_dirty(&self, snapshot: &SettingsSnapshot) -> bool {
+        let Some(draft) = &self.settings_draft else {
+            return false;
+        };
+        !crate::settings_dirty_fields(&snapshot.settings, draft).is_empty()
+            || self.socks_port_text.trim() != snapshot.settings.socks_port.to_string()
+            || self.http_port_text.trim() != snapshot.settings.http_port.to_string()
+            || self.update_channel_text.trim()
+                != snapshot.settings.update_channel.clone().unwrap_or_default()
+            || self.dns_servers_text != normalize_list(&snapshot.settings.dns_servers).join(", ")
+            || self.doh_servers_text != normalize_list(&snapshot.settings.doh_servers).join(", ")
+            || self.dot_servers_text != normalize_list(&snapshot.settings.dot_servers).join(", ")
+            || self.dns_adapter_id_text.trim()
+                != snapshot.settings.dns_adapter_id.clone().unwrap_or_default()
+    }
+
+    pub(crate) fn page_settings(&mut self, ui: &mut Ui<'_>) {
+        let lang = self.lang;
+        self.page_header(
+            ui,
+            "偏好、外观与网络配置",
+            "Preferences, appearance and network configuration",
+        );
+        let Some(snapshot) = self.settings.clone() else {
+            if let Some(error) = self.settings_err.clone() {
+                alert_error(ui, lang, "设置读取失败", "Settings failed to load", &error);
+            } else {
+                loading_row(ui, lang);
+            }
+            if ui
+                .button(tr(lang, "重新读取", "Retry"))
+                .icon(IconName::Refresh)
+                .clicked()
+            {
+                self.start_load(LoadKind::Settings);
+            }
+            return;
+        };
+        if let Some(error) = self.settings_err.clone() {
+            alert_error(ui, lang, "设置读取失败", "Settings failed to load", &error);
+        }
+
+        let mut draft = self
+            .settings_draft
+            .clone()
+            .unwrap_or_else(|| snapshot.settings.clone());
+        let mut socks_text = self.socks_port_text.clone();
+        let mut http_text = self.http_port_text.clone();
+        let mut update_channel_text = self.update_channel_text.clone();
+        let mut dns_servers_text = self.dns_servers_text.clone();
+        let mut doh_servers_text = self.doh_servers_text.clone();
+        let mut dot_servers_text = self.dot_servers_text.clone();
+        let mut dns_adapter_id_text = self.dns_adapter_id_text.clone();
+        let mut actions: Vec<SettingsAction> = Vec::new();
+        let dirty = self.settings_texts_dirty(&snapshot);
+
+        let config_dir = Path::new(&snapshot.config_path)
+            .parent()
+            .map(|path| path.to_string_lossy().to_string())
+            .unwrap_or_default();
+
+        // Config file & migration status.
+        ui.card().w_fill().children(|ui| {
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(8)
+                .flex_wrap()
+                .children(|ui| {
+                    ui.heading(tr(lang, "配置文件", "Configuration file"));
+                    let badge = ui.badge(if dirty {
+                        tr(lang, "有未保存的更改", "Unsaved changes")
+                    } else {
+                        tr(lang, "已同步", "Synced")
+                    });
+                    if dirty {
+                        badge.warning();
+                    } else {
+                        badge.success();
+                    }
+                    ui.spacer();
+                    if ui
+                        .button(tr(lang, "保存设置", "Save settings"))
+                        .primary()
+                        .icon(IconName::Save)
+                        .clicked()
+                    {
+                        actions.push(SettingsAction::Save);
+                    }
+                    if ui
+                        .button(tr(lang, "重新加载", "Reload"))
+                        .ghost()
+                        .icon(IconName::Refresh)
+                        .clicked()
+                    {
+                        actions.push(SettingsAction::Reload);
+                    }
+                    if ui
+                        .button(tr(lang, "放弃更改", "Discard changes"))
+                        .ghost()
+                        .icon(IconName::RotateCcw)
+                        .disabled(!dirty)
+                        .clicked()
+                    {
+                        ui.open_dialog("confirm-settings-discard");
+                    }
+                });
+            if !snapshot.config_path.is_empty() {
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .gap(8)
+                    .flex_wrap()
+                    .children(|ui| {
+                        ui.text(snapshot.config_path.clone())
+                            .mono()
+                            .text_sm()
+                            .selectable()
+                            .w_fill();
+                        if ui
+                            .button(tr(lang, "打开所在目录", "Open folder"))
+                            .small()
+                            .icon(IconName::FolderOpen)
+                            .disabled(config_dir.is_empty())
+                            .clicked()
+                        {
+                            actions.push(SettingsAction::OpenDirectory(config_dir.clone()));
+                        }
+                    });
+            }
+            if let Some(error) = snapshot.startup_error.clone() {
+                ui.alert(error)
+                    .title(tr(lang, "配置加载错误", "Configuration load error"))
+                    .danger();
+                if let Some(path) = snapshot.startup_error_path.clone() {
+                    kv_mono(ui, tr(lang, "问题文件", "Problem file"), path);
+                }
+            }
+            if snapshot.migration.legacy_found {
+                ui.separator();
+                ui.column().w_fill().gap(4).children(|ui| {
+                    ui.row()
+                        .w_fill()
+                        .items_center()
+                        .gap(8)
+                        .flex_wrap()
+                        .children(|ui| {
+                            ui.text(tr(lang, "旧版配置迁移", "Legacy configuration migration"))
+                                .font_semibold();
+                            let badge = ui.badge(if snapshot.migration.applied {
+                                tr(lang, "已迁移", "Migrated")
+                            } else {
+                                tr(lang, "待迁移", "Pending")
+                            });
+                            if snapshot.migration.applied {
+                                badge.success();
+                            } else {
+                                badge.warning();
+                            }
+                        });
+                    if !snapshot.migration.message.is_empty() {
+                        ui.text(snapshot.migration.message.clone())
+                            .text_sm()
+                            .muted();
+                    }
+                    if !snapshot.migration.legacy_path.is_empty() {
+                        kv_mono(
+                            ui,
+                            tr(lang, "旧版文件", "Legacy file"),
+                            snapshot.migration.legacy_path.clone(),
+                        );
+                    }
+                    if let Some(path) = snapshot.migration.backup_path.clone() {
+                        if !path.is_empty() {
+                            kv_mono(ui, tr(lang, "备份文件", "Backup file"), path);
+                        }
+                    }
+                    if snapshot.migration.applied {
+                        if ui
+                            .button(tr(lang, "回滚旧版迁移", "Roll back legacy migration"))
+                            .danger()
+                            .icon(IconName::RotateCcw)
+                            .clicked()
+                        {
+                            ui.open_dialog("confirm-settings-rollback");
+                        }
+                    } else if ui
+                        .button(tr(lang, "迁移旧版配置", "Migrate legacy configuration"))
+                        .primary()
+                        .icon(IconName::Check)
+                        .clicked()
+                    {
+                        ui.open_dialog("confirm-settings-migrate");
+                    }
+                });
+            }
+        });
+
+        // General preferences.
+        let mut language = draft.language.clone();
+        let mut update_channel = if update_channel_text.trim() == "preview" {
+            "preview".to_string()
+        } else {
+            "stable".to_string()
+        };
+        let mut ai_enabled = draft.ai_enabled;
+        let mut close_to_tray = draft.close_to_tray;
+        let mut hide_virtual_adapters = draft.hide_virtual_adapters;
+        let mut default_outbound = draft.default_outbound.clone();
+        let mut channel_changed = false;
+        let language_options = select_options(&LANGUAGE_OPTIONS, lang);
+        let channel_options = select_options(&UPDATE_CHANNEL_OPTIONS, lang);
+        ui.card().w_fill().children(|ui| {
+            ui.heading(tr(lang, "通用", "General"));
+            ui.row()
+                .w_fill()
+                .gap(10)
+                .items_end()
+                .flex_wrap()
+                .children(|ui| {
+                    ui.column().gap(4).w(190.0).children(|ui| {
+                        field_label(ui, tr(lang, "界面语言", "Interface language"));
+                        if ui
+                            .select(&mut language, &language_options)
+                            .w_fill()
+                            .changed()
+                        {
+                            actions_changed_marker();
+                        }
+                    });
+                    ui.column().gap(4).w(190.0).children(|ui| {
+                        field_label(ui, tr(lang, "更新渠道", "Update channel"));
+                        if ui
+                            .select(&mut update_channel, &channel_options)
+                            .w_fill()
+                            .changed()
+                        {
+                            channel_changed = true;
+                        }
+                    });
+                    ui.column().gap(4).w(300.0).children(|ui| {
+                        field_label(ui, tr(lang, "默认出口", "Default outbound"));
+                        ui.text_input(&mut default_outbound)
+                            .placeholder("aggregation / direct / reject / nic_ethernet")
+                            .mono()
+                            .clearable()
+                            .w_fill();
+                    });
+                });
+            ui.text(tr(
+                lang,
+                "默认出口支持 aggregation、direct、reject 或 nic_* 网卡出口。",
+                "Default outbound accepts aggregation, direct, reject or a nic_* adapter id.",
+            ))
+            .text_sm()
+            .muted();
+            ui.separator();
+            ui.column().gap(6).w_fill().children(|ui| {
+                let _ = ui
+                    .switch(
+                        &mut close_to_tray,
+                        tr(lang, "关闭窗口时最小化到托盘", "Close to tray"),
+                    )
+                    .changed();
+                let _ = ui
+                    .switch(
+                        &mut hide_virtual_adapters,
+                        tr(lang, "隐藏虚拟网卡", "Hide virtual adapters"),
+                    )
+                    .changed();
+                let _ = ui
+                    .switch(
+                        &mut ai_enabled,
+                        tr(lang, "启用 AI 助手", "Enable AI assistant"),
+                    )
+                    .changed();
+            });
+        });
+        draft.language = language;
+        if channel_changed {
+            draft.update_channel = if update_channel.is_empty() {
+                None
+            } else {
+                Some(update_channel.clone())
+            };
+            update_channel_text = update_channel;
+        }
+        draft.ai_enabled = ai_enabled;
+        draft.close_to_tray = close_to_tray;
+        draft.hide_virtual_adapters = hide_virtual_adapters;
+        draft.default_outbound = default_outbound;
+
+        // Startup / autostart. These are dedicated backend operations rather
+        // than `settings.update` fields.
+        let autostart_status = self.autostart.clone();
+        let autostart_err = self.autostart_err.clone();
+        let autostart_configured = autostart_status
+            .as_ref()
+            .map(|status| status.configured)
+            .unwrap_or(snapshot.settings.autostart);
+        let autostart_enabled = autostart_status
+            .as_ref()
+            .map(|status| status.enabled)
+            .unwrap_or(snapshot.settings.autostart);
+        let auto_start_engine = autostart_status
+            .as_ref()
+            .map(|status| status.auto_start_engine)
+            .unwrap_or(snapshot.settings.auto_start_engine);
+        let auto_connect_allowed = autostart_configured && auto_start_engine;
+        let mut auto_connect_wifi = draft.auto_connect_wifi;
+        let mut autostart_toggle = autostart_configured;
+        let mut engine_toggle = auto_start_engine;
+        ui.card().w_fill().children(|ui| {
+            ui.heading(tr(lang, "启动", "Startup"));
+            if let Some(error) = autostart_err.clone() {
+                alert_error(ui, lang, "启动项读取失败", "Startup status failed", &error);
+            }
+            ui.row().w_fill().gap(8).items_center().flex_wrap().children(|ui| {
+                let enabled_badge = ui.badge(format!(
+                    "{}: {}",
+                    tr(lang, "系统自启", "System autostart"),
+                    if autostart_enabled {
+                        tr(lang, "已启用", "enabled")
+                    } else {
+                        tr(lang, "已停用", "disabled")
+                    }
+                ));
+                if autostart_enabled {
+                    enabled_badge.success();
+                } else {
+                    enabled_badge.tone(Tone::Neutral);
+                }
+                let configured_badge = ui.badge(format!(
+                    "{}: {}",
+                    tr(lang, "配置值", "Configured"),
+                    if autostart_configured {
+                        tr(lang, "已启用", "enabled")
+                    } else {
+                        tr(lang, "已停用", "disabled")
+                    }
+                ));
+                if autostart_configured {
+                    configured_badge.success();
+                } else {
+                    configured_badge.tone(Tone::Neutral);
+                }
+            });
+            ui.column().gap(6).w_fill().children(|ui| {
+                if ui
+                    .switch(&mut autostart_toggle, tr(lang, "开机自动启动 HypoMux", "Start HypoMux at sign-in"))
+                    .changed()
+                {
+                    actions.push(SettingsAction::SetAutostart(autostart_toggle));
+                }
+                if ui
+                    .switch(&mut engine_toggle, tr(lang, "开机后自动启动引擎", "Start engine automatically at sign-in"))
+                    .disabled(!autostart_configured && !autostart_toggle)
+                    .changed()
+                {
+                    actions.push(SettingsAction::SetAutoStartEngine(engine_toggle));
+                }
+                if ui
+                    .switch(
+                        &mut auto_connect_wifi,
+                        tr(lang, "自动连接 Wi-Fi 网卡", "Auto-connect Wi-Fi adapters"),
+                    )
+                    .disabled(!auto_connect_allowed)
+                    .changed()
+                {
+                }
+            });
+            ui.text(tr(
+                lang,
+                "自动启动引擎依赖开机自启；自动连接 Wi-Fi 需同时开启开机自启与自动启动引擎。",
+                "Auto-starting the engine requires autostart; auto-connect Wi-Fi needs both autostart and engine auto-start.",
+            ))
+            .text_sm()
+            .muted();
+        });
+        draft.auto_connect_wifi = auto_connect_wifi;
+
+        // Network ports, TUN and routing toggles.
+        let mut system_proxy_takeover = draft.system_proxy_takeover;
+        let mut strict_route = draft.strict_route;
+        let mut tun_stack = draft.tun_stack.trim().to_ascii_lowercase();
+        if tun_stack.is_empty() {
+            tun_stack = "system".into();
+        }
+        if !ALLOWED_TUN_STACKS.contains(&tun_stack.as_str()) {
+            tun_stack = "system".into();
+        }
+        let mut force_tun_connectivity_bypass = draft.force_tun_connectivity_bypass;
+        let mut blocked_domain_bypass = draft.blocked_domain_bypass;
+        let mut blocked_domain_expiry = draft.blocked_domain_expiry;
+        let tun_options = select_options(&TUN_STACK_OPTIONS, lang);
+        ui.card().w_fill().children(|ui| {
+            ui.heading(tr(lang, "网络", "Network"));
+            ui.row().w_fill().gap(10).items_end().flex_wrap().children(|ui| {
+                ui.column().gap(4).w(170.0).children(|ui| {
+                    field_label(ui, tr(lang, "SOCKS5 端口 (1-65534)", "SOCKS5 port (1-65534)"));
+                    ui.text_input(&mut socks_text)
+                        .placeholder("10800")
+                        .mono()
+                        .clearable()
+                        .w_fill();
+                });
+                ui.column().gap(4).w(170.0).children(|ui| {
+                    field_label(ui, tr(lang, "HTTP 端口 (1-65534)", "HTTP port (1-65534)"));
+                    ui.text_input(&mut http_text)
+                        .placeholder("10801")
+                        .mono()
+                        .clearable()
+                        .w_fill();
+                });
+                ui.column().gap(4).w(190.0).children(|ui| {
+                    field_label(ui, tr(lang, "TUN 协议栈", "TUN stack"));
+                    let _ = ui.select(&mut tun_stack, &tun_options).w_fill().changed();
+                });
+            });
+            ui.separator();
+            ui.column().gap(6).w_fill().children(|ui| {
+                let _ = ui
+                    .switch(
+                        &mut system_proxy_takeover,
+                        tr(lang, "接管系统代理", "Take over system proxy"),
+                    )
+                    .changed();
+                let _ = ui
+                    .switch(&mut strict_route, tr(lang, "启用严格路由", "Enable strict route"))
+                    .changed();
+                let _ = ui
+                    .switch(
+                        &mut force_tun_connectivity_bypass,
+                        tr(lang, "强制 TUN 连通性绕过", "Force TUN connectivity bypass"),
+                    )
+                    .changed();
+                let _ = ui
+                    .switch(
+                        &mut blocked_domain_bypass,
+                        tr(lang, "拦截域名绕过规则", "Blocked-domain bypass"),
+                    )
+                    .changed();
+                let _ = ui
+                    .switch(
+                        &mut blocked_domain_expiry,
+                        tr(lang, "拦截域名使用过期时间", "Blocked-domain expiry"),
+                    )
+                    .changed();
+            });
+            ui.text(tr(
+                lang,
+                "端口与 DNS 修改保存后生效；启动或切换模式时可能需要重启引擎。",
+                "Port and DNS changes apply when saved; starting or switching modes may require an engine restart.",
+            ))
+            .text_sm()
+            .muted();
+        });
+        draft.socks_port = socks_text.trim().parse().unwrap_or(draft.socks_port);
+        draft.http_port = http_text.trim().parse().unwrap_or(draft.http_port);
+        draft.system_proxy_takeover = system_proxy_takeover;
+        draft.strict_route = strict_route;
+        draft.tun_stack = tun_stack;
+        draft.force_tun_connectivity_bypass = force_tun_connectivity_bypass;
+        draft.blocked_domain_bypass = blocked_domain_bypass;
+        draft.blocked_domain_expiry = blocked_domain_expiry;
+
+        // DNS preferences.
+        let mut dns_policy = draft.dns_policy.clone();
+        if !ALLOWED_DNS_POLICIES.contains(&dns_policy.as_str()) {
+            dns_policy = "auto".into();
+        }
+        let mut dns_egress_mode = draft.dns_egress_mode.clone();
+        if !ALLOWED_EGRESS_MODES.contains(&dns_egress_mode.as_str()) {
+            dns_egress_mode = "auto".into();
+        }
+        let mut dns_server = draft.dns_server.clone();
+        let policy_options = select_options(&DNS_POLICY_OPTIONS, lang);
+        let egress_options = select_options(&DNS_EGRESS_OPTIONS, lang);
+        ui.card().w_fill().children(|ui| {
+            ui.heading(tr(lang, "DNS", "DNS"));
+            ui.row().w_fill().gap(10).items_end().flex_wrap().children(|ui| {
+                ui.column().gap(4).w(220.0).children(|ui| {
+                    field_label(ui, tr(lang, "解析策略", "Resolution policy"));
+                    if ui
+                        .select(&mut dns_policy, &policy_options)
+                        .w_fill()
+                        .changed()
+                    {
+                    }
+                });
+                ui.column().gap(4).w(240.0).children(|ui| {
+                    field_label(ui, tr(lang, "默认 DNS（列表为空时生效）", "Default DNS (when list is empty)"));
+                    ui.text_input(&mut dns_server)
+                        .placeholder("1.1.1.1")
+                        .mono()
+                        .clearable()
+                        .w_fill();
+                });
+                ui.column().gap(4).w(240.0).children(|ui| {
+                    field_label(ui, tr(lang, "DNS 出口模式", "DNS egress mode"));
+                    if ui
+                        .select(&mut dns_egress_mode, &egress_options)
+                        .w_fill()
+                        .changed()
+                    {
+                    }
+                });
+            });
+            ui.column().gap(4).w_fill().children(|ui| {
+                field_label(ui, tr(lang, "DNS 服务器列表（逗号分隔）", "DNS server list (comma separated)"));
+                ui.text_input(&mut dns_servers_text)
+                    .placeholder("1.1.1.1, 8.8.8.8")
+                    .mono()
+                    .clearable()
+                    .w_fill();
+            });
+            ui.row().w_fill().gap(10).items_end().flex_wrap().children(|ui| {
+                ui.column().gap(4).w(300.0).children(|ui| {
+                    field_label(ui, tr(lang, "DoH 服务器列表（HTTPS，逗号分隔）", "DoH servers (HTTPS, comma separated)"));
+                    ui.text_input(&mut doh_servers_text)
+                        .placeholder("https://dns.google/dns-query")
+                        .mono()
+                        .clearable()
+                        .w_fill();
+                });
+                ui.column().gap(4).w(280.0).children(|ui| {
+                    field_label(ui, tr(lang, "DoT 服务器列表（tls://，逗号分隔）", "DoT servers (tls://, comma separated)"));
+                    ui.text_input(&mut dot_servers_text)
+                        .placeholder("tls://dns.google")
+                        .mono()
+                        .clearable()
+                        .w_fill();
+                });
+                ui.column().gap(4).w(240.0).children(|ui| {
+                    field_label(ui, tr(lang, "DNS 出口网卡 ID", "DNS egress adapter id"));
+                    ui.text_input(&mut dns_adapter_id_text)
+                        .placeholder("nic_ethernet")
+                        .mono()
+                        .clearable()
+                        .w_fill();
+                });
+            });
+            ui.text(tr(
+                lang,
+                "自定义 DoH 策略至少需要一个 HTTPS 地址，DoT 策略至少需要一个 tls:// 地址；指定网卡出口时需要填写网卡 ID。",
+                "Custom DoH needs at least one HTTPS URL, DoT needs at least one tls:// server, and adapter egress requires an adapter id.",
+            ))
+            .text_sm()
+            .muted();
+        });
+        draft.dns_policy = dns_policy;
+        draft.dns_egress_mode = dns_egress_mode;
+        draft.dns_server = dns_server;
+
+        // Confirmation dialogs.
+        if ui
+            .alert_dialog(
+                "confirm-settings-discard",
+                tr(
+                    lang,
+                    "放弃未保存的设置更改？",
+                    "Discard unsaved settings changes?",
+                ),
+            )
+            .description(tr(
+                lang,
+                "所有未保存的端口、DNS 与通用设置改动都会恢复为已保存的值。",
+                "All unsaved port, DNS and general preference changes return to the saved values.",
+            ))
+            .confirm(tr(lang, "放弃更改", "Discard"))
+            .cancel(tr(lang, "取消", "Cancel"))
+            .danger()
+            .confirmed()
+        {
+            actions.push(SettingsAction::Discard);
+        }
+        if ui
+            .alert_dialog(
+                "confirm-settings-migrate",
+                tr(lang, "迁移旧版 HypoMux 配置？", "Migrate legacy HypoMux settings?"),
+            )
+            .description(tr(
+                lang,
+                "旧版网络配置与分流规则会迁移到当前配置，原旧版文件保持不变；部分字段可能被还原为默认值。",
+                "Legacy network preferences and routing rules are migrated into the current settings while the legacy file stays untouched; some fields may reset to defaults.",
+            ))
+            .confirm(tr(lang, "迁移", "Migrate"))
+            .cancel(tr(lang, "取消", "Cancel"))
+            .confirmed()
+        {
+            actions.push(SettingsAction::MigrateLegacy);
+        }
+        if ui
+            .alert_dialog(
+                "confirm-settings-rollback",
+                tr(lang, "回滚旧版配置迁移？", "Roll back legacy settings migration?"),
+            )
+            .description(tr(
+                lang,
+                "当前设置会恢复到迁移前的备份状态，之后对设置的修改可能丢失。",
+                "Current settings return to the pre-migration backup; recent settings changes may be lost.",
+            ))
+            .confirm(tr(lang, "回滚", "Roll back"))
+            .cancel(tr(lang, "取消", "Cancel"))
+            .danger()
+            .confirmed()
+        {
+            actions.push(SettingsAction::RollbackLegacy);
+        }
+
+        // Assign edited local copies back before executing queued actions.
+        for field in SETTINGS_FIELDS {
+            let _ = field;
+        }
+        self.settings_draft = Some(draft);
+        self.socks_port_text = socks_text;
+        self.http_port_text = http_text;
+        self.update_channel_text = update_channel_text;
+        self.dns_servers_text = dns_servers_text;
+        self.doh_servers_text = doh_servers_text;
+        self.dot_servers_text = dot_servers_text;
+        self.dns_adapter_id_text = dns_adapter_id_text;
+
+        for action in actions {
+            match action {
+                SettingsAction::Save => self.begin_settings_save(),
+                SettingsAction::Reload => {
+                    self.settings_draft = Some(snapshot.settings.clone());
+                    self.sync_texts_from_draft();
+                    self.start_load(LoadKind::Settings);
+                }
+                SettingsAction::Discard => {
+                    self.settings_draft = Some(snapshot.settings.clone());
+                    self.sync_texts_from_draft();
+                    self.info_toast("已放弃未保存的更改", "Unsaved changes discarded");
+                }
+                SettingsAction::OpenDirectory(path) => match validate_directory_path(&path) {
+                    Ok(()) => self.start_op(OpTag::HostOpenDirectory { path }),
+                    Err(error) => self.toast_error(error),
+                },
+                SettingsAction::SetAutostart(enabled) => {
+                    self.start_op(OpTag::SettingsSetAutostart(enabled));
+                }
+                SettingsAction::SetAutoStartEngine(enabled) => {
+                    self.start_op(OpTag::SettingsSetAutoStartEngine(enabled));
+                }
+                SettingsAction::MigrateLegacy => {
+                    self.start_op(OpTag::SettingsMigrateLegacy);
+                }
+                SettingsAction::RollbackLegacy => {
+                    self.start_op(OpTag::SettingsRollbackLegacy);
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Appearance page
+// ---------------------------------------------------------------------------
+
+enum AppearanceAction {
+    Reload,
+    Save,
+    ImportWallpaper { path: String, payload: String },
+}
+
+impl UiApp {
+    pub(crate) fn page_appearance(&mut self, ui: &mut Ui<'_>) {
+        let lang = self.lang;
+        self.page_header(
+            ui,
+            "窗口材质、强调色、壁纸与高级 JSON",
+            "Window material, accent color, wallpaper and advanced JSON",
+        );
+        if self.appearance.is_none()
+            && self
+                .appearance_base
+                .as_object()
+                .map(|map| map.is_empty())
+                .unwrap_or(true)
+        {
+            if let Some(error) = self.appearance_err.clone() {
+                alert_error(
+                    ui,
+                    lang,
+                    "外观读取失败",
+                    "Appearance failed to load",
+                    &error,
+                );
+            } else {
+                loading_row(ui, lang);
+            }
+            if ui
+                .button(tr(lang, "重新读取", "Retry"))
+                .icon(IconName::Refresh)
+                .clicked()
+            {
+                self.start_load(LoadKind::Appearance);
+            }
+            return;
+        }
+
+        let document = self.appearance.clone();
+        let has_stored_background = document
+            .as_ref()
+            .and_then(|doc| doc.background_file.as_deref())
+            .map(|file| !file.is_empty())
+            .unwrap_or(false)
+            || document
+                .as_ref()
+                .and_then(|doc| doc.background_sha256.as_deref())
+                .map(|digest| !digest.is_empty())
+                .unwrap_or(false);
+
+        let original_base = self.appearance_base.clone();
+        let original_url = original_base
+            .get("localBackgroundUrl")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let mut base = original_base.clone();
+        let mut preset = self.appearance_preset.clone();
+        let mut material = self.appearance_material.clone();
+        let mut panel_material = self.appearance_panel_material.clone();
+        let mut accent = self.appearance_accent.clone();
+        let mut custom_accent = self.appearance_custom_accent.clone();
+        let mut background = self.appearance_background.clone();
+        let mut editor = self.appearance_editor.clone();
+        let mut editor_dirty = self.appearance_editor_dirty;
+        let mut dirty = self.appearance_dirty;
+        let mut local_error = self.appearance_local_error.clone();
+        let mut wallpaper_path = self.appearance_wallpaper_path.clone();
+        let mut actions: Vec<AppearanceAction> = Vec::new();
+
+        if let Some(doc) = &document {
+            if doc
+                .settings
+                .as_object()
+                .map(|map| map.is_empty())
+                .unwrap_or(true)
+                && base.as_object().map(|map| map.is_empty()).unwrap_or(true)
+            {
+                base = apply_appearance_form_to_base(
+                    &base,
+                    &preset,
+                    &material,
+                    &panel_material,
+                    &accent,
+                    &custom_accent,
+                    &background,
+                );
+                editor = pretty_appearance_json(&base);
+            }
+            let _ = original_url;
+        }
+
+        if let Some(error) = self.appearance_err.clone() {
+            alert_error(
+                ui,
+                lang,
+                "外观读取失败",
+                "Appearance failed to load",
+                &error,
+            );
+        }
+        if let Some(error) = local_error.clone() {
+            alert_error(
+                ui,
+                lang,
+                "外观设置无效",
+                "Invalid appearance setting",
+                &error,
+            );
+        }
+
+        // Header actions.
+        ui.row()
+            .w_fill()
+            .items_center()
+            .gap(8)
+            .flex_wrap()
+            .children(|ui| {
+                let badge = ui.badge(if dirty {
+                    tr(lang, "有未保存的更改", "Unsaved changes")
+                } else {
+                    tr(lang, "已同步", "Synced")
+                });
+                if dirty {
+                    badge.warning();
+                } else {
+                    badge.success();
+                }
+                if let Some(doc) = &document {
+                    ui.badge(format!("v{}", doc.version)).tone(Tone::Neutral);
+                    if let Some(file) = &doc.background_file {
+                        if !file.is_empty() {
+                            ui.badge(format!(
+                                "{}: {}",
+                                tr(lang, "背景文件", "Background file"),
+                                truncate_chars(file, 32)
+                            ))
+                            .tone(Tone::Neutral);
+                        }
+                    }
+                }
+                ui.spacer();
+                if ui
+                    .button(tr(lang, "保存外观", "Save appearance"))
+                    .primary()
+                    .icon(IconName::Save)
+                    .clicked()
+                {
+                    let mut candidate = base.clone();
+                    let mut candidate_editor = editor.clone();
+                    let mut candidate_editor_dirty = editor_dirty;
+                    let mut ok = true;
+                    if editor_dirty {
+                        match validate_appearance_json(&editor) {
+                            Ok(parsed) => {
+                                candidate = parsed;
+                                candidate_editor = pretty_appearance_json(&candidate);
+                                candidate_editor_dirty = false;
+                            }
+                            Err(error) => {
+                                local_error = Some(error.clone());
+                                self.toast_error(error);
+                                ok = false;
+                            }
+                        }
+                    }
+                    if ok {
+                        // Form fields are already applied into `base`; if the raw
+                        // editor was applied, validate the parsed object.
+                        match validate_appearance_base(&candidate, has_stored_background) {
+                            Ok(()) => {
+                                base = candidate;
+                                editor = candidate_editor;
+                                editor_dirty = candidate_editor_dirty;
+                                local_error = None;
+                                let (p, m, panel, a, custom, bg) = appearance_form_from_base(&base);
+                                preset = p;
+                                material = m;
+                                panel_material = panel;
+                                accent = a;
+                                custom_accent = custom;
+                                background = bg;
+                                dirty = true;
+                                actions.push(AppearanceAction::Save);
+                            }
+                            Err(error) => {
+                                local_error = Some(error.clone());
+                                self.toast_error(error);
+                            }
+                        }
+                    }
+                }
+                if ui
+                    .button(tr(lang, "重新读取", "Reload"))
+                    .ghost()
+                    .icon(IconName::Refresh)
+                    .clicked()
+                {
+                    if dirty || editor_dirty {
+                        ui.open_dialog("confirm-appearance-reload");
+                    } else {
+                        actions.push(AppearanceAction::Reload);
+                    }
+                }
+            });
+
+        // Materials, accent and background selection.
+        let preview_url = base
+            .get("localBackgroundUrl")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let preview = if preview_url == original_url {
+            self.appearance_preview.clone()
+        } else {
+            decode_png_data_url(&preview_url).ok()
+        };
+        let preset_options = select_options(&APPEARANCE_PRESET_OPTIONS, lang);
+        let material_options = select_options(&APPEARANCE_MATERIAL_OPTIONS, lang);
+        let panel_options = select_options(&APPEARANCE_PANEL_OPTIONS, lang);
+        let accent_options = select_options(&APPEARANCE_ACCENT_OPTIONS, lang);
+        let background_options = select_options(&APPEARANCE_BACKGROUND_OPTIONS, lang);
+        let mut preset_value = if ALLOWED_PRESETS.contains(&preset.as_str()) {
+            preset.clone()
+        } else {
+            "windows-mica".into()
+        };
+        if !ALLOWED_PRESETS.contains(&preset_value.as_str()) {
+            preset_value = "windows-mica".into();
+        }
+        if !ALLOWED_MATERIALS.contains(&material.as_str()) {
+            material = "mica".into();
+        }
+        if !ALLOWED_PANEL_MATERIALS.contains(&panel_material.as_str()) {
+            panel_material = "blur".into();
+        }
+        if !ALLOWED_ACCENTS.contains(&accent.as_str()) {
+            accent = "hypomux".into();
+        }
+        if !ALLOWED_BACKGROUNDS.contains(&background.as_str()) {
+            background = "system".into();
+        }
+
+        ui.card().w_fill().children(|ui| {
+            ui.heading(tr(lang, "外观与材质", "Appearance & materials"));
+            ui.row().w_fill().gap(10).items_end().flex_wrap().children(|ui| {
+                ui.column().gap(4).w(210.0).children(|ui| {
+                    field_label(ui, tr(lang, "预设", "Preset"));
+                    if ui
+                        .select(&mut preset_value, &preset_options)
+                        .w_fill()
+                        .changed()
+                    {
+                        preset = preset_value.clone();
+                        if let Some((m, panel, bg)) = appearance_preset_fields(&preset) {
+                            material = m.to_string();
+                            panel_material = panel.to_string();
+                            background = bg.to_string();
+                        }
+                        apply_form_edit(
+                            &mut base,
+                            &preset,
+                            &material,
+                            &panel_material,
+                            &accent,
+                            &custom_accent,
+                            &background,
+                            &mut editor,
+                            editor_dirty,
+                            &mut dirty,
+                        );
+                    }
+                });
+                ui.column().gap(4).w(150.0).children(|ui| {
+                    field_label(ui, tr(lang, "窗口材质", "Window material"));
+                    if ui
+                        .select(&mut material, &material_options)
+                        .w_fill()
+                        .changed()
+                    {
+                        apply_form_edit(
+                            &mut base,
+                            &preset,
+                            &material,
+                            &panel_material,
+                            &accent,
+                            &custom_accent,
+                            &background,
+                            &mut editor,
+                            editor_dirty,
+                            &mut dirty,
+                        );
+                    }
+                });
+                ui.column().gap(4).w(150.0).children(|ui| {
+                    field_label(ui, tr(lang, "面板材质", "Panel material"));
+                    if ui
+                        .select(&mut panel_material, &panel_options)
+                        .w_fill()
+                        .changed()
+                    {
+                        apply_form_edit(
+                            &mut base,
+                            &preset,
+                            &material,
+                            &panel_material,
+                            &accent,
+                            &custom_accent,
+                            &background,
+                            &mut editor,
+                            editor_dirty,
+                            &mut dirty,
+                        );
+                    }
+                });
+                ui.column().gap(4).w(190.0).children(|ui| {
+                    field_label(ui, tr(lang, "强调色", "Accent color"));
+                    if ui
+                        .select(&mut accent, &accent_options)
+                        .w_fill()
+                        .changed()
+                    {
+                        apply_form_edit(
+                            &mut base,
+                            &preset,
+                            &material,
+                            &panel_material,
+                            &accent,
+                            &custom_accent,
+                            &background,
+                            &mut editor,
+                            editor_dirty,
+                            &mut dirty,
+                        );
+                    }
+                });
+                ui.column().gap(4).w(180.0).children(|ui| {
+                    field_label(ui, tr(lang, "自定义强调色 (#RRGGBB)", "Custom accent (#RRGGBB)"));
+                    if ui
+                        .text_input(&mut custom_accent)
+                        .placeholder("#1677D2")
+                        .mono()
+                        .clearable()
+                        .w_fill()
+                        .changed()
+                    {
+                        dirty = true;
+                        apply_form_edit(
+                            &mut base,
+                            &preset,
+                            &material,
+                            &panel_material,
+                            &accent,
+                            &custom_accent,
+                            &background,
+                            &mut editor,
+                            editor_dirty,
+                            &mut dirty,
+                        );
+                    }
+                    if accent == "custom" {
+                        match validate_hex_color(&custom_accent) {
+                            Ok(_) => {}
+                            Err(error) => {
+                                ui.text(error).text_sm().muted();
+                            }
+                        }
+                    }
+                });
+            });
+            ui.row().w_fill().gap(10).items_end().flex_wrap().children(|ui| {
+                ui.column().gap(4).w(210.0).children(|ui| {
+                    field_label(ui, tr(lang, "背景来源", "Background source"));
+                    if ui
+                        .select(&mut background, &background_options)
+                        .w_fill()
+                        .changed()
+                    {
+                        apply_form_edit(
+                            &mut base,
+                            &preset,
+                            &material,
+                            &panel_material,
+                            &accent,
+                            &custom_accent,
+                            &background,
+                            &mut editor,
+                            editor_dirty,
+                            &mut dirty,
+                        );
+                    }
+                });
+                if background == "local" {
+                    ui.column().gap(4).w(420.0).children(|ui| {
+                        field_label(ui, tr(lang, "壁纸文件路径", "Wallpaper file path"));
+                        ui.text_input(&mut wallpaper_path)
+                            .placeholder("C:\\Users\\me\\Pictures\\wallpaper.png")
+                            .mono()
+                            .clearable()
+                            .w_fill();
+                    });
+                    if ui
+                        .button(tr(lang, "导入壁纸", "Import wallpaper"))
+                        .primary()
+                        .icon(IconName::Image)
+                        .clicked()
+                    {
+                        let payload = serde_json::to_string(&base)
+                            .unwrap_or_else(|_| "{}".to_string());
+                        actions.push(AppearanceAction::ImportWallpaper {
+                            path: wallpaper_path.trim().to_string(),
+                            payload,
+                        });
+                    }
+                }
+            });
+            if background == "local" {
+                ui.separator();
+                if let Some(bitmap) = preview.clone() {
+                    ui.image(&bitmap)
+                        .alt(tr(lang, "本地壁纸预览", "Local wallpaper preview"))
+                        .size(320, 180);
+                } else {
+                    let mime = background_mime(&preview_url);
+                    let stored = document
+                        .as_ref()
+                        .and_then(|doc| doc.background_file.clone())
+                        .unwrap_or_default();
+                    ui.column()
+                        .w(320.0)
+                        .h(180.0)
+                        .p(12)
+                        .gap(6)
+                        .rounded_md()
+                        .bg_muted()
+                        .children(|ui| {
+                            ui.row().gap(8).items_center().children(|ui| {
+                                ui.text(tr(lang, "壁纸预览占位", "Wallpaper preview placeholder"))
+                                    .font_semibold();
+                            });
+                            ui.text(format!("{}: {}", tr(lang, "图片类型", "MIME"), mime))
+                                .text_sm()
+                                .muted();
+                            ui.text(format!(
+                                "{}: {}",
+                                tr(lang, "本地背景 URL", "Local background URL"),
+                                if preview_url.is_empty() {
+                                    tr(lang, "（已保存的背景文件）", "(stored background file)")
+                                } else {
+                                    "(data or stored reference)"
+                                }
+                            ))
+                            .text_sm()
+                            .muted();
+                            if !stored.is_empty() {
+                                ui.text(format!(
+                                    "{}: {}",
+                                    tr(lang, "已保存文件", "Stored file"),
+                                    truncate_chars(&stored, 40)
+                                ))
+                                .text_sm()
+                                .muted();
+                            }
+                            ui.text(tr(
+                                lang,
+                                "仅 PNG 壁纸在此处解码预览；JPEG/BMP/WebP 会由后端校验并保存。",
+                                "Only PNG wallpapers decode into a preview here; JPEG/BMP/WebP are still validated and saved by the backend.",
+                            ))
+                            .text_sm()
+                            .muted();
+                        });
+                }
+            }
+            if let Some(doc) = &document {
+                if let Some(sha) = &doc.background_sha256 {
+                    if !sha.is_empty() {
+                        kv_mono(
+                            ui,
+                            tr(lang, "背景 SHA-256", "Background SHA-256"),
+                            truncate_chars(sha, 64),
+                        );
+                    }
+                }
+            }
+        });
+
+        // Raw JSON editor preserving unknown keys.
+        ui.card().w_fill().children(|ui| {
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(8)
+                .flex_wrap()
+                .children(|ui| {
+                    ui.heading(tr(lang, "高级 JSON", "Advanced JSON"));
+                    ui.text(tr(
+                        lang,
+                        "直接编辑完整外观对象；未知字段会原样保留。",
+                        "Edit the full appearance object; unknown keys are preserved as-is.",
+                    ))
+                    .text_sm()
+                    .muted();
+                });
+            if ui
+                .textarea(&mut editor)
+                .mono()
+                .multiline(12)
+                .w_fill()
+                .changed()
+            {
+                editor_dirty = true;
+                dirty = true;
+            }
+            ui.row()
+                .w_fill()
+                .gap(8)
+                .items_center()
+                .flex_wrap()
+                .children(|ui| {
+                    if ui
+                        .button(tr(lang, "应用 JSON", "Apply JSON"))
+                        .primary()
+                        .icon(IconName::Check)
+                        .clicked()
+                    {
+                        match validate_appearance_json(&editor) {
+                            Ok(parsed) => {
+                                match validate_appearance_base(&parsed, has_stored_background) {
+                                    Ok(()) => {
+                                        base = parsed;
+                                        editor = pretty_appearance_json(&base);
+                                        editor_dirty = false;
+                                        let (p, m, panel, a, custom, bg) =
+                                            appearance_form_from_base(&base);
+                                        preset = p;
+                                        material = m;
+                                        panel_material = panel;
+                                        accent = a;
+                                        custom_accent = custom;
+                                        background = bg;
+                                        dirty = true;
+                                        local_error = None;
+                                    }
+                                    Err(error) => {
+                                        local_error = Some(error.clone());
+                                        self.toast_error(error);
+                                    }
+                                }
+                            }
+                            Err(error) => {
+                                local_error = Some(error.clone());
+                                self.toast_error(error);
+                            }
+                        }
+                    }
+                    if ui
+                        .button(tr(lang, "从表单重建 JSON", "Rebuild JSON from form"))
+                        .icon(IconName::RotateCcw)
+                        .clicked()
+                    {
+                        base = apply_appearance_form_to_base(
+                            &base,
+                            &preset,
+                            &material,
+                            &panel_material,
+                            &accent,
+                            &custom_accent,
+                            &background,
+                        );
+                        editor = pretty_appearance_json(&base);
+                        editor_dirty = false;
+                        local_error = None;
+                    }
+                    if editor_dirty {
+                        ui.badge(tr(
+                            lang,
+                            "JSON 已修改，尚未应用",
+                            "JSON edited, not applied",
+                        ))
+                        .warning();
+                    }
+                });
+        });
+
+        if ui
+            .alert_dialog(
+                "confirm-appearance-reload",
+                tr(lang, "重新读取外观设置？", "Reload appearance settings?"),
+            )
+            .description(tr(
+                lang,
+                "未保存的材质、壁纸与 JSON 修改会被已保存的外观设置覆盖。",
+                "Unsaved material, wallpaper and JSON edits are replaced by the saved appearance settings.",
+            ))
+            .confirm(tr(lang, "重新读取", "Reload"))
+            .cancel(tr(lang, "取消", "Cancel"))
+            .danger()
+            .confirmed()
+        {
+            actions.push(AppearanceAction::Reload);
+        }
+
+        let new_url = base
+            .get("localBackgroundUrl")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        self.appearance_base = base;
+        self.appearance_preset = preset;
+        self.appearance_material = material;
+        self.appearance_panel_material = panel_material;
+        self.appearance_accent = accent;
+        self.appearance_custom_accent = custom_accent;
+        self.appearance_background = background;
+        self.appearance_editor = editor;
+        self.appearance_editor_dirty = editor_dirty;
+        self.appearance_dirty = dirty;
+        self.appearance_local_error = local_error;
+        self.appearance_wallpaper_path = wallpaper_path;
+        if new_url != original_url {
+            self.appearance_preview = decode_png_data_url(&new_url).ok();
+        }
+
+        for action in actions {
+            match action {
+                AppearanceAction::Reload => {
+                    self.appearance_editor_dirty = false;
+                    self.appearance_dirty = false;
+                    self.appearance_local_error = None;
+                    self.start_load(LoadKind::Appearance);
+                }
+                AppearanceAction::Save => self.begin_appearance_save(),
+                AppearanceAction::ImportWallpaper { path, payload } => match validate_path(&path) {
+                    Ok(()) => {
+                        self.appearance_local_error = None;
+                        self.appearance_wallpaper_path.clear();
+                        self.start_op(OpTag::AppearanceImportWallpaper {
+                            path,
+                            payload: Some(payload),
+                        });
+                    }
+                    Err(error) => {
+                        self.appearance_local_error = Some(error.clone());
+                        self.toast_error(error);
+                    }
+                },
+            }
+        }
+    }
+}
+
+fn actions_changed_marker() {}
+
+// ---------------------------------------------------------------------------
+// About & updates page
+// ---------------------------------------------------------------------------
+
+enum AboutAction {
+    OpenUrl(String),
+    OpenContainingDirectory(String),
+    Check,
+    Download(Value),
+    LaunchInstaller(String),
+}
+
+impl UiApp {
+    pub(crate) fn page_about(&mut self, ui: &mut Ui<'_>) {
+        let lang = self.lang;
+        self.page_header(
+            ui,
+            "产品信息、更新与桌面宠物回退说明",
+            "Product information, updates and desktop pet fallback",
+        );
+        let about = self.about.clone();
+        let about_err = self.about_err.clone();
+        let update_result = self.update_result.clone();
+        let update_release_raw = self.update_release_raw.clone();
+        let update_err = self.update_err.clone();
+        let progress = self.update_progress.clone();
+        let downloaded_path = self.update_downloaded_path.clone();
+        let mut actions: Vec<AboutAction> = Vec::new();
+
+        if let Some(error) = about_err.clone() {
+            alert_error(ui, lang, "产品信息读取失败", "Product info failed", &error);
+        }
+
+        ui.card().w_fill().children(|ui| {
+            ui.heading(tr(lang, "HypoMux", "HypoMux"));
+            ui.text(tr(
+                lang,
+                "多网卡聚合与分流桌面客户端",
+                "Multi-adapter aggregation and routing desktop client",
+            ))
+            .text_sm()
+            .muted();
+            ui.separator();
+            match &about {
+                Some(about) => {
+                    kv(ui, tr(lang, "名称", "Name"), about.name.clone());
+                    kv(ui, tr(lang, "版本", "Version"), about.version.clone());
+                    kv_mono(
+                        ui,
+                        tr(lang, "后端版本", "Backend version"),
+                        about.backend_version.clone(),
+                    );
+                    kv(
+                        ui,
+                        tr(lang, "协议版本", "Protocol version"),
+                        format!("v{}", about.protocol_version),
+                    );
+                    kv(ui, tr(lang, "许可证", "License"), about.license.clone());
+                    ui.separator();
+                    ui.column().w_fill().gap(4).children(|ui| {
+                        ui.row()
+                            .w_fill()
+                            .gap(8)
+                            .items_center()
+                            .flex_wrap()
+                            .children(|ui| {
+                                for (label, url) in [
+                                    (tr(lang, "官网", "Website"), about.website.clone()),
+                                    (tr(lang, "代码仓库", "Repository"), about.repository.clone()),
+                                    (tr(lang, "发布页面", "Releases"), about.releases.clone()),
+                                ] {
+                                    if ui
+                                        .button(label)
+                                        .small()
+                                        .outline()
+                                        .icon(IconName::ArrowUpRight)
+                                        .disabled(url.is_empty())
+                                        .clicked()
+                                    {
+                                        actions.push(AboutAction::OpenUrl(url.clone()));
+                                    }
+                                }
+                            });
+                        for (label, url) in [
+                            (tr(lang, "官方网站", "Website"), about.website.clone()),
+                            (
+                                tr(lang, "最新发布", "Latest release"),
+                                about.releases.clone(),
+                            ),
+                        ] {
+                            if url.is_empty() || validate_url(&url).is_err() {
+                                continue;
+                            }
+                            ui.row().w_fill().gap(12).items_start().children(|ui| {
+                                ui.column().gap(4).children(|ui| {
+                                    field_label(ui, label);
+                                    ui.text(url.clone()).text_sm().mono().selectable();
+                                });
+                                match crate::markdown::draw_qr(ui, &url, 116.0) {
+                                    Ok(_summary) => {}
+                                    Err(error) => {
+                                        ui.text(error).text_sm().muted();
+                                    }
+                                }
+                            });
+                        }
+                    });
+                }
+                None => {
+                    if about_err.is_none() {
+                        loading_row(ui, lang);
+                    }
+                }
+            }
+        });
+
+        ui.card().w_fill().children(|ui| {
+            let downloading = progress
+                .as_ref()
+                .map(|progress| progress.state == "downloading")
+                .unwrap_or(false);
+            ui.row().w_fill().items_center().gap(8).flex_wrap().children(|ui| {
+                ui.heading(tr(lang, "更新", "Updates"));
+                if let Some(result) = &update_result {
+                    let badge = ui.badge(if result.available {
+                        tr(lang, "有可用更新", "Update available")
+                    } else {
+                        tr(lang, "已是最新", "Up to date")
+                    });
+                    if result.available {
+                        badge.success();
+                    } else {
+                        badge.tone(Tone::Neutral);
+                    }
+                    ui.badge(format!(
+                        "{}: {} → {}",
+                        tr(lang, "当前版本", "Current"),
+                        result.current_version,
+                        result.release.tag_name
+                    ))
+                    .tone(Tone::Neutral);
+                }
+                ui.spacer();
+                if ui
+                    .button(tr(lang, "检查更新", "Check for updates"))
+                    .primary()
+                    .icon(IconName::Refresh)
+                    .disabled(downloading)
+                    .clicked()
+                {
+                    actions.push(AboutAction::Check);
+                }
+            });
+            if let Some(error) = update_err.clone() {
+                alert_error(ui, lang, "更新检查失败", "Update check failed", &error);
+            }
+            if let Some(result) = &update_result {
+                let release = &result.release;
+                let can_download = result.available
+                    && update_release_raw.is_some()
+                    && !downloading
+                    && !release.tag_name.trim().is_empty();
+                ui.row().w_fill().gap(8).items_center().flex_wrap().children(|ui| {
+                    if ui
+                        .button(tr(lang, "下载安装包", "Download installer"))
+                        .primary()
+                        .icon(IconName::Download)
+                        .disabled(!can_download)
+                        .clicked()
+                    {
+                        if let Some(raw) = update_release_raw.clone() {
+                            actions.push(AboutAction::Download(raw));
+                        }
+                    }
+                    if !release.page_url.is_empty()
+                        && ui
+                            .button(tr(lang, "打开发布页面", "Open release page"))
+                            .small()
+                            .outline()
+                            .icon(IconName::ArrowUpRight)
+                            .clicked()
+                    {
+                        actions.push(AboutAction::OpenUrl(release.page_url.clone()));
+                    }
+                    if !release.installer_name.is_empty() {
+                        ui.badge(format!(
+                            "{}: {}",
+                            tr(lang, "安装包", "Installer"),
+                            release.installer_name
+                        ))
+                        .tone(Tone::Neutral);
+                    }
+                    if release.installer_size > 0 {
+                        ui.badge(format!(
+                            "{}: {}",
+                            tr(lang, "大小", "Size"),
+                            format_bytes(release.installer_size)
+                        ))
+                        .tone(Tone::Neutral);
+                    }
+                });
+                if !release.installer_digest.is_empty() {
+                    kv_mono(
+                        ui,
+                        tr(lang, "安装包 SHA-256", "Installer SHA-256"),
+                        truncate_chars(&release.installer_digest, 64),
+                    );
+                }
+                if !release.tag_name.is_empty() || !release.name.is_empty() {
+                    kv(
+                        ui,
+                        tr(lang, "发布", "Release"),
+                        if release.name.is_empty() {
+                            release.tag_name.clone()
+                        } else {
+                            format!("{} ({})", release.name, release.tag_name)
+                        },
+                    );
+                }
+                if !release.notes.trim().is_empty() {
+                    ui.separator();
+                    ui.text(tr(lang, "更新说明", "Release notes"))
+                        .font_semibold();
+                    ui.column()
+                        .w_fill()
+                        .gap(6)
+                        .p(10)
+                        .rounded_md()
+                        .bg_muted()
+                        .children(|ui| {
+                            crate::markdown::render_markdown(ui, &release.notes);
+                        });
+                }
+            } else if update_err.is_none() {
+                ui.text(tr(
+                    lang,
+                    "点击“检查更新”从已配置的更新渠道读取最新版本与安装包。",
+                    "Choose Check for updates to query the configured channel for the latest version and installer.",
+                ))
+                .text_sm()
+                .muted();
+            }
+            if let Some(progress) = &progress {
+                if !progress.state.is_empty() && progress.state != "idle" {
+                    ui.separator();
+                    ui.row().w_fill().gap(8).items_center().flex_wrap().children(|ui| {
+                        let badge = ui.badge(progress.state.clone());
+                        match progress.state.as_str() {
+                            "completed" | "done" => {
+                                badge.success();
+                            }
+                            "error" | "failed" => {
+                                badge.danger();
+                            }
+                            _ => {
+                                badge.warning();
+                            }
+                        }
+                        if progress.total > 0 {
+                            ui.text(format!(
+                                "{:>} / {}",
+                                format_bytes(progress.downloaded),
+                                format_bytes(progress.total)
+                            ))
+                            .text_sm()
+                            .muted();
+                        }
+                        if !progress.message.is_empty() {
+                            ui.text(progress.message.clone()).text_sm().muted();
+                        }
+                    });
+                    if progress.total > 0 {
+                        let fraction =
+                            (progress.downloaded.max(0) as f64 / progress.total as f64).clamp(0.0, 1.0);
+                        ui.progress(fraction);
+                    } else if progress.state != "completed" && progress.state != "failed" {
+                        ui.progress(None);
+                    }
+                }
+            }
+            if let Some(path) = &downloaded_path {
+                ui.separator();
+                kv_mono(ui, tr(lang, "已下载安装包", "Downloaded installer"), path.clone());
+                ui.row().w_fill().gap(8).items_center().flex_wrap().children(|ui| {
+                    if ui
+                        .button(tr(lang, "打开所在文件夹", "Open containing folder"))
+                        .small()
+                        .icon(IconName::FolderOpen)
+                        .clicked()
+                    {
+                        actions.push(AboutAction::OpenContainingDirectory(path.clone()));
+                    }
+                    if ui
+                        .button(tr(lang, "运行安装程序", "Run installer"))
+                        .danger()
+                        .icon(IconName::Play)
+                        .clicked()
+                    {
+                        ui.open_dialog("confirm-updater-install");
+                    }
+                });
+            }
+            if ui
+                .alert_dialog(
+                    "confirm-updater-install",
+                    tr(lang, "运行安装程序并退出 HypoMux？", "Run installer and quit HypoMux?"),
+                )
+                .description(if let Some(path) = &downloaded_path {
+                    format!(
+                        "{}: {}。{}",
+                        tr(lang, "安装包", "Installer"),
+                        path,
+                        tr(
+                            lang,
+                            "HypoMux 会先退出，安装程序随后启动。",
+                            "HypoMux quits first and the installer starts afterwards."
+                        )
+                    )
+                } else {
+                    tr(lang, "尚未下载安装包。", "No installer has been downloaded yet.").to_string()
+                })
+                .confirm(tr(lang, "运行", "Run"))
+                .cancel(tr(lang, "取消", "Cancel"))
+                .danger()
+                .confirmed()
+            {
+                if let Some(path) = downloaded_path.clone() {
+                    actions.push(AboutAction::LaunchInstaller(path));
+                }
+            }
+        });
+
+        // Live2D decision record: Option A was not executable in this
+        // environment; Option C ships as a clearly labeled sprite fallback.
+        ui.card().w_fill().children(|ui| {
+            ui.row().w_fill().items_center().gap(8).flex_wrap().children(|ui| {
+                ui.heading(tr(lang, "桌面宠物（Live2D）", "Desktop pet (Live2D)"));
+                ui.badge("Option C").primary();
+                ui.badge(tr(lang, "预渲染精灵回退", "Pre-rendered sprite fallback")).warning();
+            });
+            ui.row().w_fill().gap(14).items_start().flex_wrap().children(|ui| {
+                ui.canvas(180.0, 120.0).paint(|p| {
+                    let (w, h) = p.size();
+                    if w <= 0.0 || h <= 0.0 {
+                        return;
+                    }
+                    p.rounded(Rect::new(0.0, 0.0, w, h), 14.0, Color::hex(0x0f172a));
+                    p.rounded(
+                        Rect::new(w * 0.33, h * 0.14, w * 0.34, h * 0.42),
+                        34.0,
+                        Color::hex(0x60a5fa),
+                    );
+                    p.rect(
+                        Rect::new(w * 0.42, h * 0.30, w * 0.045, h * 0.075),
+                        Color::hex(0x0f172a),
+                    );
+                    p.rect(
+                        Rect::new(w * 0.535, h * 0.30, w * 0.045, h * 0.075),
+                        Color::hex(0x0f172a),
+                    );
+                    p.rounded(
+                        Rect::new(w * 0.30, h * 0.58, w * 0.40, h * 0.28),
+                        18.0,
+                        Color::hex(0x38bdf8),
+                    );
+                });
+                ui.column().w_fill().gap(4).children(|ui| {
+                    ui.text(tr(
+                        lang,
+                        "方案 A（WebView2 叠加层 + Cubism SDK）在当前构建环境中无法执行验证，未引入 Live2D 运行时依赖。",
+                        "Option A (WebView2 overlay + Cubism SDK) could not be executed or verified in this environment, so no Live2D runtime dependency was introduced.",
+                    ))
+                    .text_sm()
+                    .muted();
+                    ui.text(tr(
+                        lang,
+                        "当前版本交付方案 C：明确标注的预渲染精灵回退，仅包含占位预览，不捆绑精灵资源。",
+                        "This build ships Option C: a clearly labeled pre-rendered sprite fallback with a placeholder preview and no bundled sprite assets.",
+                    ))
+                    .text_sm()
+                    .muted();
+                    ui.text(tr(
+                        lang,
+                        "详细评估结果与后续接入条件记录在 docs/cpui-phase1.md。",
+                        "The full evaluation result and follow-up integration conditions are recorded in docs/cpui-phase1.md.",
+                    ))
+                    .text_sm()
+                    .muted();
+                });
+            });
+        });
+
+        for action in actions {
+            match action {
+                AboutAction::OpenUrl(url) => match validate_url(&url) {
+                    Ok(()) => self.start_op(OpTag::HostOpenUrl { url }),
+                    Err(error) => self.toast_error(error),
+                },
+                AboutAction::OpenContainingDirectory(path) => {
+                    let dir = Path::new(&path)
+                        .parent()
+                        .map(|path| path.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    match validate_directory_path(&dir) {
+                        Ok(()) => self.start_op(OpTag::HostOpenDirectory { path: dir }),
+                        Err(error) => self.toast_error(error),
+                    }
+                }
+                AboutAction::Check => self.start_op(OpTag::UpdaterCheck),
+                AboutAction::Download(release) => {
+                    self.start_op(OpTag::UpdaterDownload { release });
+                }
+                AboutAction::LaunchInstaller(path) => match validate_path(&path) {
+                    Ok(()) => {
+                        self.start_op(OpTag::UpdaterLaunchInstaller { path });
+                    }
+                    Err(error) => self.toast_error(error),
+                },
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn valid_settings() -> AppSettings {
+        AppSettings {
+            ai_enabled: true,
+            default_outbound: "aggregation".into(),
+            mode: "tun".into(),
+            language: "zh".into(),
+            update_channel: Some("stable".into()),
+            socks_port: 10800,
+            http_port: 10801,
+            tun_stack: "system".into(),
+            dns_server: "1.1.1.1".into(),
+            dns_policy: "auto".into(),
+            dns_egress_mode: "auto".into(),
+            autostart: true,
+            auto_start_engine: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn settings_validator_accepts_baseline_and_rejects_bad_basics() {
+        assert!(validate_settings_draft(&valid_settings()).is_ok());
+
+        let mut outbound_empty = valid_settings();
+        outbound_empty.default_outbound.clear();
+        assert!(validate_settings_draft(&outbound_empty).is_ok());
+
+        let mut bad_outbound = valid_settings();
+        bad_outbound.default_outbound = "not-an-outbound".into();
+        assert!(validate_settings_draft(&bad_outbound).is_err());
+        bad_outbound.default_outbound = "nic_usb".into();
+        assert!(validate_settings_draft(&bad_outbound).is_ok());
+        bad_outbound.default_outbound = format!("nic_{}", "a".repeat(260));
+        assert!(validate_settings_draft(&bad_outbound).is_err());
+        bad_outbound.default_outbound = "di\nrect".into();
+        assert!(validate_settings_draft(&bad_outbound).is_err());
+
+        let mut bad_ports = valid_settings();
+        bad_ports.socks_port = 0;
+        assert!(validate_settings_draft(&bad_ports).is_err());
+        bad_ports = valid_settings();
+        bad_ports.http_port = 65535;
+        assert!(validate_settings_draft(&bad_ports).is_err());
+        bad_ports = valid_settings();
+        bad_ports.http_port = bad_ports.socks_port;
+        assert!(validate_settings_draft(&bad_ports).is_err());
+
+        let mut bad_stack = valid_settings();
+        bad_stack.tun_stack = "".into();
+        assert!(validate_settings_draft(&bad_stack).is_ok());
+        bad_stack.tun_stack = "bogus".into();
+        assert!(validate_settings_draft(&bad_stack).is_err());
+
+        let mut bad_lang = valid_settings();
+        bad_lang.language = "fr".into();
+        assert!(validate_settings_draft(&bad_lang).is_err());
+
+        let mut bad_channel = valid_settings();
+        bad_channel.update_channel = Some("beta".into());
+        assert!(validate_settings_draft(&bad_channel).is_err());
+        bad_channel.update_channel = Some("".into());
+        assert!(validate_settings_draft(&bad_channel).is_ok());
+        bad_channel.update_channel = None;
+        assert!(validate_settings_draft(&bad_channel).is_ok());
+
+        let mut bad_engine = valid_settings();
+        bad_engine.autostart = false;
+        bad_engine.auto_start_engine = true;
+        assert!(validate_settings_draft(&bad_engine).is_err());
+        bad_engine.auto_start_engine = false;
+        assert!(validate_settings_draft(&bad_engine).is_ok());
+    }
+
+    #[test]
+    fn settings_validator_checks_dns_lists() {
+        let mut dns = valid_settings();
+        dns.dns_server = "not-an-ip".into();
+        assert!(validate_settings_draft(&dns).is_err());
+        dns.dns_servers = Some(vec!["1.1.1.1".into(), "2001:4860:4860::8888".into()]);
+        assert!(validate_settings_draft(&dns).is_ok());
+        dns.dns_servers = Some(vec!["0.0.0.0".into()]);
+        assert!(validate_settings_draft(&dns).is_err());
+        dns.dns_servers = Some(vec!["224.0.0.1".into()]);
+        assert!(validate_settings_draft(&dns).is_err());
+        dns.dns_servers = Some(vec!["169.254.1.1".into()]);
+        assert!(validate_settings_draft(&dns).is_err());
+        dns.dns_servers = Some(vec!["fe80::1".into()]);
+        assert!(validate_settings_draft(&dns).is_err());
+        dns.dns_servers = Some(vec!["127.0.0.1".into(), "::1".into()]);
+        assert!(validate_settings_draft(&dns).is_ok());
+        dns.dns_servers = Some(Vec::new());
+        assert!(validate_settings_draft(&dns).is_err());
+        dns.dns_servers = Some(
+            (0..17)
+                .map(|index| format!("10.0.0.{}", index + 1))
+                .collect(),
+        );
+        assert!(validate_settings_draft(&dns).is_err());
+
+        let mut doh = valid_settings();
+        doh.doh_servers = Some(vec![
+            "https://dns.google/dns-query".into(),
+            "https://1.1.1.1/dns-query".into(),
+            "https://[2606:4700:4700::1111]/dns-query".into(),
+        ]);
+        assert!(validate_settings_draft(&doh).is_ok());
+        for bad in [
+            "http://dns.google/dns-query",
+            "https://user@dns.google/dns-query",
+            "https://dns.google/dns-query#frag",
+            "https://dns.google:0/dns-query",
+            "https://dns.google:70000/dns-query",
+            "https://169.254.1.1/dns-query",
+            "https://-bad.example/dns-query",
+            "https://",
+        ] {
+            doh.doh_servers = Some(vec![bad.into()]);
+            assert!(
+                validate_settings_draft(&doh).is_err(),
+                "expected reject: {bad}"
+            );
+        }
+
+        let mut dot = valid_settings();
+        dot.dot_servers = Some(vec!["tls://dns.google".into(), "tls://1.1.1.1:853".into()]);
+        assert!(validate_settings_draft(&dot).is_ok());
+        for bad in [
+            "https://dns.google",
+            "tls://user@dns.google",
+            "tls://dns.google/",
+            "tls://dns.google?x=1",
+            "tls://dns.google#frag",
+            "tls://dns.google:0",
+            "tls://123.456",
+            "tls://",
+        ] {
+            dot.dot_servers = Some(vec![bad.into()]);
+            assert!(
+                validate_settings_draft(&dot).is_err(),
+                "expected reject: {bad}"
+            );
+        }
+
+        let mut custom = valid_settings();
+        custom.dns_policy = "custom".into();
+        assert!(validate_settings_draft(&custom).is_err());
+        custom.doh_servers = Some(vec!["https://dns.google/dns-query".into()]);
+        assert!(validate_settings_draft(&custom).is_ok());
+
+        let mut dot_policy = valid_settings();
+        dot_policy.dns_policy = "dot".into();
+        assert!(validate_settings_draft(&dot_policy).is_err());
+        dot_policy.dot_servers = Some(vec!["tls://dns.google".into()]);
+        assert!(validate_settings_draft(&dot_policy).is_ok());
+
+        let mut bad_policy = valid_settings();
+        bad_policy.dns_policy = "unknown".into();
+        assert!(validate_settings_draft(&bad_policy).is_err());
+    }
+
+    #[test]
+    fn settings_validator_checks_dns_egress() {
+        let mut egress = valid_settings();
+        egress.dns_egress_mode = "adapter".into();
+        assert!(validate_settings_draft(&egress).is_err());
+        egress.dns_adapter_id = Some("  nic_ethernet ".into());
+        assert!(validate_settings_draft(&egress).is_ok());
+        egress.dns_adapter_id = Some(format!("a{}", "b".repeat(256)));
+        assert!(validate_settings_draft(&egress).is_err());
+        egress.dns_adapter_id = Some("nic\0bad".into());
+        assert!(validate_settings_draft(&egress).is_err());
+        egress.dns_egress_mode = "system".into();
+        assert!(validate_settings_draft(&egress).is_err());
+        egress.dns_adapter_id = None;
+        assert!(validate_settings_draft(&egress).is_ok());
+        egress.dns_egress_mode = "bogus".into();
+        assert!(validate_settings_draft(&egress).is_err());
+    }
+
+    #[test]
+    fn appearance_hex_color_and_presets() {
+        assert_eq!(validate_hex_color("#1677d2").unwrap(), "#1677D2");
+        assert!(validate_hex_color("1677D2").is_err());
+        assert!(validate_hex_color("#12345").is_err());
+        assert!(validate_hex_color("#GGGGGG").is_err());
+        assert_eq!(
+            appearance_preset_fields("windows-mica"),
+            Some(("mica", "blur", "system"))
+        );
+        assert_eq!(
+            appearance_preset_fields("fluent-solid"),
+            Some(("solid", "blur", "system"))
+        );
+        assert_eq!(
+            appearance_preset_fields("pure-performance"),
+            Some(("solid", "solid", "solid"))
+        );
+        assert_eq!(appearance_preset_fields("unknown"), None);
+    }
+
+    #[test]
+    fn appearance_json_validation_preserves_unknown_keys() {
+        let parsed = validate_appearance_json(
+            r#"{"presetId":"fluent-solid","vendorUnknown":{"keep":true}}"#,
+        )
+        .unwrap();
+        assert_eq!(parsed["vendorUnknown"]["keep"], true);
+        assert!(validate_appearance_json("").is_err());
+        assert!(validate_appearance_json("{bad").is_err());
+        assert!(validate_appearance_json("[]").is_err());
+        assert!(validate_appearance_json("{}").is_err());
+    }
+
+    #[test]
+    fn appearance_base_validates_enums_custom_accent_and_local_background() {
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+Y/hDwAEAwH/2y6fVwAAAABJRU5ErkJggg==";
+        let png_url = format!("data:image/png;base64,{png}");
+        let base = json!({
+            "presetId": "windows-mica",
+            "material": "mica",
+            "panelMaterial": "blur",
+            "accentPreset": "custom",
+            "customAccent": "#1677D2",
+            "backgroundSource": "local",
+            "localBackgroundUrl": png_url,
+            "unknownVendor": {"keep": true}
+        });
+        assert!(validate_appearance_base(&base, false).is_ok());
+        assert!(validate_background_data_url(&png_url).is_ok());
+        assert!(validate_background_data_url("data:image/jpeg;base64,/9j/4AAQ").is_ok());
+        assert!(validate_background_data_url("data:image/png;base64,AAAA").is_err());
+        assert!(validate_background_data_url("not-a-data-url").is_err());
+
+        let mut bad = base.clone();
+        bad["customAccent"] = json!("1677D2");
+        assert!(validate_appearance_base(&bad, false).is_err());
+        bad = base.clone();
+        bad["material"] = json!("glass");
+        assert!(validate_appearance_base(&bad, false).is_err());
+        bad = base.clone();
+        bad["panelMaterial"] = json!("glass");
+        assert!(validate_appearance_base(&bad, false).is_err());
+        bad = base.clone();
+        bad["accentPreset"] = json!("pink");
+        assert!(validate_appearance_base(&bad, false).is_err());
+        bad = base.clone();
+        bad["backgroundSource"] = json!("video");
+        assert!(validate_appearance_base(&bad, false).is_err());
+
+        // Local background without a data URL is only valid when the backend
+        // already has a stored background file.
+        let mut stored = base.clone();
+        stored["localBackgroundUrl"] = json!("/hypomux/appearance/background?v=abc");
+        assert!(validate_appearance_base(&stored, false).is_err());
+        assert!(validate_appearance_base(&stored, true).is_ok());
+        let mut no_url = base.clone();
+        no_url.as_object_mut().unwrap().remove("localBackgroundUrl");
+        assert!(validate_appearance_base(&no_url, false).is_err());
+        assert!(validate_appearance_base(&no_url, true).is_ok());
+
+        let mut custom_missing = base.clone();
+        custom_missing
+            .as_object_mut()
+            .unwrap()
+            .remove("customAccent");
+        assert!(validate_appearance_base(&custom_missing, false).is_err());
+        assert!(validate_appearance_base(&json!({}), false).is_err());
+        assert!(validate_appearance_base(&json!({"presetId":"fluent-solid"}), false).is_ok());
+    }
+
+    #[test]
+    fn settings_dirty_and_preset_edit_helpers() {
+        let mut base = json!({
+            "presetId": "windows-mica",
+            "backgroundSource": "local",
+            "localBackgroundUrl": "data:image/png;base64,abc",
+            "unknown": 1
+        });
+        let mut editor = String::new();
+        let mut dirty = false;
+        apply_form_edit(
+            &mut base,
+            "pure-performance",
+            "solid",
+            "solid",
+            "hypomux",
+            "#1677D2",
+            "solid",
+            &mut editor,
+            false,
+            &mut dirty,
+        );
+        assert!(dirty);
+        assert_eq!(base["presetId"], "pure-performance");
+        assert_eq!(base["material"], "solid");
+        assert_eq!(base["unknown"], 1);
+        assert!(base.get("localBackgroundUrl").is_none());
+        assert!(editor.contains("pure-performance"));
+
+        let mut editor_dirty = "raw".to_string();
+        let mut dirty2 = false;
+        apply_form_edit(
+            &mut base,
+            "windows-mica",
+            "mica",
+            "blur",
+            "system",
+            "#1677D2",
+            "system",
+            &mut editor_dirty,
+            true,
+            &mut dirty2,
+        );
+        assert_eq!(editor_dirty, "raw");
+        assert!(dirty2);
+    }
+}
