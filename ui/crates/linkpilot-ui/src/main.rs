@@ -24,8 +24,8 @@ use std::time::{Duration, Instant};
 
 use appearance::{AppearanceVisual, BackgroundSource};
 use cpui::{
-    App, AppControl, Appearance, Bitmap, Color, IconName, Locale, Options, Style, Theme, Ui, Waker,
-    Window,
+    App, AppControl, Appearance, Bitmap, Color, IconName, Locale, Options, Style, Theme, Tone, Ui,
+    Waker, Window,
 };
 use cpui_desktop::{Acquired, SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu};
 use dwm::{DwmApplyReport, DwmPlan};
@@ -2857,6 +2857,16 @@ impl UiApp {
         let maximized = ui.window_maximized();
         let lang = self.lang;
         let chrome = design::sidebar_theme(&ui.theme());
+        let icon_button = |ui: &mut Ui<'_>, icon: IconName, label: &str, tooltip: &str| -> bool {
+            ui.button(label)
+                .icon(icon)
+                .icon_only()
+                .w(design::TITLE_BAR_BUTTON)
+                .ghost()
+                .tab_stop(false)
+                .tooltip(tooltip)
+                .clicked()
+        };
         ui.row()
             .w_fill()
             .h(design::TITLE_BAR_HEIGHT)
@@ -2866,66 +2876,103 @@ impl UiApp {
             .bg(chrome.surface)
             .drag_window()
             .children(|ui| {
+                // Subtle brand mark + product name; the current page name is
+                // intentionally left to the page header only.
+                ui.row()
+                    .w(22)
+                    .h(22)
+                    .items_center()
+                    .justify_center()
+                    .rounded(6)
+                    .bg(chrome.accent)
+                    .children(|ui| {
+                        ui.text("L")
+                            .font_bold()
+                            .text_size(12.0)
+                            .text_color(chrome.accent_foreground);
+                    });
                 ui.text("LinkPilot")
                     .font_semibold()
                     .text_size(13.0)
                     .text_color(chrome.foreground);
-                ui.text("·").muted();
-                ui.text(self.page.label(lang)).text_sm().muted();
-                let status = if self.connected() {
-                    format!(
-                        "{} · {}",
-                        tr(lang, "已连接", "connected"),
-                        self.handshake
-                            .as_ref()
-                            .map(|h| h.backend_version.clone())
-                            .unwrap_or_default()
+                let (status, status_tone, status_color) = if self.connected() {
+                    (
+                        format!(
+                            "{} · {}",
+                            tr(lang, "已连接", "connected"),
+                            self.handshake
+                                .as_ref()
+                                .map(|h| h.backend_version.clone())
+                                .unwrap_or_default()
+                        ),
+                        Tone::Success,
+                        chrome.success,
                     )
                 } else if self.backend_closed.is_some() {
-                    tr(lang, "后端已退出", "backend exited").to_string()
+                    (
+                        tr(lang, "后端已退出", "backend exited").to_string(),
+                        Tone::Danger,
+                        chrome.danger,
+                    )
                 } else if self.backend_error.is_some() {
-                    tr(lang, "后端不可用", "backend unavailable").to_string()
+                    (
+                        tr(lang, "后端不可用", "backend unavailable").to_string(),
+                        Tone::Danger,
+                        chrome.danger,
+                    )
                 } else {
-                    tr(lang, "启动中", "starting").to_string()
+                    (
+                        tr(lang, "启动中", "starting").to_string(),
+                        Tone::Warning,
+                        chrome.warning,
+                    )
                 };
-                let badge = ui.badge(status);
-                if self.connected() {
-                    badge.success();
-                } else if self.backend_error.is_some() || self.backend_closed.is_some() {
-                    badge.danger();
-                } else {
-                    badge.warning();
-                }
+                let _ = status_tone;
+                ui.row()
+                    .h(22)
+                    .px(8)
+                    .items_center()
+                    .gap(5)
+                    .rounded_full()
+                    .bg(status_color.alpha(if chrome.is_dark() { 0.16 } else { 0.10 }))
+                    .children(|ui| {
+                        ui.column().w(6).h(6).rounded_full().bg(status_color);
+                        ui.text(status)
+                            .text_size(11.0)
+                            .font_medium()
+                            .text_color(chrome.foreground);
+                    });
                 ui.spacer();
                 if self.mutating > 0 {
-                    ui.badge(tr(lang, "写入中…", "writing…")).warning();
+                    ui.row()
+                        .h(22)
+                        .px(8)
+                        .items_center()
+                        .gap(5)
+                        .rounded_full()
+                        .bg(chrome.warning.alpha(0.12))
+                        .children(|ui| {
+                            ui.column().w(6).h(6).rounded_full().bg(chrome.warning);
+                            ui.text(tr(lang, "写入中…", "writing…"))
+                                .text_size(11.0)
+                                .text_color(chrome.foreground);
+                        });
                 }
-                if ui
-                    .button("")
-                    .icon(if self.compact_nav {
+                let toggle_label = tr(lang, "切换侧边栏", "Toggle sidebar");
+                if icon_button(
+                    ui,
+                    if self.compact_nav {
                         IconName::Sidebar
                     } else {
                         IconName::SidebarCollapsed
-                    })
-                    .icon_only()
-                    .small()
-                    .ghost()
-                    .tab_stop(false)
-                    .tooltip(tr(lang, "切换侧边栏", "Toggle sidebar"))
-                    .clicked()
-                {
+                    },
+                    toggle_label,
+                    toggle_label,
+                ) {
                     self.compact_nav = !self.compact_nav;
                 }
-                if ui
-                    .button("")
-                    .icon(IconName::Refresh)
-                    .icon_only()
-                    .small()
-                    .ghost()
-                    .tab_stop(false)
-                    .tooltip(tr(lang, "刷新", "Refresh"))
-                    .clicked()
-                {
+                let refresh_label = tr(lang, "刷新", "Refresh");
+                if icon_button(ui, IconName::Refresh, refresh_label, refresh_label) {
                     self.refresh_all();
                     self.load_page(self.page);
                 }
@@ -2945,61 +2992,44 @@ impl UiApp {
                 } else {
                     IconName::Moon
                 };
-                if ui
-                    .button("")
-                    .icon(theme_icon)
-                    .icon_only()
-                    .small()
-                    .ghost()
-                    .tab_stop(false)
-                    .tooltip(tr(lang, "切换明暗主题", "Toggle light/dark"))
-                    .clicked()
-                {
+                let theme_label = tr(lang, "切换明暗主题", "Toggle light/dark");
+                if icon_button(ui, theme_icon, theme_label, theme_label) {
                     self.dark = !self.dark;
                 }
-                ui.separator();
-                if ui
-                    .button("")
-                    .icon(IconName::Minus)
-                    .icon_only()
-                    .small()
-                    .ghost()
-                    .tab_stop(false)
-                    .tooltip(tr(lang, "最小化", "Minimize"))
-                    .clicked()
-                {
+                // A short vertical hairline separates the page toolbar from
+                // the window controls instead of a full-width rule.
+                ui.column()
+                    .w(1)
+                    .h(18)
+                    .rounded_full()
+                    .bg(design::chrome_hairline(&chrome));
+                let minimize_label = tr(lang, "最小化", "Minimize");
+                if icon_button(ui, IconName::Minus, minimize_label, minimize_label) {
                     ui.minimize_window();
                 }
+                let max_label = if maximized {
+                    tr(lang, "还原", "Restore")
+                } else {
+                    tr(lang, "最大化", "Maximize")
+                };
                 let max_button = ui
-                    .button("")
+                    .button(max_label)
                     .icon(if maximized {
                         IconName::WindowRestore
                     } else {
                         IconName::WindowMaximize
                     })
                     .icon_only()
-                    .small()
+                    .w(design::TITLE_BAR_BUTTON)
                     .ghost()
                     .tab_stop(false)
                     .maximize_button()
-                    .tooltip(if maximized {
-                        tr(lang, "还原", "Restore")
-                    } else {
-                        tr(lang, "最大化", "Maximize")
-                    });
+                    .tooltip(max_label);
                 if max_button.clicked() {
                     ui.set_window_maximized(!maximized);
                 }
-                if ui
-                    .button("")
-                    .icon(IconName::Close)
-                    .icon_only()
-                    .small()
-                    .ghost()
-                    .tab_stop(false)
-                    .tooltip(tr(lang, "关闭", "Close"))
-                    .clicked()
-                {
+                let close_label = tr(lang, "关闭", "Close");
+                if icon_button(ui, IconName::Close, close_label, close_label) {
                     self.hide_pending = false;
                     ui.request_close();
                 }
@@ -3033,7 +3063,8 @@ impl UiApp {
                                     .items_center()
                                     .rounded(t.radius_sm)
                                     .bg(if selected {
-                                        t.selection
+                                        t.accent
+                                            .mix(t.surface, if t.is_dark() { 0.72 } else { 0.84 })
                                     } else {
                                         Color::hex(0).alpha(0.0)
                                     }),
@@ -3095,30 +3126,33 @@ impl UiApp {
                         let t = ui.theme();
                         ui.row()
                             .w_fill()
-                            .h(28)
+                            .h(30)
                             .items_center()
                             .justify_center()
                             .rounded_full()
-                            .bg(t.accent.alpha(0.14))
+                            .bg(t
+                                .accent
+                                .mix(t.surface, if t.is_dark() { 0.72 } else { 0.84 }))
                             .children(|ui| {
-                                ui.text("H").font_bold().text_color(t.accent);
+                                ui.text("L").font_bold().text_color(t.accent);
                             });
                     } else {
                         let phase = self.engine_phase().to_string();
                         let t = ui.theme();
-                        let (phase_color, phase_icon) = if phase == "running" {
-                            (t.success, IconName::Success)
+                        let (phase_color, phase_tone) = if phase == "running" {
+                            (t.success, Tone::Success)
                         } else if phase == "starting" || phase == "stopping" {
-                            (t.warning, IconName::Warning)
+                            (t.warning, Tone::Warning)
                         } else {
-                            (t.muted_foreground, IconName::Info)
+                            (t.muted_foreground, Tone::Neutral)
                         };
-                        ui.column().w_fill().p(6).gap(2).children(|ui| {
+                        ui.column().w_fill().p(8).gap(3).children(|ui| {
                             ui.row().w_fill().items_center().gap(6).children(|ui| {
-                                ui.icon(phase_icon).size(13).text_color(phase_color);
+                                design::status_dot(ui, phase_tone);
                                 ui.text(format!("{}: {phase}", tr(lang, "引擎", "Engine")))
                                     .text_sm()
-                                    .font_medium()
+                                    .font_semibold()
+                                    .text_color(phase_color)
                                     .truncate();
                             });
                             if let Some(handshake) = &self.handshake {
@@ -3149,13 +3183,19 @@ impl UiApp {
     fn page_banner(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
         if let Some(error) = self.backend_error.clone() {
-            ui.alert(error)
-                .title(tr(lang, "无法启动后端", "Backend failed to start"))
-                .danger();
+            design::notice(
+                ui,
+                Tone::Danger,
+                Some(tr(lang, "无法启动后端", "Backend failed to start")),
+                &error,
+            );
             if let Some(searched) = &self.backend_not_found {
-                ui.alert(backend_not_found_hint(lang, searched))
-                    .title(tr(lang, "缺少后端可执行文件", "Backend executable missing"))
-                    .warning();
+                design::notice(
+                    ui,
+                    Tone::Warning,
+                    Some(tr(lang, "缺少后端可执行文件", "Backend executable missing")),
+                    &backend_not_found_hint(lang, searched),
+                );
             }
             if ui.button(tr(lang, "重试连接", "Retry")).primary().clicked() {
                 if let Some(waker) = self.waker.clone() {
@@ -3168,9 +3208,12 @@ impl UiApp {
             return;
         }
         if let Some(closed) = self.backend_closed.clone() {
-            ui.alert(closed)
-                .title(tr(lang, "后端连接已断开", "Backend connection closed"))
-                .danger();
+            design::notice(
+                ui,
+                Tone::Danger,
+                Some(tr(lang, "后端连接已断开", "Backend connection closed")),
+                &closed,
+            );
             if ui
                 .button(tr(lang, "重新启动后端", "Restart backend"))
                 .primary()
@@ -3181,38 +3224,30 @@ impl UiApp {
             return;
         }
         if !self.connected() {
-            ui.row()
-                .w_fill()
-                .gap(10)
-                .items_center()
-                .p(12)
-                .rounded_md()
-                .bg_muted()
-                .children(|ui| {
-                    ui.spinner();
-                    ui.text(tr(lang, "正在连接后端…", "Connecting to backend…"))
-                        .text_sm()
-                        .muted();
-                });
+            ui.row().w_fill().gap(8).items_center().p(4).children(|ui| {
+                ui.spinner();
+                ui.text(tr(lang, "正在连接后端…", "Connecting to backend…"))
+                    .text_sm()
+                    .muted();
+            });
             return;
         }
         if let Some(error) = self.instance_error.clone() {
-            ui.alert(error)
-                .title(tr(lang, "单实例初始化失败", "Single-instance setup failed"))
-                .warning();
+            design::notice(
+                ui,
+                Tone::Warning,
+                Some(tr(lang, "单实例初始化失败", "Single-instance setup failed")),
+                &error,
+            );
         }
         if let Some(error) = self.last_error.clone() {
-            ui.alert(error)
-                .title(tr(lang, "最近一次错误", "Last error"))
-                .warning()
-                .closable()
-                .closed();
+            design::notice(
+                ui,
+                Tone::Warning,
+                Some(tr(lang, "最近一次错误", "Last error")),
+                &error,
+            );
         }
-    }
-
-    fn page_header(&self, ui: &mut Ui<'_>, subtitle_zh: &'static str, subtitle_en: &'static str) {
-        let lang = self.lang;
-        design::page_header(ui, lang, self.page, tr(lang, subtitle_zh, subtitle_en));
     }
 
     fn render_toasts(&mut self, ui: &mut Ui<'_>) {
@@ -3336,6 +3371,7 @@ impl App for UiApp {
         } else {
             ui.theme().background
         };
+        let hairline = design::chrome_hairline(&ui.theme());
         ui.stack().fill().bg(root_bg).children(|ui| {
             if let Some(bitmap) = &wallpaper_bitmap {
                 ui.image(bitmap)
@@ -3344,8 +3380,10 @@ impl App for UiApp {
             }
             ui.column().size(win_w, win_h).children(|ui| {
                 self.title_bar(ui);
+                ui.column().w_fill().h(1.0).bg(hairline);
                 ui.row().fill().children(|ui| {
                     self.sidebar(ui);
+                    ui.column().w(1.0).h_fill().bg(hairline);
                     ui.column().fill().w_fill().children(|ui| {
                         ui.scroll()
                             .fill()

@@ -16,7 +16,10 @@ use linkpilot_ipc::{
 use serde_json::{json, Value};
 
 use crate::appearance::AppearanceVisual;
-use crate::design::{appearance_preview_card, group_surface, section_header};
+use crate::design::{
+    appearance_preview_card, danger_button_theme, disabled_button_theme, group_surface, meta_pair,
+    notice, page_header_with, section_header, status_text,
+};
 use crate::dwm::WindowMaterial;
 use crate::pages::{alert_error, field_label, loading_row};
 use crate::util::*;
@@ -671,10 +674,57 @@ impl UiApp {
 
     pub(crate) fn page_settings(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
-        self.page_header(
+        let page = self.page;
+        let header_dirty = self
+            .settings
+            .as_ref()
+            .map(|snapshot| self.settings_texts_dirty(snapshot))
+            .unwrap_or(false);
+        let mut header_actions: Vec<SettingsAction> = Vec::new();
+        page_header_with(
             ui,
-            "偏好、外观与网络配置",
-            "Preferences, appearance and network configuration",
+            lang,
+            page,
+            tr(
+                lang,
+                "偏好、外观与网络配置",
+                "Preferences, appearance and network configuration",
+            ),
+            |ui| {
+                if ui
+                    .button(tr(lang, "保存设置", "Save settings"))
+                    .primary()
+                    .icon(IconName::Save)
+                    .clicked()
+                {
+                    header_actions.push(SettingsAction::Save);
+                }
+                if ui
+                    .button(tr(lang, "重新加载", "Reload"))
+                    .ghost()
+                    .icon(IconName::Refresh)
+                    .clicked()
+                {
+                    header_actions.push(SettingsAction::Reload);
+                }
+                let discard_clicked = if header_dirty {
+                    ui.button(tr(lang, "放弃更改", "Discard changes"))
+                        .ghost()
+                        .icon(IconName::RotateCcw)
+                        .clicked()
+                } else {
+                    ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                        ui.button(tr(lang, "放弃更改", "Discard changes"))
+                            .ghost()
+                            .icon(IconName::RotateCcw)
+                            .disabled(true)
+                            .clicked()
+                    })
+                };
+                if discard_clicked {
+                    ui.open_dialog("confirm-settings-discard");
+                }
+            },
         );
         let Some(snapshot) = self.settings.clone() else {
             if let Some(error) = self.settings_err.clone() {
@@ -706,7 +756,7 @@ impl UiApp {
         let mut doh_servers_text = self.doh_servers_text.clone();
         let mut dot_servers_text = self.dot_servers_text.clone();
         let mut dns_adapter_id_text = self.dns_adapter_id_text.clone();
-        let mut actions: Vec<SettingsAction> = Vec::new();
+        let mut actions: Vec<SettingsAction> = header_actions;
         let dirty = self.settings_texts_dirty(&snapshot);
 
         let config_dir = Path::new(&snapshot.config_path)
@@ -723,42 +773,15 @@ impl UiApp {
                 .flex_wrap()
                 .children(|ui| {
                     ui.heading(tr(lang, "配置文件", "Configuration file"));
-                    let badge = ui.badge(if dirty {
-                        tr(lang, "有未保存的更改", "Unsaved changes")
-                    } else {
-                        tr(lang, "已同步", "Synced")
-                    });
-                    if dirty {
-                        badge.warning();
-                    } else {
-                        badge.success();
-                    }
-                    ui.spacer();
-                    if ui
-                        .button(tr(lang, "保存设置", "Save settings"))
-                        .primary()
-                        .icon(IconName::Save)
-                        .clicked()
-                    {
-                        actions.push(SettingsAction::Save);
-                    }
-                    if ui
-                        .button(tr(lang, "重新加载", "Reload"))
-                        .ghost()
-                        .icon(IconName::Refresh)
-                        .clicked()
-                    {
-                        actions.push(SettingsAction::Reload);
-                    }
-                    if ui
-                        .button(tr(lang, "放弃更改", "Discard changes"))
-                        .ghost()
-                        .icon(IconName::RotateCcw)
-                        .disabled(!dirty)
-                        .clicked()
-                    {
-                        ui.open_dialog("confirm-settings-discard");
-                    }
+                    status_text(
+                        ui,
+                        if dirty { Tone::Warning } else { Tone::Success },
+                        if dirty {
+                            tr(lang, "有未保存的更改", "Unsaved changes")
+                        } else {
+                            tr(lang, "已同步", "Synced")
+                        },
+                    );
                 });
             if !snapshot.config_path.is_empty() {
                 ui.row()
@@ -772,21 +795,32 @@ impl UiApp {
                             .text_sm()
                             .selectable()
                             .w_fill();
-                        if ui
-                            .button(tr(lang, "打开所在目录", "Open folder"))
-                            .small()
-                            .icon(IconName::FolderOpen)
-                            .disabled(config_dir.is_empty())
-                            .clicked()
-                        {
+                        let open_clicked = if config_dir.is_empty() {
+                            ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                                ui.button(tr(lang, "打开所在目录", "Open folder"))
+                                    .small()
+                                    .icon(IconName::FolderOpen)
+                                    .disabled(true)
+                                    .clicked()
+                            })
+                        } else {
+                            ui.button(tr(lang, "打开所在目录", "Open folder"))
+                                .small()
+                                .icon(IconName::FolderOpen)
+                                .clicked()
+                        };
+                        if open_clicked {
                             actions.push(SettingsAction::OpenDirectory(config_dir.clone()));
                         }
                     });
             }
             if let Some(error) = snapshot.startup_error.clone() {
-                ui.alert(error)
-                    .title(tr(lang, "配置加载错误", "Configuration load error"))
-                    .danger();
+                notice(
+                    ui,
+                    Tone::Danger,
+                    Some(tr(lang, "配置加载错误", "Configuration load error")),
+                    &error,
+                );
                 if let Some(path) = snapshot.startup_error_path.clone() {
                     kv_mono(ui, tr(lang, "问题文件", "Problem file"), path);
                 }
@@ -802,16 +836,19 @@ impl UiApp {
                         .children(|ui| {
                             ui.text(tr(lang, "旧版配置迁移", "Legacy configuration migration"))
                                 .font_semibold();
-                            let badge = ui.badge(if snapshot.migration.applied {
-                                tr(lang, "已迁移", "Migrated")
-                            } else {
-                                tr(lang, "待迁移", "Pending")
-                            });
-                            if snapshot.migration.applied {
-                                badge.success();
-                            } else {
-                                badge.warning();
-                            }
+                            status_text(
+                                ui,
+                                if snapshot.migration.applied {
+                                    Tone::Success
+                                } else {
+                                    Tone::Warning
+                                },
+                                if snapshot.migration.applied {
+                                    tr(lang, "已迁移", "Migrated")
+                                } else {
+                                    tr(lang, "待迁移", "Pending")
+                                },
+                            );
                         });
                     if !snapshot.migration.message.is_empty() {
                         ui.text(snapshot.migration.message.clone())
@@ -831,12 +868,12 @@ impl UiApp {
                         }
                     }
                     if snapshot.migration.applied {
-                        if ui
-                            .button(tr(lang, "回滚旧版迁移", "Roll back legacy migration"))
-                            .danger()
-                            .icon(IconName::RotateCcw)
-                            .clicked()
-                        {
+                        if ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
+                            ui.button(tr(lang, "回滚旧版迁移", "Roll back legacy migration"))
+                                .danger()
+                                .icon(IconName::RotateCcw)
+                                .clicked()
+                        }) {
                             ui.open_dialog("confirm-settings-rollback");
                         }
                     } else if ui
@@ -992,34 +1029,40 @@ impl UiApp {
                 .items_center()
                 .flex_wrap()
                 .children(|ui| {
-                    let enabled_badge = ui.badge(format!(
-                        "{}: {}",
-                        tr(lang, "系统自启", "System autostart"),
+                    status_text(
+                        ui,
                         if autostart_enabled {
-                            tr(lang, "已启用", "enabled")
+                            Tone::Success
                         } else {
-                            tr(lang, "已停用", "disabled")
-                        }
-                    ));
-                    if autostart_enabled {
-                        enabled_badge.success();
-                    } else {
-                        enabled_badge.tone(Tone::Neutral);
-                    }
-                    let configured_badge = ui.badge(format!(
-                        "{}: {}",
-                        tr(lang, "配置值", "Configured"),
+                            Tone::Neutral
+                        },
+                        &format!(
+                            "{}: {}",
+                            tr(lang, "系统自启", "System autostart"),
+                            if autostart_enabled {
+                                tr(lang, "已启用", "enabled")
+                            } else {
+                                tr(lang, "已停用", "disabled")
+                            }
+                        ),
+                    );
+                    status_text(
+                        ui,
                         if autostart_configured {
-                            tr(lang, "已启用", "enabled")
+                            Tone::Success
                         } else {
-                            tr(lang, "已停用", "disabled")
-                        }
-                    ));
-                    if autostart_configured {
-                        configured_badge.success();
-                    } else {
-                        configured_badge.tone(Tone::Neutral);
-                    }
+                            Tone::Neutral
+                        },
+                        &format!(
+                            "{}: {}",
+                            tr(lang, "配置值", "Configured"),
+                            if autostart_configured {
+                                tr(lang, "已启用", "enabled")
+                            } else {
+                                tr(lang, "已停用", "disabled")
+                            }
+                        ),
+                    );
                 });
             ui.column().gap(6).w_fill().children(|ui| {
                 if ui
@@ -1416,18 +1459,29 @@ enum AppearanceAction {
 impl UiApp {
     pub(crate) fn page_appearance(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
-        self.page_header(
-            ui,
+        let page = self.page;
+        let subtitle = tr(
+            lang,
             "窗口材质、强调色、壁纸与高级 JSON",
             "Window material, accent color, wallpaper and advanced JSON",
         );
-        if self.appearance.is_none()
+        let loading = self.appearance.is_none()
             && self
                 .appearance_base
                 .as_object()
                 .map(|map| map.is_empty())
-                .unwrap_or(true)
-        {
+                .unwrap_or(true);
+        if loading {
+            page_header_with(ui, lang, page, subtitle, |ui| {
+                if ui
+                    .button(tr(lang, "重新读取", "Retry"))
+                    .ghost()
+                    .icon(IconName::Refresh)
+                    .clicked()
+                {
+                    self.start_load(LoadKind::Appearance);
+                }
+            });
             if let Some(error) = self.appearance_err.clone() {
                 alert_error(
                     ui,
@@ -1438,13 +1492,6 @@ impl UiApp {
                 );
             } else {
                 loading_row(ui, lang);
-            }
-            if ui
-                .button(tr(lang, "重新读取", "Retry"))
-                .icon(IconName::Refresh)
-                .clicked()
-            {
-                self.start_load(LoadKind::Appearance);
             }
             return;
         }
@@ -1510,6 +1557,71 @@ impl UiApp {
             let _ = original_url;
         }
 
+        page_header_with(ui, lang, page, subtitle, |ui| {
+            if ui
+                .button(tr(lang, "保存外观", "Save appearance"))
+                .primary()
+                .icon(IconName::Save)
+                .clicked()
+            {
+                let mut candidate = base.clone();
+                let mut candidate_editor = editor.clone();
+                let mut candidate_editor_dirty = editor_dirty;
+                let mut ok = true;
+                if editor_dirty {
+                    match validate_appearance_json(&editor) {
+                        Ok(parsed) => {
+                            candidate = parsed;
+                            candidate_editor = pretty_appearance_json(&candidate);
+                            candidate_editor_dirty = false;
+                        }
+                        Err(error) => {
+                            local_error = Some(error.clone());
+                            self.toast_error(error);
+                            ok = false;
+                        }
+                    }
+                }
+                if ok {
+                    // Form fields are already applied into `base`; if the raw
+                    // editor was applied, validate the parsed object.
+                    match validate_appearance_base(&candidate, has_stored_background) {
+                        Ok(()) => {
+                            base = candidate;
+                            editor = candidate_editor;
+                            editor_dirty = candidate_editor_dirty;
+                            local_error = None;
+                            let (p, m, panel, a, custom, bg) = appearance_form_from_base(&base);
+                            preset = p;
+                            material = m;
+                            panel_material = panel;
+                            accent = a;
+                            custom_accent = custom;
+                            background = bg;
+                            dirty = true;
+                            actions.push(AppearanceAction::Save);
+                        }
+                        Err(error) => {
+                            local_error = Some(error.clone());
+                            self.toast_error(error);
+                        }
+                    }
+                }
+            }
+            if ui
+                .button(tr(lang, "重新读取", "Reload"))
+                .ghost()
+                .icon(IconName::Refresh)
+                .clicked()
+            {
+                if dirty || editor_dirty {
+                    ui.open_dialog("confirm-appearance-reload");
+                } else {
+                    actions.push(AppearanceAction::Reload);
+                }
+            }
+        });
+
         if let Some(error) = self.appearance_err.clone() {
             alert_error(
                 ui,
@@ -1529,6 +1641,41 @@ impl UiApp {
             );
         }
 
+        ui.row()
+            .w_fill()
+            .items_center()
+            .gap(14)
+            .flex_wrap()
+            .children(|ui| {
+                status_text(
+                    ui,
+                    if dirty { Tone::Warning } else { Tone::Success },
+                    if dirty {
+                        tr(lang, "有未保存的更改", "Unsaved changes")
+                    } else {
+                        tr(lang, "已同步", "Synced")
+                    },
+                );
+                if let Some(doc) = &document {
+                    ui.text(format!("v{}", doc.version))
+                        .text_sm()
+                        .mono()
+                        .muted();
+                    if let Some(file) = &doc.background_file {
+                        if !file.is_empty() {
+                            ui.text(format!(
+                                "{}: {}",
+                                tr(lang, "背景文件", "Background file"),
+                                truncate_chars(file, 32)
+                            ))
+                            .text_sm()
+                            .mono()
+                            .muted();
+                        }
+                    }
+                }
+            });
+
         // Live approximate preview of the draft appearance settings.
         let draft_visual = AppearanceVisual::from_value(
             &base,
@@ -1538,101 +1685,6 @@ impl UiApp {
         );
         let preview_dark = draft_visual.effective_dark(self.dark);
         appearance_preview_card(ui, lang, &draft_visual, preview_dark);
-
-        // Header actions.
-        ui.row()
-            .w_fill()
-            .items_center()
-            .gap(8)
-            .flex_wrap()
-            .children(|ui| {
-                let badge = ui.badge(if dirty {
-                    tr(lang, "有未保存的更改", "Unsaved changes")
-                } else {
-                    tr(lang, "已同步", "Synced")
-                });
-                if dirty {
-                    badge.warning();
-                } else {
-                    badge.success();
-                }
-                if let Some(doc) = &document {
-                    ui.badge(format!("v{}", doc.version)).tone(Tone::Neutral);
-                    if let Some(file) = &doc.background_file {
-                        if !file.is_empty() {
-                            ui.badge(format!(
-                                "{}: {}",
-                                tr(lang, "背景文件", "Background file"),
-                                truncate_chars(file, 32)
-                            ))
-                            .tone(Tone::Neutral);
-                        }
-                    }
-                }
-                ui.spacer();
-                if ui
-                    .button(tr(lang, "保存外观", "Save appearance"))
-                    .primary()
-                    .icon(IconName::Save)
-                    .clicked()
-                {
-                    let mut candidate = base.clone();
-                    let mut candidate_editor = editor.clone();
-                    let mut candidate_editor_dirty = editor_dirty;
-                    let mut ok = true;
-                    if editor_dirty {
-                        match validate_appearance_json(&editor) {
-                            Ok(parsed) => {
-                                candidate = parsed;
-                                candidate_editor = pretty_appearance_json(&candidate);
-                                candidate_editor_dirty = false;
-                            }
-                            Err(error) => {
-                                local_error = Some(error.clone());
-                                self.toast_error(error);
-                                ok = false;
-                            }
-                        }
-                    }
-                    if ok {
-                        // Form fields are already applied into `base`; if the raw
-                        // editor was applied, validate the parsed object.
-                        match validate_appearance_base(&candidate, has_stored_background) {
-                            Ok(()) => {
-                                base = candidate;
-                                editor = candidate_editor;
-                                editor_dirty = candidate_editor_dirty;
-                                local_error = None;
-                                let (p, m, panel, a, custom, bg) = appearance_form_from_base(&base);
-                                preset = p;
-                                material = m;
-                                panel_material = panel;
-                                accent = a;
-                                custom_accent = custom;
-                                background = bg;
-                                dirty = true;
-                                actions.push(AppearanceAction::Save);
-                            }
-                            Err(error) => {
-                                local_error = Some(error.clone());
-                                self.toast_error(error);
-                            }
-                        }
-                    }
-                }
-                if ui
-                    .button(tr(lang, "重新读取", "Reload"))
-                    .ghost()
-                    .icon(IconName::Refresh)
-                    .clicked()
-                {
-                    if dirty || editor_dirty {
-                        ui.open_dialog("confirm-appearance-reload");
-                    } else {
-                        actions.push(AppearanceAction::Reload);
-                    }
-                }
-            });
 
         // Materials, accent and background selection.
         let preview_url = base
@@ -1954,17 +2006,11 @@ impl UiApp {
                         .and_then(|doc| doc.background_file.clone())
                         .unwrap_or_default();
                     ui.column()
-                        .w(320.0)
-                        .h(180.0)
-                        .p(12)
-                        .gap(6)
-                        .rounded_md()
-                        .bg_muted()
+                        .w(360.0)
+                        .gap(4)
                         .children(|ui| {
-                            ui.row().gap(8).items_center().children(|ui| {
-                                ui.text(tr(lang, "壁纸预览占位", "Wallpaper preview placeholder"))
-                                    .font_semibold();
-                            });
+                            ui.text(tr(lang, "壁纸预览占位", "Wallpaper preview placeholder"))
+                                .font_semibold();
                             ui.text(format!("{}: {}", tr(lang, "图片类型", "MIME"), mime))
                                 .text_sm()
                                 .muted();
@@ -2058,13 +2104,16 @@ impl UiApp {
             if matches!(effective, WindowMaterial::Opaque)
                 && matches!(visual.material.as_str(), "mica" | "mica-alt" | "acrylic")
             {
-                ui.alert(tr(
-                    lang,
-                    "当前系统不支持请求的 DWM 材质或调用失败，已自动回退为纯色窗口。",
-                    "The requested DWM material is unsupported on this system or failed; the window fell back to opaque.",
-                ))
-                .title(tr(lang, "DWM 回退", "DWM fallback"))
-                .warning();
+                notice(
+                    ui,
+                    Tone::Warning,
+                    Some(tr(lang, "DWM 回退", "DWM fallback")),
+                    tr(
+                        lang,
+                        "当前系统不支持请求的 DWM 材质或调用失败，已自动回退为纯色窗口。",
+                        "The requested DWM material is unsupported on this system or failed; the window fell back to opaque.",
+                    ),
+                );
             }
             if let Some(report) = &dwm_report {
                 ui.text(format!("DWM: {}", report.summary()))
@@ -2082,10 +2131,13 @@ impl UiApp {
                 .text_sm()
                 .muted();
             }
-            if let Some(notice) = &background_notice {
-                ui.alert(notice.clone())
-                    .title(tr(lang, "壁纸渲染提示", "Wallpaper rendering notice"))
-                    .warning();
+            if let Some(message) = &background_notice {
+                notice(
+                    ui,
+                    Tone::Warning,
+                    Some(tr(lang, "壁纸渲染提示", "Wallpaper rendering notice")),
+                    message,
+                );
             }
             ui.text(tr(
                 lang,
@@ -2184,12 +2236,11 @@ impl UiApp {
                         local_error = None;
                     }
                     if editor_dirty {
-                        ui.badge(tr(
-                            lang,
-                            "JSON 已修改，尚未应用",
-                            "JSON edited, not applied",
-                        ))
-                        .warning();
+                        status_text(
+                            ui,
+                            Tone::Warning,
+                            tr(lang, "JSON 已修改，尚未应用", "JSON edited, not applied"),
+                        );
                     }
                 });
         });
@@ -2283,10 +2334,41 @@ enum AboutAction {
 impl UiApp {
     pub(crate) fn page_about(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
-        self.page_header(
+        let page = self.page;
+        let mut actions: Vec<AboutAction> = Vec::new();
+        let downloading = self
+            .update_progress
+            .as_ref()
+            .map(|progress| progress.state == "downloading")
+            .unwrap_or(false);
+        page_header_with(
             ui,
-            "产品信息、更新与桌面宠物回退说明",
-            "Product information, updates and desktop pet fallback",
+            lang,
+            page,
+            tr(
+                lang,
+                "产品信息、更新与桌面宠物回退说明",
+                "Product information, updates and desktop pet fallback",
+            ),
+            |ui| {
+                let check_clicked = if downloading {
+                    ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                        ui.button(tr(lang, "检查更新", "Check for updates"))
+                            .primary()
+                            .icon(IconName::Refresh)
+                            .disabled(true)
+                            .clicked()
+                    })
+                } else {
+                    ui.button(tr(lang, "检查更新", "Check for updates"))
+                        .primary()
+                        .icon(IconName::Refresh)
+                        .clicked()
+                };
+                if check_clicked {
+                    actions.push(AboutAction::Check);
+                }
+            },
         );
         let about = self.about.clone();
         let about_err = self.about_err.clone();
@@ -2295,7 +2377,6 @@ impl UiApp {
         let update_err = self.update_err.clone();
         let progress = self.update_progress.clone();
         let downloaded_path = self.update_downloaded_path.clone();
-        let mut actions: Vec<AboutAction> = Vec::new();
 
         if let Some(error) = about_err.clone() {
             alert_error(ui, lang, "产品信息读取失败", "Product info failed", &error);
@@ -2339,14 +2420,23 @@ impl UiApp {
                                     (tr(lang, "代码仓库", "Repository"), about.repository.clone()),
                                     (tr(lang, "发布页面", "Releases"), about.releases.clone()),
                                 ] {
-                                    if ui
-                                        .button(label)
-                                        .small()
-                                        .outline()
-                                        .icon(IconName::ArrowUpRight)
-                                        .disabled(url.is_empty())
-                                        .clicked()
-                                    {
+                                    let link_clicked = if url.is_empty() {
+                                        ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                                            ui.button(label)
+                                                .small()
+                                                .outline()
+                                                .icon(IconName::ArrowUpRight)
+                                                .disabled(true)
+                                                .clicked()
+                                        })
+                                    } else {
+                                        ui.button(label)
+                                            .small()
+                                            .outline()
+                                            .icon(IconName::ArrowUpRight)
+                                            .clicked()
+                                    };
+                                    if link_clicked {
                                         actions.push(AboutAction::OpenUrl(url.clone()));
                                     }
                                 }
@@ -2397,40 +2487,39 @@ impl UiApp {
                 .children(|ui| {
                     ui.heading(tr(lang, "更新", "Updates"));
                     if let Some(result) = &update_result {
-                        let badge = ui.badge(if result.available {
-                            tr(lang, "有可用更新", "Update available")
-                        } else {
-                            tr(lang, "已是最新", "Up to date")
-                        });
-                        if result.available {
-                            badge.success();
-                        } else {
-                            badge.tone(Tone::Neutral);
-                        }
-                        ui.badge(format!(
+                        status_text(
+                            ui,
+                            if result.available {
+                                Tone::Success
+                            } else {
+                                Tone::Neutral
+                            },
+                            if result.available {
+                                tr(lang, "有可用更新", "Update available")
+                            } else {
+                                tr(lang, "已是最新", "Up to date")
+                            },
+                        );
+                        ui.text(format!(
                             "{}: {} → {}",
                             tr(lang, "当前版本", "Current"),
                             result.current_version,
                             result.release.tag_name
                         ))
-                        .tone(Tone::Neutral);
-                    }
-                    ui.spacer();
-                    if ui
-                        .button(tr(lang, "检查更新", "Check for updates"))
-                        .primary()
-                        .icon(IconName::Refresh)
-                        .disabled(downloading)
-                        .clicked()
-                    {
-                        actions.push(AboutAction::Check);
+                        .text_sm()
+                        .mono()
+                        .muted();
                     }
                 });
             if let Some(error) = update_err.clone() {
                 alert_error(ui, lang, "更新检查失败", "Update check failed", &error);
             }
             ui.row().w_fill().items_center().gap(8).flex_wrap().children(|ui| {
-                ui.badge(tr(lang, "CPUI 独立更新通道", "CPUI update channel")).primary();
+                status_text(
+                    ui,
+                    Tone::Accent,
+                    tr(lang, "CPUI 独立更新通道", "CPUI update channel"),
+                );
                 ui.text(tr(
                     lang,
                     "仅检查 linkpilot-cpui-update-channel，并只下载 LinkPilot-CPUI-Setup-<版本>.exe 与 SHA-256 校验值。",
@@ -2451,13 +2540,21 @@ impl UiApp {
                     .items_center()
                     .flex_wrap()
                     .children(|ui| {
-                        if ui
-                            .button(tr(lang, "下载 CPUI 安装包", "Download CPUI installer"))
-                            .primary()
-                            .icon(IconName::Download)
-                            .disabled(!can_download)
-                            .clicked()
-                        {
+                        let download_clicked = if can_download {
+                            ui.button(tr(lang, "下载 CPUI 安装包", "Download CPUI installer"))
+                                .primary()
+                                .icon(IconName::Download)
+                                .clicked()
+                        } else {
+                            ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                                ui.button(tr(lang, "下载 CPUI 安装包", "Download CPUI installer"))
+                                    .primary()
+                                    .icon(IconName::Download)
+                                    .disabled(true)
+                                    .clicked()
+                            })
+                        };
+                        if download_clicked {
                             if let Some(raw) = update_release_raw.clone() {
                                 actions.push(AboutAction::Download(raw));
                             }
@@ -2473,20 +2570,14 @@ impl UiApp {
                             actions.push(AboutAction::OpenUrl(release.page_url.clone()));
                         }
                         if !release.installer_name.is_empty() {
-                            ui.badge(format!(
-                                "{}: {}",
-                                tr(lang, "安装包", "Installer"),
-                                release.installer_name
-                            ))
-                            .tone(Tone::Neutral);
+                            meta_pair(ui, tr(lang, "安装包", "Installer"), &release.installer_name);
                         }
                         if release.installer_size > 0 {
-                            ui.badge(format!(
-                                "{}: {}",
+                            meta_pair(
+                                ui,
                                 tr(lang, "大小", "Size"),
-                                format_bytes(release.installer_size)
-                            ))
-                            .tone(Tone::Neutral);
+                                &format_bytes(release.installer_size),
+                            );
                         }
                     });
                 if !release.installer_digest.is_empty() {
@@ -2511,15 +2602,9 @@ impl UiApp {
                     ui.separator();
                     ui.text(tr(lang, "更新说明", "Release notes"))
                         .font_semibold();
-                    ui.column()
-                        .w_fill()
-                        .gap(6)
-                        .p(10)
-                        .rounded_md()
-                        .bg_muted()
-                        .children(|ui| {
-                            crate::markdown::render_markdown(ui, &release.notes);
-                        });
+                    ui.column().w_fill().gap(6).children(|ui| {
+                        crate::markdown::render_markdown(ui, &release.notes);
+                    });
                 }
             } else if update_err.is_none() {
                 ui.text(tr(
@@ -2539,18 +2624,15 @@ impl UiApp {
                         .items_center()
                         .flex_wrap()
                         .children(|ui| {
-                            let badge = ui.badge(progress.state.clone());
-                            match progress.state.as_str() {
-                                "completed" | "done" => {
-                                    badge.success();
-                                }
-                                "error" | "failed" => {
-                                    badge.danger();
-                                }
-                                _ => {
-                                    badge.warning();
-                                }
-                            }
+                            status_text(
+                                ui,
+                                match progress.state.as_str() {
+                                    "completed" | "done" => Tone::Success,
+                                    "error" | "failed" => Tone::Danger,
+                                    _ => Tone::Warning,
+                                },
+                                &progress.state,
+                            );
                             if progress.total > 0 {
                                 ui.text(format!(
                                     "{:>} / {}",
@@ -2564,8 +2646,11 @@ impl UiApp {
                                 ui.text(progress.message.clone()).text_sm().muted();
                             }
                             if progress.state == "downloading" || progress.state == "verifying" {
-                                ui.badge(tr(lang, "CPUI 安装包", "CPUI installer"))
-                                    .tone(Tone::Neutral);
+                                status_text(
+                                    ui,
+                                    Tone::Neutral,
+                                    tr(lang, "CPUI 安装包", "CPUI installer"),
+                                );
                             }
                         });
                     if progress.total > 0 {
@@ -2598,12 +2683,12 @@ impl UiApp {
                         {
                             actions.push(AboutAction::OpenContainingDirectory(path.clone()));
                         }
-                        if ui
-                            .button(tr(lang, "运行 CPUI 安装程序", "Run CPUI installer"))
-                            .danger()
-                            .icon(IconName::Play)
-                            .clicked()
-                        {
+                        if ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
+                            ui.button(tr(lang, "运行 CPUI 安装程序", "Run CPUI installer"))
+                                .danger()
+                                .icon(IconName::Play)
+                                .clicked()
+                        }) {
                             ui.open_dialog("confirm-updater-install");
                         }
                     });
@@ -2652,9 +2737,12 @@ impl UiApp {
                 .flex_wrap()
                 .children(|ui| {
                     ui.heading(tr(lang, "桌面宠物（Live2D）", "Desktop pet (Live2D)"));
-                    ui.badge("Option C").primary();
-                    ui.badge(tr(lang, "预渲染精灵回退", "Pre-rendered sprite fallback"))
-                        .warning();
+                    status_text(ui, Tone::Accent, "Option C");
+                    status_text(
+                        ui,
+                        Tone::Warning,
+                        tr(lang, "预渲染精灵回退", "Pre-rendered sprite fallback"),
+                    );
                 });
             ui.row().w_fill().gap(14).items_start().flex_wrap().children(|ui| {
                 let t = ui.theme();

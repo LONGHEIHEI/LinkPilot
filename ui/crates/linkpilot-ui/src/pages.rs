@@ -9,7 +9,10 @@ use linkpilot_ipc::{BlockedDomainEntry, RoutingRule};
 use serde_json::{json, Value};
 
 pub(crate) use crate::design::{alert_error, field_label, loading_row};
-use crate::design::{empty_state, group_surface, group_surface_with, stat_tile};
+use crate::design::{
+    danger_button_theme, disabled_button_theme, empty_state, group_surface, group_surface_with,
+    meta_pair, notice, page_header_with, stat_tile, status_text,
+};
 use crate::models::*;
 use crate::util::*;
 use crate::{LoadKind, OpTag, UiApp};
@@ -109,10 +112,29 @@ impl UiApp {
 
     fn page_overview(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
-        self.page_header(
+        let page = self.page;
+        page_header_with(
             ui,
-            "总览引擎状态、调度策略与连接概况",
-            "Engine status, scheduling strategy and connection overview",
+            lang,
+            page,
+            tr(
+                lang,
+                "总览引擎状态、调度策略与连接概况",
+                "Engine status, scheduling strategy and connection overview",
+            ),
+            |ui| {
+                if ui
+                    .button(tr(lang, "刷新", "Refresh"))
+                    .small()
+                    .ghost()
+                    .icon(IconName::Refresh)
+                    .clicked()
+                {
+                    self.start_load(LoadKind::Engine);
+                    self.start_load(LoadKind::Tray);
+                    self.start_load(LoadKind::Adapters);
+                }
+            },
         );
         let phase = self
             .engine
@@ -209,34 +231,28 @@ impl UiApp {
         group_surface(ui, |ui| {
             ui.row().w_fill().items_center().gap(8).children(|ui| {
                 ui.heading(tr(lang, "引擎", "Engine"));
-                let badge = ui.badge(phase.clone());
-                if phase == "running" {
-                    badge.success();
+                let (tone, phase_text) = if phase == "running" {
+                    (Tone::Success, phase.clone())
                 } else if phase == "starting" || phase == "stopping" {
-                    badge.warning();
+                    (Tone::Warning, phase.clone())
                 } else {
-                    badge.tone(Tone::Neutral);
-                }
+                    (Tone::Neutral, phase.clone())
+                };
+                status_text(ui, tone, &phase_text);
                 ui.spacer();
-                if ui
-                    .button(tr(lang, "刷新", "Refresh"))
-                    .small()
-                    .ghost()
-                    .clicked()
-                {
-                    self.start_load(LoadKind::Engine);
-                    self.start_load(LoadKind::Tray);
-                    self.start_load(LoadKind::Adapters);
-                }
             });
             if let Some(error) = self.engine_err.clone() {
                 if self.engine_unavailable {
-                    ui.alert(tr(
-                        lang,
-                        "引擎服务当前不可用（可能正在切换模式或后端未启用引擎）。",
-                        "The engine service is unavailable (mode switch in progress or engine disabled).",
-                    ))
-                    .warning();
+                    notice(
+                        ui,
+                        Tone::Warning,
+                        None,
+                        tr(
+                            lang,
+                            "引擎服务当前不可用（可能正在切换模式或后端未启用引擎）。",
+                            "The engine service is unavailable (mode switch in progress or engine disabled).",
+                        ),
+                    );
                 } else {
                     alert_error(
                         ui,
@@ -282,36 +298,52 @@ impl UiApp {
                             mode: Some(start_mode.clone()),
                         });
                     }
-                    if ui
-                        .button(tr(lang, "停止引擎", "Stop engine"))
-                        .danger()
-                        .icon(IconName::Stop)
-                        .disabled(phase != "running")
-                        .clicked()
-                    {
+                    let stop_clicked = if phase != "running" {
+                        ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                            ui.button(tr(lang, "停止引擎", "Stop engine"))
+                                .primary()
+                                .icon(IconName::Stop)
+                                .disabled(true)
+                                .clicked()
+                        })
+                    } else {
+                        ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
+                            ui.button(tr(lang, "停止引擎", "Stop engine"))
+                                .danger()
+                                .icon(IconName::Stop)
+                                .clicked()
+                        })
+                    };
+                    if stop_clicked {
                         ui.open_dialog("confirm-engine-stop");
                     }
                     ui.spacer();
                     if let Some(engine) = &self.engine {
-                        ui.badge(format!(
-                            "core: {}",
-                            if engine.core_connected {
-                                "ok"
-                            } else {
-                                "offline"
+                        ui.row().gap(12).items_center().flex_wrap().children(|ui| {
+                            status_text(
+                                ui,
+                                if engine.core_connected {
+                                    Tone::Success
+                                } else {
+                                    Tone::Neutral
+                                },
+                                if engine.core_connected {
+                                    "core ok"
+                                } else {
+                                    "core offline"
+                                },
+                            );
+                            if engine.core_elevated {
+                                let t = ui.theme();
+                                ui.text(tr(lang, "管理员", "elevated"))
+                                    .text_sm()
+                                    .font_medium()
+                                    .text_color(t.accent);
                             }
-                        ))
-                        .tone(if engine.core_connected {
-                            Tone::Success
-                        } else {
-                            Tone::Neutral
+                            if let Some(version) = &engine.core_version {
+                                ui.text(version.clone()).text_sm().mono().muted();
+                            }
                         });
-                        if engine.core_elevated {
-                            ui.badge(tr(lang, "管理员", "elevated")).primary();
-                        }
-                        if let Some(version) = &engine.core_version {
-                            ui.badge(version.clone()).tone(Tone::Neutral);
-                        }
                     }
                 });
             if ui
@@ -334,32 +366,33 @@ impl UiApp {
             if let Some(engine) = self.engine.clone() {
                 ui.separator();
                 ui.column().w_fill().gap(6).children(|ui| {
-                    ui.row().w_fill().gap(18).flex_wrap().children(|ui| {
-                        ui.badge(format!(
-                            "{}: {}",
-                            tr(lang, "下载", "Download"),
-                            format_bps(engine.download_bps)
-                        ))
-                        .tone(Tone::Neutral);
-                        ui.badge(format!(
-                            "{}: {}",
-                            tr(lang, "上传", "Upload"),
-                            format_bps(engine.upload_bps)
-                        ))
-                        .tone(Tone::Neutral);
-                        ui.badge(format!(
-                            "{}: {}",
-                            tr(lang, "会话流量", "Session bytes"),
-                            format_bytes(engine.session_bytes)
-                        ))
-                        .tone(Tone::Neutral);
-                        ui.badge(format!(
-                            "{}: {}",
-                            tr(lang, "连接数", "Connections"),
-                            engine.connections
-                        ))
-                        .tone(Tone::Neutral);
-                    });
+                    ui.row()
+                        .w_fill()
+                        .gap(18)
+                        .items_center()
+                        .flex_wrap()
+                        .children(|ui| {
+                            meta_pair(
+                                ui,
+                                tr(lang, "下载", "Download"),
+                                &format_bps(engine.download_bps),
+                            );
+                            meta_pair(
+                                ui,
+                                tr(lang, "上传", "Upload"),
+                                &format_bps(engine.upload_bps),
+                            );
+                            meta_pair(
+                                ui,
+                                tr(lang, "会话流量", "Session bytes"),
+                                &format_bytes(engine.session_bytes),
+                            );
+                            meta_pair(
+                                ui,
+                                tr(lang, "连接数", "Connections"),
+                                &engine.connections.to_string(),
+                            );
+                        });
                     kv(
                         ui,
                         tr(lang, "策略", "Strategy"),
@@ -417,197 +450,285 @@ impl UiApp {
                 .map(|(index, (_, zh, en))| (index, tr(lang, zh, en)))
                 .collect();
             let weighted = strategy == "weighted";
-            ui.row().gap(12).items_end().children(|ui| {
+            let weighted_color = {
+                let t = ui.theme();
+                if weighted {
+                    t.accent
+                } else {
+                    t.muted_foreground
+                }
+            };
+            ui.row().gap(12).items_end().flex_wrap().children(|ui| {
                 ui.column().gap(4).children(|ui| {
                     field_label(ui, tr(lang, "负载均衡策略", "Scheduling strategy"));
                     let _ = ui.select(&mut strategy_index, &strategy_options).w(240);
                 });
-                let order_label = tr(
+                ui.text(tr(
                     lang,
                     "加权（权重用于当前活跃网卡）",
                     "Weighted (applies per-adapter weights)",
-                );
-                ui.badge(order_label).tone(if weighted {
-                    Tone::Accent
-                } else {
-                    Tone::Neutral
-                });
+                ))
+                .text_sm()
+                .text_color(weighted_color);
             });
             ui.separator();
             if self.adapters.is_empty() {
                 if let Some(error) = self.adapters_err.clone() {
                     alert_error(ui, lang, "网卡列表读取失败", "Adapter list failed", &error);
                 } else {
-                    ui.empty(tr(lang, "没有可用网卡", "No adapters found"))
-                        .description(tr(
+                    empty_state(
+                        ui,
+                        IconName::Wifi,
+                        tr(lang, "没有可用网卡", "No adapters found"),
+                        tr(
                             lang,
                             "点击“刷新网卡”重新枚举系统网络适配器。",
                             "Use Refresh adapters to enumerate system interfaces.",
-                        ));
+                        ),
+                    );
                 }
             } else {
                 let mut weight_updates: Vec<(usize, i32)> = Vec::new();
                 for (index, adapter) in self.adapters.iter_mut().enumerate() {
-                    ui.row().w_fill().gap(10).items_center().children(|ui| {
-                        let mut selected = adapter.selected;
-                        if ui.checkbox(&mut selected, "").changed() {
-                            adapter.selected = selected;
-                        }
-                        ui.column().gap(1).w_fill().children(|ui| {
-                            ui.row().gap(6).items_center().children(|ui| {
-                                ui.text(adapter.name.clone()).font_medium();
-                                ui.badge(adapter.kind.clone()).tone(Tone::Neutral);
-                                if adapter.is_virtual {
-                                    ui.badge(tr(lang, "虚拟", "virtual")).tone(Tone::Neutral);
-                                }
-                                if !adapter.operational {
-                                    ui.badge(tr(lang, "未连接", "down")).warning();
-                                }
+                    if index > 0 {
+                        ui.separator();
+                    }
+                    ui.row()
+                        .w_fill()
+                        .gap(10)
+                        .py(3)
+                        .items_center()
+                        .children(|ui| {
+                            let mut selected = adapter.selected;
+                            if ui.checkbox(&mut selected, "").changed() {
+                                adapter.selected = selected;
+                            }
+                            ui.column().gap(1).w_fill().children(|ui| {
+                                ui.row().gap(8).items_center().flex_wrap().children(|ui| {
+                                    ui.text(adapter.name.clone()).font_medium();
+                                    ui.text(format!(
+                                        "{} · if {} · metric {}",
+                                        adapter.kind, adapter.if_index, adapter.metric
+                                    ))
+                                    .text_sm()
+                                    .muted();
+                                    if adapter.is_virtual {
+                                        ui.text(tr(lang, "虚拟", "virtual")).text_sm().muted();
+                                    }
+                                    if !adapter.operational {
+                                        status_text(ui, Tone::Warning, tr(lang, "未连接", "down"));
+                                    }
+                                });
+                                ui.text(adapter.description.clone())
+                                    .text_sm()
+                                    .muted()
+                                    .truncate();
                             });
-                            ui.text(format!(
-                                "{} · if {} · metric {}",
-                                adapter.description, adapter.if_index, adapter.metric
-                            ))
-                            .text_sm()
-                            .muted();
+                            let mut weight = adapter.weight.clamp(1, 100);
+                            let slider = ui
+                                .slider(&mut weight, 1..=100)
+                                .w(180)
+                                .disabled(!weighted || !adapter.selected);
+                            if slider.changed() && weight != adapter.weight {
+                                weight_updates.push((index, weight));
+                            }
+                            ui.text(format!("{weight}"))
+                                .w(32)
+                                .text_sm()
+                                .tabular_nums(true)
+                                .muted();
                         });
-                        let mut weight = adapter.weight.clamp(1, 100);
-                        let slider = ui
-                            .slider(&mut weight, 1..=100)
-                            .w(180)
-                            .disabled(!weighted || !adapter.selected);
-                        if slider.changed() && weight != adapter.weight {
-                            weight_updates.push((index, weight));
-                        }
-                        ui.text(format!("{weight}")).w(32).tabular_nums(true);
-                    });
                 }
                 for (index, weight) in weight_updates {
                     if let Some(adapter) = self.adapters.get_mut(index) {
                         adapter.weight = weight;
                     }
                 }
-                ui.row().gap(8).children(|ui| {
-                    if ui
-                        .button(tr(lang, "保存调度", "Save scheduling"))
-                        .primary()
-                        .icon(IconName::Save)
-                        .clicked()
-                    {
-                        let strategy_id = STRATEGIES[strategy_index].0.to_string();
-                        let mut mode_value = mode.clone();
-                        if mode_value != "proxy" && mode_value != "tun" {
-                            mode_value = "tun".into();
+                ui.separator();
+                ui.row()
+                    .w_fill()
+                    .gap(8)
+                    .items_center()
+                    .flex_wrap()
+                    .children(|ui| {
+                        if ui
+                            .button(tr(lang, "保存调度", "Save scheduling"))
+                            .primary()
+                            .icon(IconName::Save)
+                            .clicked()
+                        {
+                            let strategy_id = STRATEGIES[strategy_index].0.to_string();
+                            let mut mode_value = mode.clone();
+                            if mode_value != "proxy" && mode_value != "tun" {
+                                mode_value = "tun".into();
+                            }
+                            let adapters = self.adapters.clone();
+                            self.start_op(OpTag::EngineSaveScheduling {
+                                mode: mode_value,
+                                strategy: Some(strategy_id),
+                                adapters,
+                            });
                         }
-                        let adapters = self.adapters.clone();
-                        self.start_op(OpTag::EngineSaveScheduling {
-                            mode: mode_value,
-                            strategy: Some(strategy_id),
-                            adapters,
-                        });
-                    }
-                    if ui
-                        .button(tr(lang, "保存网卡选择", "Save adapter selection"))
-                        .clicked()
-                    {
-                        let strategy_id = STRATEGIES[strategy_index].0.to_string();
-                        let weighted_flag = strategy_id == "weighted";
-                        let mut mode_value = mode.clone();
-                        if mode_value != "proxy" && mode_value != "tun" {
-                            mode_value = "tun".into();
+                        if ui
+                            .button(tr(lang, "保存网卡选择", "Save adapter selection"))
+                            .clicked()
+                        {
+                            let strategy_id = STRATEGIES[strategy_index].0.to_string();
+                            let weighted_flag = strategy_id == "weighted";
+                            let mut mode_value = mode.clone();
+                            if mode_value != "proxy" && mode_value != "tun" {
+                                mode_value = "tun".into();
+                            }
+                            let adapters = self.adapters.clone();
+                            self.start_op(OpTag::AdapterSaveSelection {
+                                mode: mode_value,
+                                weighted: weighted_flag,
+                                strategy: Some(strategy_id),
+                                adapters,
+                            });
                         }
-                        let adapters = self.adapters.clone();
-                        self.start_op(OpTag::AdapterSaveSelection {
-                            mode: mode_value,
-                            weighted: weighted_flag,
-                            strategy: Some(strategy_id),
-                            adapters,
-                        });
-                    }
-                    ui.text(tr(
-                        lang,
-                        "修改会保留为草稿，保存时提交后端持久化。",
-                        "Edits stay as a local draft until saved to the backend.",
-                    ))
-                    .text_sm()
-                    .muted();
-                });
+                        ui.text(tr(
+                            lang,
+                            "修改会保留为草稿，保存时提交后端持久化。",
+                            "Edits stay as a local draft until saved to the backend.",
+                        ))
+                        .text_sm()
+                        .muted();
+                    });
             }
         });
 
-        ui.row().w_fill().gap(12).items_start().flex_wrap().children(|ui| {
-            group_surface_with(ui, |style| style.w(360.0), |ui| {
-                ui.heading(tr(lang, "托盘与关闭行为", "Tray & close behavior"));
-                let close_to_tray = self
-                    .settings
-                    .as_ref()
-                    .map(|snapshot| snapshot.settings.close_to_tray)
-                    .unwrap_or(false);
-                ui.row().gap(6).children(|ui| {
-                    ui.badge(if self.tray.is_some() {
-                        tr(lang, "原生托盘已启用", "Native tray active")
-                    } else if self.tray_error.is_some() {
-                        tr(lang, "托盘不可用", "Tray unavailable")
-                    } else {
-                        tr(lang, "托盘初始化中", "Tray initializing")
-                    })
-                    .tone(if self.tray.is_some() { Tone::Success } else { Tone::Neutral });
-                    if close_to_tray && self.tray.is_some() {
-                        ui.badge(tr(lang, "关闭到托盘", "Close to tray")).primary();
-                    }
-                });
-                if let Some(error) = &self.tray_error {
-                    ui.text(error.clone()).text_sm().muted();
-                }
-                if let Some(tray) = &self.tray_status {
-                    kv(ui, tr(lang, "托盘阶段", "Tray phase"), tray.phase.clone());
-                    kv(ui, tr(lang, "托盘模式", "Tray mode"), tray.mode.clone());
-                } else if let Some(error) = &self.tray_status_err {
-                    ui.text(error.clone()).text_sm().muted();
-                }
-                ui.text(tr(
-                    lang,
-                    "CPUI 主窗口无边框；托盘使用系统原生命令菜单（显示/启动/停止/退出），不模拟圆角弹出面板。",
-                    "The CPUI window is borderless; the tray uses a native system command menu (show/start/stop/quit) instead of a simulated rounded popup.",
-                ))
-                .text_sm()
-                .muted();
+        ui.row()
+            .w_fill()
+            .gap(12)
+            .items_stretch()
+            .flex_wrap()
+            .children(|ui| {
+                group_surface_with(
+                    ui,
+                    |style| style.w(360.0).h_fill(),
+                    |ui| {
+                        ui.heading(tr(lang, "托盘与关闭行为", "Tray & close behavior"));
+                        let close_to_tray = self
+                            .settings
+                            .as_ref()
+                            .map(|snapshot| snapshot.settings.close_to_tray)
+                            .unwrap_or(false);
+                        ui.row().gap(12).items_center().flex_wrap().children(|ui| {
+                            status_text(
+                                ui,
+                                if self.tray.is_some() {
+                                    Tone::Success
+                                } else if self.tray_error.is_some() {
+                                    Tone::Danger
+                                } else {
+                                    Tone::Neutral
+                                },
+                                if self.tray.is_some() {
+                                    tr(lang, "原生托盘已启用", "Native tray active")
+                                } else if self.tray_error.is_some() {
+                                    tr(lang, "托盘不可用", "Tray unavailable")
+                                } else {
+                                    tr(lang, "托盘初始化中", "Tray initializing")
+                                },
+                            );
+                            if close_to_tray && self.tray.is_some() {
+                                let t = ui.theme();
+                                ui.text(tr(lang, "关闭到托盘", "Close to tray"))
+                                    .text_sm()
+                                    .font_medium()
+                                    .text_color(t.accent);
+                            }
+                        });
+                        if let Some(error) = &self.tray_error {
+                            ui.text(error.clone()).text_sm().muted();
+                        }
+                        if let Some(tray) = &self.tray_status {
+                            kv(ui, tr(lang, "托盘阶段", "Tray phase"), tray.phase.clone());
+                            kv(ui, tr(lang, "托盘模式", "Tray mode"), tray.mode.clone());
+                        } else if let Some(error) = &self.tray_status_err {
+                            ui.text(error.clone()).text_sm().muted();
+                        }
+                        ui.text(tr(
+                            lang,
+                            "CPUI 主窗口无边框；托盘使用系统原生命令菜单（显示/启动/停止/退出），不模拟圆角弹出面板。",
+                            "The CPUI window is borderless; the tray uses a native system command menu (show/start/stop/quit) instead of a simulated rounded popup.",
+                        ))
+                        .text_sm()
+                        .muted();
+                    },
+                );
+                group_surface_with(
+                    ui,
+                    |style| style.w_fill().min_w(300.0).h_fill(),
+                    |ui| {
+                        ui.heading(tr(lang, "运行环境", "Runtime"));
+                        if let Some(handshake) = &self.handshake {
+                            kv(
+                                ui,
+                                tr(lang, "后端版本", "Backend"),
+                                handshake.backend_version.clone(),
+                            );
+                            kv(ui, tr(lang, "协议版本", "Protocol"), handshake.protocol_version);
+                            kv(ui, tr(lang, "Go 版本", "Go"), handshake.go_version.clone());
+                            kv(
+                                ui,
+                                tr(lang, "平台", "Platform"),
+                                format!("{} / {}", handshake.os, handshake.arch),
+                            );
+                            kv(
+                                ui,
+                                tr(lang, "配置路径", "Config path"),
+                                truncate_chars(&handshake.config_path, 44),
+                            );
+                            kv(ui, tr(lang, "PID", "PID"), handshake.pid);
+                        } else {
+                            loading_row(ui, lang);
+                        }
+                        ui.row().gap(8).items_center().children(|ui| {
+                            if ui.button(tr(lang, "Ping", "Ping")).small().clicked() {
+                                self.start_load(LoadKind::Ping);
+                            }
+                            if let Some(ms) = self.latencies.get(&LoadKind::Ping) {
+                                let t = ui.theme();
+                                ui.text(format!("{ms} ms"))
+                                    .text_sm()
+                                    .font_medium()
+                                    .text_color(t.success);
+                            }
+                            ui.text(format!("{} RPC", self.request_count))
+                                .text_sm()
+                                .muted();
+                        });
+                    },
+                );
             });
-            group_surface_with(ui, |style| style.min_w(320.0), |ui| {
-                ui.heading(tr(lang, "运行环境", "Runtime"));
-                if let Some(handshake) = &self.handshake {
-                    kv(ui, tr(lang, "后端版本", "Backend"), handshake.backend_version.clone());
-                    kv(ui, tr(lang, "协议版本", "Protocol"), handshake.protocol_version);
-                    kv(ui, tr(lang, "Go 版本", "Go"), handshake.go_version.clone());
-                    kv(ui, tr(lang, "平台", "Platform"), format!("{} / {}", handshake.os, handshake.arch));
-                    kv(
-                        ui,
-                        tr(lang, "配置路径", "Config path"),
-                        truncate_chars(&handshake.config_path, 44),
-                    );
-                    kv(ui, tr(lang, "PID", "PID"), handshake.pid);
-                } else {
-                    loading_row(ui, lang);
-                }
-                ui.row().gap(8).children(|ui| {
-                    if ui.button(tr(lang, "Ping", "Ping")).small().clicked() {
-                        self.start_load(LoadKind::Ping);
-                    }
-                    if let Some(ms) = self.latencies.get(&LoadKind::Ping) {
-                        ui.badge(format!("{ms} ms")).tone(Tone::Neutral);
-                    }
-                    ui.text(format!("{} RPC", self.request_count)).text_sm().muted();
-                });
-            });
-        });
     }
 
     fn page_connections(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
-        self.page_header(
+        let page = self.page;
+        page_header_with(
             ui,
-            "查看引擎当前活动连接，可按进程、目标或出站过滤",
-            "Inspect live engine connections with process, target and outbound filters",
+            lang,
+            page,
+            tr(
+                lang,
+                "查看引擎当前活动连接，可按进程、目标或出站过滤",
+                "Inspect live engine connections with process, target and outbound filters",
+            ),
+            |ui| {
+                if ui
+                    .button(tr(lang, "刷新", "Refresh"))
+                    .primary()
+                    .icon(IconName::Refresh)
+                    .clicked()
+                {
+                    self.connections_page = 0;
+                    self.start_load(LoadKind::Connections);
+                    self.start_load(LoadKind::Engine);
+                }
+            },
         );
         ui.row().w_fill().gap(10).items_center().children(|ui| {
             ui.text_input(&mut self.connections_filter)
@@ -619,15 +740,6 @@ impl UiApp {
                 .icon(IconName::Search)
                 .clearable()
                 .w_fill();
-            if ui
-                .button(tr(lang, "刷新", "Refresh"))
-                .icon(IconName::Refresh)
-                .clicked()
-            {
-                self.connections_page = 0;
-                self.start_load(LoadKind::Connections);
-                self.start_load(LoadKind::Engine);
-            }
         });
         if let Some(error) = self.connections_err.clone() {
             alert_error(
@@ -643,25 +755,24 @@ impl UiApp {
             loading_row(ui, lang);
             return;
         };
-        ui.row().gap(8).items_center().children(|ui| {
-            ui.badge(format!("{}: {}", tr(lang, "阶段", "phase"), snapshot.phase))
-                .tone(Tone::Neutral);
-            ui.badge(format!("{}: {}", tr(lang, "模式", "mode"), snapshot.mode))
-                .tone(Tone::Neutral);
-            let _ = ui.badge(format!(
-                "{}: {}",
-                tr(lang, "采样", "sampled"),
-                snapshot.sampled_at
-            ));
-            ui.spacer();
-            ui.text(format!(
-                "{} {}",
-                snapshot.connections.len(),
-                tr(lang, "条连接", "connections")
-            ))
-            .text_sm()
-            .muted();
-        });
+        ui.row()
+            .w_fill()
+            .gap(14)
+            .items_center()
+            .flex_wrap()
+            .children(|ui| {
+                meta_pair(ui, tr(lang, "阶段", "phase"), &snapshot.phase);
+                meta_pair(ui, tr(lang, "模式", "mode"), &snapshot.mode);
+                meta_pair(ui, tr(lang, "采样", "sampled"), &snapshot.sampled_at);
+                ui.spacer();
+                ui.text(format!(
+                    "{} {}",
+                    snapshot.connections.len(),
+                    tr(lang, "条连接", "connections")
+                ))
+                .text_sm()
+                .muted();
+            });
         let filtered: Vec<&ConnectionView> = snapshot
             .connections
             .iter()
@@ -682,9 +793,11 @@ impl UiApp {
             })
             .collect();
         if filtered.is_empty() {
-            ui.empty(tr(lang, "没有匹配的连接", "No matching connections"))
-                .icon(IconName::Plug)
-                .description(tr(
+            empty_state(
+                ui,
+                IconName::Plug,
+                tr(lang, "没有匹配的连接", "No matching connections"),
+                tr(
                     lang,
                     if snapshot.connections.is_empty() {
                         "引擎未运行或当前没有活动连接。"
@@ -696,7 +809,8 @@ impl UiApp {
                     } else {
                         "Adjust the filter to see other connections."
                     },
-                ));
+                ),
+            );
             return;
         }
         let pages = filtered.len().div_ceil(PAGE_SIZE_CONNECTIONS);
@@ -718,66 +832,110 @@ impl UiApp {
             TableColumn::new(tr(lang, "流量", "Traffic")).w(120),
         ];
         group_surface(ui, |ui| {
-            let response = ui.table(&columns, rows.len()).h(430).show(|row, index| {
-                let conn = rows[index];
-                row.text(if conn.process.is_empty() {
-                    "—"
-                } else {
-                    &conn.process
-                });
-                row.text(if conn.protocol.is_empty() {
-                    "—"
-                } else {
-                    &conn.protocol
-                });
-                let target = if !conn.domain.is_empty() {
-                    format!("{}:{} ({})", conn.domain, conn.remote_port, conn.remote_ip)
-                } else if !conn.target.is_empty() {
-                    conn.target.clone()
-                } else {
-                    format!("{}:{}", conn.remote_ip, conn.remote_port)
-                };
-                row.text(target).selectable();
-                row.text(if conn.outbound_detail.is_empty() {
-                    if conn.outbound.is_empty() {
-                        "—"
-                    } else {
-                        &conn.outbound
-                    }
-                } else {
-                    &conn.outbound_detail
-                });
-                row.text(if conn.adapter.is_empty() {
-                    "—"
-                } else {
-                    &conn.adapter
-                });
-                row.cell(|ui| {
-                    ui.text(format!(
-                        "↑ {} ↓ {}",
-                        format_bytes(conn.bytes_up),
-                        format_bytes(conn.bytes_down)
-                    ))
-                    .text_sm()
-                    .mono();
-                });
-                let _ = index;
-            });
+            let response =
+                ui.table(&columns, rows.len())
+                    .row_height(44.0)
+                    .h(430)
+                    .show(|row, index| {
+                        let conn = rows[index];
+                        row.text(if conn.process.is_empty() {
+                            "—"
+                        } else {
+                            &conn.process
+                        });
+                        row.text(if conn.protocol.is_empty() {
+                            "—"
+                        } else {
+                            &conn.protocol
+                        });
+                        let target = if !conn.domain.is_empty() {
+                            format!("{}:{} ({})", conn.domain, conn.remote_port, conn.remote_ip)
+                        } else if !conn.target.is_empty() {
+                            conn.target.clone()
+                        } else {
+                            format!("{}:{}", conn.remote_ip, conn.remote_port)
+                        };
+                        row.text(target).selectable();
+                        row.text(if conn.outbound_detail.is_empty() {
+                            if conn.outbound.is_empty() {
+                                "—"
+                            } else {
+                                &conn.outbound
+                            }
+                        } else {
+                            &conn.outbound_detail
+                        });
+                        row.text(if conn.adapter.is_empty() {
+                            "—"
+                        } else {
+                            &conn.adapter
+                        });
+                        row.cell(|ui| {
+                            ui.text(format!(
+                                "↑ {} ↓ {}",
+                                format_bytes(conn.bytes_up),
+                                format_bytes(conn.bytes_down)
+                            ))
+                            .text_sm()
+                            .mono();
+                        });
+                        let _ = index;
+                    });
             let _ = response;
             if pages > 1 {
-                ui.pagination(&mut self.connections_page, pages)
-                    .siblings(2)
-                    .simple();
+                ui.row().w_fill().justify_end().children(|ui| {
+                    ui.pagination(&mut self.connections_page, pages)
+                        .siblings(2)
+                        .simple();
+                });
             }
         });
     }
 
     fn page_blocked(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
-        self.page_header(
+        let page = self.page;
+        page_header_with(
             ui,
-            "按网卡维护运行时拦截域名列表",
-            "Maintain the runtime blocked-domain list per adapter",
+            lang,
+            page,
+            tr(
+                lang,
+                "按网卡维护运行时拦截域名列表",
+                "Maintain the runtime blocked-domain list per adapter",
+            ),
+            |ui| {
+                if ui
+                    .button(tr(lang, "刷新", "Refresh"))
+                    .icon(IconName::Refresh)
+                    .clicked()
+                {
+                    self.start_load(LoadKind::Blocked);
+                }
+                let empty = self
+                    .blocked
+                    .as_ref()
+                    .map(|snapshot| snapshot.entries.is_empty())
+                    .unwrap_or(true);
+                let clear_clicked = if empty {
+                    ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                        ui.button(tr(lang, "清空全部", "Clear all"))
+                            .primary()
+                            .disabled(true)
+                            .clicked()
+                    })
+                } else {
+                    ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
+                        ui.button(tr(lang, "清空全部", "Clear all"))
+                            .danger()
+                            .icon(IconName::Trash)
+                            .clicked()
+                    })
+                };
+                if clear_clicked {
+                    ui.open_dialog("confirm-blocked-clear");
+                }
+            },
         );
         if let Some(error) = self.blocked_err.clone() {
             alert_error(
@@ -789,46 +947,39 @@ impl UiApp {
             );
         }
         if let Some(snapshot) = self.blocked.clone() {
-            ui.row().gap(8).items_center().flex_wrap().children(|ui| {
-                let enabled = ui.badge(if snapshot.enabled {
-                    tr(lang, "拦截已启用", "Blocking enabled")
-                } else {
-                    tr(lang, "拦截未启用", "Blocking disabled")
-                });
-                if snapshot.enabled {
-                    enabled.success();
-                } else {
-                    enabled.tone(Tone::Neutral);
-                }
-                let expiry = ui.badge(if snapshot.use_expiry {
-                    tr(lang, "使用过期时间", "Expiry enabled")
-                } else {
-                    tr(lang, "永久有效", "No expiry")
-                });
-                if snapshot.use_expiry {
-                    expiry.warning();
-                } else {
-                    expiry.tone(Tone::Neutral);
-                }
+            ui.row().gap(14).items_center().flex_wrap().children(|ui| {
+                status_text(
+                    ui,
+                    if snapshot.enabled {
+                        Tone::Success
+                    } else {
+                        Tone::Neutral
+                    },
+                    if snapshot.enabled {
+                        tr(lang, "拦截已启用", "Blocking enabled")
+                    } else {
+                        tr(lang, "拦截未启用", "Blocking disabled")
+                    },
+                );
+                status_text(
+                    ui,
+                    if snapshot.use_expiry {
+                        Tone::Warning
+                    } else {
+                        Tone::Neutral
+                    },
+                    if snapshot.use_expiry {
+                        tr(lang, "使用过期时间", "Expiry enabled")
+                    } else {
+                        tr(lang, "永久有效", "No expiry")
+                    },
+                );
                 ui.spacer();
-                if ui
-                    .button(tr(lang, "刷新", "Refresh"))
-                    .small()
-                    .ghost()
-                    .icon(IconName::Refresh)
-                    .clicked()
-                {
-                    self.start_load(LoadKind::Blocked);
-                }
-                if ui
-                    .button(tr(lang, "清空全部", "Clear all"))
-                    .small()
-                    .danger()
-                    .disabled(snapshot.entries.is_empty())
-                    .clicked()
-                {
-                    ui.open_dialog("confirm-blocked-clear");
-                }
+                meta_pair(
+                    ui,
+                    tr(lang, "条目", "entries"),
+                    &snapshot.entries.len().to_string(),
+                );
             });
         }
         if ui
@@ -957,9 +1108,11 @@ impl UiApp {
             })
             .collect();
         if filtered.is_empty() {
-            ui.empty(tr(lang, "拦截列表为空", "No blocked domains"))
-                .icon(IconName::Shield)
-                .description(tr(
+            empty_state(
+                ui,
+                IconName::Shield,
+                tr(lang, "拦截列表为空", "No blocked domains"),
+                tr(
                     lang,
                     if snapshot.entries.is_empty() {
                         "使用上方表单添加域名，或调整过滤条件。"
@@ -971,7 +1124,8 @@ impl UiApp {
                     } else {
                         "Adjust the filter to see other entries."
                     },
-                ));
+                ),
+            );
             return;
         }
         let pages = filtered.len().div_ceil(PAGE_SIZE_BLOCKED);
@@ -994,41 +1148,70 @@ impl UiApp {
         ];
         group_surface(ui, |ui| {
             let mut remove: Option<(String, String)> = None;
-            ui.table(&columns, rows.len()).h(430).show(|row, index| {
-                let entry = &rows[index];
-                row.text(entry.adapter.clone());
-                row.text(entry.domain.clone()).selectable();
-                row.text(format_remaining(entry, lang));
-                row.text(entry.expires_at.clone());
-                row.cell(|ui| {
-                    if ui
-                        .button(tr(lang, "移除", "Remove"))
-                        .small()
-                        .danger()
-                        .icon(IconName::Trash)
-                        .clicked()
-                    {
-                        remove = Some((entry.adapter.clone(), entry.domain.clone()));
-                    }
+            ui.table(&columns, rows.len())
+                .row_height(44.0)
+                .h(430)
+                .show(|row, index| {
+                    let entry = &rows[index];
+                    row.text(entry.adapter.clone());
+                    row.text(entry.domain.clone()).selectable();
+                    row.text(format_remaining(entry, lang));
+                    row.text(entry.expires_at.clone());
+                    row.cell(|ui| {
+                        if ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
+                            ui.button(tr(lang, "移除", "Remove"))
+                                .small()
+                                .danger()
+                                .icon(IconName::Trash)
+                                .clicked()
+                        }) {
+                            remove = Some((entry.adapter.clone(), entry.domain.clone()));
+                        }
+                    });
                 });
-            });
             if let Some((adapter, domain)) = remove {
                 self.start_op(OpTag::BlockedRemove { adapter, domain });
             }
             if pages > 1 {
-                ui.pagination(&mut self.blocked_page, pages)
-                    .siblings(2)
-                    .simple();
+                ui.row().w_fill().justify_end().children(|ui| {
+                    ui.pagination(&mut self.blocked_page, pages)
+                        .siblings(2)
+                        .simple();
+                });
             }
         });
     }
 
     fn page_routing(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
-        self.page_header(
+        let page = self.page;
+        page_header_with(
             ui,
-            "编辑有序路由规则、校验重复项并导入导出配置",
-            "Edit ordered routing rules, validate duplicates and import/export rules",
+            lang,
+            page,
+            tr(
+                lang,
+                "编辑有序路由规则、校验重复项并导入导出配置",
+                "Edit ordered routing rules, validate duplicates and import/export rules",
+            ),
+            |ui| {
+                if ui
+                    .button(tr(lang, "刷新", "Refresh"))
+                    .ghost()
+                    .icon(IconName::Refresh)
+                    .clicked()
+                {
+                    self.start_load(LoadKind::Routing);
+                }
+                if ui
+                    .button(tr(lang, "保存", "Save"))
+                    .primary()
+                    .icon(IconName::Save)
+                    .clicked()
+                {
+                    self.begin_routing_save();
+                }
+            },
         );
         if let Some(error) = self.routing_err.clone() {
             alert_error(
@@ -1045,67 +1228,50 @@ impl UiApp {
         };
         ui.row()
             .w_fill()
-            .gap(8)
+            .gap(14)
             .items_center()
             .flex_wrap()
             .children(|ui| {
-                ui.badge(format!("rev {}", truncate_chars(&snapshot.revision, 12)))
-                    .tone(Tone::Neutral);
-                ui.badge(format!(
-                    "{}: {}",
+                meta_pair(ui, "rev", &truncate_chars(&snapshot.revision, 12));
+                meta_pair(
+                    ui,
                     tr(lang, "出站数", "outbounds"),
-                    snapshot.outbounds.len()
-                ))
-                .tone(Tone::Neutral);
-                ui.badge(format!(
-                    "{}: {}",
+                    &snapshot.outbounds.len().to_string(),
+                );
+                meta_pair(
+                    ui,
                     tr(lang, "规则数", "rules"),
-                    self.routing_draft_rules.len()
-                ))
-                .tone(Tone::Neutral);
+                    &self.routing_draft_rules.len().to_string(),
+                );
                 if self.routing_draft_is_dirty() {
-                    ui.badge(tr(lang, "草稿未保存", "Unsaved draft")).warning();
+                    status_text(ui, Tone::Warning, tr(lang, "草稿未保存", "Unsaved draft"));
                 }
                 ui.spacer();
-                if ui
-                    .button(tr(lang, "刷新", "Refresh"))
-                    .small()
-                    .ghost()
-                    .icon(IconName::Refresh)
-                    .clicked()
-                {
-                    self.start_load(LoadKind::Routing);
-                }
-                if ui
-                    .button(tr(lang, "保存", "Save"))
-                    .small()
-                    .primary()
-                    .icon(IconName::Save)
-                    .clicked()
-                {
-                    self.begin_routing_save();
+                if !snapshot.match_order.is_empty() {
+                    ui.text(format!(
+                        "{}: {}",
+                        tr(lang, "匹配顺序", "Match order"),
+                        snapshot.match_order.join(" → ")
+                    ))
+                    .text_sm()
+                    .muted();
                 }
             });
         if snapshot.restart_required {
-            ui.alert(snapshot.restart_reason.clone().unwrap_or_else(|| {
-                tr(
-                    lang,
-                    "规则已保存，重启引擎后生效。",
-                    "Rules saved; restart the engine to apply.",
-                )
-                .into()
-            }))
-            .title(tr(lang, "需要重启引擎", "Engine restart required"))
-            .warning();
+            notice(
+                ui,
+                Tone::Warning,
+                Some(tr(lang, "需要重启引擎", "Engine restart required")),
+                &snapshot.restart_reason.clone().unwrap_or_else(|| {
+                    tr(
+                        lang,
+                        "规则已保存，重启引擎后生效。",
+                        "Rules saved; restart the engine to apply.",
+                    )
+                    .into()
+                }),
+            );
         }
-        ui.row().gap(6).flex_wrap().children(|ui| {
-            ui.text(tr(lang, "匹配顺序", "Match order"))
-                .text_sm()
-                .muted();
-            for kind in &snapshot.match_order {
-                ui.badge(kind.clone()).tone(Tone::Neutral);
-            }
-        });
 
         // Add / edit rule form.
         let editing = self
@@ -1149,8 +1315,11 @@ impl UiApp {
                 });
                 ui.spacer();
                 if editing.is_some() {
-                    ui.badge(tr(lang, "正在编辑已有规则", "editing existing rule"))
-                        .warning();
+                    status_text(
+                        ui,
+                        Tone::Warning,
+                        tr(lang, "正在编辑已有规则", "editing existing rule"),
+                    );
                 }
             });
             ui.row()
@@ -1417,13 +1586,16 @@ impl UiApp {
             .map(|(index, rule)| (index, rule.clone()))
             .collect();
         if indexed.is_empty() {
-            ui.empty(tr(lang, "没有路由规则", "No routing rules"))
-                .icon(IconName::Globe)
-                .description(tr(
+            empty_state(
+                ui,
+                IconName::Globe,
+                tr(lang, "没有路由规则", "No routing rules"),
+                tr(
                     lang,
                     "使用上方表单添加第一条规则，或调整过滤条件。",
                     "Add the first rule using the form above or adjust the filter.",
-                ));
+                ),
+            );
             return;
         }
         let pages = indexed.len().div_ceil(PAGE_SIZE_RULES);
@@ -1454,53 +1626,65 @@ impl UiApp {
         }
         let mut action: Option<RuleAction> = None;
         group_surface(ui, |ui| {
-            ui.table(&columns, rows.len()).h(430).show(|row, index| {
-                let (real_index, rule) = &rows[index];
-                let real_index = *real_index;
-                row.text(rule.match_type.clone());
-                row.text(rule.value.clone()).selectable();
-                row.text(rule.outbound.clone());
-                row.text(rule.priority.to_string());
-                row.cell(|ui| {
-                    let badge = ui.badge(if rule.disabled {
-                        tr(lang, "停用", "off")
-                    } else {
-                        tr(lang, "启用", "on")
+            ui.table(&columns, rows.len())
+                .row_height(44.0)
+                .h(430)
+                .show(|row, index| {
+                    let (real_index, rule) = &rows[index];
+                    let real_index = *real_index;
+                    row.text(rule.match_type.clone());
+                    row.text(rule.value.clone()).selectable();
+                    row.text(rule.outbound.clone());
+                    row.text(rule.priority.to_string());
+                    row.cell(|ui| {
+                        status_text(
+                            ui,
+                            if rule.disabled {
+                                Tone::Neutral
+                            } else {
+                                Tone::Success
+                            },
+                            if rule.disabled {
+                                tr(lang, "停用", "off")
+                            } else {
+                                tr(lang, "启用", "on")
+                            },
+                        );
                     });
-                    if rule.disabled {
-                        badge.tone(Tone::Neutral);
-                    } else {
-                        badge.success();
-                    }
-                });
-                row.cell(|ui| {
-                    ui.row().gap(4).children(|ui| {
-                        if icon_button(ui, IconName::Edit, tr(lang, "编辑", "Edit")) {
-                            action = Some(RuleAction::Edit(real_index));
-                        }
-                        if icon_button(ui, IconName::Copy, tr(lang, "复制", "Duplicate")) {
-                            action = Some(RuleAction::Duplicate(real_index));
-                        }
-                        if icon_button(ui, IconName::ArrowUp, tr(lang, "上移", "Move up")) {
-                            action = Some(RuleAction::MoveUp(real_index));
-                        }
-                        if icon_button(ui, IconName::ArrowDown, tr(lang, "下移", "Move down")) {
-                            action = Some(RuleAction::MoveDown(real_index));
-                        }
-                        if icon_button(ui, IconName::Power, tr(lang, "切换启用", "Toggle enabled"))
-                        {
-                            action = Some(RuleAction::Toggle(real_index));
-                        }
-                        if icon_button(ui, IconName::Trash, tr(lang, "删除", "Delete")) {
-                            action = Some(RuleAction::Delete(real_index));
-                        }
+                    row.cell(|ui| {
+                        ui.row().gap(4).children(|ui| {
+                            if icon_button(ui, IconName::Edit, tr(lang, "编辑", "Edit")) {
+                                action = Some(RuleAction::Edit(real_index));
+                            }
+                            if icon_button(ui, IconName::Copy, tr(lang, "复制", "Duplicate")) {
+                                action = Some(RuleAction::Duplicate(real_index));
+                            }
+                            if icon_button(ui, IconName::ArrowUp, tr(lang, "上移", "Move up")) {
+                                action = Some(RuleAction::MoveUp(real_index));
+                            }
+                            if icon_button(ui, IconName::ArrowDown, tr(lang, "下移", "Move down"))
+                            {
+                                action = Some(RuleAction::MoveDown(real_index));
+                            }
+                            if icon_button(
+                                ui,
+                                IconName::Power,
+                                tr(lang, "切换启用", "Toggle enabled"),
+                            ) {
+                                action = Some(RuleAction::Toggle(real_index));
+                            }
+                            if icon_button(ui, IconName::Trash, tr(lang, "删除", "Delete")) {
+                                action = Some(RuleAction::Delete(real_index));
+                            }
+                        });
                     });
                 });
-            });
             if pages > 1 {
-                ui.pagination(&mut self.routing_page, pages)
-                    .siblings(2)
-                    .simple();
+                ui.row().w_fill().justify_end().children(|ui| {
+                    ui.pagination(&mut self.routing_page, pages)
+                        .siblings(2)
+                        .simple();
+                });
             }
         });
         if let Some(action) = action {
@@ -1548,30 +1732,19 @@ impl UiApp {
 
     fn page_rulesets(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
-        self.page_header(
+        let page = self.page;
+        page_header_with(
             ui,
-            "管理外部规则集订阅、来源绑定与条目浏览",
-            "Manage external rule-set subscriptions, source bindings and entries",
-        );
-        if let Some(error) = self.rulesets_err.clone() {
-            alert_error(ui, lang, "规则集读取失败", "Rule sets failed", &error);
-        }
-        ui.row()
-            .w_fill()
-            .gap(8)
-            .items_center()
-            .flex_wrap()
-            .children(|ui| {
-                ui.badge(format!(
-                    "{}: {} / 16",
-                    tr(lang, "规则集", "Rule sets"),
-                    self.rulesets.len()
-                ))
-                .tone(Tone::Neutral);
-                ui.spacer();
+            lang,
+            page,
+            tr(
+                lang,
+                "管理外部规则集订阅、来源绑定与条目浏览",
+                "Manage external rule-set subscriptions, source bindings and entries",
+            ),
+            |ui| {
                 if ui
                     .button(tr(lang, "刷新", "Refresh"))
-                    .small()
                     .ghost()
                     .icon(IconName::Refresh)
                     .clicked()
@@ -1580,7 +1753,6 @@ impl UiApp {
                 }
                 if ui
                     .button(tr(lang, "保存全部", "Save all"))
-                    .small()
                     .primary()
                     .icon(IconName::Save)
                     .clicked()
@@ -1588,6 +1760,22 @@ impl UiApp {
                     let sets: Vec<Value> = self.rulesets.iter().map(ruleset_to_value).collect();
                     self.start_op(OpTag::RuleSetsSave { sets });
                 }
+            },
+        );
+        if let Some(error) = self.rulesets_err.clone() {
+            alert_error(ui, lang, "规则集读取失败", "Rule sets failed", &error);
+        }
+        ui.row()
+            .w_fill()
+            .gap(12)
+            .items_center()
+            .flex_wrap()
+            .children(|ui| {
+                meta_pair(
+                    ui,
+                    tr(lang, "规则集", "Rule sets"),
+                    &format!("{} / 16", self.rulesets.len()),
+                );
             });
 
         // Add rule-set form.
@@ -1692,13 +1880,16 @@ impl UiApp {
             return;
         }
         if self.rulesets.is_empty() {
-            ui.empty(tr(lang, "还没有规则集", "No rule sets yet"))
-                .icon(IconName::List)
-                .description(tr(
+            empty_state(
+                ui,
+                IconName::List,
+                tr(lang, "还没有规则集", "No rule sets yet"),
+                tr(
                     lang,
                     "使用上方表单添加规则集订阅，或检查过滤条件。",
                     "Add a rule-set subscription with the form above.",
-                ));
+                ),
+            );
             return;
         }
 
@@ -1736,19 +1927,28 @@ impl UiApp {
                     .flex_wrap()
                     .children(|ui| {
                         ui.text(format!("#{id}")).text_sm().mono().muted();
-                        if disabled {
-                            ui.badge(tr(lang, "已停用", "disabled")).tone(Tone::Neutral);
-                        } else {
-                            ui.badge(tr(lang, "启用中", "enabled")).success();
-                        }
+                        status_text(
+                            ui,
+                            if disabled {
+                                Tone::Neutral
+                            } else {
+                                Tone::Success
+                            },
+                            if disabled {
+                                tr(lang, "已停用", "disabled")
+                            } else {
+                                tr(lang, "启用中", "enabled")
+                            },
+                        );
                         if !format.is_empty() {
-                            ui.badge(format.clone()).tone(Tone::Neutral);
+                            ui.text(format.clone()).text_sm().mono().muted();
                         }
-                        ui.badge(format!("{}: {entry_count}", tr(lang, "条目", "entries")))
-                            .tone(Tone::Neutral);
+                        meta_pair(ui, tr(lang, "条目", "entries"), &entry_count.to_string());
                         if ignored_count > 0 {
-                            ui.badge(format!("{}: {ignored_count}", tr(lang, "忽略", "ignored")))
-                                .warning();
+                            let t = ui.theme();
+                            ui.text(format!("{}: {ignored_count}", tr(lang, "忽略", "ignored")))
+                                .text_sm()
+                                .text_color(t.warning);
                         }
                         ui.spacer();
                         if ui
@@ -1767,13 +1967,13 @@ impl UiApp {
                         {
                             action = Some(RuleSetAction::Update(id.clone()));
                         }
-                        if ui
-                            .button(tr(lang, "删除", "Delete"))
-                            .small()
-                            .danger()
-                            .icon(IconName::Trash)
-                            .clicked()
-                        {
+                        if ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
+                            ui.button(tr(lang, "删除", "Delete"))
+                                .small()
+                                .danger()
+                                .icon(IconName::Trash)
+                                .clicked()
+                        }) {
                             ui.open_dialog(("confirm-ruleset-remove", id.clone()));
                         }
                         if ui
@@ -1787,9 +1987,12 @@ impl UiApp {
                         }
                     });
                 if !last_error.is_empty() {
-                    ui.alert(last_error.clone())
-                        .title(tr(lang, "最近一次更新失败", "Last update failed"))
-                        .warning();
+                    notice(
+                        ui,
+                        Tone::Warning,
+                        Some(tr(lang, "最近一次更新失败", "Last update failed")),
+                        &last_error,
+                    );
                 }
                 ui.row()
                     .w_fill()
@@ -1952,19 +2155,16 @@ impl UiApp {
                     loading_row(ui, lang);
                     return;
                 };
-                ui.row().gap(8).items_center().children(|ui| {
-                    ui.badge(format!(
-                        "{}: {} / {}",
+                ui.row().gap(14).items_center().flex_wrap().children(|ui| {
+                    meta_pair(
+                        ui,
                         tr(lang, "已显示", "shown"),
-                        entries.entries.len(),
-                        entries.total
-                    ))
-                    .tone(Tone::Neutral);
+                        &format!("{} / {}", entries.entries.len(), entries.total),
+                    );
                     if entries.downloaded {
-                        ui.badge(tr(lang, "来自缓存", "from cache"))
-                            .tone(Tone::Neutral);
+                        status_text(ui, Tone::Neutral, tr(lang, "来自缓存", "from cache"));
                     } else {
-                        ui.badge(tr(lang, "实时抓取", "fetched live")).primary();
+                        status_text(ui, Tone::Accent, tr(lang, "实时抓取", "fetched live"));
                     }
                 });
                 if entries.entries.is_empty() {
@@ -1984,11 +2184,14 @@ impl UiApp {
                         TableColumn::new(tr(lang, "值", "Value")).w_fill(),
                     ];
                     let rows = entries.entries.clone();
-                    ui.table(&columns, rows.len()).h(320).show(|row, index| {
-                        let entry = &rows[index];
-                        row.text(entry.kind.clone());
-                        row.text(entry.value.clone()).selectable();
-                    });
+                    ui.table(&columns, rows.len())
+                        .row_height(40.0)
+                        .h(320)
+                        .show(|row, index| {
+                            let entry = &rows[index];
+                            row.text(entry.kind.clone());
+                            row.text(entry.value.clone()).selectable();
+                        });
                 }
                 let total = entries.total.max(0) as usize;
                 let pages = total.div_ceil(PAGE_SIZE_ENTRIES);

@@ -1,11 +1,11 @@
 //! Apple/macOS HIG design tokens and reusable CPUI components.
 //!
 //! All shell chrome and page surfaces derive their colors, radii, type and
-//! spacing from the active CPUI `Theme` (which `appearance::build_theme`
-//! derives from the user's appearance settings). Grouped inset surfaces,
-//! small spaced section titles, hairlines, tabular figures and restrained
-//! radii keep light/dark, accents, reduced motion and 940×620 / 1280×820
-//! layouts consistent.
+//! spacing from the active CPUI `Theme`. Phase 5 keeps grouped surfaces
+//! single-layered and quiet: light mode relies on background/surface contrast,
+//! dark mode uses a very low-contrast hairline, in-group feedback is a flat
+//! notice row, empty states use a plain icon, and toolbar danger/disabled
+//! actions stay restrained until the final confirmation dialog.
 
 use cpui::{Color, IconName, Style, Theme, Tone, Ui};
 
@@ -15,16 +15,22 @@ use crate::util::{tr, Lang, Page};
 
 /// Shell layout tokens (logical pixels).
 pub(crate) const TITLE_BAR_HEIGHT: f32 = 38.0;
+pub(crate) const TITLE_BAR_BUTTON: f32 = 30.0;
 pub(crate) const SIDEBAR_WIDTH: f32 = 214.0;
 pub(crate) const SIDEBAR_COMPACT_WIDTH: f32 = 58.0;
 pub(crate) const SIDEBAR_PADDING: f32 = 8.0;
 pub(crate) const CONTENT_PADDING: f32 = 22.0;
 pub(crate) const CONTENT_GAP: f32 = 14.0;
-pub(crate) const PAGE_HEADER_ICON: f32 = 24.0;
-pub(crate) const STAT_TILE_MIN_WIDTH: f32 = 160.0;
+pub(crate) const PAGE_HEADER_TITLE: f32 = 28.0;
+pub(crate) const PAGE_HEADER_SUBTITLE: f32 = 13.0;
+pub(crate) const STAT_TILE_MIN_WIDTH: f32 = 156.0;
+pub(crate) const STAT_VALUE_SIZE: f32 = 24.0;
 pub(crate) const KV_LABEL_WIDTH: f32 = 190.0;
 pub(crate) const PREVIEW_WIDTH: f32 = 320.0;
 pub(crate) const PREVIEW_HEIGHT: f32 = 180.0;
+pub(crate) const NOTICE_RADIUS: f32 = 6.0;
+pub(crate) const GROUP_PADDING: f32 = 14.0;
+pub(crate) const CONTROL_HEIGHT: f32 = 30.0;
 
 /// High-contrast QR modules stay fixed so codes scan reliably on every theme.
 pub(crate) const QR_LIGHT: u32 = 0xffffff;
@@ -62,7 +68,73 @@ fn tone_icon(tone: Tone) -> IconName {
     }
 }
 
-/// Navigation group label used in the sidebar and page header chip.
+/// Very subtle stroke used for shell hairline separators.
+pub(crate) fn chrome_hairline(theme: &Theme) -> Color {
+    theme.border.alpha(0.55)
+}
+
+/// Grouped surface stroke: no outer border in light mode (white surface on
+/// the grouped background is enough) and a very low-contrast hairline in dark.
+pub(crate) fn surface_stroke(theme: &Theme) -> Color {
+    if theme.is_dark() {
+        theme.border.alpha(0.36)
+    } else {
+        Color::hex(0).alpha(0.0)
+    }
+}
+
+/// Scoped theme for toolbar/in-group destructive actions. Danger stays
+/// restrained (light red tint + readable red text); the final confirmation
+/// dialog keeps the default solid danger theme.
+pub(crate) fn danger_button_theme(theme: &Theme) -> Theme {
+    let dark = theme.is_dark();
+    let base = if dark {
+        Color::hex(0x2C2C2E)
+    } else {
+        Color::hex(0xFFFFFF)
+    };
+    let mut scoped = *theme;
+    scoped.danger = base.mix(theme.danger, if dark { 0.17 } else { 0.09 });
+    scoped.danger_hover = base.mix(theme.danger, if dark { 0.25 } else { 0.15 });
+    scoped.danger_active = base.mix(theme.danger, if dark { 0.33 } else { 0.21 });
+    scoped.danger_foreground = if dark {
+        Color::hex(0xFF7A70)
+    } else {
+        Color::hex(0xA50E16)
+    };
+    scoped
+}
+
+/// Scoped theme for disabled action buttons: uniform neutral semi-transparent
+/// fill with secondary text instead of a faded accent/red button.
+pub(crate) fn disabled_button_theme(theme: &Theme) -> Theme {
+    let mut scoped = *theme;
+    let neutral_fill = theme
+        .muted
+        .mix(
+            theme.muted_foreground,
+            if theme.is_dark() { 0.10 } else { 0.05 },
+        )
+        .alpha(if theme.is_dark() { 0.82 } else { 0.72 });
+    scoped.accent = neutral_fill;
+    scoped.accent_hover = neutral_fill;
+    scoped.accent_active = neutral_fill;
+    scoped.accent_foreground = theme.muted_foreground;
+    scoped.danger = neutral_fill;
+    scoped.danger_hover = neutral_fill;
+    scoped.danger_active = neutral_fill;
+    scoped.danger_foreground = theme.muted_foreground;
+    scoped.secondary = neutral_fill;
+    scoped.secondary_foreground = theme.muted_foreground;
+    // Ghost/outline variants paint with `foreground`; mute them as well so a
+    // disabled Discard/Retry never reads as an active action.
+    scoped.foreground = theme.muted_foreground;
+    scoped.disabled_opacity = 1.0;
+    scoped
+}
+
+/// Navigation group label used as a restrained eyebrow above page titles and
+/// in the sidebar.
 pub(crate) fn page_group(page: Page, lang: Lang) -> &'static str {
     match page {
         Page::Overview | Page::Connections | Page::Blocked | Page::Routing | Page::RuleSets => {
@@ -75,33 +147,46 @@ pub(crate) fn page_group(page: Page, lang: Lang) -> &'static str {
     }
 }
 
-/// Unified compact page header: accent icon, semibold title, secondary group
-/// label and a muted subtitle, without a nested tile or pill.
-pub(crate) fn page_header(ui: &mut Ui<'_>, lang: Lang, page: Page, subtitle: &str) {
+/// Page header with right-aligned primary page actions.
+pub(crate) fn page_header_with(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    page: Page,
+    subtitle: &str,
+    actions: impl FnOnce(&mut Ui<'_>),
+) {
     let t = ui.theme();
-    ui.row().w_fill().gap(10).items_start().children(|ui| {
-        ui.icon(page.icon())
-            .size(PAGE_HEADER_ICON)
-            .text_color(t.accent);
-        ui.column().w_fill().gap(2).children(|ui| {
+    ui.row()
+        .w_fill()
+        .items_end()
+        .gap(16)
+        .flex_wrap()
+        .children(|ui| {
+            ui.column().w_fill().gap(1).children(|ui| {
+                ui.row().items_center().gap(5).children(|ui| {
+                    ui.icon(page.icon()).size(13).text_color(t.muted_foreground);
+                    ui.text(page_group(page, lang))
+                        .text_size(11.0)
+                        .font_semibold()
+                        .letter_spacing(0.6)
+                        .text_color(t.muted_foreground);
+                });
+                ui.text(page.label(lang))
+                    .text_size(PAGE_HEADER_TITLE)
+                    .font_semibold()
+                    .line_height(34.0)
+                    .text_color(t.foreground);
+                ui.text(subtitle.to_string())
+                    .text_size(PAGE_HEADER_SUBTITLE)
+                    .text_color(t.muted_foreground);
+            });
             ui.row()
-                .w_fill()
+                .min_h(CONTROL_HEIGHT)
                 .items_center()
                 .gap(8)
                 .flex_wrap()
-                .children(|ui| {
-                    ui.text(page.label(lang))
-                        .text_size(22.0)
-                        .font_semibold()
-                        .text_color(t.foreground);
-                    ui.text(page_group(page, lang))
-                        .text_sm()
-                        .font_medium()
-                        .text_color(t.muted_foreground);
-                });
-            ui.text(subtitle.to_string()).text_sm().muted();
+                .children(actions);
         });
-    });
 }
 
 /// Small spaced section title used above grouped inset surfaces.
@@ -109,8 +194,9 @@ pub(crate) fn section_header(ui: &mut Ui<'_>, title: &str, hint: Option<&str>) {
     let t = ui.theme();
     ui.column().w_fill().gap(1).children(|ui| {
         ui.text(title.to_string())
-            .text_sm()
+            .text_size(12.0)
             .font_semibold()
+            .letter_spacing(0.3)
             .text_color(t.muted_foreground);
         if let Some(hint) = hint {
             ui.text(hint.to_string()).text_sm().muted();
@@ -125,7 +211,8 @@ pub(crate) fn group_radius(radius: f32) -> f32 {
 }
 
 /// Apple-style grouped inset surface. One surface layer per page region with
-/// a hairline border, 10–12 px corner radius and no shadow.
+/// no shadow, a 11–12 px corner radius, 14 px padding and only a quiet dark
+/// hairline border.
 pub(crate) fn group_surface<R>(ui: &mut Ui<'_>, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {
     group_surface_with(ui, |style| style, f)
 }
@@ -140,10 +227,10 @@ pub(crate) fn group_surface_with<R>(
     let t = ui.theme();
     let style = Style::column()
         .w_fill()
-        .p(14)
+        .p(GROUP_PADDING)
         .gap(10)
         .bg(t.surface)
-        .border(1, t.border)
+        .border(1, surface_stroke(&t))
         .rounded(group_radius(t.radius));
     ui.container(configure(style)).children(f)
 }
@@ -173,8 +260,39 @@ pub(crate) fn sidebar_theme(theme: &Theme) -> Theme {
     chrome
 }
 
-/// Flat metric inside an Overview grouped surface, using semantic icon tone
-/// and tabular figures without its own nested card background or border.
+/// Small semantic dot used instead of a pill for in-row status.
+pub(crate) fn status_dot(ui: &mut Ui<'_>, tone: Tone) {
+    let color = tone_color(&ui.theme(), tone);
+    ui.column().w(7).h(7).rounded_full().bg(color);
+}
+
+/// Inline dot + short status text (plain text, no pill background).
+pub(crate) fn status_text(ui: &mut Ui<'_>, tone: Tone, text: &str) {
+    let t = ui.theme();
+    ui.row().items_center().gap(5).children(|ui| {
+        status_dot(ui, tone);
+        ui.text(text.to_string())
+            .text_sm()
+            .text_color(t.muted_foreground);
+    });
+}
+
+/// Plain secondary meta pair (`Label  Value`) for one-line metadata rows.
+pub(crate) fn meta_pair(ui: &mut Ui<'_>, label: &str, value: &str) {
+    let t = ui.theme();
+    ui.row().items_center().gap(4).children(|ui| {
+        ui.text(label.to_string()).text_sm().muted();
+        ui.text(value.to_string())
+            .text_sm()
+            .font_medium()
+            .tabular_nums(true)
+            .text_color(t.muted_foreground);
+    });
+}
+
+/// Flat metric inside an Overview grouped surface: tiny semantic dot + label,
+/// 24 px semibold tabular value, optional caption. No circular info icon or
+/// nested card.
 pub(crate) fn stat_tile(
     ui: &mut Ui<'_>,
     label: &str,
@@ -183,24 +301,57 @@ pub(crate) fn stat_tile(
     hint: Option<&str>,
 ) {
     let t = ui.theme();
-    let color = tone_color(&t, tone);
     ui.column()
-        .p(2)
-        .gap(4)
+        .p(1)
+        .gap(3)
         .min_w(STAT_TILE_MIN_WIDTH)
         .children(|ui| {
-            ui.row().items_center().gap(6).children(|ui| {
-                ui.icon(tone_icon(tone)).size(14).text_color(color);
+            ui.row().items_center().gap(5).children(|ui| {
+                status_dot(ui, tone);
                 ui.text(label.to_string()).text_sm().muted();
             });
             ui.text(value)
-                .text_size(22.0)
+                .text_size(STAT_VALUE_SIZE)
                 .font_semibold()
                 .tabular_nums(true)
                 .text_color(t.foreground);
             if let Some(hint) = hint {
                 ui.text(hint.to_string()).text_sm().muted().truncate();
             }
+        });
+}
+
+/// Flat in-group notice row: semantic icon, thin left accent, light tint and
+/// secondary text; no rounded coloured alert card.
+pub(crate) fn notice(ui: &mut Ui<'_>, tone: Tone, title: Option<&str>, message: &str) {
+    let t = ui.theme();
+    let color = tone_color(&t, tone);
+    let tint = color.alpha(if t.is_dark() { 0.12 } else { 0.075 });
+    ui.row()
+        .w_fill()
+        .items_start()
+        .gap(8)
+        .p(8)
+        .rounded(NOTICE_RADIUS)
+        .bg(tint)
+        .children(|ui| {
+            ui.column().w(2).h(18).rounded_full().bg(color.alpha(0.9));
+            ui.icon(tone_icon(tone)).size(15).text_color(color);
+            ui.column().w_fill().gap(1).children(|ui| {
+                if let Some(title) = title {
+                    ui.text(title.to_string())
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(t.foreground);
+                }
+                ui.text(message.to_string())
+                    .text_sm()
+                    .text_color(if title.is_some() {
+                        t.muted_foreground
+                    } else {
+                        t.foreground
+                    });
+            });
         });
 }
 
@@ -211,9 +362,7 @@ pub(crate) fn alert_error(
     title_en: &'static str,
     error: &str,
 ) {
-    ui.alert(error.to_string())
-        .title(tr(lang, title_zh, title_en))
-        .danger();
+    notice(ui, Tone::Danger, Some(tr(lang, title_zh, title_en)), error);
 }
 
 pub(crate) fn loading_row(ui: &mut Ui<'_>, lang: Lang) {
@@ -227,28 +376,65 @@ pub(crate) fn field_label(ui: &mut Ui<'_>, text: &str) {
     ui.text(text.to_string()).text_sm().muted().font_medium();
 }
 
+/// Plain empty state without CPUI's rounded 40×40 icon tile: a quiet inline
+/// icon next to/above the title and description.
 pub(crate) fn empty_state(ui: &mut Ui<'_>, icon: IconName, title: &str, description: &str) {
-    ui.empty(title.to_string())
-        .icon(icon)
-        .description(description.to_string());
+    let t = ui.theme();
+    ui.column()
+        .w_fill()
+        .items_center()
+        .justify_center()
+        .gap(4)
+        .p(20)
+        .children(|ui| {
+            ui.icon(icon)
+                .size(24)
+                .text_color(t.muted_foreground.alpha(0.8));
+            ui.text(title.to_string())
+                .text_size(14.0)
+                .font_semibold()
+                .text_color(t.foreground);
+            ui.text(description.to_string())
+                .text_sm()
+                .text_color(t.muted_foreground);
+        });
 }
 
-fn swatch(ui: &mut Ui<'_>, label: &str, color: Color) {
+fn swatch(ui: &mut Ui<'_>, label: &str, color: Color, selected: bool) {
     let t = ui.theme();
-    ui.column().gap(4).children(|ui| {
-        ui.column()
-            .w(42)
-            .h(28)
-            .rounded_md()
-            .bg(color)
-            .border(1, t.border_strong.alpha(0.55));
-        ui.text(label.to_string()).text_sm().muted();
+    ui.column().items_center().gap(4).children(|ui| {
+        ui.row()
+            .w(34)
+            .h(34)
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .border(
+                if selected { 2.0 } else { 1.0 },
+                if selected {
+                    t.foreground
+                } else {
+                    t.border_strong.alpha(0.5)
+                },
+            )
+            .children(|ui| {
+                ui.column()
+                    .w(if selected { 24 } else { 26 })
+                    .h(if selected { 24 } else { 26 })
+                    .rounded_full()
+                    .bg(color);
+            });
+        ui.text(label.to_string())
+            .text_size(11.0)
+            .text_color(t.muted_foreground);
     });
 }
 
 /// Approximate appearance preview driven by the unsaved draft settings.
-/// Native DWM compositing and wallpaper blur are not reproduced; this single
-/// grouped surface previews palette, accent, semantic tones and control states.
+/// Native DWM compositing and wallpaper blur are not reproduced. Phase 5
+/// keeps the preview as one layered canvas with a restrained token palette
+/// and circular accent swatches (selected swatch keeps a ring), without
+/// nested mock cards or pill clutter.
 pub(crate) fn appearance_preview_card(
     ui: &mut Ui<'_>,
     lang: Lang,
@@ -260,24 +446,27 @@ pub(crate) fn appearance_preview_card(
         ui.row()
             .w_fill()
             .items_center()
-            .gap(8)
+            .gap(10)
             .flex_wrap()
             .children(|ui| {
-                ui.heading(tr(lang, "外观预览", "Appearance preview"));
-                ui.badge(if dark {
-                    tr(lang, "深色", "Dark")
-                } else {
-                    tr(lang, "浅色", "Light")
-                })
-                .tone(Tone::Accent);
-                ui.badge(format!("#{:06X}", visual.accent_rgb))
-                    .tone(Tone::Neutral);
-                ui.badge(format!(
-                    "{} · {:.0}px",
+                ui.text(tr(lang, "外观预览", "Appearance preview"))
+                    .text_size(15.0)
+                    .font_semibold()
+                    .text_color(t.foreground);
+                ui.text(format!(
+                    "{} · {} · {:.0}px · #{:06X}",
+                    if dark {
+                        tr(lang, "深色", "Dark")
+                    } else {
+                        tr(lang, "浅色", "Light")
+                    },
                     visual.material.as_str(),
-                    visual.radius
+                    visual.radius,
+                    visual.accent_rgb
                 ))
-                .tone(Tone::Neutral);
+                .text_sm()
+                .mono()
+                .muted();
             });
         ui.text(tr(
             lang,
@@ -288,146 +477,119 @@ pub(crate) fn appearance_preview_card(
         .muted();
         ui.row()
             .w_fill()
-            .gap(14)
+            .gap(18)
             .items_start()
             .flex_wrap()
             .children(|ui| {
+                // Single-layer canvas: no nested sidebar/card mock surfaces.
                 ui.column()
                     .w(PREVIEW_WIDTH)
                     .h(PREVIEW_HEIGHT)
                     .rounded(10)
                     .bg(t.background)
+                    .border(1, surface_stroke(&t))
                     .children(|ui| {
                         ui.row()
                             .w_fill()
-                            .h(30)
-                            .px(10)
-                            .gap(6)
+                            .h(34)
+                            .px(12)
+                            .gap(7)
                             .items_center()
-                            .bg(t.surface)
                             .children(|ui| {
-                                ui.column().w(10).h(10).rounded_full().bg(t.accent);
+                                ui.column().w(12).h(12).rounded(4).bg(t.accent);
                                 ui.text("LinkPilot")
-                                    .text_sm()
+                                    .text_size(12.0)
                                     .font_semibold()
                                     .text_color(t.foreground);
                                 ui.spacer();
-                                for _ in 0..3 {
-                                    ui.column()
-                                        .w(8)
-                                        .h(8)
-                                        .rounded_full()
-                                        .bg(t.muted_foreground.alpha(0.45));
-                                }
+                                ui.text(tr(lang, "运行中", "Running"))
+                                    .text_size(11.0)
+                                    .text_color(t.success);
                             });
-                        ui.row().w_fill().fill().children(|ui| {
-                            ui.column()
-                                .w(86)
-                                .h_fill()
-                                .p(8)
-                                .gap(6)
-                                .bg(t.surface)
-                                .children(|ui| {
-                                    ui.row()
-                                        .w_fill()
-                                        .p(6)
-                                        .gap(6)
-                                        .items_center()
-                                        .rounded_md()
-                                        .bg(t.accent.alpha(0.16))
-                                        .children(|ui| {
-                                            ui.column().w(8).h(8).rounded_full().bg(t.accent);
-                                            ui.column()
-                                                .w(38)
-                                                .h(6)
-                                                .rounded_full()
-                                                .bg(t.accent.alpha(0.7));
-                                        });
-                                    for width in [48.0f32, 40.0, 44.0] {
-                                        ui.column()
-                                            .w(width)
-                                            .h(6)
-                                            .rounded_full()
-                                            .bg(t.muted_foreground.alpha(0.35));
-                                    }
-                                });
-                            ui.column().w_fill().fill().p(12).gap(8).children(|ui| {
+                        ui.separator();
+                        ui.column()
+                            .w_fill()
+                            .fill()
+                            .px(14)
+                            .py(10)
+                            .gap(7)
+                            .children(|ui| {
                                 ui.text(tr(lang, "引擎与连接", "Engine & connections"))
-                                    .text_sm()
+                                    .text_size(13.0)
                                     .font_semibold()
                                     .text_color(t.foreground);
-                                for width in [150.0f32, 120.0] {
+                                for width in [180.0f32, 138.0] {
                                     ui.column()
                                         .w(width)
                                         .h(6)
                                         .rounded_full()
-                                        .bg(t.muted_foreground.alpha(0.3));
+                                        .bg(t.muted_foreground.alpha(0.28));
                                 }
-                                ui.row().gap(6).items_center().children(|ui| {
-                                    ui.row().px(10).py(4).rounded_md().bg(t.accent).children(
+                                ui.row().gap(7).items_center().children(|ui| {
+                                    ui.row().px(11).py(5).rounded_md().bg(t.accent).children(
                                         |ui| {
                                             ui.text(tr(lang, "主操作", "Primary"))
-                                                .text_sm()
+                                                .text_size(12.0)
                                                 .font_medium()
                                                 .text_color(t.accent_foreground);
                                         },
                                     );
-                                    ui.row()
-                                        .px(10)
-                                        .py(4)
-                                        .rounded_md()
-                                        .border(1, t.border_strong)
-                                        .children(|ui| {
-                                            ui.text(tr(lang, "次操作", "Outline"))
-                                                .text_sm()
-                                                .text_color(t.foreground);
-                                        });
-                                });
-                                ui.row().gap(6).flex_wrap().children(|ui| {
-                                    ui.badge(tr(lang, "运行中", "Running")).success();
-                                    ui.badge(tr(lang, "注意", "Warning")).warning();
-                                    ui.badge(tr(lang, "错误", "Error")).danger();
+                                    ui.row().px(11).py(5).rounded_md().bg(t.secondary).children(
+                                        |ui| {
+                                            ui.text(tr(lang, "次操作", "Secondary"))
+                                                .text_size(12.0)
+                                                .text_color(t.secondary_foreground);
+                                        },
+                                    );
                                 });
                             });
-                        });
                     });
-                ui.column().w_fill().min_w(280.0).gap(10).children(|ui| {
-                    ui.row().w_fill().gap(8).flex_wrap().children(|ui| {
-                        swatch(ui, tr(lang, "强调色", "Accent"), t.accent);
-                        swatch(ui, tr(lang, "成功", "Success"), t.success);
-                        swatch(ui, tr(lang, "警告", "Warning"), t.warning);
-                        swatch(ui, tr(lang, "危险", "Danger"), t.danger);
-                        swatch(ui, tr(lang, "表面", "Surface"), t.surface);
-                        swatch(ui, tr(lang, "边框", "Border"), t.border_strong);
-                    });
-                    ui.separator();
-                    ui.text(tr(
-                        lang,
-                        "界面字体 Aa · 正文与说明文字 · 等宽路径 C:\\LinkPilot",
-                        "Interface Aa · body and caption text · mono path C:\\LinkPilot",
-                    ))
-                    .text_sm()
-                    .text_color(t.foreground);
+                ui.column().w_fill().min_w(260.0).gap(12).children(|ui| {
                     ui.row()
                         .w_fill()
+                        .gap(14)
                         .items_center()
-                        .gap(8)
                         .flex_wrap()
                         .children(|ui| {
-                            ui.badge(tr(lang, "焦点环", "Focus ring")).primary();
-                            ui.text(format!(
-                                "{} {:.0} · {} {:.1} · {} {:.0}",
-                                tr(lang, "圆角", "radius"),
-                                t.radius,
-                                tr(lang, "间距", "spacing"),
-                                t.spacing,
-                                tr(lang, "字号", "font"),
-                                t.font_size
-                            ))
-                            .text_sm()
-                            .mono()
-                            .muted();
+                            swatch(ui, tr(lang, "强调色", "Accent"), t.accent, true);
+                            swatch(ui, tr(lang, "成功", "Success"), t.success, false);
+                            swatch(ui, tr(lang, "警告", "Warning"), t.warning, false);
+                            swatch(ui, tr(lang, "危险", "Danger"), t.danger, false);
+                            swatch(ui, tr(lang, "表面", "Surface"), t.surface, false);
+                            swatch(ui, tr(lang, "边框", "Border"), t.border_strong, false);
                         });
+                    ui.separator();
+                    ui.column().w_fill().gap(5).children(|ui| {
+                        ui.text(tr(
+                            lang,
+                            "界面字体 Aa · 正文与说明文字 · 等宽路径 C:\\LinkPilot",
+                            "Interface Aa · body and caption text · mono path C:\\LinkPilot",
+                        ))
+                        .text_size(13.0)
+                        .text_color(t.foreground);
+                        ui.row()
+                            .w_fill()
+                            .gap(14)
+                            .items_center()
+                            .flex_wrap()
+                            .children(|ui| {
+                                status_text(ui, Tone::Success, tr(lang, "运行中", "Running"));
+                                status_text(ui, Tone::Warning, tr(lang, "注意", "Warning"));
+                                status_text(ui, Tone::Danger, tr(lang, "错误", "Error"));
+                            });
+                        ui.text(format!(
+                            "{} {:.0} · {} {:.1} · {} {:.0}",
+                            tr(lang, "圆角", "radius"),
+                            t.radius,
+                            tr(lang, "间距", "spacing"),
+                            t.spacing,
+                            tr(lang, "字号", "font"),
+                            t.font_size
+                        ))
+                        .text_sm()
+                        .mono()
+                        .muted();
+                    });
                 });
             });
     });
@@ -468,8 +630,181 @@ mod tests {
         assert_eq!(group_radius(10.0), 12.0);
         assert_eq!(group_radius(14.0), 12.0);
         assert_eq!(TITLE_BAR_HEIGHT, 38.0);
-        assert_eq!(PAGE_HEADER_ICON, 24.0);
-        assert_eq!(STAT_TILE_MIN_WIDTH, 160.0);
+        assert_eq!(TITLE_BAR_BUTTON, 30.0);
+        assert_eq!(CONTROL_HEIGHT, 30.0);
+        assert!((28.0..=30.0).contains(&PAGE_HEADER_TITLE));
+        assert_eq!(PAGE_HEADER_SUBTITLE, 13.0);
+        assert!((24.0..=26.0).contains(&STAT_VALUE_SIZE));
+        assert!((14.0..=16.0).contains(&GROUP_PADDING));
+        assert_eq!(STAT_TILE_MIN_WIDTH, 156.0);
+    }
+
+    #[test]
+    fn grouped_surfaces_have_no_light_border_and_quiet_dark_hairline() {
+        let light = base_theme(false);
+        let dark = base_theme(true);
+        assert_eq!(surface_stroke(&light).a, 0.0);
+        assert!(surface_stroke(&dark).a > 0.0);
+        assert!(surface_stroke(&dark).a < dark.border.a);
+        assert!(chrome_hairline(&light).a < light.border.a);
+        assert!(chrome_hairline(&dark).a <= dark.border.a);
+    }
+
+    #[test]
+    fn toolbar_danger_is_restrained_and_confirmation_theme_stays_solid() {
+        for dark in [false, true] {
+            let theme = base_theme(dark);
+            let scoped = danger_button_theme(&theme);
+            assert_ne!(scoped.danger, theme.danger);
+            // Tint is much closer to a neutral surface than solid danger red.
+            let tint_distance = (scoped.danger.r - scoped.surface.r).abs()
+                + (scoped.danger.g - scoped.surface.g).abs()
+                + (scoped.danger.b - scoped.surface.b).abs();
+            let solid_distance = (theme.danger.r - theme.surface.r).abs()
+                + (theme.danger.g - theme.surface.g).abs()
+                + (theme.danger.b - theme.surface.b).abs();
+            assert!(tint_distance < solid_distance);
+            assert!(scoped.danger.a > 0.75);
+            assert_ne!(scoped.danger_foreground, theme.danger_foreground);
+            // Readable text on the tint.
+            assert!((scoped.danger_foreground.r - scoped.danger.r).abs() > 0.08);
+        }
+    }
+
+    #[test]
+    fn disabled_buttons_use_uniform_neutral_fill_and_secondary_text() {
+        for dark in [false, true] {
+            let theme = base_theme(dark);
+            let scoped = disabled_button_theme(&theme);
+            assert_eq!(scoped.accent, scoped.danger);
+            assert_eq!(scoped.accent, scoped.secondary);
+            assert_eq!(scoped.accent_foreground, theme.muted_foreground);
+            assert_eq!(scoped.danger_foreground, theme.muted_foreground);
+            assert_eq!(scoped.foreground, theme.muted_foreground);
+            assert_eq!(scoped.disabled_opacity, 1.0);
+            assert!(scoped.accent.a < 0.95);
+            assert_ne!(scoped.accent, theme.accent);
+            assert_ne!(scoped.danger, theme.danger);
+            assert_ne!(scoped.accent, theme.danger);
+        }
+    }
+
+    fn composite_over(fg: Color, bg: Color) -> Color {
+        let a = fg.a.clamp(0.0, 1.0);
+        Color {
+            r: fg.r * a + bg.r * (1.0 - a),
+            g: fg.g * a + bg.g * (1.0 - a),
+            b: fg.b * a + bg.b * (1.0 - a),
+            a: 1.0,
+        }
+    }
+
+    fn relative_luminance(color: Color) -> f32 {
+        fn channel(c: f32) -> f32 {
+            let c = c.clamp(0.0, 1.0);
+            if c <= 0.03928 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+    }
+
+    fn contrast_ratio(fg: Color, bg: Color) -> f32 {
+        let fg = relative_luminance(fg);
+        let bg = relative_luminance(bg);
+        (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05)
+    }
+
+    #[test]
+    fn text_and_restrained_danger_meet_contrast_targets() {
+        for dark in [false, true] {
+            let theme = base_theme(dark);
+            let foreground = contrast_ratio(theme.foreground, theme.surface);
+            assert!(
+                foreground >= 7.0,
+                "dark={dark}: primary text contrast {foreground:.2} is too low"
+            );
+            let muted_surface = contrast_ratio(theme.muted_foreground, theme.surface);
+            assert!(
+                muted_surface >= 4.5,
+                "dark={dark}: muted text on surface contrast {muted_surface:.2} is too low"
+            );
+            let muted_background = contrast_ratio(theme.muted_foreground, theme.background);
+            assert!(
+                muted_background >= 4.5,
+                "dark={dark}: muted text on background contrast {muted_background:.2} is too low"
+            );
+            let scoped = danger_button_theme(&theme);
+            let danger_bg = composite_over(scoped.danger, theme.surface);
+            let danger_fg = composite_over(scoped.danger_foreground, danger_bg);
+            let danger = contrast_ratio(danger_fg, danger_bg);
+            assert!(
+                danger >= 4.5,
+                "dark={dark}: restrained danger text contrast {danger:.2} is too low"
+            );
+            let disabled = disabled_button_theme(&theme);
+            let disabled_bg = composite_over(disabled.accent, theme.surface);
+            let disabled_fg = composite_over(disabled.accent_foreground, disabled_bg);
+            let disabled_ratio = contrast_ratio(disabled_fg, disabled_bg);
+            assert!(
+                disabled_ratio >= 3.0,
+                "dark={dark}: disabled action text contrast {disabled_ratio:.2} is too low"
+            );
+        }
+    }
+
+    #[test]
+    fn shell_and_pages_use_phase5_layout_helpers() {
+        let main = include_str!("main.rs");
+        let title = main
+            .split(concat!("fn ", "title_bar"))
+            .nth(1)
+            .expect("title_bar exists")
+            .split(concat!("fn ", "sidebar"))
+            .next()
+            .expect("sidebar follows title_bar");
+        assert!(title.contains(concat!("TITLE_BAR_", "BUTTON")));
+        assert!(title.contains(concat!("chrome_", "hairline")));
+        assert!(
+            !title.contains(concat!("page.", "label")),
+            "title bar should not repeat the current page name"
+        );
+        assert!(
+            !title.contains(concat!("page.", "icon")),
+            "title bar should not repeat the current page icon"
+        );
+        for (name, source) in [
+            ("pages.rs", include_str!("pages.rs")),
+            ("pages_tools.rs", include_str!("pages_tools.rs")),
+            ("pages_prefs.rs", include_str!("pages_prefs.rs")),
+        ] {
+            for widget in [
+                concat!("ui.", "badge("),
+                concat!("ui.", "empty("),
+                concat!("ui.", "alert("),
+                concat!("ui.", "card("),
+            ] {
+                assert!(!source.contains(widget), "{name} still uses {widget}");
+            }
+            assert!(
+                source.contains("page_header_with("),
+                "{name} should use page_header_with for page titles"
+            );
+        }
+        assert!(include_str!("pages_tools.rs").contains("status_text("));
+        assert!(include_str!("pages.rs").contains("meta_pair("));
+        assert!(include_str!("pages_prefs.rs").contains("notice("));
+    }
+
+    #[test]
+    fn notice_is_flat_and_has_no_alert_card() {
+        assert_eq!(NOTICE_RADIUS, 6.0);
+        let src = include_str!("design.rs");
+        assert!(src.contains("pub(crate) fn notice("));
+        assert!(!src.contains(concat!("ui.", "alert(")));
+        assert!(!src.contains(concat!("ui.", "empty(")));
     }
 
     #[test]

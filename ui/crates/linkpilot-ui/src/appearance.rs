@@ -540,6 +540,8 @@ pub(crate) fn apple_palette(base: Theme, accent: Color) -> Theme {
             Color::hex(0xF5F5F7)
         },
         selection: accent.alpha(if dark { 0.36 } else { 0.22 }),
+        control_height: crate::design::CONTROL_HEIGHT,
+        control_height_sm: crate::design::TITLE_BAR_BUTTON - 2.0,
         ..base
     };
     palette.with_accent(accent)
