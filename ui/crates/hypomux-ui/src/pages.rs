@@ -8,6 +8,8 @@ use cpui::{IconName, TableColumn, Tone, Ui};
 use hypomux_ipc::{BlockedDomainEntry, RoutingRule};
 use serde_json::{json, Value};
 
+pub(crate) use crate::design::{alert_error, field_label, loading_row};
+use crate::design::{empty_state, stat_tile};
 use crate::models::*;
 use crate::util::*;
 use crate::{LoadKind, OpTag, UiApp};
@@ -86,29 +88,6 @@ pub(crate) fn ruleset_to_value(set: &RuleSet) -> Value {
     })
 }
 
-pub(crate) fn alert_error(
-    ui: &mut Ui<'_>,
-    lang: Lang,
-    title_zh: &'static str,
-    title_en: &'static str,
-    error: &str,
-) {
-    ui.alert(error.to_string())
-        .title(tr(lang, title_zh, title_en))
-        .danger();
-}
-
-pub(crate) fn loading_row(ui: &mut Ui<'_>, lang: Lang) {
-    ui.row().gap(10).items_center().children(|ui| {
-        ui.spinner();
-        ui.text(tr(lang, "正在加载…", "Loading…")).muted();
-    });
-}
-
-pub(crate) fn field_label(ui: &mut Ui<'_>, text: &str) {
-    ui.text(text).text_sm().muted();
-}
-
 impl UiApp {
     pub(crate) fn render_page(&mut self, ui: &mut Ui<'_>) {
         match self.page {
@@ -163,57 +142,65 @@ impl UiApp {
             .unwrap_or_else(|| "round-robin".into());
 
         // Quick stats row.
+        let phase_tone = if phase == "running" {
+            Tone::Success
+        } else if phase == "starting" || phase == "stopping" {
+            Tone::Warning
+        } else {
+            Tone::Neutral
+        };
         ui.flow().w_fill().gap(10).children(|ui| {
             let connections = self.connections.as_ref().map(|c| c.connections.len());
-            let blocked = self.blocked.as_ref().map(|b| b.entries.len()).unwrap_or(0);
+            let blocked = self.blocked.as_ref().map(|b| b.entries.len());
             let selected = self
                 .adapters
                 .iter()
                 .filter(|adapter| adapter.selected)
                 .count();
-            let mut stat = |label: &str, value: String, tone: Tone| {
-                ui.column()
-                    .p(12)
-                    .gap(2)
-                    .min_w(150.0)
-                    .rounded_md()
-                    .bg_muted()
-                    .children(|ui| {
-                        ui.text(label).text_sm().muted();
-                        ui.text(value).text_size(20.0).font_semibold();
-                        let _ = tone;
-                    });
-            };
-            stat(
+            stat_tile(
+                ui,
                 tr(lang, "引擎阶段", "Engine phase"),
                 phase.clone(),
-                Tone::Neutral,
+                phase_tone,
+                None,
             );
-            stat(
+            stat_tile(
+                ui,
                 tr(lang, "运行模式", "Run mode"),
                 if mode == "tun" {
                     "TUN".into()
                 } else {
                     "Proxy".into()
                 },
-                Tone::Neutral,
+                Tone::Accent,
+                None,
             );
-            stat(
+            stat_tile(
+                ui,
                 tr(lang, "已选网卡", "Selected adapters"),
                 format!("{selected}/{}", self.adapters.len()),
-                Tone::Neutral,
+                if selected > 0 {
+                    Tone::Success
+                } else {
+                    Tone::Neutral
+                },
+                None,
             );
-            stat(
+            stat_tile(
+                ui,
                 tr(lang, "拦截域名", "Blocked domains"),
-                blocked.to_string(),
+                blocked.map(|n| n.to_string()).unwrap_or_else(|| "—".into()),
                 Tone::Neutral,
+                None,
             );
-            stat(
+            stat_tile(
+                ui,
                 tr(lang, "连接", "Connections"),
                 connections
                     .map(|n| n.to_string())
                     .unwrap_or_else(|| "—".into()),
                 Tone::Neutral,
+                None,
             );
         });
 
@@ -670,12 +657,12 @@ impl UiApp {
             .take(PAGE_SIZE_CONNECTIONS)
             .collect();
         let columns = [
-            TableColumn::new(tr(lang, "进程", "Process")).w(150),
-            TableColumn::new(tr(lang, "协议", "Proto")).w(70),
+            TableColumn::new(tr(lang, "进程", "Process")).w(120),
+            TableColumn::new(tr(lang, "协议", "Proto")).w(60),
             TableColumn::new(tr(lang, "目标", "Target")).w_fill(),
-            TableColumn::new(tr(lang, "出站", "Outbound")).w(150),
-            TableColumn::new(tr(lang, "网卡", "Adapter")).w(120),
-            TableColumn::new(tr(lang, "流量", "Traffic")).w(150),
+            TableColumn::new(tr(lang, "出站", "Outbound")).w(120),
+            TableColumn::new(tr(lang, "网卡", "Adapter")).w(90),
+            TableColumn::new(tr(lang, "流量", "Traffic")).w(120),
         ];
         ui.card().w_fill().children(|ui| {
             let response = ui.table(&columns, rows.len()).h(430).show(|row, index| {
@@ -939,11 +926,11 @@ impl UiApp {
             .cloned()
             .collect();
         let columns = [
-            TableColumn::new(tr(lang, "网卡", "Adapter")).w(200),
+            TableColumn::new(tr(lang, "网卡", "Adapter")).w(150),
             TableColumn::new(tr(lang, "域名", "Domain")).w_fill(),
-            TableColumn::new(tr(lang, "剩余", "Remaining")).w(110),
-            TableColumn::new(tr(lang, "到期时间", "Expires")).w(190),
-            TableColumn::new(tr(lang, "操作", "Actions")).w(110),
+            TableColumn::new(tr(lang, "剩余", "Remaining")).w(90),
+            TableColumn::new(tr(lang, "到期时间", "Expires")).w(150),
+            TableColumn::new(tr(lang, "操作", "Actions")).w(90),
         ];
         ui.card().w_fill().children(|ui| {
             let mut remove: Option<(String, String)> = None;
@@ -1381,12 +1368,12 @@ impl UiApp {
             .take(PAGE_SIZE_RULES)
             .collect();
         let columns = [
-            TableColumn::new(tr(lang, "匹配类型", "Match type")).w(120),
+            TableColumn::new(tr(lang, "匹配类型", "Match type")).w(100),
             TableColumn::new(tr(lang, "匹配值", "Value")).w_fill(),
-            TableColumn::new(tr(lang, "出站", "Outbound")).w(160),
-            TableColumn::new(tr(lang, "优先级", "Priority")).w(90),
-            TableColumn::new(tr(lang, "启用", "Enabled")).w(80),
-            TableColumn::new(tr(lang, "操作", "Actions")).w(250),
+            TableColumn::new(tr(lang, "出站", "Outbound")).w(110),
+            TableColumn::new(tr(lang, "优先级", "Priority")).w(60),
+            TableColumn::new(tr(lang, "启用", "Enabled")).w(50),
+            TableColumn::new(tr(lang, "操作", "Actions")).w(200),
         ];
         enum RuleAction {
             Edit(usize),
@@ -1889,7 +1876,16 @@ impl UiApp {
                     }
                 });
                 if entries.entries.is_empty() {
-                    ui.empty(tr(lang, "没有匹配条目", "No matching entries"));
+                    empty_state(
+                        ui,
+                        IconName::List,
+                        tr(lang, "没有匹配条目", "No matching entries"),
+                        tr(
+                            lang,
+                            "调整过滤条件，或刷新规则集后重试。",
+                            "Adjust the filter or refresh the rule set and try again.",
+                        ),
+                    );
                 } else {
                     let columns = [
                         TableColumn::new(tr(lang, "类型", "Kind")).w(120),

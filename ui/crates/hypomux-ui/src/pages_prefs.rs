@@ -9,13 +9,14 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 
-use cpui::{Color, IconName, Rect, Tone, Ui};
+use cpui::{IconName, Rect, Tone, Ui};
 use hypomux_ipc::{
     validate_directory_path, validate_path, validate_url, AppSettings, SettingsSnapshot,
 };
 use serde_json::{json, Value};
 
 use crate::appearance::AppearanceVisual;
+use crate::design::{appearance_preview_card, section_header};
 use crate::dwm::WindowMaterial;
 use crate::pages::{alert_error, field_label, loading_row};
 use crate::util::*;
@@ -859,7 +860,15 @@ impl UiApp {
         let language_options = select_options(&LANGUAGE_OPTIONS, lang);
         let channel_options = select_options(&UPDATE_CHANNEL_OPTIONS, lang);
         ui.card().w_fill().children(|ui| {
-            ui.heading(tr(lang, "通用", "General"));
+            section_header(
+                ui,
+                tr(lang, "通用", "General"),
+                Some(tr(
+                    lang,
+                    "界面语言、更新渠道与默认出口",
+                    "Language, update channel and default outbound",
+                )),
+            );
             ui.row()
                 .w_fill()
                 .gap(10)
@@ -959,7 +968,11 @@ impl UiApp {
         let mut autostart_toggle = autostart_configured;
         let mut engine_toggle = auto_start_engine;
         ui.card().w_fill().children(|ui| {
-            ui.heading(tr(lang, "启动", "Startup"));
+            section_header(
+                ui,
+                tr(lang, "启动", "Startup"),
+                Some(tr(lang, "登录自启、托盘与关闭行为", "Sign-in autostart, tray and close behavior")),
+            );
             if let Some(error) = autostart_err.clone() {
                 alert_error(ui, lang, "启动项读取失败", "Startup status failed", &error);
             }
@@ -1042,7 +1055,11 @@ impl UiApp {
         let mut blocked_domain_expiry = draft.blocked_domain_expiry;
         let tun_options = select_options(&TUN_STACK_OPTIONS, lang);
         ui.card().w_fill().children(|ui| {
-            ui.heading(tr(lang, "网络", "Network"));
+            section_header(
+                ui,
+                tr(lang, "网络", "Network"),
+                Some(tr(lang, "本地代理端口与 TUN 协议栈", "Local proxy ports and TUN stack")),
+            );
             ui.row().w_fill().gap(10).items_end().flex_wrap().children(|ui| {
                 ui.column().gap(4).w(170.0).children(|ui| {
                     field_label(ui, tr(lang, "SOCKS5 端口 (1-65534)", "SOCKS5 port (1-65534)"));
@@ -1125,7 +1142,11 @@ impl UiApp {
         let policy_options = select_options(&DNS_POLICY_OPTIONS, lang);
         let egress_options = select_options(&DNS_EGRESS_OPTIONS, lang);
         ui.card().w_fill().children(|ui| {
-            ui.heading(tr(lang, "DNS", "DNS"));
+            section_header(
+                ui,
+                tr(lang, "DNS", "DNS"),
+                Some(tr(lang, "解析策略、服务器与出口模式", "Resolution policy, servers and egress mode")),
+            );
             ui.row().w_fill().gap(10).items_end().flex_wrap().children(|ui| {
                 ui.column().gap(4).w(220.0).children(|ui| {
                     field_label(ui, tr(lang, "解析策略", "Resolution policy"));
@@ -1429,6 +1450,16 @@ impl UiApp {
             );
         }
 
+        // Live approximate preview of the draft appearance settings.
+        let draft_visual = AppearanceVisual::from_value(
+            &base,
+            document
+                .as_ref()
+                .and_then(|doc| doc.background_sha256.as_deref()),
+        );
+        let preview_dark = draft_visual.effective_dark(self.dark);
+        appearance_preview_card(ui, lang, &draft_visual, preview_dark);
+
         // Header actions.
         ui.row()
             .w_fill()
@@ -1569,7 +1600,15 @@ impl UiApp {
         }
 
         ui.card().w_fill().children(|ui| {
-            ui.heading(tr(lang, "外观与材质", "Appearance & materials"));
+            section_header(
+                ui,
+                tr(lang, "外观与材质", "Appearance & materials"),
+                Some(tr(
+                    lang,
+                    "窗口材质、面板、强调色、背景与壁纸",
+                    "Window material, panel, accent, background and wallpaper",
+                )),
+            );
             ui.row().w_fill().gap(10).items_end().flex_wrap().children(|ui| {
                 ui.column().gap(4).w(210.0).children(|ui| {
                     field_label(ui, tr(lang, "预设", "Preset"));
@@ -1895,7 +1934,15 @@ impl UiApp {
 
         // Native DWM / wallpaper diagnostics and manual acceptance note.
         ui.card().w_fill().children(|ui| {
-            ui.heading(tr(lang, "DWM 材质与壁纸诊断", "DWM material & wallpaper diagnostics"));
+            section_header(
+                ui,
+                tr(lang, "DWM 材质与壁纸诊断", "DWM material & wallpaper diagnostics"),
+                Some(tr(
+                    lang,
+                    "当前生效材质、回退状态与渲染提示",
+                    "Effective material, fallback state and rendering notices",
+                )),
+            );
             let visual = AppearanceVisual::from_value(
                 &base,
                 document.as_ref().and_then(|doc| doc.background_sha256.as_deref()),
@@ -2486,29 +2533,35 @@ impl UiApp {
                 ui.badge(tr(lang, "预渲染精灵回退", "Pre-rendered sprite fallback")).warning();
             });
             ui.row().w_fill().gap(14).items_start().flex_wrap().children(|ui| {
-                ui.canvas(180.0, 120.0).paint(|p| {
+                let t = ui.theme();
+                let sprite_bg = t.background;
+                let sprite_head = t.accent;
+                let sprite_body = t.accent.mix(t.foreground, 0.25);
+                let sprite_detail = t.background;
+                let corner = t.radius_lg;
+                ui.canvas(180.0, 120.0).paint(move |p| {
                     let (w, h) = p.size();
                     if w <= 0.0 || h <= 0.0 {
                         return;
                     }
-                    p.rounded(Rect::new(0.0, 0.0, w, h), 14.0, Color::hex(0x0f172a));
+                    p.rounded(Rect::new(0.0, 0.0, w, h), corner, sprite_bg);
                     p.rounded(
                         Rect::new(w * 0.33, h * 0.14, w * 0.34, h * 0.42),
                         34.0,
-                        Color::hex(0x60a5fa),
+                        sprite_head,
                     );
                     p.rect(
                         Rect::new(w * 0.42, h * 0.30, w * 0.045, h * 0.075),
-                        Color::hex(0x0f172a),
+                        sprite_detail,
                     );
                     p.rect(
                         Rect::new(w * 0.535, h * 0.30, w * 0.045, h * 0.075),
-                        Color::hex(0x0f172a),
+                        sprite_detail,
                     );
                     p.rounded(
                         Rect::new(w * 0.30, h * 0.58, w * 0.40, h * 0.28),
                         18.0,
-                        Color::hex(0x38bdf8),
+                        sprite_body,
                     );
                 });
                 ui.column().w_fill().gap(4).children(|ui| {

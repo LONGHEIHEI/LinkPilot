@@ -6,6 +6,7 @@
 
 use cpui::{IconName, TableColumn, Tone, Ui};
 
+use crate::design::{empty_state, section_header};
 use crate::pages::{alert_error, field_label, loading_row};
 use crate::util::*;
 use crate::{LoadKind, OpTag, UiApp};
@@ -712,17 +713,26 @@ impl UiApp {
                     .tone(Tone::Neutral);
                 });
                 if logs.sessions.is_empty() {
-                    ui.empty(tr(lang, "暂无日志会话", "No log sessions yet"));
+                    empty_state(
+                        ui,
+                        IconName::FileText,
+                        tr(lang, "暂无日志会话", "No log sessions yet"),
+                        tr(
+                            lang,
+                            "捕获开始后会在此显示支持日志。",
+                            "Captured sessions appear here after support logging starts.",
+                        ),
+                    );
                 } else {
                     let sessions = logs.sessions.clone();
                     let columns = [
-                        TableColumn::new(tr(lang, "会话 ID", "Session ID")).w(150),
-                        TableColumn::new(tr(lang, "模式", "Mode")).w(90),
-                        TableColumn::new(tr(lang, "开始", "Started")).w(150),
-                        TableColumn::new(tr(lang, "结束", "Ended")).w(150),
+                        TableColumn::new(tr(lang, "会话 ID", "Session ID")).w(110),
+                        TableColumn::new(tr(lang, "模式", "Mode")).w(60),
+                        TableColumn::new(tr(lang, "开始", "Started")).w(105),
+                        TableColumn::new(tr(lang, "结束", "Ended")).w(105),
                         TableColumn::new(tr(lang, "网卡", "Adapters")).w_fill(),
-                        TableColumn::new(tr(lang, "大小", "Bytes")).w(90),
-                        TableColumn::new(tr(lang, "原因", "Reason")).w(170),
+                        TableColumn::new(tr(lang, "大小", "Bytes")).w(65),
+                        TableColumn::new(tr(lang, "原因", "Reason")).w(120),
                     ];
                     let height = (sessions.len() as f32 * 30.0 + 40.0).clamp(100.0, 280.0);
                     ui.table(&columns, sessions.len())
@@ -1013,14 +1023,15 @@ impl UiApp {
         }
 
         ui.card().w_fill().children(|ui| {
-            ui.heading(tr(lang, "WFP 修复", "WFP repair"));
-            ui.text(tr(
-                lang,
-                "修复操作会尝试重新启动基础筛选引擎并安装/修复 HypoMux 的 WFP 规则，需要管理员权限。",
-                "Repair tries to restart the Base Filtering Engine and reinstall/repair HypoMux WFP filters; administrator rights are required.",
-            ))
-            .text_sm()
-            .muted();
+            section_header(
+                ui,
+                tr(lang, "WFP 修复", "WFP repair"),
+                Some(tr(
+                    lang,
+                    "修复操作会尝试重新启动基础筛选引擎并安装/修复 HypoMux 的 WFP 规则，需要管理员权限。",
+                    "Repair tries to restart the Base Filtering Engine and reinstall/repair HypoMux WFP filters; administrator rights are required.",
+                )),
+            );
             if let Some(error) = self.wfp_err.clone() {
                 alert_error(ui, lang, "WFP 修复失败", "WFP repair failed", &error);
             }
@@ -1706,21 +1717,25 @@ impl UiApp {
                 }
                 if let Some(snapshot) = self.nat_servers.clone() {
                     if snapshot.servers.is_empty() {
-                        ui.empty(tr(lang, "暂无 STUN 服务器", "No STUN servers"))
-                            .description(tr(
+                        empty_state(
+                            ui,
+                            IconName::Globe,
+                            tr(lang, "暂无 STUN 服务器", "No STUN servers"),
+                            tr(
                                 lang,
                                 "添加一个自定义 STUN 服务器，或重置为内置默认列表。",
                                 "Add a custom STUN server or reset the built-in defaults.",
-                            ));
+                            ),
+                        );
                     } else {
                         let servers = snapshot.servers.clone();
                         let selected_id = snapshot.selected_id.clone();
                         let columns = [
-                            TableColumn::new(tr(lang, "名称", "Name")).w(180),
-                            TableColumn::new(tr(lang, "地址", "Address")).w(240),
-                            TableColumn::new(tr(lang, "来源", "Source")).w(100),
-                            TableColumn::new(tr(lang, "已选", "Selected")).w(100),
-                            TableColumn::new(tr(lang, "操作", "Actions")).w(170),
+                            TableColumn::new(tr(lang, "名称", "Name")).w(140),
+                            TableColumn::new(tr(lang, "地址", "Address")).w_fill(),
+                            TableColumn::new(tr(lang, "来源", "Source")).w(80),
+                            TableColumn::new(tr(lang, "已选", "Selected")).w(80),
+                            TableColumn::new(tr(lang, "操作", "Actions")).w(140),
                         ];
                         let height = (servers.len() as f32 * 32.0 + 40.0).clamp(90.0, 240.0);
                         ui.table(&columns, servers.len())

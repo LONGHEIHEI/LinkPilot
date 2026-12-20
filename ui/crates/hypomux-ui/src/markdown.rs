@@ -737,8 +737,14 @@ pub fn draw_qr(ui: &mut Ui<'_>, text: &str, side: f32) -> Result<QrSummary, Stri
         let pixel_side = w.min(h);
         let padding = pixel_side * 0.07;
         let module = (pixel_side - padding * 2.0) / width as f32;
-        p.rounded(Rect::new(0.0, 0.0, w, h), 12.0, Color::hex(0xffffff));
-        let dark = Color::hex(0x09090b);
+        let qr_light = Color::hex(crate::design::QR_LIGHT);
+        let qr_dark = Color::hex(crate::design::QR_DARK);
+        p.rounded(
+            Rect::new(0.0, 0.0, w, h),
+            crate::design::QR_RADIUS,
+            qr_light,
+        );
+        let dark = qr_dark;
         for (index, color) in colors.iter().enumerate() {
             if !matches!(color, qrcode::Color::Dark) {
                 continue;

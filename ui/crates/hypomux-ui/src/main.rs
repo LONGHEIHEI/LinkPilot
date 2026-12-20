@@ -7,6 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod appearance;
+mod design;
 mod dwm;
 mod markdown;
 mod models;
@@ -16,13 +17,14 @@ mod pages_tools;
 mod util;
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use appearance::{AppearanceVisual, BackgroundSource};
 use cpui::{
-    App, AppControl, Appearance, Bitmap, Color, IconName, Locale, Options, Theme, Ui, Waker, Window,
+    App, AppControl, Appearance, Bitmap, IconName, Locale, Options, Theme, Ui, Waker, Window,
 };
 use cpui_desktop::{Acquired, SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu};
 use dwm::{DwmApplyReport, DwmPlan};
@@ -61,6 +63,16 @@ enum LoadKind {
     Updater,
     Appearance,
 }
+
+/// Requests shared by every page when connecting or pressing Refresh.
+/// Page-specific snapshots are loaded lazily in `load_page`.
+const STARTUP_LOADS: [LoadKind; 5] = [
+    LoadKind::Settings,
+    LoadKind::Engine,
+    LoadKind::Tray,
+    LoadKind::Adapters,
+    LoadKind::Appearance,
+];
 
 impl LoadKind {
     fn label(self) -> &'static str {
@@ -337,15 +349,11 @@ enum Msg {
 }
 
 fn light_theme() -> Theme {
-    Theme::light()
-        .with_accent(Color::hex(ACCENT))
-        .with_radius(10.0)
+    design::base_theme(false)
 }
 
 fn dark_theme() -> Theme {
-    Theme::dark()
-        .with_accent(Color::hex(0x3b82f6))
-        .with_radius(10.0)
+    design::base_theme(true)
 }
 
 fn enc<T: Serialize>(label: &str, result: Result<T, IpcError>) -> Result<Value, IpcError> {
@@ -699,6 +707,7 @@ pub(crate) struct UiApp {
     background_cache_key: Option<String>,
     background_bitmap: Option<Bitmap>,
     background_notice: Option<String>,
+    appearance_visual_cache: Option<(Value, Option<String>, Rc<AppearanceVisual>)>,
     page: Page,
     last_loaded_page: Option<Page>,
     compact_nav: bool,
@@ -727,7 +736,7 @@ pub(crate) struct UiApp {
     tray: Option<Tray>,
     tray_tried: bool,
     tray_error: Option<String>,
-    tray_menu_sig: String,
+    tray_menu_sig: u8,
     quitting: bool,
     hide_pending: bool,
     tray_status: Option<TraySnapshot>,
@@ -950,6 +959,7 @@ impl UiApp {
             background_cache_key: None,
             background_bitmap: None,
             background_notice: None,
+            appearance_visual_cache: None,
             page,
             last_loaded_page: None,
             compact_nav: false,
@@ -976,7 +986,7 @@ impl UiApp {
             tray: None,
             tray_tried: false,
             tray_error: None,
-            tray_menu_sig: String::new(),
+            tray_menu_sig: 0,
             quitting: false,
             hide_pending: false,
             tray_status: None,
@@ -1296,16 +1306,10 @@ impl UiApp {
     }
 
     fn refresh_all(&mut self) {
-        for kind in [
-            LoadKind::Settings,
-            LoadKind::Autostart,
-            LoadKind::Engine,
-            LoadKind::Tray,
-            LoadKind::Adapters,
-            LoadKind::Blocked,
-            LoadKind::Routing,
-            LoadKind::Appearance,
-        ] {
+        // Load only the data shared by every page at startup. Page-specific
+        // snapshots (autostart, blocked domains, routing, rule sets, ...) are
+        // requested lazily by `load_page` when the user opens that page.
+        for kind in STARTUP_LOADS {
             self.start_load(kind);
         }
     }
@@ -1592,12 +1596,23 @@ impl UiApp {
         self.appearance_preview = appearance_preview_bitmap(&self.appearance_base);
     }
 
-    fn current_appearance_visual(&self) -> AppearanceVisual {
+    fn current_appearance_visual(&mut self) -> Rc<AppearanceVisual> {
         let sha = self
             .appearance
             .as_ref()
-            .and_then(|doc| doc.background_sha256.as_deref());
-        AppearanceVisual::from_value(&self.appearance_base, sha)
+            .and_then(|doc| doc.background_sha256.clone());
+        if let Some((base, cached_sha, visual)) = &self.appearance_visual_cache {
+            if *base == self.appearance_base && *cached_sha == sha {
+                return Rc::clone(visual);
+            }
+        }
+        let visual = Rc::new(AppearanceVisual::from_value(
+            &self.appearance_base,
+            sha.as_deref(),
+        ));
+        self.appearance_visual_cache =
+            Some((self.appearance_base.clone(), sha, Rc::clone(&visual)));
+        visual
     }
 
     fn clear_appearance_render_cache(&mut self) {
@@ -2843,7 +2858,7 @@ impl UiApp {
         let lang = self.lang;
         ui.row()
             .w_fill()
-            .h(44)
+            .h(design::TITLE_BAR_HEIGHT)
             .px(12)
             .gap(8)
             .items_center()
@@ -2990,12 +3005,16 @@ impl UiApp {
 
     fn sidebar(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
-        let width = if self.compact_nav { 58.0 } else { 214.0 };
+        let width = if self.compact_nav {
+            design::SIDEBAR_COMPACT_WIDTH
+        } else {
+            design::SIDEBAR_WIDTH
+        };
         let mut target = self.page;
         ui.column()
             .w(width)
             .h_fill()
-            .p(8)
+            .p(design::SIDEBAR_PADDING)
             .gap(2)
             .bg_surface()
             .children(|ui| {
@@ -3053,36 +3072,57 @@ impl UiApp {
                 ui.spacer();
                 ui.separator();
                 if self.compact_nav {
-                    ui.text("H")
-                        .font_bold()
-                        .muted()
+                    let t = ui.theme();
+                    ui.row()
                         .w_fill()
-                        .text_align(cpui::Align::Center);
+                        .h(28)
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .bg(t.accent.alpha(0.14))
+                        .children(|ui| {
+                            ui.text("H").font_bold().text_color(t.accent);
+                        });
                 } else {
-                    let phase = self
-                        .engine
-                        .as_ref()
-                        .map(|engine| engine.phase.clone())
-                        .or_else(|| self.tray_status.as_ref().map(|tray| tray.phase.clone()))
-                        .unwrap_or_else(|| "unknown".into());
-                    ui.text(format!("{}: {phase}", tr(lang, "引擎", "Engine")))
-                        .text_sm()
-                        .muted();
-                    if let Some(handshake) = &self.handshake {
-                        ui.text(format!("PID {}", handshake.pid))
-                            .text_sm()
-                            .mono()
-                            .muted();
+                    let phase = self.engine_phase().to_string();
+                    let t = ui.theme();
+                    let (phase_color, phase_icon) = if phase == "running" {
+                        (t.success, IconName::Success)
+                    } else if phase == "starting" || phase == "stopping" {
+                        (t.warning, IconName::Warning)
                     } else {
-                        ui.text(tr(lang, "等待后端…", "Waiting for backend…"))
-                            .text_sm()
-                            .muted();
-                    }
-                    if let Some(ms) = self.last_ping_ms {
-                        ui.text(format!("ping {ms} ms · {} req", self.request_count))
-                            .text_sm()
-                            .muted();
-                    }
+                        (t.muted_foreground, IconName::Info)
+                    };
+                    ui.column()
+                        .w_fill()
+                        .p(8)
+                        .gap(3)
+                        .rounded_md()
+                        .bg_muted()
+                        .children(|ui| {
+                            ui.row().w_fill().items_center().gap(6).children(|ui| {
+                                ui.icon(phase_icon).size(13).text_color(phase_color);
+                                ui.text(format!("{}: {phase}", tr(lang, "引擎", "Engine")))
+                                    .text_sm()
+                                    .font_medium()
+                                    .truncate();
+                            });
+                            if let Some(handshake) = &self.handshake {
+                                ui.text(format!("PID {}", handshake.pid))
+                                    .text_sm()
+                                    .mono()
+                                    .muted();
+                            } else {
+                                ui.text(tr(lang, "等待后端…", "Waiting for backend…"))
+                                    .text_sm()
+                                    .muted();
+                            }
+                            if let Some(ms) = self.last_ping_ms {
+                                ui.text(format!("ping {ms} ms · {} req", self.request_count))
+                                    .text_sm()
+                                    .muted();
+                            }
+                        });
                 }
             });
         if target != self.page {
@@ -3126,11 +3166,19 @@ impl UiApp {
             return;
         }
         if !self.connected() {
-            ui.row().gap(10).items_center().children(|ui| {
-                ui.spinner();
-                ui.text(tr(lang, "正在连接后端…", "Connecting to backend…"))
-                    .muted();
-            });
+            ui.row()
+                .w_fill()
+                .gap(10)
+                .items_center()
+                .p(12)
+                .rounded_md()
+                .bg_muted()
+                .children(|ui| {
+                    ui.spinner();
+                    ui.text(tr(lang, "正在连接后端…", "Connecting to backend…"))
+                        .text_sm()
+                        .muted();
+                });
             return;
         }
         if let Some(error) = self.instance_error.clone() {
@@ -3149,12 +3197,7 @@ impl UiApp {
 
     fn page_header(&self, ui: &mut Ui<'_>, subtitle_zh: &'static str, subtitle_en: &'static str) {
         let lang = self.lang;
-        ui.column().w_fill().gap(2).children(|ui| {
-            ui.heading(self.page.label(lang));
-            ui.text(tr(lang, subtitle_zh, subtitle_en))
-                .text_sm()
-                .muted();
-        });
+        design::page_header(ui, lang, self.page, tr(lang, subtitle_zh, subtitle_en));
     }
 
     fn render_toasts(&mut self, ui: &mut Ui<'_>) {
@@ -3269,12 +3312,12 @@ impl App for UiApp {
             self.load_page(page);
         }
         let wallpaper_bitmap = if wallpaper_active {
-            self.background_bitmap.clone()
+            self.background_bitmap.take()
         } else {
             None
         };
         let root_bg = if wallpaper_bitmap.is_some() {
-            Color::hex(0).alpha(0.0)
+            ui.theme().background.alpha(0.0)
         } else {
             ui.theme().background
         };
@@ -3287,16 +3330,26 @@ impl App for UiApp {
                 ui.row().fill().children(|ui| {
                     self.sidebar(ui);
                     ui.column().fill().w_fill().children(|ui| {
-                        ui.scroll().fill().p(22).gap(14).children(|ui| {
-                            ui.column().w_fill().gap(14).children(|ui| {
-                                self.page_banner(ui);
-                                self.render_page(ui);
+                        ui.scroll()
+                            .fill()
+                            .p(design::CONTENT_PADDING)
+                            .gap(design::CONTENT_GAP)
+                            .children(|ui| {
+                                ui.column()
+                                    .w_fill()
+                                    .gap(design::CONTENT_GAP)
+                                    .children(|ui| {
+                                        self.page_banner(ui);
+                                        self.render_page(ui);
+                                    });
                             });
-                        });
                     });
                 });
             });
         });
+        if wallpaper_active {
+            self.background_bitmap = wallpaper_bitmap;
+        }
         self.render_toasts(ui);
     }
 
@@ -3337,7 +3390,7 @@ impl App for UiApp {
                 self.tray_error = Some("tray icon could not be generated".into());
             }
         }
-        if self.tray.is_some() {
+        if self.tray.is_some() && app.is_window_visible(Window::MAIN) {
             let signature = self.tray_signature();
             if signature != self.tray_menu_sig {
                 self.tray_menu_sig = signature;
@@ -3415,12 +3468,7 @@ impl UiApp {
     fn tray_menu(&self) -> TrayMenu {
         let lang = self.lang;
         let ready = self.connected();
-        let phase = self
-            .engine
-            .as_ref()
-            .map(|engine| engine.phase.clone())
-            .or_else(|| self.tray_status.as_ref().map(|tray| tray.phase.clone()))
-            .unwrap_or_default();
+        let phase = self.engine_phase();
         TrayMenu::new()
             .item(TrayItem::new(
                 "show",
@@ -3439,16 +3487,19 @@ impl UiApp {
             .item(TrayItem::new("quit", tr(lang, "退出", "Quit")))
     }
 
-    fn tray_signature(&self) -> String {
-        let lang = self.lang;
-        let ready = self.connected();
-        let phase = self
-            .engine
+    fn tray_signature(&self) -> u8 {
+        let zh = u8::from(self.lang == Lang::Zh);
+        let ready = u8::from(self.connected());
+        let running = u8::from(self.engine_phase() == "running");
+        zh | (ready << 1) | (running << 2)
+    }
+
+    fn engine_phase(&self) -> &str {
+        self.engine
             .as_ref()
-            .map(|engine| engine.phase.clone())
-            .or_else(|| self.tray_status.as_ref().map(|tray| tray.phase.clone()))
-            .unwrap_or_default();
-        format!("{lang:?}|{ready}|{phase}")
+            .map(|engine| engine.phase.as_str())
+            .or_else(|| self.tray_status.as_ref().map(|tray| tray.phase.as_str()))
+            .unwrap_or_default()
     }
 }
 
@@ -3815,5 +3866,82 @@ mod tests {
         assert_eq!(app.ai_protocol, "anthropic");
         assert_eq!(app.ai_base_url, "https://api.example");
         assert_eq!(app.ai_model, "claude");
+    }
+
+    #[test]
+    fn appearance_visual_cache_reuses_and_invalidates() {
+        let mut app = UiApp::new(None, None);
+        app.appearance_base = json!({
+            "accentPreset": "cyan",
+            "radius": 12,
+            "material": "solid"
+        });
+        let first = app.current_appearance_visual();
+        let second = app.current_appearance_visual();
+        assert!(Rc::ptr_eq(&first, &second));
+        assert_eq!(first.accent_rgb, 0x087E8B);
+        assert_eq!(first.radius, 12.0);
+
+        app.appearance_base["accentPreset"] = json!("green");
+        let third = app.current_appearance_visual();
+        assert!(!Rc::ptr_eq(&second, &third));
+        assert_eq!(third.accent_rgb, 0x2E7D59);
+        assert_eq!(
+            app.appearance_visual_cache.as_ref().unwrap().0,
+            app.appearance_base
+        );
+
+        app.apply_appearance_payload(
+            r#"{"version":3,"settings":{"accentPreset":"purple"},"background_sha256":"sha"}"#,
+        )
+        .unwrap();
+        let fourth = app.current_appearance_visual();
+        assert!(!Rc::ptr_eq(&third, &fourth));
+        assert_eq!(fourth.accent_rgb, 0x7455C3);
+        assert_eq!(fourth.wallpaper_sha.as_deref(), Some("sha"));
+    }
+
+    #[test]
+    fn startup_loads_defer_page_specific_snapshots() {
+        assert_eq!(STARTUP_LOADS.len(), 5);
+        assert!(STARTUP_LOADS.contains(&LoadKind::Settings));
+        assert!(STARTUP_LOADS.contains(&LoadKind::Engine));
+        assert!(STARTUP_LOADS.contains(&LoadKind::Tray));
+        assert!(STARTUP_LOADS.contains(&LoadKind::Adapters));
+        assert!(STARTUP_LOADS.contains(&LoadKind::Appearance));
+        for deferred in [
+            LoadKind::Autostart,
+            LoadKind::Connections,
+            LoadKind::Blocked,
+            LoadKind::Routing,
+            LoadKind::RuleSets,
+            LoadKind::Diagnostics,
+            LoadKind::Nat,
+            LoadKind::Logs,
+            LoadKind::Updater,
+        ] {
+            assert!(!STARTUP_LOADS.contains(&deferred));
+        }
+    }
+
+    #[test]
+    fn tray_signature_is_compact_and_tracks_phase() {
+        let mut app = UiApp::new(None, None);
+        assert_eq!(app.tray_signature() & 0b101, 0b001);
+        app.lang = Lang::En;
+        assert_eq!(app.tray_signature() & 0b101, 0);
+        app.engine = Some(EngineSnapshot {
+            phase: "running".into(),
+            ..EngineSnapshot::default()
+        });
+        assert_eq!(app.engine_phase(), "running");
+        assert_eq!(app.tray_signature() & 0b101, 0b100);
+        app.lang = Lang::Zh;
+        assert_eq!(app.tray_signature() & 0b101, 0b101);
+        app.engine = Some(EngineSnapshot {
+            phase: "stopped".into(),
+            ..EngineSnapshot::default()
+        });
+        assert_eq!(app.tray_signature() & 0b101, 0b001);
     }
 }

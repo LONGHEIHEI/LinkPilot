@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use cpui::{Bitmap, Color, Theme};
+use cpui::{BaseColor, Bitmap, Color, Theme};
 use serde_json::Value;
 
 use crate::dwm::WindowMaterial;
@@ -427,7 +427,11 @@ pub fn build_theme(
 ) -> Theme {
     let base = if dark { Theme::dark() } else { Theme::light() };
     let accent = Color::hex(visual.accent_rgb);
-    let mut theme = base.with_accent(accent).with_radius(visual.radius);
+    let mut theme = base
+        .with_base_color(BaseColor::Slate)
+        .with_accent(accent)
+        .with_radius(visual.radius)
+        .with_font_size(14.0);
     if matches!(visual.motion.as_str(), "off" | "reduced") {
         theme.motion = 0.0;
     }

@@ -8,7 +8,6 @@ use hypomux_ipc::{BlockedDomainEntry, IpcError};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-pub const ACCENT: u32 = 0x2563eb;
 pub const APP_ID: &str = "com.hypomux.ui";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -341,14 +340,14 @@ pub fn validate_domain_input(value: &str) -> Result<String, String> {
 /// Formats bytes-per-second with two significant units, kept next to util helpers.
 pub fn kv(ui: &mut Ui<'_>, label: &str, value: impl std::fmt::Display) {
     ui.row().w_fill().gap(12).items_start().children(|ui| {
-        ui.text(label).muted().w(190);
+        ui.text(label).muted().w(crate::design::KV_LABEL_WIDTH);
         ui.text(value).w_fill().selectable();
     });
 }
 
 pub fn kv_mono(ui: &mut Ui<'_>, label: &str, value: impl std::fmt::Display) {
     ui.row().w_fill().gap(12).items_start().children(|ui| {
-        ui.text(label).muted().w(190);
+        ui.text(label).muted().w(crate::design::KV_LABEL_WIDTH);
         ui.text(value).mono().text_sm().w_fill().selectable();
     });
 }
