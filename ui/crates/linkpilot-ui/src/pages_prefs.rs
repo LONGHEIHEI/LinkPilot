@@ -17,9 +17,10 @@ use serde_json::{json, Value};
 
 use crate::appearance::AppearanceVisual;
 use crate::design::{
-    action_row_end, appearance_preview_card, danger_button_theme, disabled_button_theme, excerpt,
-    group_surface, info_tip, meta_pair, notice, notice_auto, notice_with_detail, page_header_with,
-    section_header, status_text, SUMMARY_MAX_CHARS,
+    about_qr_text_width, action_row_end, appearance_material_columns, appearance_preview_card,
+    danger_button_theme, disabled_button_theme, excerpt, group_surface, info_tip, meta_pair,
+    notice, notice_auto, notice_with_detail, page_header_with, section_header, status_text,
+    ABOUT_QR_GAP, ABOUT_QR_SIZE, SUMMARY_MAX_CHARS,
 };
 use crate::dwm::WindowMaterial;
 use crate::pages::{alert_error, field_label, loading_row};
@@ -1741,214 +1742,211 @@ impl UiApp {
 
         section_header(ui, tr(lang, "外观与材质", "Appearance & materials"), None);
         group_surface(ui, |ui| {
-            ui.row()
-                .w_fill()
-                .gap(10)
-                .items_end()
-                .flex_wrap()
-                .children(|ui| {
-                    ui.column().gap(4).w(210.0).children(|ui| {
-                        field_label(ui, tr(lang, "预设", "Preset"));
-                        if ui
-                            .select(&mut preset_value, &preset_options)
-                            .w_fill()
-                            .changed()
-                        {
-                            preset = preset_value.clone();
-                            if let Some((m, panel, bg)) = appearance_preset_fields(&preset) {
-                                material = m.to_string();
-                                panel_material = panel.to_string();
-                                background = bg.to_string();
-                            }
-                            apply_form_edit(
-                                &mut base,
-                                &preset,
-                                &material,
-                                &panel_material,
-                                &accent,
-                                &custom_accent,
-                                &background,
-                                &mut editor,
-                                editor_dirty,
-                                &mut dirty,
-                            );
+            let columns = appearance_material_columns(ui.available_width());
+            let slider_span = if columns >= 6 { 2 } else { 1 };
+            ui.grid_cols(columns).w_fill().gap(10).children(|ui| {
+                ui.column().gap(4).children(|ui| {
+                    field_label(ui, tr(lang, "预设", "Preset"));
+                    if ui
+                        .select(&mut preset_value, &preset_options)
+                        .w_fill()
+                        .changed()
+                    {
+                        preset = preset_value.clone();
+                        if let Some((m, panel, bg)) = appearance_preset_fields(&preset) {
+                            material = m.to_string();
+                            panel_material = panel.to_string();
+                            background = bg.to_string();
                         }
-                    });
-                    ui.column().gap(4).w(150.0).children(|ui| {
-                        field_label(ui, tr(lang, "窗口材质", "Window material"));
-                        if ui
-                            .select(&mut material, &material_options)
-                            .w_fill()
-                            .changed()
-                        {
-                            apply_form_edit(
-                                &mut base,
-                                &preset,
-                                &material,
-                                &panel_material,
-                                &accent,
-                                &custom_accent,
-                                &background,
-                                &mut editor,
-                                editor_dirty,
-                                &mut dirty,
-                            );
-                        }
-                    });
-                    ui.column().gap(4).w(150.0).children(|ui| {
-                        field_label(ui, tr(lang, "面板材质", "Panel material"));
-                        if ui
-                            .select(&mut panel_material, &panel_options)
-                            .w_fill()
-                            .changed()
-                        {
-                            apply_form_edit(
-                                &mut base,
-                                &preset,
-                                &material,
-                                &panel_material,
-                                &accent,
-                                &custom_accent,
-                                &background,
-                                &mut editor,
-                                editor_dirty,
-                                &mut dirty,
-                            );
-                        }
-                    });
-                    ui.column().gap(4).w(190.0).children(|ui| {
-                        field_label(ui, tr(lang, "强调色", "Accent color"));
-                        if ui.select(&mut accent, &accent_options).w_fill().changed() {
-                            apply_form_edit(
-                                &mut base,
-                                &preset,
-                                &material,
-                                &panel_material,
-                                &accent,
-                                &custom_accent,
-                                &background,
-                                &mut editor,
-                                editor_dirty,
-                                &mut dirty,
-                            );
-                        }
-                    });
-                    ui.column().gap(4).w(180.0).children(|ui| {
-                        field_label(
-                            ui,
-                            tr(lang, "自定义强调色 (#RRGGBB)", "Custom accent (#RRGGBB)"),
+                        apply_form_edit(
+                            &mut base,
+                            &preset,
+                            &material,
+                            &panel_material,
+                            &accent,
+                            &custom_accent,
+                            &background,
+                            &mut editor,
+                            editor_dirty,
+                            &mut dirty,
                         );
-                        if ui
-                            .text_input(&mut custom_accent)
-                            .placeholder("#1677D2")
-                            .mono()
-                            .clearable()
-                            .w_fill()
-                            .changed()
-                        {
-                            dirty = true;
-                            apply_form_edit(
-                                &mut base,
-                                &preset,
-                                &material,
-                                &panel_material,
-                                &accent,
-                                &custom_accent,
-                                &background,
-                                &mut editor,
-                                editor_dirty,
-                                &mut dirty,
-                            );
-                        }
-                        if accent == "custom" {
-                            match validate_hex_color(&custom_accent) {
-                                Ok(_) => {}
-                                Err(error) => {
-                                    ui.text(excerpt(&error, 64))
-                                        .text_sm()
-                                        .muted()
-                                        .tooltip(error);
-                                }
-                            }
-                        }
-                    });
-                    ui.column().gap(6).w(190.0).children(|ui| {
-                        field_label(ui, tr(lang, "面板不透明度", "Panel opacity"));
-                        let changed = ui
-                            .slider(&mut panel_opacity, 0.0..=100.0)
-                            .step(1.0)
-                            .w_fill()
-                            .changed();
-                        ui.text(format!("{panel_opacity:.0}%"))
-                            .text_sm()
-                            .muted()
-                            .tabular_nums(true);
-                        if changed {
-                            set_appearance_number(
-                                &mut base,
-                                "panelOpacity",
-                                f64::from(panel_opacity.round()),
-                                Some("surfaceOpacity"),
-                            );
-                            if !editor_dirty {
-                                editor = pretty_appearance_json(&base);
-                            }
-                            dirty = true;
-                        }
-                    });
-                    ui.column().gap(6).w(190.0).children(|ui| {
-                        field_label(ui, tr(lang, "面板模糊半径", "Panel blur radius"));
-                        let changed = ui
-                            .slider(&mut panel_blur, 0.0..=48.0)
-                            .step(1.0)
-                            .w_fill()
-                            .changed();
-                        ui.text(format!("{panel_blur:.0}px"))
-                            .text_sm()
-                            .muted()
-                            .tabular_nums(true);
-                        if changed {
-                            set_appearance_number(
-                                &mut base,
-                                "panelBlur",
-                                f64::from(panel_blur.round()),
-                                Some("blurRadius"),
-                            );
-                            if !editor_dirty {
-                                editor = pretty_appearance_json(&base);
-                            }
-                            dirty = true;
-                        }
-                    });
+                    }
                 });
-            ui.row()
-                .w_fill()
-                .gap(10)
-                .items_end()
-                .flex_wrap()
-                .children(|ui| {
-                    ui.column().gap(4).w(210.0).children(|ui| {
-                        field_label(ui, tr(lang, "背景来源", "Background source"));
-                        if ui
-                            .select(&mut background, &background_options)
-                            .w_fill()
-                            .changed()
-                        {
-                            apply_form_edit(
-                                &mut base,
-                                &preset,
-                                &material,
-                                &panel_material,
-                                &accent,
-                                &custom_accent,
-                                &background,
-                                &mut editor,
-                                editor_dirty,
-                                &mut dirty,
-                            );
+                ui.column().gap(4).children(|ui| {
+                    field_label(ui, tr(lang, "窗口材质", "Window material"));
+                    if ui
+                        .select(&mut material, &material_options)
+                        .w_fill()
+                        .changed()
+                    {
+                        apply_form_edit(
+                            &mut base,
+                            &preset,
+                            &material,
+                            &panel_material,
+                            &accent,
+                            &custom_accent,
+                            &background,
+                            &mut editor,
+                            editor_dirty,
+                            &mut dirty,
+                        );
+                    }
+                });
+                ui.column().gap(4).children(|ui| {
+                    field_label(ui, tr(lang, "面板材质", "Panel material"));
+                    if ui
+                        .select(&mut panel_material, &panel_options)
+                        .w_fill()
+                        .changed()
+                    {
+                        apply_form_edit(
+                            &mut base,
+                            &preset,
+                            &material,
+                            &panel_material,
+                            &accent,
+                            &custom_accent,
+                            &background,
+                            &mut editor,
+                            editor_dirty,
+                            &mut dirty,
+                        );
+                    }
+                });
+                ui.column().gap(4).children(|ui| {
+                    field_label(ui, tr(lang, "强调色", "Accent color"));
+                    if ui.select(&mut accent, &accent_options).w_fill().changed() {
+                        apply_form_edit(
+                            &mut base,
+                            &preset,
+                            &material,
+                            &panel_material,
+                            &accent,
+                            &custom_accent,
+                            &background,
+                            &mut editor,
+                            editor_dirty,
+                            &mut dirty,
+                        );
+                    }
+                });
+                ui.column().col_span(2).gap(4).children(|ui| {
+                    field_label(
+                        ui,
+                        tr(lang, "自定义强调色 (#RRGGBB)", "Custom accent (#RRGGBB)"),
+                    );
+                    if ui
+                        .text_input(&mut custom_accent)
+                        .placeholder("#1677D2")
+                        .mono()
+                        .clearable()
+                        .w_fill()
+                        .changed()
+                    {
+                        dirty = true;
+                        apply_form_edit(
+                            &mut base,
+                            &preset,
+                            &material,
+                            &panel_material,
+                            &accent,
+                            &custom_accent,
+                            &background,
+                            &mut editor,
+                            editor_dirty,
+                            &mut dirty,
+                        );
+                    }
+                    if accent == "custom" {
+                        match validate_hex_color(&custom_accent) {
+                            Ok(_) => {}
+                            Err(error) => {
+                                ui.text(excerpt(&error, 64))
+                                    .text_sm()
+                                    .muted()
+                                    .tooltip(error);
+                            }
                         }
-                    });
-                    if background == "local" {
+                    }
+                });
+                ui.column().col_span(slider_span).gap(6).children(|ui| {
+                    field_label(ui, tr(lang, "面板不透明度", "Panel opacity"));
+                    let changed = ui
+                        .slider(&mut panel_opacity, 0.0..=100.0)
+                        .step(1.0)
+                        .w_fill()
+                        .changed();
+                    ui.text(format!("{panel_opacity:.0}%"))
+                        .text_sm()
+                        .muted()
+                        .tabular_nums(true);
+                    if changed {
+                        set_appearance_number(
+                            &mut base,
+                            "panelOpacity",
+                            f64::from(panel_opacity.round()),
+                            Some("surfaceOpacity"),
+                        );
+                        if !editor_dirty {
+                            editor = pretty_appearance_json(&base);
+                        }
+                        dirty = true;
+                    }
+                });
+                ui.column().col_span(slider_span).gap(6).children(|ui| {
+                    field_label(ui, tr(lang, "面板模糊半径", "Panel blur radius"));
+                    let changed = ui
+                        .slider(&mut panel_blur, 0.0..=48.0)
+                        .step(1.0)
+                        .w_fill()
+                        .changed();
+                    ui.text(format!("{panel_blur:.0}px"))
+                        .text_sm()
+                        .muted()
+                        .tabular_nums(true);
+                    if changed {
+                        set_appearance_number(
+                            &mut base,
+                            "panelBlur",
+                            f64::from(panel_blur.round()),
+                            Some("blurRadius"),
+                        );
+                        if !editor_dirty {
+                            editor = pretty_appearance_json(&base);
+                        }
+                        dirty = true;
+                    }
+                });
+                ui.column().col_span(slider_span).gap(4).children(|ui| {
+                    field_label(ui, tr(lang, "背景来源", "Background source"));
+                    if ui
+                        .select(&mut background, &background_options)
+                        .w_fill()
+                        .changed()
+                    {
+                        apply_form_edit(
+                            &mut base,
+                            &preset,
+                            &material,
+                            &panel_material,
+                            &accent,
+                            &custom_accent,
+                            &background,
+                            &mut editor,
+                            editor_dirty,
+                            &mut dirty,
+                        );
+                    }
+                });
+            });
+            if background == "local" {
+                ui.row()
+                    .w_fill()
+                    .gap(10)
+                    .items_end()
+                    .flex_wrap()
+                    .children(|ui| {
                         ui.column().gap(4).w(420.0).children(|ui| {
                             field_label(ui, tr(lang, "壁纸文件路径", "Wallpaper file path"));
                             ui.text_input(&mut wallpaper_path)
@@ -1995,8 +1993,8 @@ impl UiApp {
                                 &mut dirty,
                             );
                         }
-                    }
-                });
+                    });
+            }
             if background == "local" {
                 ui.separator();
                 if let Some(bitmap) = preview.clone() {
@@ -2487,31 +2485,61 @@ impl UiApp {
                                     }
                                 }
                             });
-                        for (label, url) in [
+                        let qr_links: Vec<(&str, String)> = [
                             (tr(lang, "官方网站", "Website"), about.website.clone()),
                             (
                                 tr(lang, "最新发布", "Latest release"),
                                 about.releases.clone(),
                             ),
-                        ] {
-                            if url.is_empty() || validate_url(&url).is_err() {
-                                continue;
-                            }
-                            ui.row().w_fill().gap(12).items_start().children(|ui| {
-                                ui.column().gap(4).children(|ui| {
-                                    field_label(ui, label);
-                                    ui.text(url.clone()).text_sm().mono().selectable();
-                                });
-                                match crate::markdown::draw_qr(ui, &url, 116.0) {
-                                    Ok(_summary) => {}
-                                    Err(error) => {
-                                        ui.text(excerpt(&error, 64))
-                                            .text_sm()
-                                            .muted()
-                                            .tooltip(error);
-                                    }
+                        ]
+                        .into_iter()
+                        .filter(|(_, url)| !url.is_empty() && validate_url(url).is_ok())
+                        .collect();
+                        if !qr_links.is_empty() {
+                            ui.separator();
+                            let text_width = about_qr_text_width(ui.available_width());
+                            for (index, (label, url)) in qr_links.iter().enumerate() {
+                                if index > 0 {
+                                    ui.separator();
                                 }
-                            });
+                                ui.row()
+                                    .w_fill()
+                                    .gap(ABOUT_QR_GAP)
+                                    .items_center()
+                                    .py(8)
+                                    .children(|ui| {
+                                        ui.column()
+                                            .w_fill()
+                                            .min_w(0.0)
+                                            .max_w(text_width)
+                                            .gap(4)
+                                            .children(|ui| {
+                                                field_label(ui, label);
+                                                ui.text(url.clone())
+                                                    .text_sm()
+                                                    .mono()
+                                                    .selectable()
+                                                    .w_fill()
+                                                    .truncate()
+                                                    .tooltip(url.clone());
+                                            });
+                                        ui.column().w(ABOUT_QR_SIZE).items_center().children(
+                                            |ui| match crate::markdown::draw_qr(
+                                                ui,
+                                                url,
+                                                ABOUT_QR_SIZE,
+                                            ) {
+                                                Ok(_summary) => {}
+                                                Err(error) => {
+                                                    ui.text(excerpt(&error, 64))
+                                                        .text_sm()
+                                                        .muted()
+                                                        .tooltip(error);
+                                                }
+                                            },
+                                        );
+                                    });
+                            }
                         }
                     });
                 }

@@ -7,9 +7,9 @@
 use cpui::{IconName, TableColumn, Tone, Ui};
 
 use crate::design::{
-    action_row_end, danger_button_theme, disabled_button_theme, empty_state, excerpt,
-    group_surface, info_tip, meta_pair, notice, notice_auto, notice_with_detail, page_header_with,
-    status_text, SUMMARY_MAX_CHARS,
+    button_group, danger_button_theme, disabled_button_theme, empty_state, excerpt, form_row,
+    group_surface, health_tun_columns, info_tip, meta_pair, notice, notice_auto,
+    notice_with_detail, page_header_with, split_row, status_text, SUMMARY_MAX_CHARS,
 };
 use crate::pages::{alert_error, field_label, loading_row};
 use crate::util::*;
@@ -988,7 +988,8 @@ impl UiApp {
                         }
                     });
                 ui.separator();
-                ui.flow().w_fill().gap(8).children(|ui| {
+                let columns = health_tun_columns(ui.available_width());
+                ui.grid_cols(columns).w_fill().gap(8).children(|ui| {
                     let checks = [
                         (tr(lang, "管理员权限", "Elevated"), tun.host_elevated),
                         (
@@ -1017,7 +1018,7 @@ impl UiApp {
                         let t = ui.theme();
                         let color = if ok { t.success } else { t.warning };
                         ui.row()
-                            .w(196)
+                            .w_fill()
                             .min_h(28)
                             .items_center()
                             .gap(6)
@@ -1030,7 +1031,7 @@ impl UiApp {
                                 })
                                 .size(14)
                                 .text_color(color);
-                                ui.text(label.to_string()).text_sm().w_fill();
+                                ui.text(label.to_string()).text_sm();
                                 ui.text(if ok {
                                     tr(lang, "是", "yes")
                                 } else {
@@ -1784,92 +1785,93 @@ impl UiApp {
                         }
                     });
                 if let Some(nat) = self.nat.clone() {
-                    ui.separator();
-                    ui.row()
-                        .w_fill()
-                        .items_center()
-                        .gap(8)
-                        .flex_wrap()
-                        .children(|ui| {
-                            ui.heading(if nat.name.is_empty() {
-                                nat.adapter_id.clone()
-                            } else {
-                                nat.name.clone()
-                            });
-                            if !nat.nat_type.is_empty() {
-                                status_text(
-                                    ui,
-                                    nat_state_tone(if nat.nat_type == "full_cone" {
-                                        "completed"
-                                    } else if nat.nat_type == "inconclusive" {
-                                        "inconclusive"
-                                    } else {
-                                        ""
-                                    }),
-                                    &nat.nat_type,
-                                );
-                            }
-                            if !nat.mapping_behavior.is_empty() {
-                                meta_pair(
-                                    ui,
-                                    tr(lang, "映射行为", "Mapping"),
-                                    &nat.mapping_behavior,
-                                );
-                            }
-                            if !nat.filtering_behavior.is_empty() {
-                                meta_pair(
-                                    ui,
-                                    tr(lang, "过滤行为", "Filtering"),
-                                    &nat.filtering_behavior,
-                                );
-                            }
-                            if nat.host_firewall_limited {
-                                status_text(
-                                    ui,
-                                    Tone::Warning,
-                                    tr(lang, "可能受主机防火墙限制", "Host firewall may limit"),
-                                );
-                            }
-                        });
-                    ui.row()
-                        .w_fill()
-                        .gap(14)
-                        .flex_wrap()
-                        .items_center()
-                        .children(|ui| {
-                            if !nat.address.is_empty() {
-                                meta_pair(
-                                    ui,
-                                    tr(lang, "网卡", "Adapter"),
-                                    &format!("{} ({})", nat.adapter_id, nat.address),
-                                );
-                            }
-                            if !nat.public_endpoint.is_empty() {
-                                meta_pair(
-                                    ui,
-                                    tr(lang, "公网端点", "Public endpoint"),
-                                    &nat.public_endpoint,
-                                );
-                            }
-                            if !nat.server.is_empty() {
-                                meta_pair(ui, "server", &nat.server);
-                            }
-                            if nat.duration_ms > 0 {
-                                meta_pair(
-                                    ui,
-                                    tr(lang, "耗时", "Duration"),
-                                    &format!("{} ms", nat.duration_ms),
-                                );
-                            }
-                        });
-                    if !nat.detail.is_empty() {
-                        ui.collapsible(tr(lang, "检测详情", "Detection details"))
+                    if nat_has_result(&nat) {
+                        ui.separator();
+                        ui.row()
+                            .w_fill()
+                            .items_center()
+                            .gap(8)
+                            .flex_wrap()
                             .children(|ui| {
-                                ui.text(nat.detail.clone()).text_sm().muted().selectable();
+                                ui.heading(if nat.name.is_empty() {
+                                    nat.adapter_id.clone()
+                                } else {
+                                    nat.name.clone()
+                                });
+                                if !nat.nat_type.is_empty() {
+                                    status_text(
+                                        ui,
+                                        nat_state_tone(if nat.nat_type == "full_cone" {
+                                            "completed"
+                                        } else if nat.nat_type == "inconclusive" {
+                                            "inconclusive"
+                                        } else {
+                                            ""
+                                        }),
+                                        &nat.nat_type,
+                                    );
+                                }
+                                if !nat.mapping_behavior.is_empty() {
+                                    meta_pair(
+                                        ui,
+                                        tr(lang, "映射行为", "Mapping"),
+                                        &nat.mapping_behavior,
+                                    );
+                                }
+                                if !nat.filtering_behavior.is_empty() {
+                                    meta_pair(
+                                        ui,
+                                        tr(lang, "过滤行为", "Filtering"),
+                                        &nat.filtering_behavior,
+                                    );
+                                }
+                                if nat.host_firewall_limited {
+                                    status_text(
+                                        ui,
+                                        Tone::Warning,
+                                        tr(lang, "可能受主机防火墙限制", "Host firewall may limit"),
+                                    );
+                                }
                             });
-                    }
-                    if nat.host_firewall_limited {
-                        notice(
+                        ui.row()
+                            .w_fill()
+                            .gap(14)
+                            .flex_wrap()
+                            .items_center()
+                            .children(|ui| {
+                                if !nat.address.is_empty() {
+                                    meta_pair(
+                                        ui,
+                                        tr(lang, "网卡", "Adapter"),
+                                        &format!("{} ({})", nat.adapter_id, nat.address),
+                                    );
+                                }
+                                if !nat.public_endpoint.is_empty() {
+                                    meta_pair(
+                                        ui,
+                                        tr(lang, "公网端点", "Public endpoint"),
+                                        &nat.public_endpoint,
+                                    );
+                                }
+                                if !nat.server.is_empty() {
+                                    meta_pair(ui, "server", &nat.server);
+                                }
+                                if nat.duration_ms > 0 {
+                                    meta_pair(
+                                        ui,
+                                        tr(lang, "耗时", "Duration"),
+                                        &format!("{} ms", nat.duration_ms),
+                                    );
+                                }
+                            });
+                        if !nat.detail.is_empty() {
+                            ui.collapsible(tr(lang, "检测详情", "Detection details"))
+                                .children(|ui| {
+                                    ui.text(nat.detail.clone()).text_sm().muted().selectable();
+                                });
+                        }
+                        if nat.host_firewall_limited {
+                            notice(
                             ui,
                             Tone::Warning,
                             Some(tr(lang, "检测结果可能不准确", "Result may be limited")),
@@ -1879,52 +1881,53 @@ impl UiApp {
                                 "Windows Firewall may block STUN responses; allow it and retry.",
                             ),
                         );
-                    }
-                    if has_timestamp(&nat.started_at) || has_timestamp(&nat.completed_at) {
-                        ui.row().w_fill().gap(8).flex_wrap().children(|ui| {
-                            if has_timestamp(&nat.started_at) {
-                                ui.text(format!(
-                                    "{}: {}",
-                                    tr(lang, "开始", "Started"),
-                                    truncate_chars(&nat.started_at, 24)
-                                ))
-                                .text_sm()
-                                .muted();
-                            }
-                            if has_timestamp(&nat.completed_at) {
-                                ui.text(format!(
-                                    "{}: {}",
-                                    tr(lang, "完成", "Completed"),
-                                    truncate_chars(&nat.completed_at, 24)
-                                ))
-                                .text_sm()
-                                .muted();
-                            }
-                        });
-                    }
-                    if !nat.attempts.is_empty() {
-                        let attempts = nat.attempts.clone();
-                        let columns = [
-                            TableColumn::new(tr(lang, "服务器", "Server")).w(200),
-                            TableColumn::new(tr(lang, "解析地址", "Resolved")).w(160),
-                            TableColumn::new(tr(lang, "结果", "Code")).w(100),
-                            TableColumn::new(tr(lang, "详情", "Detail")).w_fill(),
-                            TableColumn::new(tr(lang, "耗时", "MS")).w(80),
-                        ];
-                        let height = (attempts.len() as f32 * 40.0 + 40.0).clamp(90.0, 260.0);
-                        ui.table(&columns, attempts.len())
-                            .row_height(40.0)
-                            .h(height)
-                            .show(|row, index| {
-                                let attempt = &attempts[index];
-                                row.text(attempt.server.clone()).mono();
-                                row.text(attempt.resolved.clone()).mono();
-                                row.text(attempt.code.clone());
-                                row.text(excerpt(&attempt.detail, 80))
-                                    .tooltip(attempt.detail.clone())
-                                    .selectable();
-                                row.text(attempt.duration_ms.to_string());
+                        }
+                        if has_timestamp(&nat.started_at) || has_timestamp(&nat.completed_at) {
+                            ui.row().w_fill().gap(8).flex_wrap().children(|ui| {
+                                if has_timestamp(&nat.started_at) {
+                                    ui.text(format!(
+                                        "{}: {}",
+                                        tr(lang, "开始", "Started"),
+                                        truncate_chars(&nat.started_at, 24)
+                                    ))
+                                    .text_sm()
+                                    .muted();
+                                }
+                                if has_timestamp(&nat.completed_at) {
+                                    ui.text(format!(
+                                        "{}: {}",
+                                        tr(lang, "完成", "Completed"),
+                                        truncate_chars(&nat.completed_at, 24)
+                                    ))
+                                    .text_sm()
+                                    .muted();
+                                }
                             });
+                        }
+                        if !nat.attempts.is_empty() {
+                            let attempts = nat.attempts.clone();
+                            let columns = [
+                                TableColumn::new(tr(lang, "服务器", "Server")).w(200),
+                                TableColumn::new(tr(lang, "解析地址", "Resolved")).w(160),
+                                TableColumn::new(tr(lang, "结果", "Code")).w(100),
+                                TableColumn::new(tr(lang, "详情", "Detail")).w_fill(),
+                                TableColumn::new(tr(lang, "耗时", "MS")).w(80),
+                            ];
+                            let height = (attempts.len() as f32 * 40.0 + 40.0).clamp(90.0, 260.0);
+                            ui.table(&columns, attempts.len())
+                                .row_height(40.0)
+                                .h(height)
+                                .show(|row, index| {
+                                    let attempt = &attempts[index];
+                                    row.text(attempt.server.clone()).mono();
+                                    row.text(attempt.resolved.clone()).mono();
+                                    row.text(attempt.code.clone());
+                                    row.text(excerpt(&attempt.detail, 80))
+                                        .tooltip(attempt.detail.clone())
+                                        .selectable();
+                                    row.text(attempt.duration_ms.to_string());
+                                });
+                        }
                     }
                 } else if self.nat_err.is_none() {
                     loading_row(ui, lang);
@@ -2374,134 +2377,134 @@ impl UiApp {
                 auth_value.clear();
                 self.ai_auth_mode.clear();
             }
-            ui.row()
-                .w_fill()
-                .gap(10)
-                .items_end()
-                .flex_wrap()
-                .children(|ui| {
-                    ui.column().gap(4).w(230.0).children(|ui| {
-                        field_label(ui, tr(lang, "协议", "Protocol"));
-                        if ui
-                            .select(&mut protocol_value, &protocol_options)
-                            .w_fill()
-                            .changed()
-                        {
-                            self.ai_protocol = protocol_value.clone();
-                        }
-                    });
-                    ui.column().gap(4).w(150.0).children(|ui| {
-                        field_label(ui, tr(lang, "鉴权方式", "Auth mode"));
-                        if ui.select(&mut auth_value, &auth_options).w_fill().changed() {
-                            self.ai_auth_mode = auth_value.clone();
-                        }
-                    });
-                    ui.column().gap(4).w(430.0).children(|ui| {
-                        field_label(ui, tr(lang, "API Base URL", "API base URL"));
-                        ui.text_input(&mut self.ai_base_url)
-                            .placeholder("https://api.openai.com/v1")
-                            .mono()
-                            .clearable()
-                            .w_fill();
-                    });
-                    ui.column().gap(4).w(220.0).children(|ui| {
-                        field_label(ui, tr(lang, "模型", "Model"));
-                        ui.text_input(&mut self.ai_model)
-                            .placeholder("gpt-4o-mini")
-                            .mono()
-                            .clearable()
-                            .w_fill();
-                    });
+            form_row(ui, |ui| {
+                ui.column().gap(4).w(220.0).children(|ui| {
+                    field_label(ui, tr(lang, "协议", "Protocol"));
+                    if ui
+                        .select(&mut protocol_value, &protocol_options)
+                        .w_fill()
+                        .changed()
+                    {
+                        self.ai_protocol = protocol_value.clone();
+                    }
                 });
+                ui.column().gap(4).w(200.0).children(|ui| {
+                    field_label(ui, tr(lang, "鉴权方式", "Auth mode"));
+                    if ui.select(&mut auth_value, &auth_options).w_fill().changed() {
+                        self.ai_auth_mode = auth_value.clone();
+                    }
+                });
+                ui.column().gap(4).w_fill().min_w(280.0).children(|ui| {
+                    field_label(ui, tr(lang, "API Base URL", "API base URL"));
+                    ui.text_input(&mut self.ai_base_url)
+                        .placeholder("https://api.openai.com/v1")
+                        .mono()
+                        .clearable()
+                        .w_fill();
+                });
+            });
             let has_config = self.ai_config.is_some();
             let has_key = self
                 .ai_config
                 .as_ref()
                 .map(|config| config.has_key)
                 .unwrap_or(false);
-            ui.row()
-                .w_fill()
-                .gap(10)
-                .items_end()
-                .flex_wrap()
-                .children(|ui| {
-                    ui.column().gap(4).w(420.0).children(|ui| {
-                        field_label(
-                            ui,
+            form_row(ui, |ui| {
+                ui.column().gap(4).w(220.0).children(|ui| {
+                    field_label(ui, tr(lang, "模型", "Model"));
+                    ui.text_input(&mut self.ai_model)
+                        .placeholder("gpt-4o-mini")
+                        .mono()
+                        .clearable()
+                        .w_fill();
+                });
+                ui.column().gap(4).w_fill().min_w(260.0).children(|ui| {
+                    field_label(
+                        ui,
+                        tr(
+                            lang,
+                            "API 密钥（留空保持已保存密钥）",
+                            "API key (leave empty to keep saved key)",
+                        ),
+                    );
+                    let changed = ui
+                        .text_input(&mut self.ai_key_draft)
+                        .password()
+                        .revealable()
+                        .placeholder(if has_key {
                             tr(
                                 lang,
-                                "API 密钥（留空保持已保存密钥）",
-                                "API key (leave empty to keep saved key)",
-                            ),
-                        );
-                        let changed = ui
-                            .text_input(&mut self.ai_key_draft)
-                            .password()
-                            .revealable()
-                            .placeholder(if has_key {
-                                tr(
-                                    lang,
-                                    "已保存密钥；输入新密钥以替换",
-                                    "A key is stored; type a new key to replace it",
-                                )
-                            } else {
-                                tr(lang, "输入 API 密钥", "Enter an API key")
-                            })
-                            .clearable()
-                            .w_fill()
-                            .changed();
-                        if changed && !self.ai_key_draft.trim().is_empty() {
-                            self.ai_clear_key = false;
-                        }
-                    });
-                    if has_key {
-                        let mut clear_key = self.ai_clear_key;
-                        if ui
-                            .checkbox(
-                                &mut clear_key,
-                                tr(lang, "清除已保存的密钥", "Clear saved key"),
+                                "已保存密钥；输入新密钥以替换",
+                                "A key is stored; type a new key to replace it",
                             )
-                            .changed()
-                        {
-                            self.ai_clear_key = clear_key;
-                            if clear_key {
-                                self.ai_key_draft.clear();
-                            }
-                        }
+                        } else {
+                            tr(lang, "输入 API 密钥", "Enter an API key")
+                        })
+                        .clearable()
+                        .w_fill()
+                        .changed();
+                    if changed && !self.ai_key_draft.trim().is_empty() {
+                        self.ai_clear_key = false;
                     }
                 });
-            action_row_end(ui, |ui| {
-                if ui
-                    .button(tr(lang, "保存配置", "Save config"))
-                    .primary()
-                    .icon(IconName::Save)
-                    .clicked()
-                {
-                    self.submit_ai_config(false);
+                if has_key {
+                    let mut clear_key = self.ai_clear_key;
+                    if ui
+                        .checkbox(
+                            &mut clear_key,
+                            tr(lang, "清除已保存的密钥", "Clear saved key"),
+                        )
+                        .changed()
+                    {
+                        self.ai_clear_key = clear_key;
+                        if clear_key {
+                            self.ai_key_draft.clear();
+                        }
+                    }
                 }
-                if ui
-                    .button(tr(lang, "获取模型列表", "Fetch models"))
-                    .icon(IconName::List)
-                    .clicked()
-                {
-                    self.submit_ai_config(true);
-                }
-                let test_clicked = if has_config {
-                    ui.button(tr(lang, "测试已保存连接", "Test saved connection"))
-                        .icon(IconName::Zap)
+            });
+            split_row(ui, |ui| {
+                ui.text(tr(
+                    lang,
+                    "密钥不回显；测试使用已保存配置。",
+                    "Keys are never echoed; tests use saved settings.",
+                ))
+                .text_sm()
+                .muted()
+                .w_fill();
+                button_group(ui, |ui| {
+                    if ui
+                        .button(tr(lang, "保存配置", "Save config"))
+                        .primary()
+                        .icon(IconName::Save)
                         .clicked()
-                } else {
-                    ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                    {
+                        self.submit_ai_config(false);
+                    }
+                    if ui
+                        .button(tr(lang, "获取模型列表", "Fetch models"))
+                        .icon(IconName::List)
+                        .clicked()
+                    {
+                        self.submit_ai_config(true);
+                    }
+                    let test_clicked = if has_config {
                         ui.button(tr(lang, "测试已保存连接", "Test saved connection"))
                             .icon(IconName::Zap)
-                            .disabled(true)
                             .clicked()
-                    })
-                };
-                if test_clicked {
-                    self.ai_test_result = None;
-                    self.start_op(OpTag::AiTestConnection);
-                }
+                    } else {
+                        ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                            ui.button(tr(lang, "测试已保存连接", "Test saved connection"))
+                                .icon(IconName::Zap)
+                                .disabled(true)
+                                .clicked()
+                        })
+                    };
+                    if test_clicked {
+                        self.ai_test_result = None;
+                        self.start_op(OpTag::AiTestConnection);
+                    }
+                });
             });
             if let Some(error) = self.ai_models_err.clone() {
                 alert_error(ui, lang, "模型列表获取失败", "Model list failed", &error);
@@ -2551,13 +2554,6 @@ impl UiApp {
                     &result,
                 );
             }
-            ui.text(tr(
-                lang,
-                "密钥不回显；测试使用已保存配置。",
-                "Keys are never echoed; tests use saved settings.",
-            ))
-            .text_sm()
-            .muted();
             if !self.ai_auto_loaded {
                 loading_row(ui, lang);
             }

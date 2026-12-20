@@ -9,7 +9,7 @@ use linkpilot_ipc::{BlockedDomainEntry, RoutingRule};
 use serde_json::{json, Value};
 
 use crate::design::{
-    action_row, action_row_end, danger_button_theme, disabled_button_theme, empty_state,
+    action_row, button_group, danger_button_theme, disabled_button_theme, empty_state, form_row,
     group_surface, group_surface_with, info_tip, meta_pair, notice, notice_with_detail,
     overview_adapter_slider_width, overview_columns, page_header_with, stat_tile, status_text,
     OVERVIEW_COLUMN_GAP,
@@ -1351,132 +1351,130 @@ impl UiApp {
                     );
                 }
             });
-            ui.row()
-                .w_fill()
-                .gap(10)
-                .items_end()
-                .flex_wrap()
-                .children(|ui| {
-                    ui.column().gap(4).children(|ui| {
-                        field_label(ui, tr(lang, "匹配类型", "Match type"));
-                        if ui
-                            .select(&mut match_type_value, &match_types)
-                            .w(140)
-                            .changed()
-                        {
-                            self.routing_new_match_type = match_type_value.clone();
-                        }
-                    });
-                    ui.column().gap(4).w(280.0).children(|ui| {
-                        field_label(ui, tr(lang, "匹配值", "Value"));
-                        ui.text_input(&mut self.routing_new_value)
-                            .placeholder(match self.routing_new_match_type.as_str() {
-                                "domain" => "example.com",
-                                "ip" => "1.1.1.1/32",
-                                _ => "chrome.exe",
-                            })
-                            .clearable()
-                            .w_fill();
-                    });
-                    ui.column().gap(4).children(|ui| {
-                        field_label(ui, tr(lang, "出站", "Outbound"));
-                        if ui
-                            .select(&mut outbound_value, &outbound_options)
-                            .w(200)
-                            .changed()
-                        {
-                            self.routing_new_outbound = outbound_value.clone();
-                        }
-                    });
-                    ui.column().gap(4).children(|ui| {
-                        field_label(ui, tr(lang, "优先级", "Priority"));
-                        if ui
-                            .number_input(&mut priority_value, -1000..=1000)
-                            .w(110)
-                            .changed()
-                        {
-                            self.routing_new_priority = priority_value.to_string();
-                        }
-                    });
+            form_row(ui, |ui| {
+                ui.column().gap(4).w(150.0).children(|ui| {
+                    field_label(ui, tr(lang, "匹配类型", "Match type"));
+                    if ui
+                        .select(&mut match_type_value, &match_types)
+                        .w_fill()
+                        .changed()
+                    {
+                        self.routing_new_match_type = match_type_value.clone();
+                    }
                 });
-            action_row_end(ui, |ui| {
-                if ui
-                    .button(tr(lang, "添加", "Add"))
-                    .primary()
-                    .icon(IconName::Plus)
-                    .clicked()
-                {
-                    match validate_routing_draft(
-                        &self.routing_new_match_type,
-                        &self.routing_new_value,
-                        &self.routing_new_outbound,
-                    ) {
-                        Ok(()) => {
-                            let rule = RoutingRule {
-                                disabled: false,
-                                priority: self.routing_new_priority.trim().parse().unwrap_or(0),
-                                match_type: self.routing_new_match_type.clone(),
-                                value: self.routing_new_value.trim().to_string(),
-                                outbound: self.routing_new_outbound.clone(),
-                            };
-                            if let Some(index) = editing {
-                                if let Some(slot) = self.routing_draft_rules.get_mut(index) {
-                                    slot.priority = rule.priority;
-                                    slot.match_type = rule.match_type;
-                                    slot.value = rule.value;
-                                    slot.outbound = rule.outbound;
-                                }
-                                self.routing_edit_index = None;
-                                self.ok_toast("规则已更新到草稿", "Rule updated in draft");
-                            } else {
-                                self.routing_draft_rules.push(rule);
-                                self.ok_toast("规则已加入草稿", "Rule added to draft");
-                            }
-                            self.routing_new_value.clear();
-                            self.routing_new_priority = "0".into();
-                            self.routing_validate_msg = None;
-                        }
-                        Err(error) => self.toast_error(error),
+                ui.column().gap(4).w_fill().min_w(200.0).children(|ui| {
+                    field_label(ui, tr(lang, "匹配值", "Value"));
+                    ui.text_input(&mut self.routing_new_value)
+                        .placeholder(match self.routing_new_match_type.as_str() {
+                            "domain" => "example.com",
+                            "ip" => "1.1.1.1/32",
+                            _ => "chrome.exe",
+                        })
+                        .clearable()
+                        .w_fill();
+                });
+                ui.column().gap(4).w(210.0).children(|ui| {
+                    field_label(ui, tr(lang, "出站", "Outbound"));
+                    if ui
+                        .select(&mut outbound_value, &outbound_options)
+                        .w_fill()
+                        .changed()
+                    {
+                        self.routing_new_outbound = outbound_value.clone();
                     }
-                }
-                if ui
-                    .button(tr(lang, "校验", "Validate"))
-                    .icon(IconName::Check)
-                    .clicked()
-                {
-                    match validate_routing_draft(
-                        &self.routing_new_match_type,
-                        &self.routing_new_value,
-                        &self.routing_new_outbound,
-                    ) {
-                        Ok(()) => {
-                            let rule = RoutingRule {
-                                disabled: false,
-                                priority: self.routing_new_priority.trim().parse().unwrap_or(0),
-                                match_type: self.routing_new_match_type.clone(),
-                                value: self.routing_new_value.trim().to_string(),
-                                outbound: self.routing_new_outbound.clone(),
-                            };
-                            let existing: Vec<RoutingRule> = self
-                                .routing_draft_rules
-                                .iter()
-                                .enumerate()
-                                .filter(|(index, _)| Some(*index) != editing)
-                                .map(|(_, rule)| rule.clone())
-                                .collect();
-                            self.start_op(OpTag::RoutingValidate { rule, existing });
-                        }
-                        Err(error) => self.toast_error(error),
+                });
+            });
+            form_row(ui, |ui| {
+                ui.column().gap(4).children(|ui| {
+                    field_label(ui, tr(lang, "优先级", "Priority"));
+                    if ui
+                        .number_input(&mut priority_value, -1000..=1000)
+                        .w(110)
+                        .changed()
+                    {
+                        self.routing_new_priority = priority_value.to_string();
                     }
-                }
-                if editing.is_some()
-                    && ui
-                        .button(tr(lang, "取消编辑", "Cancel edit"))
-                        .ghost()
+                });
+                ui.spacer();
+                button_group(ui, |ui| {
+                    if ui
+                        .button(tr(lang, "添加", "Add"))
+                        .primary()
+                        .icon(IconName::Plus)
                         .clicked()
-                {
-                    self.routing_edit_index = None;
-                }
+                    {
+                        match validate_routing_draft(
+                            &self.routing_new_match_type,
+                            &self.routing_new_value,
+                            &self.routing_new_outbound,
+                        ) {
+                            Ok(()) => {
+                                let rule = RoutingRule {
+                                    disabled: false,
+                                    priority: self.routing_new_priority.trim().parse().unwrap_or(0),
+                                    match_type: self.routing_new_match_type.clone(),
+                                    value: self.routing_new_value.trim().to_string(),
+                                    outbound: self.routing_new_outbound.clone(),
+                                };
+                                if let Some(index) = editing {
+                                    if let Some(slot) = self.routing_draft_rules.get_mut(index) {
+                                        slot.priority = rule.priority;
+                                        slot.match_type = rule.match_type;
+                                        slot.value = rule.value;
+                                        slot.outbound = rule.outbound;
+                                    }
+                                    self.routing_edit_index = None;
+                                    self.ok_toast("规则已更新到草稿", "Rule updated in draft");
+                                } else {
+                                    self.routing_draft_rules.push(rule);
+                                    self.ok_toast("规则已加入草稿", "Rule added to draft");
+                                }
+                                self.routing_new_value.clear();
+                                self.routing_new_priority = "0".into();
+                                self.routing_validate_msg = None;
+                            }
+                            Err(error) => self.toast_error(error),
+                        }
+                    }
+                    if ui
+                        .button(tr(lang, "校验", "Validate"))
+                        .icon(IconName::Check)
+                        .clicked()
+                    {
+                        match validate_routing_draft(
+                            &self.routing_new_match_type,
+                            &self.routing_new_value,
+                            &self.routing_new_outbound,
+                        ) {
+                            Ok(()) => {
+                                let rule = RoutingRule {
+                                    disabled: false,
+                                    priority: self.routing_new_priority.trim().parse().unwrap_or(0),
+                                    match_type: self.routing_new_match_type.clone(),
+                                    value: self.routing_new_value.trim().to_string(),
+                                    outbound: self.routing_new_outbound.clone(),
+                                };
+                                let existing: Vec<RoutingRule> = self
+                                    .routing_draft_rules
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(index, _)| Some(*index) != editing)
+                                    .map(|(_, rule)| rule.clone())
+                                    .collect();
+                                self.start_op(OpTag::RoutingValidate { rule, existing });
+                            }
+                            Err(error) => self.toast_error(error),
+                        }
+                    }
+                    if editing.is_some()
+                        && ui
+                            .button(tr(lang, "取消编辑", "Cancel edit"))
+                            .ghost()
+                            .clicked()
+                    {
+                        self.routing_edit_index = None;
+                    }
+                });
             });
             if let Some(message) = self.routing_validate_msg.clone() {
                 notice_with_detail(
@@ -1824,51 +1822,50 @@ impl UiApp {
         let mut priority_value: i32 = self.ruleset_new_priority.trim().parse().unwrap_or(0);
         group_surface(ui, |ui| {
             ui.heading(tr(lang, "添加规则集", "Add rule set"));
-            ui.row()
-                .w_fill()
-                .gap(10)
-                .items_end()
-                .flex_wrap()
-                .children(|ui| {
-                    ui.column().gap(4).w(200.0).children(|ui| {
-                        field_label(ui, tr(lang, "名称", "Name"));
-                        ui.text_input(&mut self.ruleset_new_name)
-                            .placeholder(tr(lang, "例如：广告域名", "e.g. Ad domains"))
-                            .clearable()
-                            .w_fill();
-                    });
-                    ui.column().gap(4).w(360.0).children(|ui| {
-                        field_label(ui, tr(lang, "来源 URL（HTTPS）", "Source URL (HTTPS)"));
-                        ui.text_input(&mut self.ruleset_new_url)
-                            .placeholder("https://example.com/list.json")
-                            .mono()
-                            .clearable()
-                            .w_fill();
-                    });
-                    ui.column().gap(4).w(150.0).children(|ui| {
-                        field_label(ui, tr(lang, "出站", "Outbound"));
-                        ui.text_input(&mut self.ruleset_new_outbound)
-                            .placeholder("direct")
-                            .clearable()
-                            .w_fill();
-                    });
-                    ui.column().gap(4).children(|ui| {
-                        field_label(ui, tr(lang, "优先级", "Priority"));
-                        if ui
-                            .number_input(&mut priority_value, 0..=999)
-                            .w(110)
-                            .changed()
-                        {
-                            self.ruleset_new_priority = priority_value.to_string();
-                        }
-                    });
-                    let mut disabled = self.ruleset_new_disabled;
+            form_row(ui, |ui| {
+                ui.column().gap(4).w(220.0).children(|ui| {
+                    field_label(ui, tr(lang, "名称", "Name"));
+                    ui.text_input(&mut self.ruleset_new_name)
+                        .placeholder(tr(lang, "例如：广告域名", "e.g. Ad domains"))
+                        .clearable()
+                        .w_fill();
+                });
+                ui.column().gap(4).w_fill().min_w(240.0).children(|ui| {
+                    field_label(ui, tr(lang, "来源 URL（HTTPS）", "Source URL (HTTPS)"));
+                    ui.text_input(&mut self.ruleset_new_url)
+                        .placeholder("https://example.com/list.json")
+                        .mono()
+                        .clearable()
+                        .w_fill();
+                });
+            });
+            form_row(ui, |ui| {
+                ui.column().gap(4).w(210.0).children(|ui| {
+                    field_label(ui, tr(lang, "出站", "Outbound"));
+                    ui.text_input(&mut self.ruleset_new_outbound)
+                        .placeholder("direct")
+                        .clearable()
+                        .w_fill();
+                });
+                ui.column().gap(4).children(|ui| {
+                    field_label(ui, tr(lang, "优先级", "Priority"));
                     if ui
-                        .checkbox(&mut disabled, tr(lang, "停用", "Disabled"))
+                        .number_input(&mut priority_value, 0..=999)
+                        .w(110)
                         .changed()
                     {
-                        self.ruleset_new_disabled = disabled;
+                        self.ruleset_new_priority = priority_value.to_string();
                     }
+                });
+                let mut disabled = self.ruleset_new_disabled;
+                if ui
+                    .checkbox(&mut disabled, tr(lang, "停用", "Disabled"))
+                    .changed()
+                {
+                    self.ruleset_new_disabled = disabled;
+                }
+                ui.spacer();
+                button_group(ui, |ui| {
                     if ui
                         .button(tr(lang, "添加", "Add"))
                         .primary()
@@ -1908,6 +1905,7 @@ impl UiApp {
                         }
                     }
                 });
+            });
             ui.text(tr(
                 lang,
                 "最多 16 个；HTTPS 来源，出站需为有效 outbound id。",

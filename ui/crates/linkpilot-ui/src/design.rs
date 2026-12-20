@@ -36,6 +36,12 @@ pub(crate) const GROUP_PADDING: f32 = 14.0;
 pub(crate) const CONTROL_HEIGHT: f32 = 30.0;
 pub(crate) const ACTION_GAP: f32 = 8.0;
 pub(crate) const ACTION_HEIGHT: f32 = 32.0;
+pub(crate) const FORM_ROW_GAP: f32 = 10.0;
+pub(crate) const BUTTON_GROUP_GAP: f32 = 8.0;
+pub(crate) const ABOUT_QR_SIZE: f32 = 104.0;
+pub(crate) const ABOUT_QR_GAP: f32 = 12.0;
+pub(crate) const HEALTH_TUN_THREE_COLUMN_MIN_WIDTH: f32 = 900.0;
+pub(crate) const APPEARANCE_MATERIAL_WIDE_MIN_WIDTH: f32 = 900.0;
 pub(crate) const DETAIL_POPOVER_WIDTH: f32 = 440.0;
 pub(crate) const SUMMARY_MAX_CHARS: usize = 96;
 
@@ -186,6 +192,33 @@ pub(crate) fn overview_adapter_slider_width(columns: u32) -> f32 {
     }
 }
 
+/// TUN preflight status grid column count: three columns at the wide content
+/// width, two compact columns at the narrow window width.
+pub(crate) fn health_tun_columns(available_width: f32) -> u32 {
+    if available_width >= HEALTH_TUN_THREE_COLUMN_MIN_WIDTH {
+        3
+    } else {
+        2
+    }
+}
+
+/// Appearance material controls column count: six columns on a wide window so
+/// the material selects and sliders share two balanced rows; three columns on a
+/// narrow window so sliders keep a full column each.
+pub(crate) fn appearance_material_columns(available_width: f32) -> u32 {
+    if available_width >= APPEARANCE_MATERIAL_WIDE_MIN_WIDTH {
+        6
+    } else {
+        3
+    }
+}
+
+/// Available width for the About link text beside the fixed QR canvas. Keeping
+/// the text column capped prevents a long URL from pushing the QR to a new row.
+pub(crate) fn about_qr_text_width(content_width: f32) -> f32 {
+    (content_width - ABOUT_QR_SIZE - ABOUT_QR_GAP).max(140.0)
+}
+
 /// Page header with right-aligned primary page actions.
 pub(crate) fn page_header_with(
     ui: &mut Ui<'_>,
@@ -261,6 +294,36 @@ pub(crate) fn action_row<R>(ui: &mut Ui<'_>, f: impl FnOnce(&mut Ui<'_>) -> R) -
 
 pub(crate) fn action_row_end<R>(ui: &mut Ui<'_>, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {
     action_row_with(ui, true, f)
+}
+
+/// Wrapping form row whose fields keep compact fixed widths and let flexible
+/// fields fill the line; wrapped fields stay left-aligned as whole columns.
+pub(crate) fn form_row<R>(ui: &mut Ui<'_>, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    ui.row()
+        .w_fill()
+        .gap(FORM_ROW_GAP)
+        .items_end()
+        .flex_wrap()
+        .children(f)
+}
+
+/// Compact horizontal action group that wraps as one unit only at the parent
+/// row boundary, never splitting individual buttons across lines.
+pub(crate) fn button_group<R>(ui: &mut Ui<'_>, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    ui.row().items_center().gap(BUTTON_GROUP_GAP).children(f)
+}
+
+/// Split row with a flexible leading note and a trailing compact action group
+/// held to the right edge; when it wraps, the group stays intact on its own
+/// right-aligned line.
+pub(crate) fn split_row<R>(ui: &mut Ui<'_>, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    ui.row()
+        .w_fill()
+        .gap(FORM_ROW_GAP)
+        .items_center()
+        .justify_end()
+        .flex_wrap()
+        .children(f)
 }
 
 /// Accessible icon-only help button. The explanation lives in the tooltip and
@@ -1138,5 +1201,58 @@ mod tests {
         let theme = build_theme(&visual, true, WindowMaterial::Opaque, false);
         assert_eq!(theme.accent, Color::hex(0x112233));
         assert_eq!(theme.radius, 14.0);
+    }
+
+    #[test]
+    fn responsive_grid_and_form_helpers_cover_wide_and_narrow_widths() {
+        assert_eq!(health_tun_columns(1021.0), 3);
+        assert_eq!(health_tun_columns(681.0), 2);
+        assert_eq!(health_tun_columns(HEALTH_TUN_THREE_COLUMN_MIN_WIDTH), 3);
+        assert_eq!(
+            health_tun_columns(HEALTH_TUN_THREE_COLUMN_MIN_WIDTH - 0.01),
+            2
+        );
+        assert_eq!(appearance_material_columns(993.0), 6);
+        assert_eq!(appearance_material_columns(653.0), 3);
+        assert_eq!(
+            appearance_material_columns(APPEARANCE_MATERIAL_WIDE_MIN_WIDTH),
+            6
+        );
+        assert_eq!(
+            appearance_material_columns(APPEARANCE_MATERIAL_WIDE_MIN_WIDTH - 0.01),
+            3
+        );
+        assert!((96.0..=112.0).contains(&ABOUT_QR_SIZE));
+        assert_eq!(about_qr_text_width(993.0), 993.0 - 104.0 - 12.0);
+        assert_eq!(about_qr_text_width(250.0), 140.0);
+        let src = include_str!("design.rs");
+        for helper in [
+            concat!("fn ", "form_row"),
+            concat!("fn ", "button_group"),
+            concat!("fn ", "split_row"),
+        ] {
+            assert!(src.contains(helper), "design.rs is missing {helper}");
+        }
+        assert_eq!(FORM_ROW_GAP, 10.0);
+        assert_eq!(BUTTON_GROUP_GAP, 8.0);
+    }
+
+    #[test]
+    fn polished_pages_use_responsive_helpers() {
+        let tools = include_str!("pages_tools.rs");
+        assert!(tools.contains("health_tun_columns(ui.available_width())"));
+        assert!(tools.contains("ui.grid_cols(columns)"));
+        assert!(tools.contains("nat_has_result(&nat)"));
+        assert!(tools.contains("form_row(ui"));
+        assert!(tools.contains("split_row(ui"));
+        assert!(tools.contains("button_group(ui"));
+        let prefs = include_str!("pages_prefs.rs");
+        assert!(prefs.contains("appearance_material_columns(ui.available_width())"));
+        assert!(prefs.contains("about_qr_text_width(ui.available_width())"));
+        assert!(prefs.contains("ABOUT_QR_SIZE"));
+        assert!(prefs.contains(".col_span(2)"));
+        let pages = include_str!("pages.rs");
+        assert!(pages.contains("form_row(ui"));
+        assert!(pages.contains("button_group(ui"));
     }
 }
