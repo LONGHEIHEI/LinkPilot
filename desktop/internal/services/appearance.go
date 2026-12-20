@@ -78,7 +78,9 @@ func (s *AppearanceService) Save(payload string) (string, error) {
 	}()
 	backgroundSource, _ := settings["backgroundSource"].(string)
 	backgroundURL, _ := settings["localBackgroundUrl"].(string)
+	// Derived read-only fields exposed by Load must never be persisted.
 	delete(settings, "localBackgroundUrl")
+	delete(settings, "localBackgroundPath")
 
 	if backgroundSource == "local" {
 		if strings.HasPrefix(backgroundURL, "data:") {
@@ -167,6 +169,7 @@ func (s *AppearanceService) ImportBackground(path string, payload string) (strin
 	if settings == nil {
 		settings = map[string]any{}
 	}
+	delete(settings, "localBackgroundPath")
 	settings["backgroundSource"] = "local"
 	settings["localBackgroundUrl"] = "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(content)
 	data, err := json.Marshal(settings)
@@ -191,6 +194,7 @@ func (s *AppearanceService) loadLocked() (string, error) {
 		if os.IsNotExist(readErr) {
 			settings["backgroundSource"] = "system"
 			delete(settings, "localBackgroundUrl")
+			delete(settings, "localBackgroundPath")
 			payload, marshalErr := json.Marshal(settings)
 			if marshalErr != nil {
 				return "", fmt.Errorf("读取外观设置失败：%w", marshalErr)
@@ -206,6 +210,13 @@ func (s *AppearanceService) loadLocked() (string, error) {
 		}
 		settings["localBackgroundMime"] = mimeType
 		settings["localBackgroundUrl"] = AppearanceBackgroundPath + "?v=" + document.BackgroundSHA256
+		// Native shells (the Rust CPUI client) read the persisted image directly
+		// instead of pushing a multi-megabyte data URL through JSONL. This field
+		// is derived at load time and stripped by Save/ImportBackground.
+		if absolute, absErr := filepath.Abs(path); absErr == nil {
+			path = absolute
+		}
+		settings["localBackgroundPath"] = path
 	}
 	payload, err := json.Marshal(settings)
 	if err != nil {

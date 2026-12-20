@@ -13,13 +13,15 @@ use cpui::{Color, IconName, Rect, Tone, Ui};
 use hypomux_ipc::{
     validate_directory_path, validate_path, validate_url, AppSettings, SettingsSnapshot,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 
+use crate::appearance::AppearanceVisual;
+use crate::dwm::WindowMaterial;
 use crate::pages::{alert_error, field_label, loading_row};
 use crate::util::*;
 use crate::{
-    appearance_form_from_base, apply_appearance_form_to_base, normalize_list, LoadKind, OpTag,
-    UiApp, SETTINGS_FIELDS,
+    appearance_form_from_base, appearance_preview_bitmap, apply_appearance_form_to_base,
+    normalize_list, LoadKind, OpTag, UiApp, SETTINGS_FIELDS,
 };
 
 pub(crate) const APPEARANCE_MAX_BYTES: usize = 28 << 20;
@@ -32,7 +34,7 @@ const ALLOWED_DNS_POLICIES: [&str; 8] = [
 const ALLOWED_EGRESS_MODES: [&str; 3] = ["auto", "system", "adapter"];
 const ALLOWED_LANGUAGES: [&str; 2] = ["zh", "en"];
 const ALLOWED_UPDATE_CHANNELS: [&str; 2] = ["stable", "preview"];
-const ALLOWED_MATERIALS: [&str; 2] = ["mica", "solid"];
+const ALLOWED_MATERIALS: [&str; 5] = ["mica", "mica-alt", "acrylic", "transparent", "solid"];
 const ALLOWED_PANEL_MATERIALS: [&str; 2] = ["blur", "solid"];
 const ALLOWED_ACCENTS: [&str; 7] = [
     "system", "hypomux", "cyan", "purple", "orange", "green", "custom",
@@ -71,8 +73,13 @@ const APPEARANCE_PRESET_OPTIONS: [(&str, &str, &str); 3] = [
     ("fluent-solid", "Fluent Solid", "Fluent Solid"),
     ("pure-performance", "纯性能", "Pure Performance"),
 ];
-const APPEARANCE_MATERIAL_OPTIONS: [(&str, &str, &str); 2] =
-    [("mica", "Mica", "Mica"), ("solid", "纯色", "Solid")];
+const APPEARANCE_MATERIAL_OPTIONS: [(&str, &str, &str); 5] = [
+    ("mica", "Mica", "Mica"),
+    ("mica-alt", "Mica Alt", "Mica Alt"),
+    ("acrylic", "Acrylic", "Acrylic"),
+    ("transparent", "透明桌面", "Transparent"),
+    ("solid", "纯色回退", "Solid / opaque"),
+];
 const APPEARANCE_PANEL_OPTIONS: [(&str, &str, &str); 2] =
     [("blur", "模糊", "Blur"), ("solid", "纯色", "Solid")];
 const APPEARANCE_ACCENT_OPTIONS: [(&str, &str, &str); 7] = [
@@ -484,6 +491,49 @@ fn check_appearance_enum(base: &Value, key: &str, allowed: &[&str]) -> Result<()
     }
 }
 
+fn validate_appearance_number(base: &Value, key: &str, min: f64, max: f64) -> Result<(), String> {
+    match base.get(key) {
+        None => Ok(()),
+        Some(Value::Number(number)) => match number.as_f64() {
+            Some(value) if value.is_finite() && value >= min && value <= max => Ok(()),
+            _ => Err(format!(
+                "invalid appearance value for {key} (expected {min}..{max})"
+            )),
+        },
+        Some(_) => Err(format!(
+            "invalid appearance value for {key} (expected number {min}..{max})"
+        )),
+    }
+}
+
+pub(crate) fn appearance_panel_opacity(base: &Value) -> f32 {
+    if let Some(value) = base.get("panelOpacity").and_then(Value::as_f64) {
+        return (value as f32).clamp(0.0, 100.0);
+    }
+    if let Some(value) = base.get("surfaceOpacity").and_then(Value::as_f64) {
+        let percent = if value <= 1.0 { value * 100.0 } else { value };
+        return (percent as f32).clamp(0.0, 100.0);
+    }
+    50.0
+}
+
+pub(crate) fn appearance_panel_blur(base: &Value) -> f32 {
+    base.get("panelBlur")
+        .or_else(|| base.get("blurRadius"))
+        .and_then(Value::as_f64)
+        .map(|value| (value as f32).clamp(0.0, 48.0))
+        .unwrap_or(20.0)
+}
+
+pub(crate) fn set_appearance_number(base: &mut Value, key: &str, value: f64, alias: Option<&str>) {
+    if let Some(map) = base.as_object_mut() {
+        map.insert(key.into(), json!(value));
+        if let Some(alias) = alias {
+            map.remove(alias);
+        }
+    }
+}
+
 pub(crate) fn validate_appearance_base(
     base: &Value,
     has_stored_background: bool,
@@ -508,6 +558,16 @@ pub(crate) fn validate_appearance_base(
     check_appearance_enum(base, "panelMaterial", &ALLOWED_PANEL_MATERIALS)?;
     check_appearance_enum(base, "accentPreset", &ALLOWED_ACCENTS)?;
     check_appearance_enum(base, "backgroundSource", &ALLOWED_BACKGROUNDS)?;
+    validate_appearance_number(base, "panelOpacity", 0.0, 100.0)?;
+    validate_appearance_number(base, "surfaceOpacity", 0.0, 100.0)?;
+    validate_appearance_number(base, "panelBlur", 0.0, 64.0)?;
+    validate_appearance_number(base, "blurRadius", 0.0, 64.0)?;
+    validate_appearance_number(base, "backgroundOverlay", 0.0, 100.0)?;
+    validate_appearance_number(base, "backgroundBlur", 0.0, 64.0)?;
+    validate_appearance_number(base, "backgroundBrightness", 50.0, 150.0)?;
+    validate_appearance_number(base, "backgroundSaturation", 0.0, 200.0)?;
+    validate_appearance_number(base, "backgroundContrast", 50.0, 150.0)?;
+    validate_appearance_number(base, "radius", 0.0, 32.0)?;
 
     let accent = base
         .get("accentPreset")
@@ -1290,6 +1350,8 @@ impl UiApp {
         }
 
         let document = self.appearance.clone();
+        let dwm_report = self.dwm_report.clone();
+        let background_notice = self.background_notice.clone();
         let has_stored_background = document
             .as_ref()
             .and_then(|doc| doc.background_file.as_deref())
@@ -1304,6 +1366,11 @@ impl UiApp {
         let original_base = self.appearance_base.clone();
         let original_url = original_base
             .get("localBackgroundUrl")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let original_path = original_base
+            .get("localBackgroundPath")
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
@@ -1463,11 +1530,18 @@ impl UiApp {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let preview = if preview_url == original_url {
+        let preview_path = base
+            .get("localBackgroundPath")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let preview = if preview_url == original_url && preview_path == original_path {
             self.appearance_preview.clone()
         } else {
-            decode_png_data_url(&preview_url).ok()
+            appearance_preview_bitmap(&base)
         };
+        let mut panel_opacity = appearance_panel_opacity(&base);
+        let mut panel_blur = appearance_panel_blur(&base);
         let preset_options = select_options(&APPEARANCE_PRESET_OPTIONS, lang);
         let material_options = select_options(&APPEARANCE_MATERIAL_OPTIONS, lang);
         let panel_options = select_options(&APPEARANCE_PANEL_OPTIONS, lang);
@@ -1620,6 +1694,54 @@ impl UiApp {
                         }
                     }
                 });
+                ui.column().gap(6).w(190.0).children(|ui| {
+                    field_label(ui, tr(lang, "面板不透明度", "Panel opacity"));
+                    let changed = ui
+                        .slider(&mut panel_opacity, 0.0..=100.0)
+                        .step(1.0)
+                        .w_fill()
+                        .changed();
+                    ui.text(format!("{panel_opacity:.0}%"))
+                        .text_sm()
+                        .muted()
+                        .tabular_nums(true);
+                    if changed {
+                        set_appearance_number(
+                            &mut base,
+                            "panelOpacity",
+                            f64::from(panel_opacity.round()),
+                            Some("surfaceOpacity"),
+                        );
+                        if !editor_dirty {
+                            editor = pretty_appearance_json(&base);
+                        }
+                        dirty = true;
+                    }
+                });
+                ui.column().gap(6).w(190.0).children(|ui| {
+                    field_label(ui, tr(lang, "面板模糊半径", "Panel blur radius"));
+                    let changed = ui
+                        .slider(&mut panel_blur, 0.0..=48.0)
+                        .step(1.0)
+                        .w_fill()
+                        .changed();
+                    ui.text(format!("{panel_blur:.0}px"))
+                        .text_sm()
+                        .muted()
+                        .tabular_nums(true);
+                    if changed {
+                        set_appearance_number(
+                            &mut base,
+                            "panelBlur",
+                            f64::from(panel_blur.round()),
+                            Some("blurRadius"),
+                        );
+                        if !editor_dirty {
+                            editor = pretty_appearance_json(&base);
+                        }
+                        dirty = true;
+                    }
+                });
             });
             ui.row().w_fill().gap(10).items_end().flex_wrap().children(|ui| {
                 ui.column().gap(4).w(210.0).children(|ui| {
@@ -1664,6 +1786,31 @@ impl UiApp {
                             path: wallpaper_path.trim().to_string(),
                             payload,
                         });
+                    }
+                    if ui
+                        .button(tr(lang, "清除壁纸", "Clear wallpaper"))
+                        .ghost()
+                        .icon(IconName::Eraser)
+                        .clicked()
+                    {
+                        background = "system".into();
+                        if let Some(map) = base.as_object_mut() {
+                            map.remove("localBackgroundUrl");
+                            map.remove("localBackgroundPath");
+                            map.remove("localBackgroundMime");
+                        }
+                        apply_form_edit(
+                            &mut base,
+                            &preset,
+                            &material,
+                            &panel_material,
+                            &accent,
+                            &custom_accent,
+                            &background,
+                            &mut editor,
+                            editor_dirty,
+                            &mut dirty,
+                        );
                     }
                 }
             });
@@ -1716,8 +1863,8 @@ impl UiApp {
                             }
                             ui.text(tr(
                                 lang,
-                                "仅 PNG 壁纸在此处解码预览；JPEG/BMP/WebP 会由后端校验并保存。",
-                                "Only PNG wallpapers decode into a preview here; JPEG/BMP/WebP are still validated and saved by the backend.",
+                                "PNG/BMP 在此处解码预览；JPEG/WebP 由后端校验并保存，但 CPU 渲染器暂不内置对应解码器。",
+                                "PNG/BMP decode into a preview here; JPEG/WebP are validated and saved by the backend but the CPU renderer does not bundle those codecs yet.",
                             ))
                             .text_sm()
                             .muted();
@@ -1735,6 +1882,77 @@ impl UiApp {
                     }
                 }
             }
+            if let Some(path) = base.get("localBackgroundPath").and_then(Value::as_str) {
+                if !path.is_empty() {
+                    kv_mono(
+                        ui,
+                        tr(lang, "已存壁纸路径", "Stored wallpaper path"),
+                        truncate_chars(path, 72),
+                    );
+                }
+            }
+        });
+
+        // Native DWM / wallpaper diagnostics and manual acceptance note.
+        ui.card().w_fill().children(|ui| {
+            ui.heading(tr(lang, "DWM 材质与壁纸诊断", "DWM material & wallpaper diagnostics"));
+            let visual = AppearanceVisual::from_value(
+                &base,
+                document.as_ref().and_then(|doc| doc.background_sha256.as_deref()),
+            );
+            let effective = dwm_report
+                .as_ref()
+                .map(|report| report.effective)
+                .unwrap_or(visual.material);
+            ui.text(format!(
+                "窗口材质: {} -> {} · 面板: {} · 不透明度 {:.0}% · 模糊半径 {:.0}px · 背景来源: {}",
+                visual.material.as_str(),
+                effective.as_str(),
+                visual.panel_material.as_str(),
+                visual.panel_opacity * 100.0,
+                visual.panel_blur,
+                visual.background_source.as_str()
+            ))
+            .text_sm();
+            if matches!(effective, WindowMaterial::Opaque)
+                && matches!(visual.material.as_str(), "mica" | "mica-alt" | "acrylic")
+            {
+                ui.alert(tr(
+                    lang,
+                    "当前系统不支持请求的 DWM 材质或调用失败，已自动回退为纯色窗口。",
+                    "The requested DWM material is unsupported on this system or failed; the window fell back to opaque.",
+                ))
+                .title(tr(lang, "DWM 回退", "DWM fallback"))
+                .warning();
+            }
+            if let Some(report) = &dwm_report {
+                ui.text(format!("DWM: {}", report.summary()))
+                    .text_sm()
+                    .font_semibold();
+                for line in report.lines() {
+                    ui.text(line).text_sm().mono().muted().selectable();
+                }
+            } else {
+                ui.text(tr(
+                    lang,
+                    "DWM 尚未应用到窗口。",
+                    "DWM has not been applied to the window yet.",
+                ))
+                .text_sm()
+                .muted();
+            }
+            if let Some(notice) = &background_notice {
+                ui.alert(notice.clone())
+                    .title(tr(lang, "壁纸渲染提示", "Wallpaper rendering notice"))
+                    .warning();
+            }
+            ui.text(tr(
+                lang,
+                "DWM 材质/壁纸的实际视觉效果待本地桌面目视验收；RDP/远程会话可能不合成 Mica/Acrylic，属预期现象。",
+                "Visual acceptance of DWM materials and wallpaper is pending on a local desktop; RDP/remote sessions may not composite Mica/Acrylic, which is expected.",
+            ))
+            .text_sm()
+            .muted();
         });
 
         // Raw JSON editor preserving unknown keys.
@@ -1858,6 +2076,11 @@ impl UiApp {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
+        let new_path = base
+            .get("localBackgroundPath")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
         self.appearance_base = base;
         self.appearance_preset = preset;
         self.appearance_material = material;
@@ -1870,8 +2093,8 @@ impl UiApp {
         self.appearance_dirty = dirty;
         self.appearance_local_error = local_error;
         self.appearance_wallpaper_path = wallpaper_path;
-        if new_url != original_url {
-            self.appearance_preview = decode_png_data_url(&new_url).ok();
+        if new_url != original_url || new_path != original_path {
+            self.appearance_preview = appearance_preview_bitmap(&self.appearance_base);
         }
 
         for action in actions {
@@ -2600,6 +2823,85 @@ mod tests {
         assert!(validate_appearance_base(&custom_missing, false).is_err());
         assert!(validate_appearance_base(&json!({}), false).is_err());
         assert!(validate_appearance_base(&json!({"presetId":"fluent-solid"}), false).is_ok());
+    }
+
+    #[test]
+    fn appearance_materials_numeric_ranges_and_panel_helpers() {
+        for material in ["mica", "mica-alt", "acrylic", "transparent", "solid"] {
+            let base = json!({
+                "presetId": "windows-mica",
+                "material": material,
+                "panelMaterial": "blur",
+                "accentPreset": "cyan",
+                "backgroundSource": "system"
+            });
+            assert!(
+                validate_appearance_base(&base, false).is_ok(),
+                "material {material} should be accepted"
+            );
+        }
+        let base = json!({
+            "presetId": "windows-mica",
+            "material": "acrylic",
+            "panelMaterial": "blur",
+            "accentPreset": "cyan",
+            "backgroundSource": "system",
+            "panelOpacity": 93.5,
+            "panelBlur": 12,
+            "surfaceOpacity": 40,
+            "blurRadius": 8,
+            "backgroundOverlay": 25,
+            "backgroundBlur": 4,
+            "backgroundBrightness": 110,
+            "backgroundSaturation": 90,
+            "backgroundContrast": 105,
+            "radius": 10
+        });
+        assert!(validate_appearance_base(&base, false).is_ok());
+        assert_eq!(appearance_panel_opacity(&base), 93.5);
+        assert_eq!(appearance_panel_blur(&base), 12.0);
+        let aliased = json!({"surfaceOpacity": 0.75, "blurRadius": 6});
+        assert_eq!(appearance_panel_opacity(&aliased), 75.0);
+        assert_eq!(appearance_panel_blur(&aliased), 6.0);
+        assert_eq!(appearance_panel_opacity(&json!({})), 50.0);
+        assert_eq!(appearance_panel_blur(&json!({})), 20.0);
+
+        for (key, bad) in [
+            ("panelOpacity", json!(101)),
+            ("panelOpacity", json!("50")),
+            ("surfaceOpacity", json!(-1)),
+            ("panelBlur", json!(65)),
+            ("blurRadius", json!(-0.5)),
+            ("backgroundOverlay", json!(101)),
+            ("backgroundBlur", json!(65)),
+            ("backgroundBrightness", json!(49)),
+            ("backgroundBrightness", json!(151)),
+            ("backgroundSaturation", json!(201)),
+            ("backgroundContrast", json!(40)),
+            ("radius", json!(33)),
+        ] {
+            let mut invalid = json!({
+                "presetId": "windows-mica",
+                "material": "acrylic",
+                "panelMaterial": "blur",
+                "accentPreset": "cyan",
+                "backgroundSource": "system"
+            });
+            invalid[key] = bad;
+            assert!(
+                validate_appearance_base(&invalid, false).is_err(),
+                "{key} should reject out-of-range/non-number values"
+            );
+        }
+
+        let mut edited = json!({"surfaceOpacity": 40, "blurRadius": 8, "keep": true});
+        set_appearance_number(&mut edited, "panelOpacity", 77.0, Some("surfaceOpacity"));
+        set_appearance_number(&mut edited, "panelBlur", 14.0, Some("blurRadius"));
+        assert_eq!(edited["panelOpacity"], 77.0);
+        assert_eq!(edited["panelBlur"], 14.0);
+        assert!(edited.get("surfaceOpacity").is_none());
+        assert!(edited.get("blurRadius").is_none());
+        assert_eq!(edited["keep"], true);
     }
 
     #[test]

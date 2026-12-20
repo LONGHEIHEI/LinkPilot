@@ -181,3 +181,20 @@
 - 协议额外暴露但 CPUI 无独立页面的功能：`engine.hotspot.*`、`engine.steamCdn.status/setEnabled`、`routing.previewBatch`、`routing.listProcessChoices`；`autostart.set`、`blockedDomains.replaceRuntime`、`host.quit` 已由协议/客户端/后端测试覆盖，UI 不直接调用。
 - 详细方法/事件覆盖、托盘 vs CPUI 弹出层取舍、Live2D 决策、验证命令与差距见 [`docs/cpui-phase1.md`](../cpui-phase1.md)。
 - 安全约束：本机是云主机 RDP 会话，禁止在真实环境执行断网/断远程桌面风险操作（真实启停引擎/TUN、WFP/防火墙/路由/网卡/DNS/系统代理/网络服务/RDP 配置改动、关机注销等）；自动化测试仅使用临时数据目录、mock/fake、只读快照与参数校验错误路径，真实主机破坏性验证需另找隔离测试机，详见 [`docs/cpui-phase1.md`](../cpui-phase1.md) 第 7 节。
+
+## CPUI 重构 Phase 2 补充映射
+
+> Phase 2 在 `LONGHEIHEI/cpui-refactor` 上补充原生 DWM 材质/全窗口壁纸、后端发现、CPUI 独立安装布局/NSIS 安装器/打包脚本、无头更新/网络恢复 helper 与 Windows CI。下表为 Phase 2 增量记录，不修改上方 Wails 条目及 Phase 1 表格的状态，也不把缺少实机/本地桌面验证的项目升级为 `Verified`。
+
+| CPUI Phase 2 功能 | 对应旧版/矩阵功能 | 主要实现/接口 | 当前状态 | 验收方式 |
+| --- | --- | --- | --- | --- |
+| 原生 DWM 材质 | 旧版 Mica/窗口材质 | `dwm.rs`：自身 HWND 的 `DwmSetWindowAttribute` 20/33/34/38 + `DwmExtendFrameIntoClientArea` | Wired（待本地桌面目视验收） | 材质解析/映射/降级/HRESULT 纯函数单测通过；RDP 可能不合成 backdrop，真实 Mica/Acrylic/Mica Alt 观感与多 DPI 需本地桌面人工验收 |
+| 全窗口壁纸 | 旧版背景图、内容不透明度与磨砂 | `appearance.snapshot` 派生 `localBackgroundPath`；`appearance.rs` CPU 解码/合成 | Wired（PNG/BMP） | Go 测试路径暴露与保存剥离；Rust 测试 PNG/BMP 解码、cover/contain/fill、磨砂/不透明度与回退；JPEG/WebP 仅校验保存并提示，目视待本地桌面 |
+| 后端发现与缺失提示 | 旧版安装目录定位后端 | `hypomux-ipc` `backend_candidates/resolve_backend/discover_backend`、`util.rs` 提示 | Wired | 显式覆盖、安装器同目录/`backend` 子目录、仓库/Cargo/工作目录候选与错误路径单测通过；真实安装目录启动待实机验证 |
+| CPUI 安装布局与事务 | 旧版安装/升级/卸载 | `setup --layout cpui`、`hypomux-cpui-setup.exe`、共享目录/版本/停 Core/旧网络恢复脚本 | Wired（未实机安装） | Go 测试 CPUI/Wails 计划、五文件 digest、旧布局清理与白名单；安装器静态安全/顺序检查；真实安装/卸载/覆盖迁移矩阵待隔离 Windows 机器验证 |
+| CPUI 安装器与打包 | WebView2 安装包/运行时资源 | `desktop/build/cpui/{installer.nsi,package.ps1,compute-payload-hashes.ps1}` | Implemented（未编译） | 临时目录暂存/manifest/SHA-256/digest/WhatIf/缺失 `makensis` 测试通过；主机无 `makensis`，未编译安装器、未执行安装/签名 |
+| 更新/卸载原生 helper 兼容 | 更新清理后安装、卸载网络恢复 | `hypomux-backend.exe --run-update/--recover-network` | Wired（未改更新通道） | Go 参数/非法输入测试通过；CPUI 安装包另名并生成校验和，尚未接入现有 Wails 签名更新渠道，真实更新/卸载待实机验证 |
+| CPUI Windows CI | 旧版 Wails CI 之外的 CPUI 流水线 | `.github/workflows/cpui.yml` | Implemented（未实际运行） | 静态 YAML/安全约束测试通过；真实 GitHub Actions 运行与可选 NSIS 编译待推送后验证 |
+
+- CPUI Phase 2 详细实现、测试结果、安全边界与已知差距见 [`docs/cpui-phase2.md`](../cpui-phase2.md)。
+- 已知限制：DWM/壁纸目视效果待本地桌面验收；CPUI 安装器未在本机编译；CPUI 安装包未接入 Wails 更新通道；`engine/` 服务策略硬编码 `hypomux.exe`，CPUI 布局不注册 `HypoMuxCore` 服务而使用后端提权回退。

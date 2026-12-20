@@ -42,6 +42,7 @@ type systemState struct {
 type windowsPlatform struct {
 	machine bool
 	coreBin string
+	layout  string
 }
 type fileMetadata struct {
 	Attributes uint32
@@ -160,7 +161,7 @@ func secureDirectory(path string, machine, public bool) error {
 }
 func (p windowsPlatform) ValidateTarget(path string) error {
 	switch strings.ToLower(filepath.Base(path)) {
-	case "hypomux.exe", "uninstall.exe", "hypomux-engine.exe", "sing-box.exe", "wintun.dll", "libcronet.dll", "hypomux.lnk":
+	case "hypomux.exe", "hypomux-ui.exe", "hypomux-backend.exe", "uninstall.exe", "hypomux-engine.exe", "sing-box.exe", "wintun.dll", "libcronet.dll", "hypomux.lnk":
 	default:
 		return fmt.Errorf("unowned payload name: %s", path)
 	}

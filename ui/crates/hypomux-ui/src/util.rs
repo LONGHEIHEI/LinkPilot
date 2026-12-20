@@ -189,6 +189,25 @@ pub fn describe_error(error: &IpcError) -> String {
     }
 }
 
+/// Actionable hint shown when `hypomux-backend` cannot be found.
+pub fn backend_not_found_hint(lang: Lang, searched: &[String]) -> String {
+    let searched_text = if searched.is_empty() {
+        tr(lang, "（未提供搜索路径）", "(no search paths recorded)").to_string()
+    } else {
+        searched.join("\n")
+    };
+    format!(
+        "{}\n{}\n{}",
+        tr(
+            lang,
+            "请将 hypomux-backend.exe 放在 hypomux-ui.exe 同目录，或设置环境变量 HYPOMUX_BACKEND 指向实际的 hypomux-backend.exe，然后重启应用。",
+            "Place hypomux-backend.exe next to hypomux-ui.exe, or set HYPOMUX_BACKEND to the real hypomux-backend.exe, then restart the app.",
+        ),
+        tr(lang, "已搜索路径：", "Searched paths:"),
+        searched_text,
+    )
+}
+
 pub fn decode_reply<T: DeserializeOwned>(result: Result<Value, IpcError>) -> Result<T, String> {
     match result {
         Ok(value) => {
@@ -405,6 +424,7 @@ pub fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
 ///
 /// CPUI 0.4.0 only decodes PNG natively (`Bitmap::from_png`); JPEG, WebP and
 /// BMP wallpapers stay represented by metadata and a tinted placeholder card.
+#[allow(dead_code)]
 pub fn decode_png_data_url(url: &str) -> Result<Bitmap, String> {
     let trimmed = url.trim();
     let Some((header, payload)) = trimmed.split_once(',') else {
@@ -545,6 +565,17 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(format_remaining(&entry, Lang::En), "2m 05s");
+    }
+
+    #[test]
+    fn backend_missing_hint_names_env_and_searched_paths() {
+        let searched = vec!["C:\\app\\hypomux-backend.exe".to_string()];
+        let zh = backend_not_found_hint(Lang::Zh, &searched);
+        assert!(zh.contains("HYPOMUX_BACKEND"));
+        assert!(zh.contains("C:\\app\\hypomux-backend.exe"));
+        let en = backend_not_found_hint(Lang::En, &[]);
+        assert!(en.contains("HYPOMUX_BACKEND"));
+        assert!(en.contains("no search paths"));
     }
 
     #[test]

@@ -17,6 +17,7 @@
 
 - [CPUI 重构 Phase 0 报告](cpui-phase0.md)：CPUI 0.4.0 Rust UI 工程、Go 无头后端与 JSONL IPC 垂直切片、PoC 矩阵、实测结果与限制。
 - [CPUI 重构 Phase 1 报告](cpui-phase1.md)：完整 P0/P1 方法/事件、13 页 CPUI 应用、校验/队列/托盘产品化、GFM/QR、Live2D Option C 决策、测试结果与差距。
+- [CPUI 重构 Phase 2 报告](cpui-phase2.md)：原生 DWM 材质与全窗口 CPU 壁纸、后端发现、CPUI 独立安装布局/NSIS 安装器/打包脚本、更新/卸载兼容、Windows CPUI CI 与验证差距。
 - [IPv6 适配与验收](ipv6-adaptation-plan.md)：双栈、IPv6-only、DNS64/NAT64、测试证据与实机验收条件。
 - [算法与性能优化方案](algorithm-performance-plan.md)：分阶段路线、第一阶段实现与微基准结果。
 - [Steam 下载节点优选](steam-cdn-optimization.md)：双模式实现方案、开关行为和验证结果。

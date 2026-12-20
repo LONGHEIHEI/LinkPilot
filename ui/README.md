@@ -1,24 +1,27 @@
-# HypoMux CPUI UI (Phase 1)
+# HypoMux CPUI UI (Phase 1 + Phase 2)
 
-This directory contains the CPUI 0.4.0 Rust UI workspace: `hypomux-ipc`, the full Phase 1 `hypomux-ui` shell, and the Phase 0 evaluation PoC `hypomux-poc`. The shell replaces Wails + WebView2 with a CPU-rendered CPUI UI backed by the headless Go process in `desktop/internal/headless`.
+This directory contains the CPUI 0.4.0 Rust UI workspace: `hypomux-ipc`, the full `hypomux-ui` shell, and the Phase 0 evaluation PoC `hypomux-poc`. The shell replaces Wails + WebView2 with a CPU-rendered CPUI UI backed by the headless Go process in `desktop/internal/headless`.
 
-The Phase 1 report (protocol coverage, pages, productization, verification results and gaps) is in [`../docs/cpui-phase1.md`](../docs/cpui-phase1.md). Phase 0 measurements and the original design record are in [`../docs/cpui-phase0.md`](../docs/cpui-phase0.md).
+The Phase 1 report (protocol coverage, pages, productization, verification results and gaps) is in [`../docs/cpui-phase1.md`](../docs/cpui-phase1.md). Phase 2 adds native DWM materials, full-window CPU wallpaper, backend discovery, the CPUI installer layout/packaging/CI and helper entrypoints; see [`../docs/cpui-phase2.md`](../docs/cpui-phase2.md). Phase 0 measurements and the original design record are in [`../docs/cpui-phase0.md`](../docs/cpui-phase0.md).
 
 ## Workspace layout
 
 | Path | Purpose |
 | --- | --- |
 | `Cargo.toml`, `Cargo.lock` | Workspace and committed lockfile. CPUI crates are pinned to exactly `=0.4.0`. |
-| `crates/hypomux-ipc/` | JSON-RPC-over-JSONL stdio client, Phase 1 wire types, client-side validation (`IpcError::Validation`), `WriteQueue`, mock backend and integration tests. |
-| `crates/hypomux-ui/` | Phase 1 `hypomux-ui` application: 13 pages, custom title bar, collapsible sidebar, zh/en, light/dark, toasts/loading/empty/error states, event-driven refreshes, save queues, pagination, confirmations, native tray, single instance, `--silent`, GFM Markdown and QR. |
+| `crates/hypomux-ipc/` | JSON-RPC-over-JSONL stdio client, Phase 1 wire types, client-side validation (`IpcError::Validation`), `WriteQueue`, backend discovery (`HYPOMUX_BACKEND` + installer/dev layouts), mock backend and integration tests. |
+| `crates/hypomux-ui/` | `hypomux-ui` application: 13 pages, custom title bar, collapsible sidebar, zh/en, light/dark, toasts/loading/empty/error states, event-driven refreshes, save queues, pagination, confirmations, native tray, single instance, `--silent`, GFM Markdown, QR, native DWM material integration and CPU full-window wallpaper compositing. |
 | `crates/hypomux-poc/` | Standalone Phase 0 PoC: DWM backdrop, Markdown/GFM, QR, tray and Live2D research page. |
 | `target/` | Cargo build output (ignored by git). |
 
-The Go headless backend lives outside this workspace:
+The Go headless backend and CPUI packaging helpers live outside this workspace:
 
-- `desktop/cmd/hypomux-backend/` — entry point; logs to stderr, protocol frames on stdout.
+- `desktop/cmd/hypomux-backend/` — entry point; logs to stderr, protocol frames on stdout; also handles native helper flags `--run-update` and `--recover-network` for the CPUI installer/uninstaller/updater.
 - `desktop/internal/headless/` — stdio JSONL server, Phase 1 handlers/events and tests; reuses the real `desktop/internal/services` graph.
-- `desktop/bin/hypomux-backend.exe` — rebuilt backend binary.
+- `desktop/bin/hypomux-backend.exe` — rebuilt backend binary (ignored build output).
+- `desktop/cmd/hypomux-cpui-setup/` — dedicated CPUI installer/uninstaller transaction helper (`hypomux-cpui-setup.exe`) using `desktop/internal/setup` with `--layout cpui`.
+- `desktop/build/cpui/` — CPUI NSIS installer (`installer.nsi`), PowerShell packaging/staging script (`package.ps1`) and compile-time payload digest generator (`compute-payload-hashes.ps1`).
+- `.github/workflows/cpui.yml` — Windows CI for Go/Rust checks, builds, staging and optional NSIS compilation.
 
 ## Toolchain
 
@@ -33,31 +36,40 @@ The Go headless backend lives outside this workspace:
 From the repository root, PowerShell:
 
 ```powershell
-# 1. Go headless backend and tests.
+# 1. Go headless backend, CPUI helper, setup/packaging tests.
 Set-Location desktop
 gofmt -l cmd internal
-go vet ./internal/headless ./internal/services/... ./cmd/hypomux-backend
-go test ./internal/headless ./internal/services/... -count=1 -timeout 180s
+go vet ./internal/headless ./internal/services/... ./internal/setup/... ./internal/cpuipackaging ./cmd/...
+go test ./internal/headless ./internal/services/... ./internal/setup/... ./internal/cpuipackaging ./cmd/hypomux-backend ./cmd/hypomux-cpui-setup -count=1 -timeout 300s
 go build -o bin\hypomux-backend.exe ./cmd/hypomux-backend
+go build -o bin\hypomux-cpui-setup.exe ./cmd/hypomux-cpui-setup
 
 # 2. Rust workspace: fmt, lint, tests and release binaries.
 Set-Location ..\ui
-cargo fmt --check
-cargo clippy --workspace --all-targets
-cargo test --workspace
-cargo build --release
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo build --workspace --release --locked
+
+# 3. CPUI packaging plan/staging (temporary output; never installs software).
+Set-Location ..
+.\desktop\build\cpui\package.ps1 -OutputRoot "$env:TEMP\cpui-whatif" -WhatIf
+.\desktop\build\cpui\package.ps1 -OutputRoot "$env:TEMP\cpui-package" -AllowMissingMakensis
 ```
 
-Verified results: Rust 50 tests passed (7 IPC library, 10 IPC integration including the real Go backend vertical slice, 33 UI tests), `cargo fmt --check` and `cargo clippy --workspace --all-targets` clean; Go `headless` (10 tests) and `services` packages passed with clean `gofmt` and `go vet`.
+Verified results (Phase 2): Rust 72 tests passed (11 IPC library, 10 IPC integration including the real Go backend vertical slice, 51 UI unit tests), `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo build --workspace --release --locked` clean; Go `gofmt`/`go vet` clean and `internal/headless`, `internal/services/...`, `internal/setup/...`, `internal/cpuipackaging`, `cmd/hypomux-backend` tests passed. `package.ps1` staging/manifest/SHA-256/WhatIf/missing-`makensis` paths are covered by temporary-directory tests; `makensis` was not installed on this host so no installer `.exe` was compiled locally.
 
 Notes:
 
 - `go build ./...` inside `desktop/` currently fails on the pre-existing `//go:embed all:frontend/dist` in `desktop/main.go` because `desktop/frontend/dist` is not built in this repository state. The Wails entry point and old React frontend are preserved untouched and still require a frontend/Wails build.
 - Release outputs:
   - `desktop/bin/hypomux-backend.exe`
+  - `desktop/bin/hypomux-cpui-setup.exe` (CPUI installer helper)
   - `ui/target/release/hypomux-ui.exe`
   - `ui/target/release/hypomux-poc.exe`
   - `ui/target/release/hypomux-mock-backend.exe` (test fixture)
+- CPUI packaging (`desktop/build/cpui/package.ps1`) stages `hypomux-ui.exe`, `hypomux-backend.exe`, `hypomux-cpui-setup.exe`, `bin\hypomux-engine.exe`, `bin\sing-box.exe` and `bin\wintun.dll`, writes `cpui-package-manifest.json` + `SHA256SUMS.txt`, and compiles `HypoMux-CPUI-Setup-<version>.exe` (+ `.sha256`) only when `makensis` is already available. It never installs NSIS or system software, never downloads, and never runs the installer. `-WhatIf` creates no files; `-StagingOnly`/`-SkipInstaller` stop after staging; `-AllowMissingMakensis` keeps staging when NSIS is absent. Signing hooks: `-SignCommand`/`HYPOMUX_CPUI_SIGN_COMMAND`, `-SignInstallerCommand`/`HYPOMUX_CPUI_SIGN_INSTALLER_COMMAND`, reserved `HYPOMUX_CPUI_SIGN_CERTIFICATE`, `HYPOMUX_CPUI_SIGN_THUMBPRINT`, `HYPOMUX_CPUI_TIMESTAMP_SERVER`.
+- CPUI installer layout installs `hypomux-ui.exe` + `hypomux-backend.exe` (discoverable next to the UI) + `bin\{hypomux-engine.exe,sing-box.exe,wintun.dll}` + `uninstall.exe`, with desktop/start-menu shortcuts to `hypomux-ui.exe`. It reuses the existing Wails installer transaction/rollback, install-directory protection and upgrade network/Core recovery paths via `--layout cpui`; the existing Wails `project.nsi` and `HypoMux_Setup_<version>.exe` output remain unchanged.
 
 ## Running
 
@@ -72,7 +84,7 @@ Optional shell flags and environment variables:
 | Variable / flag | Used by | Meaning |
 | --- | --- | --- |
 | `--silent` | UI | Start with the main window hidden; tray or a second instance can show it. |
-| `HYPOMUX_BACKEND` | UI / tests | Absolute path to `hypomux-backend.exe`. If unset, the client searches next to the running executable, the repository `desktop/bin/` layout and the working directory. |
+| `HYPOMUX_BACKEND` | UI / tests | Absolute path to `hypomux-backend.exe`. If set, the path must exist (no fallback). If unset, the client searches next to the running executable (including a `backend/` subdirectory), the repository `desktop/bin/` layout, Cargo target directories and the working directory; failure reports all searched paths. |
 | `HYPOMUX_DATA_DIR` | Backend | Profile data directory for the reused HypoMux services. |
 | `HYPOMUX_IPC_DEBUG` | Client | When set, prints line-level IPC diagnostics to stderr. |
 | `HYPOMUX_UI_PAGE` | UI (debug) | Initial page: `overview`, `connections`, `blocked`, `routing`, `rulesets`, `diagnostics`, `health`, `mtu`, `nat`, `ai`, `settings`, `appearance`, `about` (aliases such as `home`, `tun`, `updates` are accepted). |
@@ -90,7 +102,8 @@ The debug selectors exist so automated screenshot runs can land on a given page/
 - **Tray tradeoff:** The native Windows tray menu is used instead of a borderless CPUI popup so popup positioning, focus, DPI and dismissal stay OS-managed while the window is hidden. The tradeoff is that tray visuals are system-styled and cannot show CPUI-rich live content; live status stays in the main window.
 - **Release notes and QR:** GFM Markdown (tables, strikethrough, task lists, code, quotes, lists, links, headings) is rendered for release notes with `pulldown-cmark` + CPUI `rich_text`/tables. The About page draws QR codes for the website and latest release URLs.
 - **Live2D:** Option A (WebView2 overlay + Cubism SDK) could not be executed/verified here. The About page ships a clearly labeled **Option C** pre-rendered sprite fallback card with no bundled sprite assets and no Live2D runtime.
-- **Appearance limitation:** material/panel/accent/wallpaper settings are validated and persisted; local PNG wallpapers can be decoded for an in-page preview (JPEG/BMP/WebP are validated and saved but not pixel-previewed). The CPUI 0.4.0 borderless shell does not compose native DWM Mica or a full-window wallpaper background.
+- **Native DWM material:** on Windows the shell obtains only its own main-window `HWND` via `Ui::window_handle()` and applies `DwmSetWindowAttribute` (`DWMWA_USE_IMMERSIVE_DARK_MODE`, `DWMWA_SYSTEMBACKDROP_TYPE`, `DWMWA_WINDOW_CORNER_PREFERENCE`, `DWMWA_BORDER_COLOR`) and `DwmExtendFrameIntoClientArea`. Materials: `solid`/`opaque`, `mica` (main window), `mica-alt`/`tabbed`, `acrylic`, `transparent`. Unsupported Windows builds or failing HRESULTs degrade Mica/Acrylic/Mica Alt to an opaque window with diagnostics shown on the Appearance page. RDP sessions may not composite these backdrops; visual acceptance is pending on a local desktop.
+- **Full-window wallpaper:** `appearance.snapshot` exposes a derived read-only `localBackgroundPath` (never persisted by `Save`/`ImportBackground`); the Rust shell decodes PNG/BMP locally and composites the wallpaper in CPU (cover/contain/fill, panel opacity, blur/frost). JPEG/WebP wallpapers are still validated/saved by the backend but are not pixel-decoded locally and show a limitation notice. Procedural backgrounds are available as fallback.
 
 ## IPC summary (protocol version 1)
 
@@ -120,12 +133,12 @@ This workspace is validated on a cloud host accessed over Remote Desktop (RDP). 
 - Keep the user-facing methods in the product, but in tests and integration validation use only mocks, fixtures, temporary data directories, read-only snapshots, invalid/no-op request parameters, or injectable service fakes. Do not call `engine.start/stop`, real TUN/WFP repair, real adapter/DNS/system-proxy/autostart writes, real firewall allow, or real updater/installer execution against the host from tests.
 - GUI smoke runs of `hypomux-ui.exe`/`hypomux-poc.exe`/tray must use ordinary windows only, close via normal WM_CLOSE/close button, never go fullscreen, never change system DPI/resolution, and never capture the keyboard/mouse in a way that locks the session.
 - Anything requiring real network mutation is explicitly “not tested on this host (cloud-host RDP safety constraint)” and must be validated later on an isolated test machine.
-- Current Phase 1 tests obey this: Go `phase1_test.go` uses a temporary data directory and only invalid/error paths for host-mutating methods; Rust `real_backend_vertical_slice` writes only to its temporary profile and performs read-only Phase 1 probes plus validation errors; mock tests never touch host networking. See section 7 of [`../docs/cpui-phase1.md`](../docs/cpui-phase1.md) for the full constraint list.
+- Current Phase 1/2 tests obey this: Go `phase1_test.go`, `layout_windows_test.go` and `internal/cpuipackaging` use temporary directories, fixtures and error paths; Rust `real_backend_vertical_slice` writes only to its temporary profile, mock tests never touch host networking, and DWM tests only exercise pure mappings/fallbacks. See section 7 of [`../docs/cpui-phase1.md`](../docs/cpui-phase1.md) and [`../docs/cpui-phase2.md`](../docs/cpui-phase2.md).
 
 ## Testing
 
-- Go: `go test ./internal/headless ./internal/services/... -count=1 -timeout 180s` covers Phase 0 and Phase 1 protocol behavior: handshake/pre-handshake guard, real service snapshots, blocked-domain mutations/events, errors/timeouts/cancel, shutdown, over-long line recovery, settings/appearance/host RPCs, routing/rule sets, diagnostics/NAT/MTU/AI, and `host.quit` ending `Serve` (10 tests in `internal/headless`; `phase1_test.go` adds 4 Phase 1 tests). `go vet` and `gofmt` are clean.
-- Rust: `cargo test --workspace` runs 7 IPC library tests (validation + queue), 10 IPC integration tests against the mock backend and the real Go backend (`real_backend_vertical_slice`), and 33 UI unit tests covering settings/DNS/appearance validators, routing/domain helpers, MTU/NAT/AI/MCP inputs, Markdown/GFM parsing, model decoding, formatting helpers, env/page parsing and queue behavior.
+- Go: `go test ./internal/headless ./internal/services/... ./internal/setup/... ./internal/cpuipackaging ./cmd/hypomux-backend ./cmd/hypomux-cpui-setup -count=1 -timeout 300s` covers Phase 0/1 protocol behavior, real service snapshots, appearance `localBackgroundPath` expose/strip, CPUI `--layout cpui` install plan/digest/cleanup/ValidateTarget, native helper flags, and packaging static/temporary-directory tests. `go vet` and `gofmt` are clean.
+- Rust: `cargo test --workspace --locked` runs 11 IPC library tests (validation, queue, backend discovery), 10 IPC integration tests against the mock backend and the real Go backend (`real_backend_vertical_slice`), and 51 UI unit tests covering settings/DNS/appearance validators, DWM material mapping/fallback/HRESULT, CPU wallpaper decode/compositing, backend-missing hints, routing/domain helpers, MTU/NAT/AI/MCP inputs, Markdown/GFM parsing, model decoding, formatting helpers, env/page parsing and queue behavior.
 
 ## Requirements and known gaps
 
@@ -133,5 +146,6 @@ This workspace is validated on a cloud host accessed over Remote Desktop (RDP). 
 - Live2D Option A is unverified; Option C is a labeled placeholder fallback without bundled sprite assets.
 - Interactive RDP checks for Chinese IME composition/candidates/Enter commit, real pointer/tray interaction, multi-DPI and screen-reader/high-contrast accessibility remain to be done in an interactive desktop session.
 - Destructive real-host operations (autostart writes, MTU apply/restore, WFP repair, firewall allow, real `host.openDirectory/openURL`, updater download/install, real profile wallpaper import) are covered by service/protocol tests but not manually exercised against a real host.
-- CPUI 0.4.0 does not render native DWM Mica or a full-window wallpaper in this shell; wallpapers are saved/validated with PNG-only page preview.
-- Wails comparison/build and installer/signing integration are outside this Phase 1 workspace; `desktop/frontend/dist` is still absent.
+- DWM Mica/Acrylic/Mica Alt and full-window wallpaper visual results are pending local-desktop visual acceptance; RDP may not composite DWM backdrops. PNG/BMP wallpapers are CPU-rendered; JPEG/WebP are saved/validated only with a UI notice.
+- CPUI NSIS installer compilation and real install/uninstall/upgrade/signing were not executed on this host (no `makensis`, RDP safety constraint); static installer/script/workflow tests and temporary staging tests passed. The CPUI installer artifact (`HypoMux-CPUI-Setup-<version>.exe`) is not yet wired into the existing signed Wails update channel, and the CPUI layout does not register the `HypoMuxCore` service because `engine/` service policy hardcodes `hypomux.exe`.
+- Wails comparison/build remains outside this workspace; `desktop/frontend/dist` is still absent and the Wails entry/old frontend/installer are preserved unchanged.

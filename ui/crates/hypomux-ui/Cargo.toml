@@ -20,3 +20,6 @@ pulldown-cmark.workspace = true
 qrcode.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

@@ -6,6 +6,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod appearance;
+mod dwm;
 mod markdown;
 mod models;
 mod pages;
@@ -18,10 +20,12 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use appearance::{AppearanceVisual, BackgroundSource};
 use cpui::{
     App, AppControl, Appearance, Bitmap, Color, IconName, Locale, Options, Theme, Ui, Waker, Window,
 };
 use cpui_desktop::{Acquired, SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu};
+use dwm::{DwmApplyReport, DwmPlan};
 use hypomux_ipc::{
     AdapterView, AppSettings, AppearanceDocument, AutostartStatus, BackendClient, BackendConfig,
     BackendEvent, BlockedDomainSnapshot, EngineSnapshot, EventNotification, HandshakeResult,
@@ -689,7 +693,12 @@ pub(crate) struct UiApp {
     lang_user_set: bool,
     dark: bool,
     applied_lang: Option<Lang>,
-    applied_dark: Option<bool>,
+    applied_theme_key: Option<String>,
+    applied_dwm_key: Option<String>,
+    dwm_report: Option<DwmApplyReport>,
+    background_cache_key: Option<String>,
+    background_bitmap: Option<Bitmap>,
+    background_notice: Option<String>,
     page: Page,
     last_loaded_page: Option<Page>,
     compact_nav: bool,
@@ -702,6 +711,7 @@ pub(crate) struct UiApp {
     handshake: Option<HandshakeResult>,
     backend_pid: Option<u32>,
     backend_error: Option<String>,
+    backend_not_found: Option<Vec<String>>,
     backend_closed: Option<String>,
     connect_ms: Option<u64>,
     inflight: HashSet<LoadKind>,
@@ -889,8 +899,31 @@ pub(crate) fn apply_appearance_form_to_base(
     map.insert("backgroundSource".into(), json!(background));
     if background != "local" {
         map.remove("localBackgroundUrl");
+        map.remove("localBackgroundPath");
+        map.remove("localBackgroundMime");
     }
     Value::Object(map)
+}
+
+/// Decodes a local wallpaper preview from the stored path (native CPUI path)
+/// or a data URL edit. JPEG/WebP require a codec not bundled in CPUI 0.4.0 and
+/// return `None`; the Appearance page shows the placeholder notice.
+pub(crate) fn appearance_preview_bitmap(base: &Value) -> Option<Bitmap> {
+    let path_bytes = base
+        .get("localBackgroundPath")
+        .and_then(Value::as_str)
+        .and_then(|path| appearance::read_local_wallpaper_file(path).ok().flatten());
+    let data_bytes = if path_bytes.is_none() {
+        base.get("localBackgroundUrl")
+            .and_then(Value::as_str)
+            .filter(|url| url.trim_start().starts_with("data:"))
+            .and_then(|url| appearance::decode_data_url_bytes(url).ok())
+    } else {
+        None
+    };
+    let bytes = path_bytes.or(data_bytes)?;
+    let decoded = appearance::decode_image(&bytes).ok()?;
+    Bitmap::from_rgba(decoded.width, decoded.height, decoded.rgba)
 }
 
 impl UiApp {
@@ -911,7 +944,12 @@ impl UiApp {
             lang_user_set,
             dark,
             applied_lang: None,
-            applied_dark: None,
+            applied_theme_key: None,
+            applied_dwm_key: None,
+            dwm_report: None,
+            background_cache_key: None,
+            background_bitmap: None,
+            background_notice: None,
             page,
             last_loaded_page: None,
             compact_nav: false,
@@ -923,6 +961,7 @@ impl UiApp {
             handshake: None,
             backend_pid: None,
             backend_error: None,
+            backend_not_found: None,
             backend_closed: None,
             connect_ms: None,
             inflight: HashSet::new(),
@@ -1101,6 +1140,7 @@ impl UiApp {
         self.handshake = None;
         self.backend_pid = None;
         self.backend_error = None;
+        self.backend_not_found = None;
         self.backend_closed = None;
         self.connect_ms = None;
         self.inflight.clear();
@@ -1157,6 +1197,7 @@ impl UiApp {
         self.appearance = None;
         self.appearance_err = None;
         self.appearance_preview = None;
+        self.clear_appearance_render_cache();
         self.ai_config = None;
         self.ai_config_err = None;
         self.ai_models.clear();
@@ -1180,6 +1221,10 @@ impl UiApp {
         let config = match BackendConfig::from_env() {
             Ok(config) => config,
             Err(error) => {
+                self.backend_not_found = match &error {
+                    IpcError::BackendNotFound { searched } => Some(searched.clone()),
+                    _ => None,
+                };
                 self.backend_error = Some(describe_error(&error));
                 return;
             }
@@ -1192,6 +1237,7 @@ impl UiApp {
                 self.handshake = Some(client.handshake().clone());
                 self.backend_pid = Some(client.pid());
                 self.backend_error = None;
+                self.backend_not_found = None;
                 self.backend_closed = None;
                 self.client = Some(client);
                 let tx = self.tx.clone();
@@ -1216,6 +1262,10 @@ impl UiApp {
                 self.refresh_all();
             }
             Err(error) => {
+                self.backend_not_found = match &error {
+                    IpcError::BackendNotFound { searched } => Some(searched.clone()),
+                    _ => None,
+                };
                 self.backend_error = Some(describe_error(&error));
             }
         }
@@ -1539,12 +1589,97 @@ impl UiApp {
     }
 
     fn refresh_appearance_preview(&mut self) {
-        let url = self
-            .appearance_base
-            .get("localBackgroundUrl")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        self.appearance_preview = decode_png_data_url(url).ok();
+        self.appearance_preview = appearance_preview_bitmap(&self.appearance_base);
+    }
+
+    fn current_appearance_visual(&self) -> AppearanceVisual {
+        let sha = self
+            .appearance
+            .as_ref()
+            .and_then(|doc| doc.background_sha256.as_deref());
+        AppearanceVisual::from_value(&self.appearance_base, sha)
+    }
+
+    fn clear_appearance_render_cache(&mut self) {
+        self.applied_theme_key = None;
+        self.applied_dwm_key = None;
+        self.dwm_report = None;
+        self.background_cache_key = None;
+        self.background_bitmap = None;
+        self.background_notice = None;
+    }
+
+    /// Renders the full-window wallpaper once per visual/size change. Returns
+    /// `(bitmap, notice)` where notice explains a local-file decode fallback.
+    fn render_wallpaper_bitmap(
+        &self,
+        visual: &AppearanceVisual,
+        width: u32,
+        height: u32,
+        dark: bool,
+        scale_factor: f32,
+    ) -> Result<(Bitmap, Option<String>), String> {
+        let mut notice = None;
+        let pixels = match visual.background_source {
+            BackgroundSource::Local => {
+                let data_url = self
+                    .appearance_base
+                    .get("localBackgroundUrl")
+                    .and_then(Value::as_str)
+                    .filter(|url| url.trim_start().starts_with("data:"));
+                let bytes = if let Some(path) = visual.wallpaper_path.as_deref() {
+                    match appearance::read_local_wallpaper_file(path) {
+                        Ok(Some(bytes)) => Some(bytes),
+                        Ok(None) => None,
+                        Err(error) => {
+                            notice = Some(error);
+                            None
+                        }
+                    }
+                } else if let Some(url) = data_url {
+                    match appearance::decode_data_url_bytes(url) {
+                        Ok(bytes) => Some(bytes),
+                        Err(error) => {
+                            notice = Some(error);
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
+                match bytes {
+                    Some(bytes) => match appearance::decode_image(&bytes) {
+                        Ok(decoded) => appearance::render_wallpaper(
+                            &decoded,
+                            width,
+                            height,
+                            visual,
+                            dark,
+                            scale_factor,
+                        ),
+                        Err(error) => {
+                            notice = Some(format!(
+                                "{error}；已改用程序化背景回退 / using procedural fallback"
+                            ));
+                            appearance::procedural_wallpaper(visual, width, height, dark)
+                        }
+                    },
+                    None => {
+                        if notice.is_none() {
+                            notice = Some(
+                                "未找到本地壁纸文件，已使用程序化背景回退 / local wallpaper file missing; using procedural fallback"
+                                    .into(),
+                            );
+                        }
+                        appearance::procedural_wallpaper(visual, width, height, dark)
+                    }
+                }
+            }
+            _ => appearance::procedural_wallpaper(visual, width, height, dark),
+        };
+        let bitmap = Bitmap::from_rgba(width, height, pixels)
+            .ok_or_else(|| "无法创建壁纸位图 / could not create wallpaper bitmap".to_string())?;
+        Ok((bitmap, notice))
     }
 
     fn apply_appearance_payload(&mut self, payload: &str) -> Result<(), String> {
@@ -1589,6 +1724,7 @@ impl UiApp {
             background_sha256,
         });
         self.appearance_base = base;
+        self.clear_appearance_render_cache();
         self.sync_appearance_form_from_base();
         self.refresh_appearance_preview();
         Ok(())
@@ -2961,6 +3097,11 @@ impl UiApp {
             ui.alert(error)
                 .title(tr(lang, "无法启动后端", "Backend failed to start"))
                 .danger();
+            if let Some(searched) = &self.backend_not_found {
+                ui.alert(backend_not_found_hint(lang, searched))
+                    .title(tr(lang, "缺少后端可执行文件", "Backend executable missing"))
+                    .warning();
+            }
             if ui.button(tr(lang, "重试连接", "Retry")).primary().clicked() {
                 if let Some(waker) = self.waker.clone() {
                     self.reset_backend_state();
@@ -3045,13 +3186,74 @@ impl UiApp {
 impl App for UiApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.poll_messages();
-        if self.applied_dark != Some(self.dark) {
-            ui.set_appearance(if self.dark {
+        let visual = self.current_appearance_visual();
+        let dark = visual.effective_dark(self.dark);
+        let plan = DwmPlan::new(visual.material, dark, visual.accent_rgb);
+        let plan_key = plan.key();
+        if self.applied_dwm_key.as_deref() != Some(plan_key.as_str()) {
+            let report = dwm::apply(ui, &plan);
+            self.dwm_report = Some(report);
+            self.applied_dwm_key = Some(plan_key);
+        }
+        dwm::enforce_borderless(ui);
+        let effective_material = self
+            .dwm_report
+            .as_ref()
+            .map(|report| report.effective)
+            .unwrap_or(visual.material);
+        let wallpaper_active = visual.has_wallpaper_layer();
+        let theme_key = format!(
+            "{:?}|{}|{}|{}",
+            visual,
+            dark,
+            effective_material.as_str(),
+            wallpaper_active
+        );
+        if self.applied_theme_key.as_deref() != Some(theme_key.as_str()) {
+            ui.set_appearance(if dark {
                 Appearance::Dark
             } else {
                 Appearance::Light
             });
-            self.applied_dark = Some(self.dark);
+            ui.set_theme(appearance::build_theme(
+                &visual,
+                dark,
+                effective_material,
+                wallpaper_active,
+            ));
+            self.applied_theme_key = Some(theme_key);
+        }
+        let (win_w, win_h) = ui.window_size();
+        let scale_factor = ui.scale_factor();
+        if wallpaper_active {
+            let mut render_w = ((win_w.max(1.0) * scale_factor).round() as u32).max(1);
+            let mut render_h = ((win_h.max(1.0) * scale_factor).round() as u32).max(1);
+            let cap = (2560.0 / render_w as f32)
+                .min(1600.0 / render_h as f32)
+                .min(1.0);
+            if cap < 1.0 {
+                render_w = ((render_w as f32 * cap).round() as u32).max(1);
+                render_h = ((render_h as f32 * cap).round() as u32).max(1);
+            }
+            let bg_key = visual.background_key(render_w, render_h, dark, effective_material);
+            if self.background_cache_key.as_deref() != Some(bg_key.as_str()) {
+                self.background_cache_key = Some(bg_key);
+                match self.render_wallpaper_bitmap(&visual, render_w, render_h, dark, scale_factor)
+                {
+                    Ok((bitmap, notice)) => {
+                        self.background_bitmap = Some(bitmap);
+                        self.background_notice = notice;
+                    }
+                    Err(error) => {
+                        self.background_bitmap = None;
+                        self.background_notice = Some(error);
+                    }
+                }
+            }
+        } else if self.background_cache_key.is_some() {
+            self.background_cache_key = None;
+            self.background_bitmap = None;
+            self.background_notice = None;
         }
         if self.applied_lang != Some(self.lang) {
             ui.set_locale(if self.lang == Lang::Zh {
@@ -3066,15 +3268,30 @@ impl App for UiApp {
             let page = self.page;
             self.load_page(page);
         }
-        ui.column().fill().children(|ui| {
-            self.title_bar(ui);
-            ui.row().fill().children(|ui| {
-                self.sidebar(ui);
-                ui.column().fill().w_fill().children(|ui| {
-                    ui.scroll().fill().p(22).gap(14).children(|ui| {
-                        ui.column().w_fill().gap(14).children(|ui| {
-                            self.page_banner(ui);
-                            self.render_page(ui);
+        let wallpaper_bitmap = if wallpaper_active {
+            self.background_bitmap.clone()
+        } else {
+            None
+        };
+        let root_bg = if wallpaper_bitmap.is_some() {
+            Color::hex(0).alpha(0.0)
+        } else {
+            ui.theme().background
+        };
+        ui.stack().fill().bg(root_bg).children(|ui| {
+            if let Some(bitmap) = &wallpaper_bitmap {
+                ui.image(bitmap).alt("HypoMux wallpaper").size(win_w, win_h);
+            }
+            ui.column().size(win_w, win_h).children(|ui| {
+                self.title_bar(ui);
+                ui.row().fill().children(|ui| {
+                    self.sidebar(ui);
+                    ui.column().fill().w_fill().children(|ui| {
+                        ui.scroll().fill().p(22).gap(14).children(|ui| {
+                            ui.column().w_fill().gap(14).children(|ui| {
+                                self.page_banner(ui);
+                                self.render_page(ui);
+                            });
                         });
                     });
                 });
@@ -3253,6 +3470,7 @@ fn main() -> Result<(), cpui::Error> {
         .min_size(940, 620)
         .centered()
         .decorations(false)
+        .transparent(true)
         .visible(!silent)
         .themes(light_theme(), dark_theme())
         .app_id(APP_ID);
@@ -3341,6 +3559,8 @@ mod tests {
         assert_eq!(updated["presetId"], "windows-mica");
         assert_eq!(updated["customVendorKey"]["keep"], true);
         assert!(updated.get("localBackgroundUrl").is_none());
+        assert!(updated.get("localBackgroundPath").is_none());
+        assert!(updated.get("localBackgroundMime").is_none());
         let local = apply_appearance_form_to_base(
             &base,
             "windows-mica",
@@ -3369,6 +3589,176 @@ mod tests {
         assert_eq!(app.appearance_preset, "windows-mica");
         assert_eq!(app.appearance_accent, "purple");
         assert!(app.apply_appearance_payload("{bad json").is_err());
+    }
+
+    #[test]
+    fn appearance_payload_updates_visual_and_clears_render_caches() {
+        let mut app = UiApp::new(None, None);
+        app.applied_theme_key = Some("old-theme".into());
+        app.applied_dwm_key = Some("old-dwm".into());
+        app.dwm_report = Some(DwmApplyReport::noop(
+            dwm::WindowMaterial::Opaque,
+            "test",
+            "cached",
+        ));
+        app.background_cache_key = Some("old-wallpaper".into());
+        app.background_bitmap = Some(Bitmap::from_rgba(1, 1, vec![1, 2, 3, 255]).unwrap());
+        app.background_notice = Some("old notice".into());
+
+        app.apply_appearance_payload(
+            r##"{
+                "version": 3,
+                "settings": {
+                    "presetId": "windows-mica",
+                    "mode": "dark",
+                    "material": "acrylic",
+                    "panelMaterial": "blur",
+                    "panelOpacity": 88,
+                    "panelBlur": 16,
+                    "accentPreset": "custom",
+                    "customAccent": "#336699",
+                    "backgroundSource": "local"
+                },
+                "background_file": "background-abc.png",
+                "background_sha256": "abc"
+            }"##,
+        )
+        .unwrap();
+        assert!(app.applied_theme_key.is_none());
+        assert!(app.applied_dwm_key.is_none());
+        assert!(app.dwm_report.is_none());
+        assert!(app.background_cache_key.is_none());
+        assert!(app.background_bitmap.is_none());
+        assert!(app.background_notice.is_none());
+
+        let visual = app.current_appearance_visual();
+        assert!(visual.effective_dark(false));
+        assert_eq!(visual.material.as_str(), "acrylic");
+        assert_eq!(visual.accent_rgb, 0x336699);
+        assert!((visual.panel_opacity - 0.88).abs() < 1e-5);
+        assert_eq!(visual.panel_blur, 16.0);
+        assert!(visual.has_wallpaper_layer());
+        assert_eq!(visual.wallpaper_sha.as_deref(), Some("abc"));
+        let theme = crate::appearance::build_theme(
+            &visual,
+            true,
+            dwm::WindowMaterial::Acrylic,
+            visual.has_wallpaper_layer(),
+        );
+        assert_eq!(theme.accent, cpui::Color::hex(0x336699));
+        assert!((theme.surface.a - 0.88).abs() < 1e-5);
+        // Wallpaper layer keeps the root opaque; DWM only shows through behind it.
+        assert!(theme.background.a > 0.99);
+
+        let key = visual.background_key(800, 600, true, dwm::WindowMaterial::Acrylic);
+        let same = app.current_appearance_visual();
+        assert_eq!(
+            key,
+            same.background_key(800, 600, true, dwm::WindowMaterial::Acrylic)
+        );
+        assert_ne!(
+            key,
+            visual.background_key(800, 600, true, dwm::WindowMaterial::Opaque)
+        );
+        assert_ne!(
+            key,
+            visual.background_key(800, 600, true, dwm::WindowMaterial::Mica)
+        );
+    }
+
+    #[test]
+    fn wallpaper_render_decodes_stored_png_and_keeps_unsupported_fallbacks_visible() {
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAALSURBVBhXY2AAAgAABQABqtXIUQAAAABJRU5ErkJggg==";
+        let root = std::env::temp_dir().join(format!(
+            "hypomux-ui-wallpaper-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let png_path = root.join("wall.png");
+        std::fs::write(&png_path, base64_decode(png).unwrap()).unwrap();
+        let jpeg_path = root.join("wall.jpg");
+        std::fs::write(&jpeg_path, [0xff, 0xd8, 0xff, 0xe0, 0, 0]).unwrap();
+
+        let mut app = UiApp::new(None, None);
+        app.appearance_base = json!({
+            "backgroundSource": "local",
+            "localBackgroundPath": png_path.to_string_lossy(),
+            "backgroundOverlay": 0,
+            "backgroundBlur": 0,
+            "backgroundBrightness": 100,
+            "backgroundSaturation": 100,
+            "backgroundContrast": 100
+        });
+        let visual = app.current_appearance_visual();
+        assert!(visual.has_wallpaper_layer());
+        let (bitmap, notice) = app
+            .render_wallpaper_bitmap(&visual, 8, 8, false, 1.0)
+            .unwrap();
+        assert_eq!(bitmap.size(), (8, 8));
+        assert!(notice.is_none());
+        assert!(bitmap
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel[3] == 255));
+        let preview = appearance_preview_bitmap(&app.appearance_base).expect("png preview");
+        assert_eq!(preview.size(), (1, 1));
+
+        app.appearance_base = json!({
+            "backgroundSource": "local",
+            "localBackgroundPath": jpeg_path.to_string_lossy()
+        });
+        assert!(appearance_preview_bitmap(&app.appearance_base).is_none());
+        let visual = app.current_appearance_visual();
+        let (bitmap, notice) = app
+            .render_wallpaper_bitmap(&visual, 8, 8, false, 1.0)
+            .unwrap();
+        assert_eq!(bitmap.size(), (8, 8));
+        let notice = notice.expect("jpeg notice");
+        assert!(notice.contains("JPEG"));
+        assert!(notice.contains("fallback"));
+
+        let missing = root.join("missing.png");
+        app.appearance_base = json!({
+            "backgroundSource": "local",
+            "localBackgroundPath": missing.to_string_lossy()
+        });
+        let visual = app.current_appearance_visual();
+        let (_, notice) = app
+            .render_wallpaper_bitmap(&visual, 8, 8, false, 1.0)
+            .unwrap();
+        assert!(notice.expect("missing notice").contains("missing"));
+
+        // Data URL path (before the backend has persisted the upload).
+        app.appearance_base = json!({
+            "backgroundSource": "local",
+            "localBackgroundUrl": format!("data:image/png;base64,{png}")
+        });
+        assert!(appearance_preview_bitmap(&app.appearance_base).is_some());
+        let visual = app.current_appearance_visual();
+        let (bitmap, notice) = app
+            .render_wallpaper_bitmap(&visual, 6, 4, true, 1.0)
+            .unwrap();
+        assert_eq!(bitmap.size(), (6, 4));
+        assert!(notice.is_none());
+
+        app.appearance_base = json!({
+            "backgroundSource": "local",
+            "localBackgroundUrl": "data:image/jpeg;base64,/9j/4AAQ"
+        });
+        assert!(appearance_preview_bitmap(&app.appearance_base).is_none());
+        let visual = app.current_appearance_visual();
+        let (_, notice) = app
+            .render_wallpaper_bitmap(&visual, 6, 4, false, 1.0)
+            .unwrap();
+        assert!(notice.expect("jpeg data URL notice").contains("JPEG"));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

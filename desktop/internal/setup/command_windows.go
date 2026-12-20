@@ -35,11 +35,17 @@ func Run(args []string, out io.Writer) int {
 	payload := fs.String("payload", "", "staged installer payload")
 	digests := fs.String("payload-sha256", "", "expected staged payload SHA-256 digests")
 	previous := fs.String("previous-dir", "", "previous desktop directory")
+	layoutFlag := fs.String("layout", LayoutWails, "install layout: wails or cpui")
 	if e := fs.Parse(args[1:]); e != nil {
 		return 2
 	}
 	if *scope != "machine" && *scope != "user" {
 		fmt.Fprintln(out, "invalid install scope")
+		return 2
+	}
+	layout, e := normalizeLayout(*layoutFlag)
+	if e != nil {
+		fmt.Fprintln(out, e)
 		return 2
 	}
 	machine := *scope == "machine"
@@ -85,14 +91,14 @@ func Run(args []string, out io.Writer) int {
 		return 1
 	}
 	defer windows.ReleaseMutex(mutex)
-	platform := windowsPlatform{machine: machine, coreBin: filepath.Join(appRoot, "Core", "bin")}
+	platform := windowsPlatform{machine: machine, coreBin: filepath.Join(appRoot, "Core", "bin"), layout: layout}
 	t := Transaction{Root: root, Platform: platform}
 	switch args[0] {
 	case "recover":
 		e = t.Recover()
 	case "begin":
 		var items []Item
-		if e = verifyPayloadIntegrity(*payload, *digests, machine); e == nil {
+		if e = verifyPayloadIntegrityLayout(*payload, *digests, machine, layout); e == nil {
 			items, e = makePlan(*install, *payload, platform)
 		}
 		if e == nil {
@@ -160,7 +166,19 @@ func cleanupPrevious(previous, current string, p windowsPlatform) error {
 	} else if err != nil {
 		return err
 	}
-	names := []string{"hypomux.exe", "uninstall.exe", filepath.Join("bin", "hypomux-engine.exe"), filepath.Join("bin", "sing-box.exe"), filepath.Join("bin", "wintun.dll"), filepath.Join("bin", "libcronet.dll")}
+	// Exact-file cleanup for a moved installation. The previous directory may
+	// belong to either layout (migration Wails <-> CPUI), so remove only the
+	// known owned names rather than guessing from the current layout.
+	names := []string{
+		"uninstall.exe",
+		"hypomux.exe",
+		"hypomux-ui.exe",
+		"hypomux-backend.exe",
+		filepath.Join("bin", "hypomux-engine.exe"),
+		filepath.Join("bin", "sing-box.exe"),
+		filepath.Join("bin", "wintun.dll"),
+		filepath.Join("bin", "libcronet.dll"),
+	}
 	for _, name := range names {
 		path := filepath.Join(previous, name)
 		if err = p.ValidateTarget(path); err != nil {
@@ -201,10 +219,19 @@ func makePlan(install, payload string, p windowsPlatform) ([]Item, error) {
 	if filepath.Dir(install) == install {
 		return nil, errors.New("cannot install in drive root")
 	}
-	items := []Item{{filepath.Join(install, "hypomux.exe"), filepath.Join(payload, "hypomux.exe")}, {filepath.Join(install, "uninstall.exe"), ""}}
-	if info, e := os.Stat(items[0].Source); e != nil || info.Size() == 0 {
-		return nil, errors.New("desktop payload missing or empty")
+	desktopNames := []string{"hypomux.exe"}
+	if p.installLayout() == LayoutCPUI {
+		desktopNames = []string{"hypomux-ui.exe", "hypomux-backend.exe"}
 	}
+	var items []Item
+	for _, name := range desktopNames {
+		source := filepath.Join(payload, name)
+		if info, e := os.Stat(source); e != nil || info.Size() == 0 {
+			return nil, fmt.Errorf("desktop payload missing or empty: %s", name)
+		}
+		items = append(items, Item{filepath.Join(install, name), source})
+	}
+	items = append(items, Item{filepath.Join(install, "uninstall.exe"), ""})
 	// libcronet.dll is no longer shipped: only sing-box's naive outbound loads it,
 	// and HypoMux never configures one. Uninstall and old-layout cleanup still
 	// remove copies left by earlier versions.
