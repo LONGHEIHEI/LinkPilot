@@ -2865,6 +2865,7 @@ impl UiApp {
                 .ghost()
                 .tab_stop(false)
                 .tooltip(tooltip)
+                .aria_label(label)
                 .clicked()
         };
         ui.row()
@@ -2978,10 +2979,10 @@ impl UiApp {
                 }
                 if ui
                     .button(if lang == Lang::Zh { "EN" } else { "中" })
-                    .small()
                     .ghost()
                     .tab_stop(false)
                     .tooltip(tr(lang, "切换语言", "Switch language"))
+                    .aria_label(tr(lang, "切换语言", "Switch language"))
                     .clicked()
                 {
                     self.lang = lang.toggle();
@@ -3024,7 +3025,8 @@ impl UiApp {
                     .ghost()
                     .tab_stop(false)
                     .maximize_button()
-                    .tooltip(max_label);
+                    .tooltip(max_label)
+                    .aria_label(max_label);
                 if max_button.clicked() {
                     ui.set_window_maximized(!maximized);
                 }
@@ -3077,7 +3079,8 @@ impl UiApp {
                                     .ghost()
                                     .w_fill()
                                     .tab_stop(true)
-                                    .tooltip(page.label(lang));
+                                    .tooltip(page.label(lang))
+                                    .aria_label(page.label(lang));
                                 if button.clicked() && target != page {
                                     target = page;
                                 }

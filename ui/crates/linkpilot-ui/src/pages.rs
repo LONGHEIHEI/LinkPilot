@@ -8,11 +8,12 @@ use cpui::{IconName, TableColumn, Tone, Ui};
 use linkpilot_ipc::{BlockedDomainEntry, RoutingRule};
 use serde_json::{json, Value};
 
-pub(crate) use crate::design::{alert_error, field_label, loading_row};
 use crate::design::{
-    danger_button_theme, disabled_button_theme, empty_state, group_surface, group_surface_with,
-    meta_pair, notice, page_header_with, stat_tile, status_text,
+    action_row, action_row_end, danger_button_theme, disabled_button_theme, empty_state,
+    group_surface, group_surface_with, meta_pair, notice, notice_with_detail, page_header_with,
+    stat_tile, status_text,
 };
+pub(crate) use crate::design::{alert_error, field_label, loading_row};
 use crate::models::*;
 use crate::util::*;
 use crate::{LoadKind, OpTag, UiApp};
@@ -119,13 +120,12 @@ impl UiApp {
             page,
             tr(
                 lang,
-                "总览引擎状态、调度策略与连接概况",
-                "Engine status, scheduling strategy and connection overview",
+                "引擎状态、调度与连接概览",
+                "Engine status, scheduling and connections",
             ),
             |ui| {
                 if ui
                     .button(tr(lang, "刷新", "Refresh"))
-                    .small()
                     .ghost()
                     .icon(IconName::Refresh)
                     .clicked()
@@ -249,8 +249,8 @@ impl UiApp {
                         None,
                         tr(
                             lang,
-                            "引擎服务当前不可用（可能正在切换模式或后端未启用引擎）。",
-                            "The engine service is unavailable (mode switch in progress or engine disabled).",
+                            "引擎服务当前不可用（可能正在切换模式）。",
+                            "Engine service unavailable (mode switch may be in progress).",
                         ),
                     );
                 } else {
@@ -432,7 +432,6 @@ impl UiApp {
                 ui.spacer();
                 if ui
                     .button(tr(lang, "刷新网卡", "Refresh adapters"))
-                    .small()
                     .ghost()
                     .icon(IconName::Refresh)
                     .clicked()
@@ -465,11 +464,16 @@ impl UiApp {
                 });
                 ui.text(tr(
                     lang,
-                    "加权（权重用于当前活跃网卡）",
-                    "Weighted (applies per-adapter weights)",
+                    "加权（按活跃网卡权重）",
+                    "Weighted (per-adapter weights)",
                 ))
                 .text_sm()
-                .text_color(weighted_color);
+                .text_color(weighted_color)
+                .tooltip(tr(
+                    lang,
+                    "加权策略按当前活跃网卡的权重分配流量。",
+                    "Weighted strategy distributes traffic by the weights of active adapters.",
+                ));
             });
             ui.separator();
             if self.adapters.is_empty() {
@@ -545,56 +549,51 @@ impl UiApp {
                     }
                 }
                 ui.separator();
-                ui.row()
-                    .w_fill()
-                    .gap(8)
-                    .items_center()
-                    .flex_wrap()
-                    .children(|ui| {
-                        if ui
-                            .button(tr(lang, "保存调度", "Save scheduling"))
-                            .primary()
-                            .icon(IconName::Save)
-                            .clicked()
-                        {
-                            let strategy_id = STRATEGIES[strategy_index].0.to_string();
-                            let mut mode_value = mode.clone();
-                            if mode_value != "proxy" && mode_value != "tun" {
-                                mode_value = "tun".into();
-                            }
-                            let adapters = self.adapters.clone();
-                            self.start_op(OpTag::EngineSaveScheduling {
-                                mode: mode_value,
-                                strategy: Some(strategy_id),
-                                adapters,
-                            });
+                action_row(ui, |ui| {
+                    if ui
+                        .button(tr(lang, "保存调度", "Save scheduling"))
+                        .primary()
+                        .icon(IconName::Save)
+                        .clicked()
+                    {
+                        let strategy_id = STRATEGIES[strategy_index].0.to_string();
+                        let mut mode_value = mode.clone();
+                        if mode_value != "proxy" && mode_value != "tun" {
+                            mode_value = "tun".into();
                         }
-                        if ui
-                            .button(tr(lang, "保存网卡选择", "Save adapter selection"))
-                            .clicked()
-                        {
-                            let strategy_id = STRATEGIES[strategy_index].0.to_string();
-                            let weighted_flag = strategy_id == "weighted";
-                            let mut mode_value = mode.clone();
-                            if mode_value != "proxy" && mode_value != "tun" {
-                                mode_value = "tun".into();
-                            }
-                            let adapters = self.adapters.clone();
-                            self.start_op(OpTag::AdapterSaveSelection {
-                                mode: mode_value,
-                                weighted: weighted_flag,
-                                strategy: Some(strategy_id),
-                                adapters,
-                            });
+                        let adapters = self.adapters.clone();
+                        self.start_op(OpTag::EngineSaveScheduling {
+                            mode: mode_value,
+                            strategy: Some(strategy_id),
+                            adapters,
+                        });
+                    }
+                    if ui
+                        .button(tr(lang, "保存网卡选择", "Save adapter selection"))
+                        .clicked()
+                    {
+                        let strategy_id = STRATEGIES[strategy_index].0.to_string();
+                        let weighted_flag = strategy_id == "weighted";
+                        let mut mode_value = mode.clone();
+                        if mode_value != "proxy" && mode_value != "tun" {
+                            mode_value = "tun".into();
                         }
-                        ui.text(tr(
-                            lang,
-                            "修改会保留为草稿，保存时提交后端持久化。",
-                            "Edits stay as a local draft until saved to the backend.",
-                        ))
-                        .text_sm()
-                        .muted();
-                    });
+                        let adapters = self.adapters.clone();
+                        self.start_op(OpTag::AdapterSaveSelection {
+                            mode: mode_value,
+                            weighted: weighted_flag,
+                            strategy: Some(strategy_id),
+                            adapters,
+                        });
+                    }
+                    ui.text(tr(
+                        lang,
+                        "修改先保留为草稿，保存后写入后端。",
+                        "Edits stay in a local draft until saved.",
+                    ))
+                    .text_sm()
+                    .muted();
+                });
             }
         });
 
@@ -641,21 +640,37 @@ impl UiApp {
                             }
                         });
                         if let Some(error) = &self.tray_error {
-                            ui.text(error.clone()).text_sm().muted();
+                            notice_with_detail(
+                                ui,
+                                lang,
+                                Tone::Warning,
+                                Some(tr(lang, "托盘错误", "Tray error")),
+                                tr(lang, "展开详情查看原因。", "Open Details for the cause."),
+                                error,
+                            );
                         }
                         if let Some(tray) = &self.tray_status {
                             kv(ui, tr(lang, "托盘阶段", "Tray phase"), tray.phase.clone());
                             kv(ui, tr(lang, "托盘模式", "Tray mode"), tray.mode.clone());
                         } else if let Some(error) = &self.tray_status_err {
-                            ui.text(error.clone()).text_sm().muted();
+                            notice_with_detail(
+                                ui,
+                                lang,
+                                Tone::Warning,
+                                Some(tr(lang, "托盘状态错误", "Tray status error")),
+                                tr(lang, "展开详情查看原因。", "Open Details for the cause."),
+                                error,
+                            );
                         }
-                        ui.text(tr(
-                            lang,
-                            "CPUI 主窗口无边框；托盘使用系统原生命令菜单（显示/启动/停止/退出），不模拟圆角弹出面板。",
-                            "The CPUI window is borderless; the tray uses a native system command menu (show/start/stop/quit) instead of a simulated rounded popup.",
-                        ))
-                        .text_sm()
-                        .muted();
+                        ui.collapsible(tr(lang, "托盘行为说明", "Tray behavior")).children(|ui| {
+                            ui.text(tr(
+                                lang,
+                                "CPUI 主窗口无边框；托盘使用系统原生命令菜单（显示/启动/停止/退出），不模拟圆角弹出面板。",
+                                "The CPUI window is borderless; the tray uses a native system command menu (show/start/stop/quit) instead of a simulated rounded popup.",
+                            ))
+                            .text_sm()
+                            .muted();
+                        });
                     },
                 );
                 group_surface_with(
@@ -685,8 +700,8 @@ impl UiApp {
                         } else {
                             loading_row(ui, lang);
                         }
-                        ui.row().gap(8).items_center().children(|ui| {
-                            if ui.button(tr(lang, "Ping", "Ping")).small().clicked() {
+                        ui.row().gap(8).items_center().flex_wrap().children(|ui| {
+                            if ui.button(tr(lang, "Ping", "Ping")).clicked() {
                                 self.start_load(LoadKind::Ping);
                             }
                             if let Some(ms) = self.latencies.get(&LoadKind::Ping) {
@@ -714,8 +729,8 @@ impl UiApp {
             page,
             tr(
                 lang,
-                "查看引擎当前活动连接，可按进程、目标或出站过滤",
-                "Inspect live engine connections with process, target and outbound filters",
+                "查看活动连接，按进程、目标或出站过滤",
+                "Live connections filtered by process, target or outbound",
             ),
             |ui| {
                 if ui
@@ -901,8 +916,8 @@ impl UiApp {
             page,
             tr(
                 lang,
-                "按网卡维护运行时拦截域名列表",
-                "Maintain the runtime blocked-domain list per adapter",
+                "按网卡维护运行时拦截域名",
+                "Runtime blocked domains by adapter",
             ),
             |ui| {
                 if ui
@@ -1055,6 +1070,11 @@ impl UiApp {
                             .placeholder("example.com")
                             .icon(IconName::Globe)
                             .clearable()
+                            .tooltip(tr(
+                                lang,
+                                "仅接受裸主机名（例如 example.com），不接受协议、路径或空格。",
+                                "Enter a bare hostname only (for example example.com); schemes, paths and spaces are rejected.",
+                            ))
                             .w_fill();
                     });
                     if ui
@@ -1079,8 +1099,8 @@ impl UiApp {
                 });
             ui.text(tr(
                 lang,
-                "仅接受裸主机名（例如 example.com），不接受协议、路径或空格。",
-                "Enter a bare hostname only (for example example.com); schemes, paths and spaces are rejected.",
+                "仅接受裸主机名（例如 example.com）。",
+                "Bare hostnames only (for example example.com).",
             ))
             .text_sm()
             .muted();
@@ -1144,7 +1164,7 @@ impl UiApp {
             TableColumn::new(tr(lang, "域名", "Domain")).w_fill(),
             TableColumn::new(tr(lang, "剩余", "Remaining")).w(90),
             TableColumn::new(tr(lang, "到期时间", "Expires")).w(150),
-            TableColumn::new(tr(lang, "操作", "Actions")).w(90),
+            TableColumn::new(tr(lang, "操作", "Actions")).w(120),
         ];
         group_surface(ui, |ui| {
             let mut remove: Option<(String, String)> = None;
@@ -1160,7 +1180,6 @@ impl UiApp {
                     row.cell(|ui| {
                         if ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
                             ui.button(tr(lang, "移除", "Remove"))
-                                .small()
                                 .danger()
                                 .icon(IconName::Trash)
                                 .clicked()
@@ -1191,8 +1210,8 @@ impl UiApp {
             page,
             tr(
                 lang,
-                "编辑有序路由规则、校验重复项并导入导出配置",
-                "Edit ordered routing rules, validate duplicates and import/export rules",
+                "编辑有序路由规则，支持校验与导入导出",
+                "Edit ordered routing rules, validate and import/export",
             ),
             |ui| {
                 if ui
@@ -1369,86 +1388,95 @@ impl UiApp {
                             self.routing_new_priority = priority_value.to_string();
                         }
                     });
-                    if ui
-                        .button(tr(lang, "添加", "Add"))
-                        .primary()
-                        .icon(IconName::Plus)
-                        .clicked()
-                    {
-                        match validate_routing_draft(
-                            &self.routing_new_match_type,
-                            &self.routing_new_value,
-                            &self.routing_new_outbound,
-                        ) {
-                            Ok(()) => {
-                                let rule = RoutingRule {
-                                    disabled: false,
-                                    priority: self.routing_new_priority.trim().parse().unwrap_or(0),
-                                    match_type: self.routing_new_match_type.clone(),
-                                    value: self.routing_new_value.trim().to_string(),
-                                    outbound: self.routing_new_outbound.clone(),
-                                };
-                                if let Some(index) = editing {
-                                    if let Some(slot) = self.routing_draft_rules.get_mut(index) {
-                                        slot.priority = rule.priority;
-                                        slot.match_type = rule.match_type;
-                                        slot.value = rule.value;
-                                        slot.outbound = rule.outbound;
-                                    }
-                                    self.routing_edit_index = None;
-                                    self.ok_toast("规则已更新到草稿", "Rule updated in draft");
-                                } else {
-                                    self.routing_draft_rules.push(rule);
-                                    self.ok_toast("规则已加入草稿", "Rule added to draft");
-                                }
-                                self.routing_new_value.clear();
-                                self.routing_new_priority = "0".into();
-                                self.routing_validate_msg = None;
-                            }
-                            Err(error) => self.toast_error(error),
-                        }
-                    }
-                    if ui
-                        .button(tr(lang, "校验", "Validate"))
-                        .icon(IconName::Check)
-                        .clicked()
-                    {
-                        match validate_routing_draft(
-                            &self.routing_new_match_type,
-                            &self.routing_new_value,
-                            &self.routing_new_outbound,
-                        ) {
-                            Ok(()) => {
-                                let rule = RoutingRule {
-                                    disabled: false,
-                                    priority: self.routing_new_priority.trim().parse().unwrap_or(0),
-                                    match_type: self.routing_new_match_type.clone(),
-                                    value: self.routing_new_value.trim().to_string(),
-                                    outbound: self.routing_new_outbound.clone(),
-                                };
-                                let existing: Vec<RoutingRule> = self
-                                    .routing_draft_rules
-                                    .iter()
-                                    .enumerate()
-                                    .filter(|(index, _)| Some(*index) != editing)
-                                    .map(|(_, rule)| rule.clone())
-                                    .collect();
-                                self.start_op(OpTag::RoutingValidate { rule, existing });
-                            }
-                            Err(error) => self.toast_error(error),
-                        }
-                    }
-                    if editing.is_some()
-                        && ui
-                            .button(tr(lang, "取消编辑", "Cancel edit"))
-                            .ghost()
-                            .clicked()
-                    {
-                        self.routing_edit_index = None;
-                    }
                 });
+            action_row_end(ui, |ui| {
+                if ui
+                    .button(tr(lang, "添加", "Add"))
+                    .primary()
+                    .icon(IconName::Plus)
+                    .clicked()
+                {
+                    match validate_routing_draft(
+                        &self.routing_new_match_type,
+                        &self.routing_new_value,
+                        &self.routing_new_outbound,
+                    ) {
+                        Ok(()) => {
+                            let rule = RoutingRule {
+                                disabled: false,
+                                priority: self.routing_new_priority.trim().parse().unwrap_or(0),
+                                match_type: self.routing_new_match_type.clone(),
+                                value: self.routing_new_value.trim().to_string(),
+                                outbound: self.routing_new_outbound.clone(),
+                            };
+                            if let Some(index) = editing {
+                                if let Some(slot) = self.routing_draft_rules.get_mut(index) {
+                                    slot.priority = rule.priority;
+                                    slot.match_type = rule.match_type;
+                                    slot.value = rule.value;
+                                    slot.outbound = rule.outbound;
+                                }
+                                self.routing_edit_index = None;
+                                self.ok_toast("规则已更新到草稿", "Rule updated in draft");
+                            } else {
+                                self.routing_draft_rules.push(rule);
+                                self.ok_toast("规则已加入草稿", "Rule added to draft");
+                            }
+                            self.routing_new_value.clear();
+                            self.routing_new_priority = "0".into();
+                            self.routing_validate_msg = None;
+                        }
+                        Err(error) => self.toast_error(error),
+                    }
+                }
+                if ui
+                    .button(tr(lang, "校验", "Validate"))
+                    .icon(IconName::Check)
+                    .clicked()
+                {
+                    match validate_routing_draft(
+                        &self.routing_new_match_type,
+                        &self.routing_new_value,
+                        &self.routing_new_outbound,
+                    ) {
+                        Ok(()) => {
+                            let rule = RoutingRule {
+                                disabled: false,
+                                priority: self.routing_new_priority.trim().parse().unwrap_or(0),
+                                match_type: self.routing_new_match_type.clone(),
+                                value: self.routing_new_value.trim().to_string(),
+                                outbound: self.routing_new_outbound.clone(),
+                            };
+                            let existing: Vec<RoutingRule> = self
+                                .routing_draft_rules
+                                .iter()
+                                .enumerate()
+                                .filter(|(index, _)| Some(*index) != editing)
+                                .map(|(_, rule)| rule.clone())
+                                .collect();
+                            self.start_op(OpTag::RoutingValidate { rule, existing });
+                        }
+                        Err(error) => self.toast_error(error),
+                    }
+                }
+                if editing.is_some()
+                    && ui
+                        .button(tr(lang, "取消编辑", "Cancel edit"))
+                        .ghost()
+                        .clicked()
+                {
+                    self.routing_edit_index = None;
+                }
+            });
             if let Some(message) = self.routing_validate_msg.clone() {
-                ui.text(message).text_sm().muted();
+                notice_with_detail(
+                    ui,
+                    lang,
+                    Tone::Neutral,
+                    Some(tr(lang, "校验结果", "Validation result")),
+                    &crate::design::excerpt(&message, crate::design::SUMMARY_MAX_CHARS),
+                    &message,
+                );
             }
         });
 
@@ -1542,29 +1570,33 @@ impl UiApp {
         });
 
         // Process picker row.
-        ui.row().w_fill().gap(10).items_center().children(|ui| {
-            if ui
-                .button(tr(lang, "列出运行进程", "List running processes"))
-                .small()
-                .icon(IconName::List)
-                .clicked()
-            {
-                self.start_op(OpTag::RoutingListProcesses);
-            }
-            ui.text(format!(
-                "{} {}",
-                self.routing_processes.len(),
-                tr(lang, "个进程可用", "processes available")
-            ))
-            .text_sm()
-            .muted();
-            if let Some(first) = self.routing_processes.first() {
-                if ui.button(format!("+ {first}")).small().ghost().clicked() {
-                    self.routing_new_match_type = "process".into();
-                    self.routing_new_value = first.clone();
+        ui.row()
+            .w_fill()
+            .gap(10)
+            .items_center()
+            .flex_wrap()
+            .children(|ui| {
+                if ui
+                    .button(tr(lang, "列出运行进程", "List running processes"))
+                    .icon(IconName::List)
+                    .clicked()
+                {
+                    self.start_op(OpTag::RoutingListProcesses);
                 }
-            }
-        });
+                ui.text(format!(
+                    "{} {}",
+                    self.routing_processes.len(),
+                    tr(lang, "个进程可用", "processes available")
+                ))
+                .text_sm()
+                .muted();
+                if let Some(first) = self.routing_processes.first() {
+                    if ui.button(format!("+ {first}")).ghost().clicked() {
+                        self.routing_new_match_type = "process".into();
+                        self.routing_new_value = first.clone();
+                    }
+                }
+            });
 
         // Rules table.
         ui.text_input(&mut self.routing_filter)
@@ -1609,12 +1641,12 @@ impl UiApp {
             .take(PAGE_SIZE_RULES)
             .collect();
         let columns = [
-            TableColumn::new(tr(lang, "匹配类型", "Match type")).w(100),
+            TableColumn::new(tr(lang, "匹配类型", "Match type")).w(90),
             TableColumn::new(tr(lang, "匹配值", "Value")).w_fill(),
-            TableColumn::new(tr(lang, "出站", "Outbound")).w(110),
-            TableColumn::new(tr(lang, "优先级", "Priority")).w(60),
-            TableColumn::new(tr(lang, "启用", "Enabled")).w(50),
-            TableColumn::new(tr(lang, "操作", "Actions")).w(200),
+            TableColumn::new(tr(lang, "出站", "Outbound")).w(100),
+            TableColumn::new(tr(lang, "优先级", "Priority")).w(56),
+            TableColumn::new(tr(lang, "启用", "Enabled")).w(48),
+            TableColumn::new(tr(lang, "操作", "Actions")).w(236),
         ];
         enum RuleAction {
             Edit(usize),
@@ -1739,8 +1771,8 @@ impl UiApp {
             page,
             tr(
                 lang,
-                "管理外部规则集订阅、来源绑定与条目浏览",
-                "Manage external rule-set subscriptions, source bindings and entries",
+                "管理规则集订阅、来源绑定与条目",
+                "Manage rule-set subscriptions, sources and entries",
             ),
             |ui| {
                 if ui
@@ -1868,8 +1900,8 @@ impl UiApp {
                 });
             ui.text(tr(
                 lang,
-                "最多 16 个规则集；仅支持 HTTPS 来源，出站需为后端已声明的 outbound id。",
-                "Up to 16 rule sets; HTTPS sources only, and the outbound must be a declared backend outbound id.",
+                "最多 16 个；HTTPS 来源，出站需为有效 outbound id。",
+                "Up to 16; HTTPS sources, with a declared outbound id.",
             ))
             .text_sm()
             .muted();
@@ -1953,7 +1985,6 @@ impl UiApp {
                         ui.spacer();
                         if ui
                             .button(tr(lang, "查看条目", "Entries"))
-                            .small()
                             .icon(IconName::List)
                             .clicked()
                         {
@@ -1961,7 +1992,6 @@ impl UiApp {
                         }
                         if ui
                             .button(tr(lang, "更新订阅", "Update"))
-                            .small()
                             .icon(IconName::Refresh)
                             .clicked()
                         {
@@ -1969,7 +1999,6 @@ impl UiApp {
                         }
                         if ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
                             ui.button(tr(lang, "删除", "Delete"))
-                                .small()
                                 .danger()
                                 .icon(IconName::Trash)
                                 .clicked()
@@ -1978,7 +2007,6 @@ impl UiApp {
                         }
                         if ui
                             .button(tr(lang, "保存", "Save"))
-                            .small()
                             .primary()
                             .icon(IconName::Save)
                             .clicked()
@@ -1987,10 +2015,12 @@ impl UiApp {
                         }
                     });
                 if !last_error.is_empty() {
-                    notice(
+                    notice_with_detail(
                         ui,
+                        lang,
                         Tone::Warning,
                         Some(tr(lang, "最近一次更新失败", "Last update failed")),
+                        tr(lang, "展开详情查看原因。", "Open Details for the cause."),
                         &last_error,
                     );
                 }
@@ -2018,38 +2048,45 @@ impl UiApp {
                         });
                         ui.checkbox(&mut disabled, tr(lang, "停用", "Disabled"));
                     });
-                ui.row().w_fill().gap(6).flex_wrap().children(|ui| {
-                    if updated_at > 0 {
-                        ui.text(format!(
-                            "{}: {}",
-                            tr(lang, "更新时间", "Updated"),
-                            format_timestamp(updated_at)
-                        ))
-                        .text_sm()
-                        .muted();
-                    }
-                    if !etag.is_empty() {
-                        ui.text(format!("ETag: {}", truncate_chars(&etag, 24)))
-                            .text_sm()
-                            .mono()
-                            .muted();
-                    }
-                    if !last_modified.is_empty() {
-                        ui.text(format!(
-                            "Last-Modified: {}",
-                            truncate_chars(&last_modified, 40)
-                        ))
-                        .text_sm()
-                        .mono()
-                        .muted();
-                    }
-                    if !digest.is_empty() {
-                        ui.text(format!("sha256: {}", truncate_chars(&digest, 20)))
-                            .text_sm()
-                            .mono()
-                            .muted();
-                    }
-                });
+                if updated_at > 0
+                    || !etag.is_empty()
+                    || !last_modified.is_empty()
+                    || !digest.is_empty()
+                {
+                    ui.collapsible(tr(lang, "技术元数据", "Technical metadata"))
+                        .children(|ui| {
+                            if updated_at > 0 {
+                                ui.text(format!(
+                                    "{}: {}",
+                                    tr(lang, "更新时间", "Updated"),
+                                    format_timestamp(updated_at)
+                                ))
+                                .text_sm()
+                                .muted();
+                            }
+                            if !etag.is_empty() {
+                                ui.text(format!("ETag: {}", truncate_chars(&etag, 24)))
+                                    .text_sm()
+                                    .mono()
+                                    .muted();
+                            }
+                            if !last_modified.is_empty() {
+                                ui.text(format!(
+                                    "Last-Modified: {}",
+                                    truncate_chars(&last_modified, 40)
+                                ))
+                                .text_sm()
+                                .mono()
+                                .muted();
+                            }
+                            if !digest.is_empty() {
+                                ui.text(format!("sha256: {}", truncate_chars(&digest, 20)))
+                                    .text_sm()
+                                    .mono()
+                                    .muted();
+                            }
+                        });
+                }
                 if ui
                     .alert_dialog(
                         ("confirm-ruleset-remove", id.clone()),
@@ -2118,12 +2155,7 @@ impl UiApp {
                         tr(lang, "规则集条目", "Rule set entries")
                     ));
                     ui.spacer();
-                    if ui
-                        .button(tr(lang, "关闭", "Close"))
-                        .small()
-                        .ghost()
-                        .clicked()
-                    {
+                    if ui.button(tr(lang, "关闭", "Close")).ghost().clicked() {
                         self.rule_entries = None;
                         self.rule_entries_id.clear();
                     }

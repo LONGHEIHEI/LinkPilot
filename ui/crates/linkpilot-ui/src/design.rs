@@ -31,6 +31,10 @@ pub(crate) const PREVIEW_HEIGHT: f32 = 180.0;
 pub(crate) const NOTICE_RADIUS: f32 = 6.0;
 pub(crate) const GROUP_PADDING: f32 = 14.0;
 pub(crate) const CONTROL_HEIGHT: f32 = 30.0;
+pub(crate) const ACTION_GAP: f32 = 8.0;
+pub(crate) const ACTION_HEIGHT: f32 = 32.0;
+pub(crate) const DETAIL_POPOVER_WIDTH: f32 = 440.0;
+pub(crate) const SUMMARY_MAX_CHARS: usize = 96;
 
 /// High-contrast QR modules stay fixed so codes scan reliably on every theme.
 pub(crate) const QR_LIGHT: u32 = 0xffffff;
@@ -187,6 +191,54 @@ pub(crate) fn page_header_with(
                 .flex_wrap()
                 .children(actions);
         });
+}
+
+/// One-line excerpt for notices; full text belongs in a details popover.
+pub(crate) fn excerpt(text: &str, max_chars: usize) -> String {
+    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.chars().count() <= max_chars {
+        return normalized;
+    }
+    let mut out: String = normalized.chars().take(max_chars).collect();
+    out.push('…');
+    out
+}
+
+fn action_row_with<R>(ui: &mut Ui<'_>, end: bool, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    let mut row = ui
+        .row()
+        .w_fill()
+        .min_h(ACTION_HEIGHT)
+        .items_center()
+        .gap(ACTION_GAP)
+        .flex_wrap();
+    if end {
+        row = row.justify_end();
+    }
+    row.children(f)
+}
+
+/// Horizontal compact action group: 32 px controls, 8 px gap, wrapping only
+/// when narrow.
+pub(crate) fn action_row<R>(ui: &mut Ui<'_>, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    action_row_with(ui, false, f)
+}
+
+pub(crate) fn action_row_end<R>(ui: &mut Ui<'_>, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    action_row_with(ui, true, f)
+}
+
+/// Accessible icon-only help button. The explanation lives in the tooltip and
+/// assistive description instead of on the page.
+pub(crate) fn info_tip(ui: &mut Ui<'_>, label: &str, detail: &str) {
+    let _ = ui
+        .button("")
+        .icon(IconName::Info)
+        .icon_only()
+        .ghost()
+        .tooltip(detail)
+        .aria_label(label)
+        .aria_description(detail);
 }
 
 /// Small spaced section title used above grouped inset surfaces.
@@ -355,6 +407,76 @@ pub(crate) fn notice(ui: &mut Ui<'_>, tone: Tone, title: Option<&str>, message: 
         });
 }
 
+/// Flat notice row with a short summary and a Details popover holding the full
+/// long text, keeping raw errors/logs off the page surface.
+pub(crate) fn notice_with_detail(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    tone: Tone,
+    title: Option<&str>,
+    summary: &str,
+    detail: &str,
+) {
+    let t = ui.theme();
+    let color = tone_color(&t, tone);
+    let tint = color.alpha(if t.is_dark() { 0.12 } else { 0.075 });
+    let details_label = tr(lang, "详情", "Details");
+    let details_tip = tr(lang, "查看完整详情", "View full details");
+    ui.row()
+        .w_fill()
+        .items_start()
+        .gap(8)
+        .p(8)
+        .rounded(NOTICE_RADIUS)
+        .bg(tint)
+        .children(|ui| {
+            ui.column().w(2).h(18).rounded_full().bg(color.alpha(0.9));
+            ui.icon(tone_icon(tone)).size(15).text_color(color);
+            ui.column().w_fill().gap(1).children(|ui| {
+                if let Some(title) = title {
+                    ui.text(title.to_string())
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(t.foreground);
+                }
+                ui.text(summary.to_string())
+                    .text_sm()
+                    .text_color(if title.is_some() {
+                        t.muted_foreground
+                    } else {
+                        t.foreground
+                    });
+            });
+            let trigger = ui
+                .button(details_label)
+                .ghost()
+                .tooltip(details_tip)
+                .aria_label(details_tip)
+                .response();
+            ui.popover(&trigger).w(DETAIL_POPOVER_WIDTH).children(|ui| {
+                ui.text(details_tip).text_sm().font_semibold();
+                ui.text(detail.to_string()).text_sm().selectable();
+            });
+        });
+}
+
+/// Uses a plain flat notice for short text and adds a Details popover only when
+/// the backend text is long.
+pub(crate) fn notice_auto(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    tone: Tone,
+    title: Option<&str>,
+    detail: &str,
+) {
+    if detail.chars().count() <= SUMMARY_MAX_CHARS {
+        notice(ui, tone, title, detail);
+    } else {
+        let summary = excerpt(detail, SUMMARY_MAX_CHARS);
+        notice_with_detail(ui, lang, tone, title, &summary, detail);
+    }
+}
+
 pub(crate) fn alert_error(
     ui: &mut Ui<'_>,
     lang: Lang,
@@ -362,7 +484,9 @@ pub(crate) fn alert_error(
     title_en: &'static str,
     error: &str,
 ) {
-    notice(ui, Tone::Danger, Some(tr(lang, title_zh, title_en)), error);
+    let title = tr(lang, title_zh, title_en);
+    let summary = tr(lang, "展开详情查看原因。", "Open Details for the cause.");
+    notice_with_detail(ui, lang, Tone::Danger, Some(title), summary, error);
 }
 
 pub(crate) fn loading_row(ui: &mut Ui<'_>, lang: Lang) {
@@ -442,6 +566,11 @@ pub(crate) fn appearance_preview_card(
     dark: bool,
 ) {
     let t = build_theme(visual, dark, WindowMaterial::Opaque, false);
+    let preview_note = tr(
+        lang,
+        "近似预览：展示强调色、语义色、圆角与控件状态；DWM 材质合成与壁纸模糊仍以实际窗口为准。",
+        "Approximate preview of accent, semantic tones, radii and control states; native DWM compositing and wallpaper blur still follow the real window.",
+    );
     group_surface(ui, |ui| {
         ui.row()
             .w_fill()
@@ -467,11 +596,12 @@ pub(crate) fn appearance_preview_card(
                 .text_sm()
                 .mono()
                 .muted();
+                info_tip(ui, tr(lang, "预览说明", "Preview details"), preview_note);
             });
         ui.text(tr(
             lang,
-            "近似预览：展示强调色、语义色、圆角与控件状态；DWM 材质合成与壁纸模糊仍以实际窗口为准。",
-            "Approximate preview of accent, semantic tones, radii and control states; native DWM compositing and wallpaper blur still follow the real window.",
+            "近似预览；实际效果以窗口为准。",
+            "Approximate preview; the real window is authoritative.",
         ))
         .text_sm()
         .muted();
@@ -796,6 +926,57 @@ mod tests {
         assert!(include_str!("pages_tools.rs").contains("status_text("));
         assert!(include_str!("pages.rs").contains("meta_pair("));
         assert!(include_str!("pages_prefs.rs").contains("notice("));
+    }
+
+    #[test]
+    fn compact_action_tokens_and_detail_helpers() {
+        assert_eq!(ACTION_GAP, 8.0);
+        assert_eq!(ACTION_HEIGHT, 32.0);
+        assert_eq!(DETAIL_POPOVER_WIDTH, 440.0);
+        assert_eq!(SUMMARY_MAX_CHARS, 96);
+        assert_eq!(excerpt("  short   text  ", SUMMARY_MAX_CHARS), "short text");
+        let long = "a".repeat(SUMMARY_MAX_CHARS + 20);
+        let cut = excerpt(&long, SUMMARY_MAX_CHARS);
+        assert_eq!(cut.chars().count(), SUMMARY_MAX_CHARS + 1);
+        assert!(cut.ends_with('…'));
+        let src = include_str!("design.rs");
+        for helper in [
+            concat!("fn ", "action_row"),
+            concat!("fn ", "action_row_end"),
+            concat!("fn ", "info_tip"),
+            concat!("fn ", "notice_with_detail"),
+            concat!("fn ", "notice_auto"),
+        ] {
+            assert!(src.contains(helper), "design.rs is missing {helper}");
+        }
+    }
+
+    #[test]
+    fn ui_buttons_stay_default_height_with_accessible_icon_labels() {
+        for (name, source) in [
+            ("main.rs", include_str!("main.rs")),
+            ("util.rs", include_str!("util.rs")),
+            ("pages.rs", include_str!("pages.rs")),
+            ("pages_tools.rs", include_str!("pages_tools.rs")),
+            ("pages_prefs.rs", include_str!("pages_prefs.rs")),
+        ] {
+            assert!(
+                !source.contains(".small()"),
+                "{name} still shrinks action buttons below the 32px control height"
+            );
+        }
+        let util = include_str!("util.rs");
+        assert!(util.contains(".aria_label(tooltip)"));
+        let main = include_str!("main.rs");
+        assert!(main.contains(".aria_label(label)"));
+        assert!(main.contains(".aria_label(max_label)"));
+        assert!(main.contains(".aria_label(page.label(lang))"));
+        assert!(include_str!("pages_tools.rs").contains("notice_with_detail("));
+        assert!(include_str!("pages_tools.rs").contains("collapsible("));
+        assert!(include_str!("pages_prefs.rs").contains("notice_with_detail("));
+        assert!(include_str!("pages_prefs.rs").contains("info_tip("));
+        assert!(include_str!("pages.rs").contains("notice_with_detail("));
+        assert!(include_str!("pages.rs").contains("collapsible("));
     }
 
     #[test]

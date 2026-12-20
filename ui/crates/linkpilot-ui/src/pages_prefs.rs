@@ -17,8 +17,9 @@ use serde_json::{json, Value};
 
 use crate::appearance::AppearanceVisual;
 use crate::design::{
-    appearance_preview_card, danger_button_theme, disabled_button_theme, group_surface, meta_pair,
-    notice, page_header_with, section_header, status_text,
+    action_row_end, appearance_preview_card, danger_button_theme, disabled_button_theme, excerpt,
+    group_surface, info_tip, meta_pair, notice, notice_auto, notice_with_detail, page_header_with,
+    section_header, status_text, SUMMARY_MAX_CHARS,
 };
 use crate::dwm::WindowMaterial;
 use crate::pages::{alert_error, field_label, loading_row};
@@ -687,8 +688,8 @@ impl UiApp {
             page,
             tr(
                 lang,
-                "偏好、外观与网络配置",
-                "Preferences, appearance and network configuration",
+                "偏好、外观与网络",
+                "Preferences, appearance and network",
             ),
             |ui| {
                 if ui
@@ -798,14 +799,12 @@ impl UiApp {
                         let open_clicked = if config_dir.is_empty() {
                             ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
                                 ui.button(tr(lang, "打开所在目录", "Open folder"))
-                                    .small()
                                     .icon(IconName::FolderOpen)
                                     .disabled(true)
                                     .clicked()
                             })
                         } else {
                             ui.button(tr(lang, "打开所在目录", "Open folder"))
-                                .small()
                                 .icon(IconName::FolderOpen)
                                 .clicked()
                         };
@@ -815,10 +814,12 @@ impl UiApp {
                     });
             }
             if let Some(error) = snapshot.startup_error.clone() {
-                notice(
+                notice_with_detail(
                     ui,
+                    lang,
                     Tone::Danger,
                     Some(tr(lang, "配置加载错误", "Configuration load error")),
+                    tr(lang, "展开详情查看原因。", "Open Details for the cause."),
                     &error,
                 );
                 if let Some(path) = snapshot.startup_error_path.clone() {
@@ -851,9 +852,7 @@ impl UiApp {
                             );
                         });
                     if !snapshot.migration.message.is_empty() {
-                        ui.text(snapshot.migration.message.clone())
-                            .text_sm()
-                            .muted();
+                        notice_auto(ui, lang, Tone::Neutral, None, &snapshot.migration.message);
                     }
                     if !snapshot.migration.legacy_path.is_empty() {
                         kv_mono(
@@ -907,8 +906,8 @@ impl UiApp {
             tr(lang, "通用", "General"),
             Some(tr(
                 lang,
-                "界面语言、更新渠道与默认出口",
-                "Language, update channel and default outbound",
+                "语言、更新与默认出口",
+                "Language, updates and default outbound",
             )),
         );
         group_surface(ui, |ui| {
@@ -944,16 +943,14 @@ impl UiApp {
                             .placeholder("aggregation / direct / reject / nic_ethernet")
                             .mono()
                             .clearable()
+                            .tooltip(tr(
+                                lang,
+                                "默认出口支持 aggregation、direct、reject 或 nic_* 网卡出口。",
+                                "Default outbound accepts aggregation, direct, reject or a nic_* adapter id.",
+                            ))
                             .w_fill();
                     });
                 });
-            ui.text(tr(
-                lang,
-                "默认出口支持 aggregation、direct、reject 或 nic_* 网卡出口。",
-                "Default outbound accepts aggregation, direct, reject or a nic_* adapter id.",
-            ))
-            .text_sm()
-            .muted();
             ui.separator();
             ui.column().gap(6).w_fill().children(|ui| {
                 let _ = ui
@@ -1074,6 +1071,11 @@ impl UiApp {
                 {
                     actions.push(SettingsAction::SetAutostart(autostart_toggle));
                 }
+                let autostart_dependency = tr(
+                    lang,
+                    "自动启动引擎依赖开机自启；自动连接 Wi-Fi 需同时开启开机自启与自动启动引擎。",
+                    "Auto-starting the engine requires autostart; auto-connect Wi-Fi needs both autostart and engine auto-start.",
+                );
                 if ui
                     .switch(
                         &mut engine_toggle,
@@ -1083,6 +1085,7 @@ impl UiApp {
                             "Start engine automatically at sign-in",
                         ),
                     )
+                    .tooltip(autostart_dependency)
                     .disabled(!autostart_configured && !autostart_toggle)
                     .changed()
                 {
@@ -1093,17 +1096,11 @@ impl UiApp {
                         &mut auto_connect_wifi,
                         tr(lang, "自动连接 Wi-Fi 网卡", "Auto-connect Wi-Fi adapters"),
                     )
+                    .tooltip(autostart_dependency)
                     .disabled(!auto_connect_allowed)
                     .changed()
                 {}
             });
-            ui.text(tr(
-                lang,
-                "自动启动引擎依赖开机自启；自动连接 Wi-Fi 需同时开启开机自启与自动启动引擎。",
-                "Auto-starting the engine requires autostart; auto-connect Wi-Fi needs both autostart and engine auto-start.",
-            ))
-            .text_sm()
-            .muted();
         });
         draft.auto_connect_wifi = auto_connect_wifi;
 
@@ -1158,7 +1155,15 @@ impl UiApp {
                     });
                     ui.column().gap(4).w(190.0).children(|ui| {
                         field_label(ui, tr(lang, "TUN 协议栈", "TUN stack"));
-                        let _ = ui.select(&mut tun_stack, &tun_options).w_fill().changed();
+                        let _ = ui
+                            .select(&mut tun_stack, &tun_options)
+                            .tooltip(tr(
+                                lang,
+                                "启动或切换模式时可能需要重启引擎。",
+                                "Starting or switching modes may require an engine restart.",
+                            ))
+                            .w_fill()
+                            .changed();
                     });
                 });
             ui.separator();
@@ -1194,13 +1199,9 @@ impl UiApp {
                     )
                     .changed();
             });
-            ui.text(tr(
-                lang,
-                "端口与 DNS 修改保存后生效；启动或切换模式时可能需要重启引擎。",
-                "Port and DNS changes apply when saved; starting or switching modes may require an engine restart.",
-            ))
-            .text_sm()
-            .muted();
+            ui.text(tr(lang, "保存后生效。", "Applies after saving."))
+                .text_sm()
+                .muted();
         });
         draft.socks_port = socks_text.trim().parse().unwrap_or(draft.socks_port);
         draft.http_port = http_text.trim().parse().unwrap_or(draft.http_port);
@@ -1305,6 +1306,11 @@ impl UiApp {
                             .placeholder("https://dns.google/dns-query")
                             .mono()
                             .clearable()
+                            .tooltip(tr(
+                                lang,
+                                "自定义 DoH 策略至少需要一个 HTTPS 地址。",
+                                "Custom DoH needs at least one HTTPS URL.",
+                            ))
                             .w_fill();
                     });
                     ui.column().gap(4).w(280.0).children(|ui| {
@@ -1320,6 +1326,11 @@ impl UiApp {
                             .placeholder("tls://dns.google")
                             .mono()
                             .clearable()
+                            .tooltip(tr(
+                                lang,
+                                "DoT 策略至少需要一个 tls:// 地址。",
+                                "DoT needs at least one tls:// server.",
+                            ))
                             .w_fill();
                     });
                     ui.column().gap(4).w(240.0).children(|ui| {
@@ -1328,16 +1339,14 @@ impl UiApp {
                             .placeholder("nic_ethernet")
                             .mono()
                             .clearable()
+                            .tooltip(tr(
+                                lang,
+                                "指定网卡出口时需要填写网卡 ID。",
+                                "Adapter egress requires an adapter id.",
+                            ))
                             .w_fill();
                     });
                 });
-            ui.text(tr(
-                lang,
-                "自定义 DoH 策略至少需要一个 HTTPS 地址，DoT 策略至少需要一个 tls:// 地址；指定网卡出口时需要填写网卡 ID。",
-                "Custom DoH needs at least one HTTPS URL, DoT needs at least one tls:// server, and adapter egress requires an adapter id.",
-            ))
-            .text_sm()
-            .muted();
         });
         draft.dns_policy = dns_policy;
         draft.dns_egress_mode = dns_egress_mode;
@@ -1462,8 +1471,8 @@ impl UiApp {
         let page = self.page;
         let subtitle = tr(
             lang,
-            "窗口材质、强调色、壁纸与高级 JSON",
-            "Window material, accent color, wallpaper and advanced JSON",
+            "材质、强调色、壁纸与高级 JSON",
+            "Material, accent, wallpaper and advanced JSON",
         );
         let loading = self.appearance.is_none()
             && self
@@ -1863,7 +1872,10 @@ impl UiApp {
                             match validate_hex_color(&custom_accent) {
                                 Ok(_) => {}
                                 Err(error) => {
-                                    ui.text(error).text_sm().muted();
+                                    ui.text(excerpt(&error, 64))
+                                        .text_sm()
+                                        .muted()
+                                        .tooltip(error);
                                 }
                             }
                         }
@@ -2011,36 +2023,45 @@ impl UiApp {
                         .children(|ui| {
                             ui.text(tr(lang, "壁纸预览占位", "Wallpaper preview placeholder"))
                                 .font_semibold();
-                            ui.text(format!("{}: {}", tr(lang, "图片类型", "MIME"), mime))
-                                .text_sm()
-                                .muted();
-                            ui.text(format!(
-                                "{}: {}",
-                                tr(lang, "本地背景 URL", "Local background URL"),
-                                if preview_url.is_empty() {
-                                    tr(lang, "（已保存的背景文件）", "(stored background file)")
-                                } else {
-                                    "(data or stored reference)"
-                                }
+                            ui.text(tr(
+                                lang,
+                                "仅 PNG/BMP 可内联预览；其他格式由后端校验保存。",
+                                "Only PNG/BMP preview inline; other formats are validated and saved by the backend.",
                             ))
                             .text_sm()
                             .muted();
-                            if !stored.is_empty() {
+                            ui.collapsible(tr(lang, "预览详情", "Preview details")).children(|ui| {
+                                ui.text(format!("{}: {}", tr(lang, "图片类型", "MIME"), mime))
+                                    .text_sm()
+                                    .muted();
                                 ui.text(format!(
                                     "{}: {}",
-                                    tr(lang, "已保存文件", "Stored file"),
-                                    truncate_chars(&stored, 40)
+                                    tr(lang, "本地背景 URL", "Local background URL"),
+                                    if preview_url.is_empty() {
+                                        tr(lang, "（已保存的背景文件）", "(stored background file)")
+                                    } else {
+                                        "(data or stored reference)"
+                                    }
                                 ))
                                 .text_sm()
                                 .muted();
-                            }
-                            ui.text(tr(
-                                lang,
-                                "PNG/BMP 在此处解码预览；JPEG/WebP 由后端校验并保存，但 CPU 渲染器暂不内置对应解码器。",
-                                "PNG/BMP decode into a preview here; JPEG/WebP are validated and saved by the backend but the CPU renderer does not bundle those codecs yet.",
-                            ))
-                            .text_sm()
-                            .muted();
+                                if !stored.is_empty() {
+                                    ui.text(format!(
+                                        "{}: {}",
+                                        tr(lang, "已保存文件", "Stored file"),
+                                        truncate_chars(&stored, 40)
+                                    ))
+                                    .text_sm()
+                                    .muted();
+                                }
+                                ui.text(tr(
+                                    lang,
+                                    "PNG/BMP 在此处解码预览；JPEG/WebP 由后端校验并保存，但 CPU 渲染器暂不内置对应解码器。",
+                                    "PNG/BMP decode into a preview here; JPEG/WebP are validated and saved by the backend but the CPU renderer does not bundle those codecs yet.",
+                                ))
+                                .text_sm()
+                                .muted();
+                            });
                         });
                 }
             }
@@ -2076,8 +2097,8 @@ impl UiApp {
             ),
             Some(tr(
                 lang,
-                "当前生效材质、回退状态与渲染提示",
-                "Effective material, fallback state and rendering notices",
+                "生效材质与回退状态",
+                "Effective material and fallback state",
             )),
         );
         group_surface(ui, |ui| {
@@ -2091,16 +2112,38 @@ impl UiApp {
                 .as_ref()
                 .map(|report| report.effective)
                 .unwrap_or(visual.material);
-            ui.text(format!(
-                "窗口材质: {} -> {} · 面板: {} · 不透明度 {:.0}% · 模糊半径 {:.0}px · 背景来源: {}",
-                visual.material.as_str(),
-                effective.as_str(),
-                visual.panel_material.as_str(),
-                visual.panel_opacity * 100.0,
-                visual.panel_blur,
-                visual.background_source.as_str()
-            ))
-            .text_sm();
+            ui.row()
+                .w_fill()
+                .gap(14)
+                .items_center()
+                .flex_wrap()
+                .children(|ui| {
+                    meta_pair(
+                        ui,
+                        tr(lang, "材质", "Material"),
+                        &format!("{} → {}", visual.material.as_str(), effective.as_str()),
+                    );
+                    meta_pair(
+                        ui,
+                        tr(lang, "面板", "Panel"),
+                        visual.panel_material.as_str(),
+                    );
+                    meta_pair(
+                        ui,
+                        tr(lang, "不透明度", "Opacity"),
+                        &format!("{:.0}%", visual.panel_opacity * 100.0),
+                    );
+                    meta_pair(
+                        ui,
+                        tr(lang, "模糊", "Blur"),
+                        &format!("{:.0}px", visual.panel_blur),
+                    );
+                    meta_pair(
+                        ui,
+                        tr(lang, "背景", "Background"),
+                        visual.background_source.as_str(),
+                    );
+                });
             if matches!(effective, WindowMaterial::Opaque)
                 && matches!(visual.material.as_str(), "mica" | "mica-alt" | "acrylic")
             {
@@ -2110,42 +2153,50 @@ impl UiApp {
                     Some(tr(lang, "DWM 回退", "DWM fallback")),
                     tr(
                         lang,
-                        "当前系统不支持请求的 DWM 材质或调用失败，已自动回退为纯色窗口。",
-                        "The requested DWM material is unsupported on this system or failed; the window fell back to opaque.",
+                        "当前系统不支持请求的材质或调用失败，已回退为纯色窗口。",
+                        "The requested material is unsupported or failed; the window fell back to opaque.",
                     ),
                 );
             }
-            if let Some(report) = &dwm_report {
-                ui.text(format!("DWM: {}", report.summary()))
-                    .text_sm()
-                    .font_semibold();
-                for line in report.lines() {
-                    ui.text(line).text_sm().mono().muted().selectable();
-                }
-            } else {
-                ui.text(tr(
-                    lang,
-                    "DWM 尚未应用到窗口。",
-                    "DWM has not been applied to the window yet.",
-                ))
-                .text_sm()
-                .muted();
-            }
             if let Some(message) = &background_notice {
-                notice(
+                notice_auto(
                     ui,
+                    lang,
                     Tone::Warning,
                     Some(tr(lang, "壁纸渲染提示", "Wallpaper rendering notice")),
                     message,
                 );
             }
-            ui.text(tr(
+            ui.collapsible(tr(
                 lang,
-                "DWM 材质/壁纸的实际视觉效果待本地桌面目视验收；RDP/远程会话可能不合成 Mica/Acrylic，属预期现象。",
-                "Visual acceptance of DWM materials and wallpaper is pending on a local desktop; RDP/remote sessions may not composite Mica/Acrylic, which is expected.",
+                "材质与壁纸诊断详情",
+                "Material & wallpaper diagnostics",
             ))
-            .text_sm()
-            .muted();
+            .children(|ui| {
+                if let Some(report) = &dwm_report {
+                    ui.text(format!("DWM: {}", report.summary()))
+                        .text_sm()
+                        .font_semibold();
+                    for line in report.lines() {
+                        ui.text(line).text_sm().mono().muted().selectable();
+                    }
+                } else {
+                    ui.text(tr(
+                        lang,
+                        "DWM 尚未应用到窗口。",
+                        "DWM has not been applied to the window yet.",
+                    ))
+                    .text_sm()
+                    .muted();
+                }
+                ui.text(tr(
+                    lang,
+                    "DWM 材质/壁纸的实际视觉效果待本地桌面目视验收；RDP/远程会话可能不合成 Mica/Acrylic，属预期现象。",
+                    "Visual acceptance of DWM materials and wallpaper is pending on a local desktop; RDP/remote sessions may not composite Mica/Acrylic, which is expected.",
+                ))
+                .text_sm()
+                .muted();
+            });
         });
 
         // Raw JSON editor preserving unknown keys.
@@ -2157,13 +2208,15 @@ impl UiApp {
                 .flex_wrap()
                 .children(|ui| {
                     ui.heading(tr(lang, "高级 JSON", "Advanced JSON"));
-                    ui.text(tr(
-                        lang,
-                        "直接编辑完整外观对象；未知字段会原样保留。",
-                        "Edit the full appearance object; unknown keys are preserved as-is.",
-                    ))
-                    .text_sm()
-                    .muted();
+                    info_tip(
+                        ui,
+                        tr(lang, "JSON 说明", "JSON details"),
+                        tr(
+                            lang,
+                            "直接编辑完整外观对象；未知字段会原样保留。",
+                            "Edit the full appearance object; unknown keys are preserved as-is.",
+                        ),
+                    );
                 });
             if ui
                 .textarea(&mut editor)
@@ -2175,74 +2228,69 @@ impl UiApp {
                 editor_dirty = true;
                 dirty = true;
             }
-            ui.row()
-                .w_fill()
-                .gap(8)
-                .items_center()
-                .flex_wrap()
-                .children(|ui| {
-                    if ui
-                        .button(tr(lang, "应用 JSON", "Apply JSON"))
-                        .primary()
-                        .icon(IconName::Check)
-                        .clicked()
-                    {
-                        match validate_appearance_json(&editor) {
-                            Ok(parsed) => {
-                                match validate_appearance_base(&parsed, has_stored_background) {
-                                    Ok(()) => {
-                                        base = parsed;
-                                        editor = pretty_appearance_json(&base);
-                                        editor_dirty = false;
-                                        let (p, m, panel, a, custom, bg) =
-                                            appearance_form_from_base(&base);
-                                        preset = p;
-                                        material = m;
-                                        panel_material = panel;
-                                        accent = a;
-                                        custom_accent = custom;
-                                        background = bg;
-                                        dirty = true;
-                                        local_error = None;
-                                    }
-                                    Err(error) => {
-                                        local_error = Some(error.clone());
-                                        self.toast_error(error);
-                                    }
+            action_row_end(ui, |ui| {
+                if ui
+                    .button(tr(lang, "应用 JSON", "Apply JSON"))
+                    .primary()
+                    .icon(IconName::Check)
+                    .clicked()
+                {
+                    match validate_appearance_json(&editor) {
+                        Ok(parsed) => {
+                            match validate_appearance_base(&parsed, has_stored_background) {
+                                Ok(()) => {
+                                    base = parsed;
+                                    editor = pretty_appearance_json(&base);
+                                    editor_dirty = false;
+                                    let (p, m, panel, a, custom, bg) =
+                                        appearance_form_from_base(&base);
+                                    preset = p;
+                                    material = m;
+                                    panel_material = panel;
+                                    accent = a;
+                                    custom_accent = custom;
+                                    background = bg;
+                                    dirty = true;
+                                    local_error = None;
+                                }
+                                Err(error) => {
+                                    local_error = Some(error.clone());
+                                    self.toast_error(error);
                                 }
                             }
-                            Err(error) => {
-                                local_error = Some(error.clone());
-                                self.toast_error(error);
-                            }
+                        }
+                        Err(error) => {
+                            local_error = Some(error.clone());
+                            self.toast_error(error);
                         }
                     }
-                    if ui
-                        .button(tr(lang, "从表单重建 JSON", "Rebuild JSON from form"))
-                        .icon(IconName::RotateCcw)
-                        .clicked()
-                    {
-                        base = apply_appearance_form_to_base(
-                            &base,
-                            &preset,
-                            &material,
-                            &panel_material,
-                            &accent,
-                            &custom_accent,
-                            &background,
-                        );
-                        editor = pretty_appearance_json(&base);
-                        editor_dirty = false;
-                        local_error = None;
-                    }
-                    if editor_dirty {
-                        status_text(
-                            ui,
-                            Tone::Warning,
-                            tr(lang, "JSON 已修改，尚未应用", "JSON edited, not applied"),
-                        );
-                    }
-                });
+                }
+                if ui
+                    .button(tr(lang, "从表单重建 JSON", "Rebuild JSON from form"))
+                    .icon(IconName::RotateCcw)
+                    .clicked()
+                {
+                    base = apply_appearance_form_to_base(
+                        &base,
+                        &preset,
+                        &material,
+                        &panel_material,
+                        &accent,
+                        &custom_accent,
+                        &background,
+                    );
+                    editor = pretty_appearance_json(&base);
+                    editor_dirty = false;
+                    local_error = None;
+                }
+                if editor_dirty {
+                    status_text(
+                        ui,
+                        Tone::Warning,
+                        tr(lang, "JSON 已修改，尚未应用", "JSON edited, not applied"),
+                    );
+                }
+            });
         });
 
         if ui
@@ -2347,8 +2395,8 @@ impl UiApp {
             page,
             tr(
                 lang,
-                "产品信息、更新与桌面宠物回退说明",
-                "Product information, updates and desktop pet fallback",
+                "产品信息、更新与桌面宠物",
+                "Product info, updates and desktop pet",
             ),
             |ui| {
                 let check_clicked = if downloading {
@@ -2423,7 +2471,6 @@ impl UiApp {
                                     let link_clicked = if url.is_empty() {
                                         ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
                                             ui.button(label)
-                                                .small()
                                                 .outline()
                                                 .icon(IconName::ArrowUpRight)
                                                 .disabled(true)
@@ -2431,7 +2478,6 @@ impl UiApp {
                                         })
                                     } else {
                                         ui.button(label)
-                                            .small()
                                             .outline()
                                             .icon(IconName::ArrowUpRight)
                                             .clicked()
@@ -2459,7 +2505,10 @@ impl UiApp {
                                 match crate::markdown::draw_qr(ui, &url, 116.0) {
                                     Ok(_summary) => {}
                                     Err(error) => {
-                                        ui.text(error).text_sm().muted();
+                                        ui.text(excerpt(&error, 64))
+                                            .text_sm()
+                                            .muted()
+                                            .tooltip(error);
                                     }
                                 }
                             });
@@ -2520,13 +2569,15 @@ impl UiApp {
                     Tone::Accent,
                     tr(lang, "CPUI 独立更新通道", "CPUI update channel"),
                 );
-                ui.text(tr(
-                    lang,
-                    "仅检查 linkpilot-cpui-update-channel，并只下载 LinkPilot-CPUI-Setup-<版本>.exe 与 SHA-256 校验值。",
-                    "Checks only linkpilot-cpui-update-channel and downloads only LinkPilot-CPUI-Setup-<version>.exe with its SHA-256 digest.",
-                ))
-                .text_sm()
-                .muted();
+                info_tip(
+                    ui,
+                    tr(lang, "更新通道说明", "Update channel details"),
+                    tr(
+                        lang,
+                        "仅检查 linkpilot-cpui-update-channel，并只下载 LinkPilot-CPUI-Setup-<版本>.exe 与 SHA-256 校验值。",
+                        "Checks only linkpilot-cpui-update-channel and downloads only LinkPilot-CPUI-Setup-<version>.exe with its SHA-256 digest.",
+                    ),
+                );
             });
             if let Some(result) = &update_result {
                 let release = &result.release;
@@ -2562,7 +2613,6 @@ impl UiApp {
                         if !release.page_url.is_empty()
                             && ui
                                 .button(tr(lang, "打开发布页面", "Open release page"))
-                                .small()
                                 .outline()
                                 .icon(IconName::ArrowUpRight)
                                 .clicked()
@@ -2600,20 +2650,26 @@ impl UiApp {
                 }
                 if !release.notes.trim().is_empty() {
                     ui.separator();
-                    ui.text(tr(lang, "更新说明", "Release notes"))
-                        .font_semibold();
-                    ui.column().w_fill().gap(6).children(|ui| {
-                        crate::markdown::render_markdown(ui, &release.notes);
-                    });
+                    ui.collapsible(tr(lang, "更新说明", "Release notes"))
+                        .children(|ui| {
+                            ui.column().w_fill().gap(6).children(|ui| {
+                                crate::markdown::render_markdown(ui, &release.notes);
+                            });
+                        });
                 }
             } else if update_err.is_none() {
                 ui.text(tr(
                     lang,
-                    "点击“检查更新”从 CPUI 独立更新渠道读取最新版本与 LinkPilot-CPUI-Setup-<版本>.exe 安装包，不会下载 Wails 安装包。",
-                    "Choose Check for updates to query the CPUI channel for the latest version and LinkPilot-CPUI-Setup-<version>.exe installer. Wails installers are never downloaded.",
+                    "点击“检查更新”获取最新版本。",
+                    "Choose Check for updates to fetch the latest version.",
                 ))
                 .text_sm()
-                .muted();
+                .muted()
+                .tooltip(tr(
+                    lang,
+                    "点击“检查更新”从 CPUI 独立更新渠道读取最新版本与 LinkPilot-CPUI-Setup-<版本>.exe 安装包，不会下载 Wails 安装包。",
+                    "Choose Check for updates to query the CPUI channel for the latest version and LinkPilot-CPUI-Setup-<version>.exe installer. Wails installers are never downloaded.",
+                ));
             }
             if let Some(progress) = &progress {
                 if !progress.state.is_empty() && progress.state != "idle" {
@@ -2643,7 +2699,10 @@ impl UiApp {
                                 .muted();
                             }
                             if !progress.message.is_empty() {
-                                ui.text(progress.message.clone()).text_sm().muted();
+                                ui.text(excerpt(&progress.message, SUMMARY_MAX_CHARS))
+                                    .text_sm()
+                                    .muted()
+                                    .tooltip(progress.message.clone());
                             }
                             if progress.state == "downloading" || progress.state == "verifying" {
                                 status_text(
@@ -2677,7 +2736,6 @@ impl UiApp {
                     .children(|ui| {
                         if ui
                             .button(tr(lang, "打开所在文件夹", "Open containing folder"))
-                            .small()
                             .icon(IconName::FolderOpen)
                             .clicked()
                         {
@@ -2779,25 +2837,34 @@ impl UiApp {
                 ui.column().w_fill().gap(4).children(|ui| {
                     ui.text(tr(
                         lang,
-                        "方案 A（WebView2 叠加层 + Cubism SDK）在当前构建环境中无法执行验证，未引入 Live2D 运行时依赖。",
-                        "Option A (WebView2 overlay + Cubism SDK) could not be executed or verified in this environment, so no Live2D runtime dependency was introduced.",
+                        "当前交付预渲染精灵回退（方案 C）。",
+                        "This build ships the pre-rendered sprite fallback (Option C).",
                     ))
                     .text_sm()
                     .muted();
-                    ui.text(tr(
-                        lang,
-                        "当前版本交付方案 C：明确标注的预渲染精灵回退，仅包含占位预览，不捆绑精灵资源。",
-                        "This build ships Option C: a clearly labeled pre-rendered sprite fallback with a placeholder preview and no bundled sprite assets.",
-                    ))
-                    .text_sm()
-                    .muted();
-                    ui.text(tr(
-                        lang,
-                        "详细评估结果与后续接入条件记录在 docs/cpui-phase1.md。",
-                        "The full evaluation result and follow-up integration conditions are recorded in docs/cpui-phase1.md.",
-                    ))
-                    .text_sm()
-                    .muted();
+                    ui.collapsible(tr(lang, "方案详情", "Option details")).children(|ui| {
+                        ui.text(tr(
+                            lang,
+                            "方案 A（WebView2 叠加层 + Cubism SDK）在当前构建环境中无法执行验证，未引入 Live2D 运行时依赖。",
+                            "Option A (WebView2 overlay + Cubism SDK) could not be executed or verified in this environment, so no Live2D runtime dependency was introduced.",
+                        ))
+                        .text_sm()
+                        .muted();
+                        ui.text(tr(
+                            lang,
+                            "当前版本交付方案 C：明确标注的预渲染精灵回退，仅包含占位预览，不捆绑精灵资源。",
+                            "This build ships Option C: a clearly labeled pre-rendered sprite fallback with a placeholder preview and no bundled sprite assets.",
+                        ))
+                        .text_sm()
+                        .muted();
+                        ui.text(tr(
+                            lang,
+                            "详细评估结果与后续接入条件记录在 docs/cpui-phase1.md。",
+                            "The full evaluation result and follow-up integration conditions are recorded in docs/cpui-phase1.md.",
+                        ))
+                        .text_sm()
+                        .muted();
+                    });
                 });
             });
         });

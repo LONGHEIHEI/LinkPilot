@@ -224,6 +224,12 @@ pub fn truncate_chars(text: &str, max: usize) -> String {
     out
 }
 
+/// Returns whether a backend timestamp is present and non-zero.
+pub fn has_timestamp(value: &str) -> bool {
+    let trimmed = value.trim();
+    !trimmed.is_empty() && !trimmed.starts_with("0001-01-01")
+}
+
 pub fn summarize_json(value: &Value, max: usize) -> String {
     let compact = serde_json::to_string(value).unwrap_or_else(|_| "<unprintable>".into());
     truncate_chars(&compact.replace('\n', " "), max)
@@ -357,9 +363,9 @@ pub fn icon_button(ui: &mut Ui<'_>, icon: IconName, tooltip: &str) -> bool {
         .icon(icon)
         .icon_only()
         .ghost()
-        .small()
         .tab_stop(false)
         .tooltip(tooltip)
+        .aria_label(tooltip)
         .clicked()
 }
 

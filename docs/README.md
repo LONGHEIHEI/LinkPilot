@@ -22,7 +22,7 @@
 - [CPUI 重构 Phase 2b 报告](cpui-phase2b.md)：便携 NSIS 真实编译、CPUI 独立更新通道与资产选择、`LinkPilotCore` 服务策略/注册/自检、CPUI 标签发布工作流、测试结果与剩余签名/实机验证差距。
 - [CPUI 重构 Phase 3 报告](cpui-phase3.md)：后端轮询/快照与 UI 启动/渲染资源优化、统一 Fluent 设计令牌与 13 页打磨、安全测量脚本与前后对比、视觉/布局检查及未验证项。
 - [CPUI 重构 Phase 4 报告](cpui-phase4.md)：Apple/macOS HIG 分组内嵌列表、调色板/主题与半透明胶囊侧边栏、13 页嵌套卡片/阴影清理、同会话 HEAD 基线资源对比、104 张隔离窗口截图矩阵与本地桌面未验证项。
-- [CPUI 重构 Phase 5 报告](cpui-phase5.md)：标题栏/侧边栏/页头收敛、单层分组表面与扁平通知/空态、克制危险与中性禁用状态、13 页视觉层级细节、对比度/布局回归测试、隔离资源测量对比与 104 张截图矩阵。
+- [CPUI 重构 Phase 5 报告](cpui-phase5.md)：标题栏/侧边栏/页头收敛、单层分组表面与扁平通知/空态、克制危险与中性禁用状态、13 页视觉层级细节、追加紧凑横向按钮组与长文本/错误收纳（tooltip、折叠面板、详情弹出层）、对比度/布局回归测试、隔离资源测量对比与 104 张截图矩阵。
 - [IPv6 适配与验收](ipv6-adaptation-plan.md)：双栈、IPv6-only、DNS64/NAT64、测试证据与实机验收条件。
 - [算法与性能优化方案](algorithm-performance-plan.md)：分阶段路线、第一阶段实现与微基准结果。
 - [Steam 下载节点优选](steam-cdn-optimization.md)：双模式实现方案、开关行为和验证结果。

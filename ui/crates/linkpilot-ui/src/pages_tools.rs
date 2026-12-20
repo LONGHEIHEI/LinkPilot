@@ -7,8 +7,9 @@
 use cpui::{IconName, TableColumn, Tone, Ui};
 
 use crate::design::{
-    danger_button_theme, disabled_button_theme, empty_state, group_surface, meta_pair, notice,
-    page_header_with, section_header, status_text,
+    action_row_end, danger_button_theme, disabled_button_theme, empty_state, excerpt,
+    group_surface, meta_pair, notice, notice_auto, notice_with_detail, page_header_with,
+    section_header, status_text, SUMMARY_MAX_CHARS,
 };
 use crate::pages::{alert_error, field_label, loading_row};
 use crate::util::*;
@@ -307,8 +308,8 @@ impl UiApp {
             page,
             tr(
                 lang,
-                "运行网络探测、查看探针结果与支持日志",
-                "Run network probes, inspect probe results and support logs",
+                "运行网络探测、查看结果与支持日志",
+                "Run network probes, inspect results and support logs",
             ),
             |ui| {
                 if ui
@@ -348,7 +349,7 @@ impl UiApp {
                     };
                     status_text(ui, tone, &state);
                     if let Some(snapshot) = self.diagnostics.clone() {
-                        if !snapshot.started_at.is_empty() {
+                        if has_timestamp(&snapshot.started_at) {
                             ui.text(format!(
                                 "{}: {}",
                                 tr(lang, "开始时间", "Started"),
@@ -358,10 +359,14 @@ impl UiApp {
                             .muted();
                         }
                         if !snapshot.target_ip.is_empty() {
-                            ui.text(format!("target: {}", snapshot.target_ip))
-                                .text_sm()
-                                .mono()
-                                .muted();
+                            ui.text(format!(
+                                "{}: {}",
+                                tr(lang, "目标", "Target"),
+                                snapshot.target_ip
+                            ))
+                            .text_sm()
+                            .mono()
+                            .muted();
                         }
                     }
                 });
@@ -371,20 +376,22 @@ impl UiApp {
             ui.separator();
             let adapters = self.adapters.clone();
             if adapters.is_empty() {
-                ui.text(tr(
-                    lang,
-                    "尚未加载网卡列表；请先刷新网卡后再选择探测目标。",
-                    "The adapter list is not loaded yet; refresh adapters before selecting probes.",
-                ))
-                .text_sm()
-                .muted();
-                if ui
-                    .button(tr(lang, "刷新网卡", "Refresh adapters"))
-                    .small()
-                    .clicked()
-                {
-                    self.start_load(LoadKind::Adapters);
-                }
+                ui.row()
+                    .w_fill()
+                    .gap(10)
+                    .items_center()
+                    .flex_wrap()
+                    .children(|ui| {
+                        ui.text(tr(lang, "尚未加载网卡列表。", "Adapter list not loaded."))
+                            .text_sm()
+                            .muted();
+                        if ui
+                            .button(tr(lang, "刷新网卡", "Refresh adapters"))
+                            .clicked()
+                        {
+                            self.start_load(LoadKind::Adapters);
+                        }
+                    });
             } else {
                 let mut updates: Vec<(String, bool)> = Vec::new();
                 ui.row().w_fill().gap(12).flex_wrap().children(|ui| {
@@ -515,8 +522,8 @@ impl UiApp {
                 tr(lang, "暂无诊断结果", "No diagnostic results yet"),
                 tr(
                     lang,
-                    "选择网卡并运行诊断后，这里会显示 ICMP 延迟、丢包与路由检查结果。",
-                    "Select adapters and run diagnostics to see ICMP latency, loss and route checks.",
+                    "选择网卡并运行诊断后显示延迟、丢包与路由结果。",
+                    "Run diagnostics on adapters to see latency, loss and route checks.",
                 ),
             );
         } else {
@@ -610,12 +617,16 @@ impl UiApp {
                                 ),
                             );
                             if !result.target_ip.is_empty() {
-                                ui.text(format!("target: {}", result.target_ip))
-                                    .text_sm()
-                                    .mono()
-                                    .muted();
+                                ui.text(format!(
+                                    "{}: {}",
+                                    tr(lang, "目标", "Target"),
+                                    result.target_ip
+                                ))
+                                .text_sm()
+                                .mono()
+                                .muted();
                             }
-                            if !result.completed_at.is_empty() {
+                            if has_timestamp(&result.completed_at) {
                                 ui.text(format!(
                                     "{}: {}",
                                     tr(lang, "完成时间", "Completed"),
@@ -625,15 +636,20 @@ impl UiApp {
                                 .muted();
                             }
                         });
-                    if !result.note.is_empty() {
-                        ui.text(result.note.clone()).text_sm().muted();
-                    }
-                    if !result.bound_tcp_detail.is_empty() {
-                        ui.text(format!("TCP: {}", result.bound_tcp_detail))
-                            .text_sm()
-                            .mono()
-                            .muted()
-                            .selectable();
+                    if !result.note.is_empty() || !result.bound_tcp_detail.is_empty() {
+                        ui.collapsible(tr(lang, "探测详情", "Probe details"))
+                            .children(|ui| {
+                                if !result.note.is_empty() {
+                                    ui.text(result.note.clone()).text_sm().muted().selectable();
+                                }
+                                if !result.bound_tcp_detail.is_empty() {
+                                    ui.text(format!("TCP: {}", result.bound_tcp_detail))
+                                        .text_sm()
+                                        .mono()
+                                        .muted()
+                                        .selectable();
+                                }
+                            });
                     }
                     if !result.checks.is_empty() {
                         let columns = [
@@ -659,7 +675,9 @@ impl UiApp {
                                         },
                                     );
                                 });
-                                row.text(check.detail.clone()).selectable();
+                                row.text(excerpt(&check.detail, 120))
+                                    .tooltip(check.detail.clone())
+                                    .selectable();
                                 row.text(check.mode.clone());
                             });
                     }
@@ -679,7 +697,6 @@ impl UiApp {
                     ui.spacer();
                     if ui
                         .button(tr(lang, "刷新日志", "Refresh logs"))
-                        .small()
                         .ghost()
                         .icon(IconName::Refresh)
                         .clicked()
@@ -688,7 +705,6 @@ impl UiApp {
                     }
                     if ui
                         .button(tr(lang, "打开日志目录", "Open log directory"))
-                        .small()
                         .icon(IconName::FolderOpen)
                         .clicked()
                     {
@@ -812,20 +828,24 @@ impl UiApp {
                             .map(|(index, _)| index)
                             .unwrap_or(0);
                         let excerpt = latest.text[tail_start..].to_string();
-                        ui.column().w_fill().gap(4).children(|ui| {
-                            field_label(ui, tr(lang, "最近日志摘录", "Latest log excerpt"));
-                            if excerpt.trim().is_empty() {
-                                ui.text(tr(lang, "日志为空", "Log is empty"))
-                                    .text_sm()
-                                    .muted();
-                            } else {
-                                let t = ui.theme();
-                                ui.row().w_fill().items_start().gap(8).children(|ui| {
-                                    ui.column().w(2).h(18).rounded_full().bg(t.border_strong);
-                                    ui.text(excerpt).mono().text_sm().selectable().w_fill();
-                                });
-                            }
-                        });
+                        ui.collapsible(tr(lang, "查看最近日志摘录", "Show latest log excerpt"))
+                            .children(|ui| {
+                                if excerpt.trim().is_empty() {
+                                    ui.text(tr(lang, "日志为空", "Log is empty"))
+                                        .text_sm()
+                                        .muted();
+                                } else {
+                                    let t = ui.theme();
+                                    ui.row().w_fill().items_start().gap(8).children(|ui| {
+                                        ui.column().w(2).h(18).rounded_full().bg(t.border_strong);
+                                        ui.text(excerpt.clone())
+                                            .mono()
+                                            .text_sm()
+                                            .selectable()
+                                            .w_fill();
+                                    });
+                                }
+                            });
                     }
                 }
             } else if self.logs_err.is_none() {
@@ -909,7 +929,7 @@ impl UiApp {
             tr(
                 lang,
                 "检查 TUN 预检、WFP 状态并执行修复",
-                "Inspect TUN preflight, WFP readiness and run repairs",
+                "Inspect TUN preflight, WFP readiness and repairs",
             ),
             |ui| {
                 if ui
@@ -957,7 +977,7 @@ impl UiApp {
                             Tone::Warning
                         };
                         status_text(ui, tone, if tun.ready { "ready" } else { "not ready" });
-                        if !tun.checked_at.is_empty() {
+                        if has_timestamp(&tun.checked_at) {
                             ui.text(format!(
                                 "{}: {}",
                                 tr(lang, "检查时间", "Checked"),
@@ -1036,34 +1056,48 @@ impl UiApp {
                         });
                 }
                 if !tun.wfp_detail.is_empty() {
-                    kv(ui, "WFP", tun.wfp_detail.clone());
+                    ui.collapsible(tr(lang, "WFP 详情", "WFP details"))
+                        .children(|ui| {
+                            ui.text(tun.wfp_detail.clone())
+                                .text_sm()
+                                .muted()
+                                .selectable();
+                        });
                 }
                 if !tun.foreign_tun.is_empty() {
-                    notice(
+                    notice_with_detail(
                         ui,
+                        lang,
                         Tone::Warning,
                         Some(tr(
                             lang,
                             "检测到外部 TUN 适配器",
                             "Foreign TUN adapter detected",
                         )),
+                        &excerpt(&tun.foreign_tun, SUMMARY_MAX_CHARS),
                         &tun.foreign_tun,
                     );
                 }
                 if !tun.shared_gateway_risks.is_empty() {
-                    notice(
+                    let risks = tun.shared_gateway_risks.join("\n");
+                    notice_with_detail(
                         ui,
+                        lang,
                         Tone::Warning,
                         Some(tr(lang, "共享网关风险", "Shared gateway risks")),
-                        &tun.shared_gateway_risks.join("\n"),
+                        &excerpt(&risks, SUMMARY_MAX_CHARS),
+                        &risks,
                     );
                 }
                 if !tun.network_risks.is_empty() {
-                    notice(
+                    let risks = tun.network_risks.join("\n");
+                    notice_with_detail(
                         ui,
+                        lang,
                         Tone::Warning,
                         Some(tr(lang, "网络风险", "Network risks")),
-                        &tun.network_risks.join("\n"),
+                        &excerpt(&risks, SUMMARY_MAX_CHARS),
+                        &risks,
                     );
                 }
                 if !tun.issues.is_empty() {
@@ -1092,7 +1126,9 @@ impl UiApp {
                             });
                             row.text(issue.code.clone()).mono();
                             row.text(issue.title.clone());
-                            row.text(issue.detail.clone()).selectable();
+                            row.text(excerpt(&issue.detail, 120))
+                                .tooltip(issue.detail.clone())
+                                .selectable();
                         });
                 }
             });
@@ -1105,8 +1141,8 @@ impl UiApp {
             tr(lang, "WFP 修复", "WFP repair"),
             Some(tr(
                 lang,
-                "修复操作会尝试重新启动基础筛选引擎并安装/修复 LinkPilot 的 WFP 规则，需要管理员权限。",
-                "Repair tries to restart the Base Filtering Engine and reinstall/repair LinkPilot WFP filters; administrator rights are required.",
+                "需要管理员权限；可能短暂影响其他 WFP 网络软件。",
+                "Requires administrator rights; may briefly affect other WFP software.",
             )),
         );
         group_surface(ui, |ui| {
@@ -1186,7 +1222,13 @@ impl UiApp {
                         );
                     });
                 if !repair.detail.is_empty() {
-                    kv(ui, tr(lang, "详情", "Detail"), repair.detail.clone());
+                    ui.collapsible(tr(lang, "修复详情", "Repair details"))
+                        .children(|ui| {
+                            ui.text(repair.detail.clone())
+                                .text_sm()
+                                .muted()
+                                .selectable();
+                        });
                 }
             }
         });
@@ -1201,8 +1243,8 @@ impl UiApp {
             page,
             tr(
                 lang,
-                "探测路径 MTU 并应用到网卡或恢复原始值",
-                "Probe path MTU and apply it to an adapter or restore the original value",
+                "探测路径 MTU，应用到网卡或恢复原始值",
+                "Probe path MTU, apply it or restore the original value",
             ),
             |ui| {
                 if ui
@@ -1252,8 +1294,9 @@ impl UiApp {
             alert_error(ui, lang, "MTU 操作失败", "MTU operation failed", &error);
         }
         if let Some(message) = self.mtu_apply_msg.clone() {
-            notice(
+            notice_auto(
                 ui,
+                lang,
                 Tone::Success,
                 Some(tr(lang, "MTU 状态", "MTU status")),
                 &message,
@@ -1322,14 +1365,6 @@ impl UiApp {
                         .clicked()
                     {
                         self.start_op(OpTag::MtuCancel);
-                    }
-                    if ui
-                        .button(tr(lang, "刷新网卡", "Refresh adapters"))
-                        .ghost()
-                        .icon(IconName::Refresh)
-                        .clicked()
-                    {
-                        self.start_load(LoadKind::Adapters);
                     }
                 });
         });
@@ -1436,48 +1471,43 @@ impl UiApp {
                 let apply_id = apply_adapter.clone();
                 let restore_id = restore_adapter.clone();
                 let apply_enabled = recommended > 0 && !apply_adapter.is_empty();
-                ui.row()
-                    .w_fill()
-                    .gap(8)
-                    .items_center()
-                    .flex_wrap()
-                    .children(|ui| {
-                        let apply_clicked = if apply_enabled {
+                crate::design::action_row(ui, |ui| {
+                    let apply_clicked = if apply_enabled {
+                        ui.button(tr(lang, "应用建议 MTU", "Apply recommended MTU"))
+                            .primary()
+                            .icon(IconName::Check)
+                            .clicked()
+                    } else {
+                        ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
                             ui.button(tr(lang, "应用建议 MTU", "Apply recommended MTU"))
                                 .primary()
                                 .icon(IconName::Check)
+                                .disabled(true)
                                 .clicked()
-                        } else {
-                            ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                                ui.button(tr(lang, "应用建议 MTU", "Apply recommended MTU"))
-                                    .primary()
-                                    .icon(IconName::Check)
-                                    .disabled(true)
-                                    .clicked()
-                            })
-                        };
-                        if apply_clicked {
-                            ui.open_dialog("confirm-mtu-apply");
-                        }
-                        let restore_clicked = if restore_adapter.is_empty() {
-                            ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                                ui.button(tr(lang, "恢复原始 MTU", "Restore original MTU"))
-                                    .icon(IconName::RotateCcw)
-                                    .disabled(true)
-                                    .clicked()
-                            })
-                        } else {
-                            ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
-                                ui.button(tr(lang, "恢复原始 MTU", "Restore original MTU"))
-                                    .danger()
-                                    .icon(IconName::RotateCcw)
-                                    .clicked()
-                            })
-                        };
-                        if restore_clicked {
-                            ui.open_dialog("confirm-mtu-restore");
-                        }
-                    });
+                        })
+                    };
+                    if apply_clicked {
+                        ui.open_dialog("confirm-mtu-apply");
+                    }
+                    let restore_clicked = if restore_adapter.is_empty() {
+                        ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                            ui.button(tr(lang, "恢复原始 MTU", "Restore original MTU"))
+                                .icon(IconName::RotateCcw)
+                                .disabled(true)
+                                .clicked()
+                        })
+                    } else {
+                        ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
+                            ui.button(tr(lang, "恢复原始 MTU", "Restore original MTU"))
+                                .danger()
+                                .icon(IconName::RotateCcw)
+                                .clicked()
+                        })
+                    };
+                    if restore_clicked {
+                        ui.open_dialog("confirm-mtu-restore");
+                    }
+                });
                 if ui
                     .alert_dialog(
                         "confirm-mtu-apply",
@@ -1552,8 +1582,8 @@ impl UiApp {
             page,
             tr(
                 lang,
-                "检测 NAT 类型、管理 STUN 服务器与防火墙放行",
-                "Detect NAT type, manage STUN servers and firewall allowance",
+                "检测 NAT 类型，管理 STUN 服务器与防火墙",
+                "Detect NAT type, manage STUN servers and firewall",
             ),
             |ui| {
                 if ui
@@ -1574,22 +1604,26 @@ impl UiApp {
             if let Some(error) = self.adapters_err.clone() {
                 alert_error(ui, lang, "网卡列表读取失败", "Adapter list failed", &error);
             }
-            ui.row().gap(8).items_center().children(|ui| {
-                ui.text(tr(
-                    lang,
-                    "尚未加载网卡列表，无法运行 NAT 检测。",
-                    "The adapter list is not loaded yet; NAT detection needs an adapter.",
-                ))
-                .text_sm()
-                .muted();
-                if ui
-                    .button(tr(lang, "刷新网卡", "Refresh adapters"))
-                    .small()
-                    .clicked()
-                {
-                    self.start_load(LoadKind::Adapters);
-                }
-            });
+            ui.row()
+                .w_fill()
+                .gap(10)
+                .items_center()
+                .flex_wrap()
+                .children(|ui| {
+                    ui.text(tr(
+                        lang,
+                        "尚未加载网卡列表，无法检测 NAT。",
+                        "Adapter list not loaded; NAT detection needs an adapter.",
+                    ))
+                    .text_sm()
+                    .muted();
+                    if ui
+                        .button(tr(lang, "刷新网卡", "Refresh adapters"))
+                        .clicked()
+                    {
+                        self.start_load(LoadKind::Adapters);
+                    }
+                });
         } else {
             let adapter_options: Vec<(String, String)> = adapters
                 .iter()
@@ -1811,7 +1845,10 @@ impl UiApp {
                             }
                         });
                     if !nat.detail.is_empty() {
-                        ui.text(nat.detail.clone()).text_sm().muted().selectable();
+                        ui.collapsible(tr(lang, "检测详情", "Detection details"))
+                            .children(|ui| {
+                                ui.text(nat.detail.clone()).text_sm().muted().selectable();
+                            });
                     }
                     if nat.host_firewall_limited {
                         notice(
@@ -1820,14 +1857,14 @@ impl UiApp {
                             Some(tr(lang, "检测结果可能不准确", "Result may be limited")),
                             tr(
                                 lang,
-                                "Windows 防火墙可能拦截了 STUN 响应。请在下方允许防火墙流量后重试检测。",
-                                "Windows Firewall may have blocked STUN responses. Allow firewall traffic below and retry.",
+                                "Windows 防火墙可能拦截了 STUN 响应；放行后重试。",
+                                "Windows Firewall may block STUN responses; allow it and retry.",
                             ),
                         );
                     }
-                    if !nat.started_at.is_empty() || !nat.completed_at.is_empty() {
+                    if has_timestamp(&nat.started_at) || has_timestamp(&nat.completed_at) {
                         ui.row().w_fill().gap(8).flex_wrap().children(|ui| {
-                            if !nat.started_at.is_empty() {
+                            if has_timestamp(&nat.started_at) {
                                 ui.text(format!(
                                     "{}: {}",
                                     tr(lang, "开始", "Started"),
@@ -1836,7 +1873,7 @@ impl UiApp {
                                 .text_sm()
                                 .muted();
                             }
-                            if !nat.completed_at.is_empty() {
+                            if has_timestamp(&nat.completed_at) {
                                 ui.text(format!(
                                     "{}: {}",
                                     tr(lang, "完成", "Completed"),
@@ -1865,7 +1902,9 @@ impl UiApp {
                                 row.text(attempt.server.clone()).mono();
                                 row.text(attempt.resolved.clone()).mono();
                                 row.text(attempt.code.clone());
-                                row.text(attempt.detail.clone()).selectable();
+                                row.text(excerpt(&attempt.detail, 80))
+                                    .tooltip(attempt.detail.clone())
+                                    .selectable();
                                 row.text(attempt.duration_ms.to_string());
                             });
                     }
@@ -2103,7 +2142,6 @@ impl UiApp {
                         ui.spacer();
                         if ui
                             .button(tr(lang, "刷新状态", "Refresh state"))
-                            .small()
                             .ghost()
                             .icon(IconName::Refresh)
                             .clicked()
@@ -2157,36 +2195,46 @@ impl UiApp {
                                 );
                             });
                         if !state.detail.is_empty() {
-                            ui.text(state.detail.clone()).text_sm().muted();
+                            ui.collapsible(tr(lang, "防火墙状态详情", "Firewall state details"))
+                                .children(|ui| {
+                                    ui.text(state.detail.clone()).text_sm().muted().selectable();
+                                });
                         }
                         if !state.supported {
                             ui.text(tr(
                                 lang,
-                                "当前系统不支持自动读取/放行防火墙规则。",
-                                "This system does not support reading or allowing firewall rules automatically.",
+                                "当前系统不支持自动管理防火墙规则。",
+                                "Automatic firewall rules are unsupported on this system.",
                             ))
                             .text_sm()
                             .muted();
                         } else if state.enabled && !state.allowed {
-                            if ui
-                                .button(tr(
-                                    lang,
-                                    "允许 LinkPilot 防火墙流量",
-                                    "Allow LinkPilot firewall traffic",
-                                ))
-                                .primary()
-                                .icon(IconName::ShieldCheck)
-                                .clicked()
-                            {
-                                ui.open_dialog("confirm-nat-firewall");
-                            }
-                            ui.text(tr(
-                                lang,
-                                "需要管理员权限；只添加 LinkPilot 的入站允许规则。",
-                                "Requires administrator rights; adds an inbound allow rule for LinkPilot only.",
-                            ))
-                            .text_sm()
-                            .muted();
+                            ui.row()
+                                .w_fill()
+                                .gap(10)
+                                .items_center()
+                                .flex_wrap()
+                                .children(|ui| {
+                                    if ui
+                                        .button(tr(
+                                            lang,
+                                            "允许 LinkPilot 防火墙流量",
+                                            "Allow LinkPilot firewall traffic",
+                                        ))
+                                        .primary()
+                                        .icon(IconName::ShieldCheck)
+                                        .clicked()
+                                    {
+                                        ui.open_dialog("confirm-nat-firewall");
+                                    }
+                                    ui.text(tr(
+                                        lang,
+                                        "需要管理员权限；仅放行 LinkPilot 入站流量。",
+                                        "Requires administrator rights; allows LinkPilot inbound traffic only.",
+                                    ))
+                                    .text_sm()
+                                    .muted();
+                                });
                         }
                     }
                     None => {
@@ -2226,8 +2274,8 @@ impl UiApp {
             page,
             tr(
                 lang,
-                "配置 AI 提供商、对话工具审批与 MCP 服务",
-                "Configure the AI provider, tool approvals and the MCP server",
+                "配置 AI 提供商、审批与 MCP",
+                "Configure the AI provider, approvals and MCP",
             ),
             |ui| {
                 if ui
@@ -2394,38 +2442,40 @@ impl UiApp {
                             }
                         }
                     }
-                    if ui
-                        .button(tr(lang, "保存配置", "Save config"))
-                        .primary()
-                        .icon(IconName::Save)
+                });
+            action_row_end(ui, |ui| {
+                if ui
+                    .button(tr(lang, "保存配置", "Save config"))
+                    .primary()
+                    .icon(IconName::Save)
+                    .clicked()
+                {
+                    self.submit_ai_config(false);
+                }
+                if ui
+                    .button(tr(lang, "获取模型列表", "Fetch models"))
+                    .icon(IconName::List)
+                    .clicked()
+                {
+                    self.submit_ai_config(true);
+                }
+                let test_clicked = if has_config {
+                    ui.button(tr(lang, "测试已保存连接", "Test saved connection"))
+                        .icon(IconName::Zap)
                         .clicked()
-                    {
-                        self.submit_ai_config(false);
-                    }
-                    if ui
-                        .button(tr(lang, "获取模型列表", "Fetch models"))
-                        .icon(IconName::List)
-                        .clicked()
-                    {
-                        self.submit_ai_config(true);
-                    }
-                    let test_clicked = if has_config {
+                } else {
+                    ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
                         ui.button(tr(lang, "测试已保存连接", "Test saved connection"))
                             .icon(IconName::Zap)
+                            .disabled(true)
                             .clicked()
-                    } else {
-                        ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                            ui.button(tr(lang, "测试已保存连接", "Test saved connection"))
-                                .icon(IconName::Zap)
-                                .disabled(true)
-                                .clicked()
-                        })
-                    };
-                    if test_clicked {
-                        self.ai_test_result = None;
-                        self.start_op(OpTag::AiTestConnection);
-                    }
-                });
+                    })
+                };
+                if test_clicked {
+                    self.ai_test_result = None;
+                    self.start_op(OpTag::AiTestConnection);
+                }
+            });
             if let Some(error) = self.ai_models_err.clone() {
                 alert_error(ui, lang, "模型列表获取失败", "Model list failed", &error);
             }
@@ -2466,8 +2516,9 @@ impl UiApp {
                     });
             }
             if let Some(result) = self.ai_test_result.clone() {
-                notice(
+                notice_auto(
                     ui,
+                    lang,
                     Tone::Accent,
                     Some(tr(lang, "连接测试结果", "Connection test result")),
                     &result,
@@ -2475,8 +2526,8 @@ impl UiApp {
             }
             ui.text(tr(
                 lang,
-                "保存配置后密钥不会回显；连接测试使用已保存的配置。",
-                "Saved keys are never echoed back; connection tests use the saved configuration.",
+                "密钥不回显；测试使用已保存配置。",
+                "Keys are never echoed; tests use saved settings.",
             ))
             .text_sm()
             .muted();
@@ -2547,10 +2598,12 @@ impl UiApp {
             }
             if let Some(snapshot) = &self.ai_snapshot {
                 if !snapshot.error.is_empty() {
-                    notice(
+                    notice_with_detail(
                         ui,
+                        lang,
                         Tone::Danger,
                         Some(tr(lang, "AI 服务错误", "AI service error")),
+                        tr(lang, "展开详情查看原因。", "Open Details for the cause."),
                         &snapshot.error,
                     );
                 }
@@ -2563,8 +2616,8 @@ impl UiApp {
                         tr(lang, "还没有对话记录", "No conversation yet"),
                         tr(
                             lang,
-                            "在下方输入消息开始对话；工具调用需要在这里审批。",
-                            "Type a message below to start; tool calls require approval here.",
+                            "在下方输入消息开始；工具调用在此审批。",
+                            "Type below to start; approve tool calls here.",
                         ),
                     );
                 } else {
@@ -2614,51 +2667,56 @@ impl UiApp {
                                     }
                                     ui.spacer();
                                     if entry.role == "tool" && entry.state == "waiting" {
-                                        if ui
-                                            .button(tr(lang, "允许", "Allow"))
-                                            .small()
-                                            .primary()
-                                            .icon(IconName::Check)
-                                            .clicked()
-                                        {
-                                            self.start_op(OpTag::AiDecide {
-                                                id: entry.id.clone(),
-                                                allow: true,
-                                            });
-                                        }
-                                        let deny_clicked =
-                                            ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
-                                                ui.button(tr(lang, "拒绝", "Deny"))
-                                                    .small()
-                                                    .danger()
-                                                    .icon(IconName::Close)
-                                                    .clicked()
-                                            });
-                                        if deny_clicked {
-                                            self.start_op(OpTag::AiDecide {
-                                                id: entry.id.clone(),
-                                                allow: false,
-                                            });
-                                        }
+                                        ui.row().gap(8).items_center().children(|ui| {
+                                            if ui
+                                                .button(tr(lang, "允许", "Allow"))
+                                                .primary()
+                                                .icon(IconName::Check)
+                                                .clicked()
+                                            {
+                                                self.start_op(OpTag::AiDecide {
+                                                    id: entry.id.clone(),
+                                                    allow: true,
+                                                });
+                                            }
+                                            let deny_clicked = ui.with_theme(
+                                                danger_button_theme(&ui.theme()),
+                                                |ui| {
+                                                    ui.button(tr(lang, "拒绝", "Deny"))
+                                                        .danger()
+                                                        .icon(IconName::Close)
+                                                        .clicked()
+                                                },
+                                            );
+                                            if deny_clicked {
+                                                self.start_op(OpTag::AiDecide {
+                                                    id: entry.id.clone(),
+                                                    allow: false,
+                                                });
+                                            }
+                                        });
                                     }
                                 });
                             if !entry.text.is_empty() {
                                 ui.text(entry.text.clone()).w_fill().selectable();
                             }
-                            if !entry.arguments.is_empty() {
-                                ui.text(format!("args: {}", truncate_chars(&entry.arguments, 300)))
-                                    .text_sm()
-                                    .mono()
-                                    .muted()
-                                    .selectable();
-                            }
-                            if !entry.context.is_empty() {
-                                ui.text(format!(
-                                    "context: {}",
-                                    truncate_chars(&entry.context, 200)
-                                ))
-                                .text_sm()
-                                .muted();
+                            if !entry.arguments.is_empty() || !entry.context.is_empty() {
+                                ui.collapsible(tr(lang, "调用参数与上下文", "Arguments & context"))
+                                    .children(|ui| {
+                                        if !entry.arguments.is_empty() {
+                                            ui.text(format!("args: {}", entry.arguments))
+                                                .text_sm()
+                                                .mono()
+                                                .muted()
+                                                .selectable();
+                                        }
+                                        if !entry.context.is_empty() {
+                                            ui.text(format!("context: {}", entry.context))
+                                                .text_sm()
+                                                .muted()
+                                                .selectable();
+                                        }
+                                    });
                             }
                         });
                     }
@@ -2672,7 +2730,7 @@ impl UiApp {
                     .multiline(4)
                     .placeholder(tr(lang, "输入消息…", "Type a message…"))
                     .w_fill();
-                ui.column().gap(6).children(|ui| {
+                ui.row().gap(8).items_center().children(|ui| {
                     let send_clicked = if running {
                         ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
                             ui.button(tr(lang, "发送", "Send"))
@@ -2875,8 +2933,8 @@ impl UiApp {
                 });
             ui.text(tr(
                 lang,
-                "启用后返回一次性访问令牌并显示在页面上；停用会清除令牌与监听端口。",
-                "Enabling returns an access token shown on this page; disabling clears the token and listener.",
+                "启用后令牌显示在本页；停用会清除令牌与端口。",
+                "Token appears here after enabling; disabling clears it and the port.",
             ))
             .text_sm()
             .muted();
