@@ -1,6 +1,6 @@
-﻿# HypoMux UI 迁移矩阵
+﻿# LinkPilot UI 迁移矩阵
 
-> 功能基线：归档的 WPF 项目快照（只读）
+> 功能基线：归档的 WPF 项目快照（只读）。表中的 `ui/*.py` 等路径为归档旧版源码引用，仅用于记录功能来源；当前产品命名、旧数据/安装/服务/自启动清理、环境变量回退与更新渠道边界见[重命名与兼容迁移](../rename-linkpilot.md)。
 >
 > 状态枚举：
 >
@@ -16,7 +16,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 应用入口 | 1120×800、最小 960×680 | `ui/main_window.py:967-971` | App Shell | CSS Grid、Wails Window | `Platform.Window.Configure` | Implemented | 初始/最小尺寸已配置；100/125/150% DPI 无裁切留到里程碑 |
 | 应用壳层 | 自定义标题栏与窗口拖动 | `FluentWindow` 基类 | App Shell | Fluent Button、Fluent Icons、CSS drag region | `Platform.Window.*` | Wired | 同时声明 Wails v3 `--wails-draggable: drag` 与 Windows caption 区域，交互按钮显式 no-drag；暂存生产构建通过，运行中旧实例退出后做实窗拖动复验 |
-| 应用壳层 | 产品图标与窗口标识 | `support/icon.ico` | App Shell / EXE / 任务栏 / 托盘 | 原始 HypoMux 图标资源 | Wails Windows Resources | Implemented | 标题栏、关于页、托盘、EXE 与任务栏统一使用旧版原始 256px 图标；生产 EXE 资源提取复核通过 |
+| 应用壳层 | 产品图标与窗口标识 | `support/icon.ico` | App Shell / EXE / 任务栏 / 托盘 | 原始 LinkPilot 图标资源 | Wails Windows Resources | Implemented | 标题栏、关于页、托盘、EXE 与任务栏统一使用旧版原始 256px 图标；生产 EXE 资源提取复核通过 |
 | 应用壳层 | 紧凑侧边导航 | `ui/main_window.py:984-1037` | App Shell | Tooltip、Button、CSS Grid | 无 | Implemented | 首页/分流/体检/日志/设置/关于均可达；键盘与焦点态完整验收待里程碑 |
 | 应用入口 | 单实例与唤醒 | `main.py:133-159,235-258` | 平台层 | 无前端组件 | `Platform.Lifecycle.SingleInstance` | Wired | Wails SingleInstance 已接入；二次普通启动唤醒窗口，`--silent` 不抢焦点；待实机重复启动验收 |
 | 托盘 | 显示主界面 | `ui/main_window.py:1097-1133` | 系统托盘 | Wails v3 SystemTray | `Platform.Tray.ShowWindow` | Wired | 菜单/单击均调用真实窗口 Show/Focus；待本轮里程碑复验 |
@@ -127,16 +127,16 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 安装程序 | 普通权限 UI 清单 | `setup.iss` / 应用 manifest | Windows 构建 | asInvoker manifest | `Platform.Packaging` | Implemented | UI manifest 保持 asInvoker；签名安装包令牌级别待里程碑复验 |
 | 安装程序 | WebView2 Runtime 安装 | `setup.iss` | NSIS | Wails WebView2 bootstrapper | `Platform.Packaging.WebView2` | Implemented | NSIS 已生成/调用官方 bootstrapper；离线、取消与失败矩阵待验 |
-| 安装程序 | Core 与 TUN 运行资源 | `setup.iss:60-73` | Windows 构建 | 无 | `Platform.Packaging.RuntimeAssets` | Wired | 构建任务暂存 engine、sing-box、wintun、libcronet；NSIS 真实创建、更新、自动启动 `HypoMuxCore` Service，安装包实机待验 |
+| 安装程序 | Core 与 TUN 运行资源 | `setup.iss:60-73` | Windows 构建 | 无 | `Platform.Packaging.RuntimeAssets` | Wired | 构建任务暂存 engine、sing-box、wintun、libcronet；NSIS 真实创建、更新、自动启动 `LinkPilotCore` Service，安装包实机待验 |
 | 升级 | 清理后覆盖安装与配置保留 | `update_checker.py:178-222`、`setup.iss` | 更新 Dialog / NSIS | Dialog | `UpdaterService.LaunchInstaller` / `Core.Recover` | Wired | 覆盖前停止 UI/Service，并调用旧版 Core TUN 恢复与当前用户代理恢复入口；用户配置明确保留，覆盖安装与降级实机矩阵待验 |
 | 卸载 | 停止核心与恢复网络 | `setup.iss`、`main.py:83-111` | NSIS 卸载 | 无 | `Core.Recover` / `SystemProxy.Recover` | Wired | 卸载脚本停止 UI/Service 后显式执行窄范围 TUN/路由/Wintun 与当前用户代理恢复，再删除 Service；代理/TUN/WFP/DNS/路由实机残留矩阵待验 |
-| 卸载 | 清理程序、托盘与启动项 | `setup.iss`、`autostart.py` | NSIS 卸载 | 无 | `Platform.Autostart` / `Platform.Packaging` | Implemented | 删除 HKCU 启动项、快捷方式、关联、WebView 数据、Service 与安装目录；`%AppData%\HypoMux` 用户配置按重装/回滚策略保留，安装包实机待验 |
+| 卸载 | 清理程序、托盘与启动项 | `setup.iss`、`autostart.py` | NSIS 卸载 | 无 | `Platform.Autostart` / `Platform.Packaging` | Implemented | 删除 HKCU 启动项、快捷方式、关联、WebView 数据、Service 与安装目录；`%AppData%\LinkPilot` 用户配置按重装/回滚策略保留，安装包实机待验 |
 
 ## 网络恢复、权限与异常
 
 | 旧版页面 | 旧版功能 | 对应源码位置 | 新版目标页面 | 新版组件 | 后端接口 | 当前迁移状态 | 验收方式 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 启动 | 管理员权限提示/UAC | `main.py:203-229` | 首页 Toast / 原生 UAC | Toast | `CoreLauncher.EnsureElevated` | Wired | 已删除重复权限 Dialog；优先连接带 ACL、客户端 PID/会话/令牌校验的 `HypoMuxCore` Service，开发版未安装时回退原生 `runas`；取消 Toast 已接入，签名包真实 UAC 矩阵待验 |
+| 启动 | 管理员权限提示/UAC | `main.py:203-229` | 首页 Toast / 原生 UAC | Toast | `CoreLauncher.EnsureElevated` | Wired | 已删除重复权限 Dialog；优先连接带 ACL、客户端 PID/会话/令牌校验的 `LinkPilotCore` Service，开发版未安装时回退原生 `runas`；取消 Toast 已接入，签名包真实 UAC 矩阵待验 |
 | TUN | 第三方 TUN 检测 | `main_window.py:72-99,1918-1949` | 首页启动反馈 | Dialog | `TunService.Preflight` | Implemented | 默认路由只读扫描、第三方隧道阻断及无网络修改测试通过；待有第三方 TUN 的实机矩阵 |
 | TUN | 同子网/同网关警告 | `main_window.py:1950-1964` | 首页启动反馈 | Dialog | `TunService.Preflight` | Verified | 仅检测到真实风险时展示；提供继续、返回修改、查看详情，CIDR + 默认网关双条件单测与截图通过 |
 | TUN | DoH 兼容重启 | `main_window.py:2083-2230` | 启动反馈 | Toast、状态文本 | `dns.fallback_required` / `EngineService` | Wired | Core 主动事件已真实送达；旧会话先停止、本次改用传统 DNS、只重启一次且不覆盖用户偏好；真实 DoH 故障设备待验 |
@@ -190,31 +190,31 @@
 | --- | --- | --- | --- | --- |
 | 原生 DWM 材质 | 旧版 Mica/窗口材质 | `dwm.rs`：自身 HWND 的 `DwmSetWindowAttribute` 20/33/34/38 + `DwmExtendFrameIntoClientArea` | Wired（待本地桌面目视验收） | 材质解析/映射/降级/HRESULT 纯函数单测通过；RDP 可能不合成 backdrop，真实 Mica/Acrylic/Mica Alt 观感与多 DPI 需本地桌面人工验收 |
 | 全窗口壁纸 | 旧版背景图、内容不透明度与磨砂 | `appearance.snapshot` 派生 `localBackgroundPath`；`appearance.rs` CPU 解码/合成 | Wired（PNG/BMP） | Go 测试路径暴露与保存剥离；Rust 测试 PNG/BMP 解码、cover/contain/fill、磨砂/不透明度与回退；JPEG/WebP 仅校验保存并提示，目视待本地桌面 |
-| 后端发现与缺失提示 | 旧版安装目录定位后端 | `hypomux-ipc` `backend_candidates/resolve_backend/discover_backend`、`util.rs` 提示 | Wired | 显式覆盖、安装器同目录/`backend` 子目录、仓库/Cargo/工作目录候选与错误路径单测通过；真实安装目录启动待实机验证 |
-| CPUI 安装布局与事务 | 旧版安装/升级/卸载 | `setup --layout cpui`、`hypomux-cpui-setup.exe`、共享目录/版本/停 Core/旧网络恢复脚本 | Wired（未实机安装） | Go 测试 CPUI/Wails 计划、五文件 digest、旧布局清理与白名单；安装器静态安全/顺序检查；真实安装/卸载/覆盖迁移矩阵待隔离 Windows 机器验证 |
+| 后端发现与缺失提示 | 旧版安装目录定位后端 | `linkpilot-ipc` `backend_candidates/resolve_backend/discover_backend`、`util.rs` 提示 | Wired | 显式覆盖、安装器同目录/`backend` 子目录、仓库/Cargo/工作目录候选与错误路径单测通过；真实安装目录启动待实机验证 |
+| CPUI 安装布局与事务 | 旧版安装/升级/卸载 | `setup --layout cpui`、`linkpilot-cpui-setup.exe`、共享目录/版本/停 Core/旧网络恢复脚本 | Wired（未实机安装） | Go 测试 CPUI/Wails 计划、五文件 digest、旧布局清理与白名单；安装器静态安全/顺序检查；真实安装/卸载/覆盖迁移矩阵待隔离 Windows 机器验证 |
 | CPUI 安装器与打包 | WebView2 安装包/运行时资源 | `desktop/build/cpui/{installer.nsi,package.ps1,compute-payload-hashes.ps1}` | Implemented（未编译） | 临时目录暂存/manifest/SHA-256/digest/WhatIf/缺失 `makensis` 测试通过；主机无 `makensis`，未编译安装器、未执行安装/签名 |
-| 更新/卸载原生 helper 兼容 | 更新清理后安装、卸载网络恢复 | `hypomux-backend.exe --run-update/--recover-network` | Wired（未改更新通道） | Go 参数/非法输入测试通过；CPUI 安装包另名并生成校验和，尚未接入现有 Wails 签名更新渠道，真实更新/卸载待实机验证 |
+| 更新/卸载原生 helper 兼容 | 更新清理后安装、卸载网络恢复 | `linkpilot-backend.exe --run-update/--recover-network` | Wired（未改更新通道） | Go 参数/非法输入测试通过；CPUI 安装包另名并生成校验和，尚未接入现有 Wails 签名更新渠道，真实更新/卸载待实机验证 |
 | CPUI Windows CI | 旧版 Wails CI 之外的 CPUI 流水线 | `.github/workflows/cpui.yml` | Implemented（未实际运行） | 静态 YAML/安全约束测试通过；真实 GitHub Actions 运行与可选 NSIS 编译待推送后验证 |
 
 - CPUI Phase 2 详细实现、测试结果、安全边界与已知差距见 [`docs/cpui-phase2.md`](../cpui-phase2.md)。
-- 已知限制（Phase 2 时点，部分已由下方 Phase 2b 解决）：DWM/壁纸目视效果待本地桌面验收；Phase 2 时点 CPUI 安装器未编译、安装包未接入独立更新通道、`engine/` 服务策略硬编码 `hypomux.exe` 且 CPUI 布局不注册 `HypoMuxCore`。Phase 2b 已用便携 NSIS 编译安装器、接入 CPUI 独立更新通道与资产选择、扩展服务策略并注册/自检服务；正式签名/真实安装与服务矩阵/本地桌面目视仍待验证。
+- 已知限制（Phase 2 时点，部分已由下方 Phase 2b 解决）：DWM/壁纸目视效果待本地桌面验收；Phase 2 时点 CPUI 安装器未编译、安装包未接入独立更新通道、`engine/` 服务策略硬编码 `linkpilot.exe` 且 CPUI 布局不注册 `LinkPilotCore`。Phase 2b 已用便携 NSIS 编译安装器、接入 CPUI 独立更新通道与资产选择、扩展服务策略并注册/自检服务；正式签名/真实安装与服务矩阵/本地桌面目视仍待验证。
 
 ## CPUI 重构 Phase 2b 补充映射
 
-> Phase 2b 在 `LONGHEIHEI/cpui-refactor` 上完成 CPUI 便携 NSIS 真实编译、CPUI 独立更新通道/资产选择、`HypoMuxCore` 服务策略最小扩展与安装器服务注册/自检、CPUI 标签发布工作流及静态契约。不修改上方 Wails/Phase 1/Phase 2 表格的历史状态，也不将缺少真实运行/实机验证的项目升级为 `Verified`。
+> Phase 2b 在 `LONGHEIHEI/cpui-refactor` 上完成 CPUI 便携 NSIS 真实编译、CPUI 独立更新通道/资产选择、`LinkPilotCore` 服务策略最小扩展与安装器服务注册/自检、CPUI 标签发布工作流及静态契约。不修改上方 Wails/Phase 1/Phase 2 表格的历史状态，也不将缺少真实运行/实机验证的项目升级为 `Verified`。
 
 | CPUI Phase 2b 功能 | 对应功能/接口 | 主要实现 | 当前状态 | 验收方式 |
 | --- | --- | --- | --- | --- |
-| CPUI 便携 NSIS 编译 | CPUI 安装器构建 | `package.ps1 -SkipBuild` + SourceForge NSIS 3.10 便携 zip 哈希校验 | Implemented（已编译，未执行） | 临时目录编译出 `HypoMux-CPUI-Setup-2.9.0-beta.1.exe`（42,708,046 bytes，SHA-256 `b217aa35…`）；`/V4` 复编译字节一致、无警告/错误；未运行安装器 |
-| CPUI 独立更新通道与资产 | 更新检查/下载/确认/进度 | `services.EditionEnv/EditionFromEnvironment`、`NewUpdaterServiceForEdition`、`updater_windows.go` 强制 helper `HYPOMUX_EDITION`；Rust 注入 `HYPOMUX_EDITION=cpui` 并更新关于/更新文案 | Wired（离线验证） | Go fake HTTP 测试覆盖 CPUI 通道/资产选择、SHA-256 校验/失败、缺失 CPUI 资产、跨 edition/通道拒绝、helper 环境变量强制；Rust 静态文案契约；真实下载/安装未执行 |
-| `HypoMuxCore` 服务策略与自检 | 服务策略/pipe 客户端/安装器 | `engine/` `service_policy_windows.go`/`pipe_host_windows.go` 客户端钉住与旧策略兼容；`installer.nsi` 机器级 `install-service --desktop hypomux-ui.exe` + `hypomux-backend --core-service-self-test` + 回滚；卸载移除服务 | Wired（未实机服务操作） | Engine Go 单测（CPUI/Wails 策略、旧策略兼容、成对布局拒绝、主机/客户端镜像校验）与 desktop CPUIPackaging 安装器静态顺序/回滚断言；真实服务注册/启动/停止/删除/升级/卸载受云 RDP 约束未执行 |
+| CPUI 便携 NSIS 编译 | CPUI 安装器构建 | `package.ps1 -SkipBuild` + SourceForge NSIS 3.10 便携 zip 哈希校验 | Implemented（已编译，未执行） | 临时目录编译出 `LinkPilot-CPUI-Setup-2.9.0-beta.1.exe`（42,708,046 bytes，SHA-256 `b217aa35…`）；`/V4` 复编译字节一致、无警告/错误；未运行安装器 |
+| CPUI 独立更新通道与资产 | 更新检查/下载/确认/进度 | `services.EditionEnv/EditionFromEnvironment`、`NewUpdaterServiceForEdition`、`updater_windows.go` 强制 helper `LINKPILOT_EDITION`；Rust 注入 `LINKPILOT_EDITION=cpui` 并更新关于/更新文案 | Wired（离线验证） | Go fake HTTP 测试覆盖 CPUI 通道/资产选择、SHA-256 校验/失败、缺失 CPUI 资产、跨 edition/通道拒绝、helper 环境变量强制；Rust 静态文案契约；真实下载/安装未执行 |
+| `LinkPilotCore` 服务策略与自检 | 服务策略/pipe 客户端/安装器 | `engine/` `service_policy_windows.go`/`pipe_host_windows.go` 客户端钉住与旧策略兼容；`installer.nsi` 机器级 `install-service --desktop linkpilot-ui.exe` + `linkpilot-backend --core-service-self-test` + 回滚；卸载移除服务 | Wired（未实机服务操作） | Engine Go 单测（CPUI/Wails 策略、旧策略兼容、成对布局拒绝、主机/客户端镜像校验）与 desktop CPUIPackaging 安装器静态顺序/回滚断言；真实服务注册/启动/停止/删除/升级/卸载受云 RDP 约束未执行 |
 | CPUI 发布工作流 | 标签发布/签名/渠道更新 | `.github/workflows/cpui-release.yml`（`windows-2025` 构建 + `ubuntu-latest` 发布，便携 NSIS 固定哈希，复用 `UPDATE_MANIFEST_ED25519_PRIVATE_KEY`/`CNB_TOKEN`/`GITHUB_TOKEN`/现有签名钩子） | Implemented（未实际运行） | 静态契约测试覆盖标签/runner/NSIS 哈希/发布脚本/CPUI 通道与资产/无硬编码证书/无 Wails 改名；Wails `build.yml` 保留断言；Actions 未实际运行，CPUI 安装器当前未签名 |
 
 补充说明：
 
 - 详细实现、编译日志/artifact 数据、Go/Rust 测试结果、安全审计与剩余差距见 [`docs/cpui-phase2b.md`](../cpui-phase2b.md)。
-- 安全约束：本轮未执行真实安装器/卸载器、真实 `HypoMuxCore` 服务注册/启停/删除、真实引擎/TUN/网络/路由/DNS/代理/WFP/RDP 变更或真实更新下载/安装；仅使用便携 `makensis.exe` 编译、临时目录/fake HTTP/静态契约验证，详见 [`docs/cpui-phase2b.md`](../cpui-phase2b.md) 第 1、6 节。
-- 已知差距：CPUI 安装器需通过现有 `HYPOMUX_CPUI_SIGN_*` 签名钩子/Secrets 配置受信任 Authenticode 签名后，真实更新下载后的“运行安装程序”才不会被现有签名发布者校验拒绝；真实安装/升级/卸载/服务矩阵、GitHub Actions 实际运行与 DWM/壁纸本地桌面目视验收仍待完成。
+- 安全约束：本轮未执行真实安装器/卸载器、真实 `LinkPilotCore` 服务注册/启停/删除、真实引擎/TUN/网络/路由/DNS/代理/WFP/RDP 变更或真实更新下载/安装；仅使用便携 `makensis.exe` 编译、临时目录/fake HTTP/静态契约验证，详见 [`docs/cpui-phase2b.md`](../cpui-phase2b.md) 第 1、6 节。
+- 已知差距：CPUI 安装器需通过现有 `LINKPILOT_CPUI_SIGN_*` 签名钩子/Secrets 配置受信任 Authenticode 签名后，真实更新下载后的“运行安装程序”才不会被现有签名发布者校验拒绝；真实安装/升级/卸载/服务矩阵、GitHub Actions 实际运行与 DWM/壁纸本地桌面目视验收仍待完成。
 
 ## CPUI 重构 Phase 3 补充映射
 
@@ -224,8 +224,8 @@
 | --- | --- | --- | --- | --- |
 | 后端轮询与快照资源优化 | 事件推送、设置/外观/诊断/托盘快照 | `desktop/internal/headless/events.go` 单 1 s ticker（引擎 2 s）、revision/状态游标、懒日志负载、锁外构造发送；`services` 自启动 5 s 缓存/revision/`Mode()`、外观状态键缓存、诊断 revision | Implemented（离线测试+隔离测量） | 新增 `events_test.go`/`phase3_test.go` 通过；全量相关 Go 包 `gofmt`/`go vet`/`go test` 通过；release 隔离测量 backend Private 默认 48.55→47.89 MiB、壁纸 53.66→49.95 MiB，线程/句柄下降，壁纸空闲 CPU 增量 0.047→0 s |
 | Rust UI 启动/渲染优化 | 外观视觉缓存、启动加载、壁纸/托盘/概览 | `main.rs` `Rc<AppearanceVisual>` 缓存、`STARTUP_LOADS` 页面懒加载、壁纸移动渲染、根背景 alpha、托盘 `u8` 签名且隐藏跳过、`engine_phase()`；`pages.rs` 概览未加载显示 `—` | Implemented（单元测试+隔离测量） | Rust 58 UI 单元测试通过；渲染/缓存/启动/托盘新增测试通过；UI 稳态内存与空闲 CPU 无回退（默认 8.62→8.63 MiB，壁纸 15.00→14.93 MiB，空闲 CPU 均 0） |
-| 统一 Fluent 设计系统与 13 页打磨 | 标题栏/侧边栏/页面/卡片/表格/空加载错误态/设置/外观/关于/QR/Live2D | `design.rs` 令牌与 `page_header`/`section_header`/`stat_tile`/`alert_error`/`loading_row`/`field_label`/`empty_state`/`appearance_preview_card`；13 页接入主题语义色、细分隔、表单/表格列宽与外观草稿预览卡片 | Implemented（布局检查） | 13 页 × 浅/深 × 中/英 1280×820，13 页 940×620 浅色中文/深色英文隔离普通窗口截图检查通过；修复 NAT STUN 表格窄窗列裁切；保留 IPC/写队列/键盘/焦点/无障碍与 `HYPOMUX_UI_PAGE` |
-| 安全隔离资源测量脚本 | release UI/backend 空闲资源测量 | `ui/scripts/measure-resources.ps1`：临时无引擎目录、临时 `HYPOMUX_DATA_DIR` fixture、普通窗口、正常 `WM_CLOSE`、残留检查、默认/壁纸模式与 JSON 输出 | Implemented（实测） | 默认与壁纸各 3 次运行退出码 0、无残留；脚本已提交；详细前后表见 [`docs/cpui-phase3.md`](../cpui-phase3.md) |
+| 统一 Fluent 设计系统与 13 页打磨 | 标题栏/侧边栏/页面/卡片/表格/空加载错误态/设置/外观/关于/QR/Live2D | `design.rs` 令牌与 `page_header`/`section_header`/`stat_tile`/`alert_error`/`loading_row`/`field_label`/`empty_state`/`appearance_preview_card`；13 页接入主题语义色、细分隔、表单/表格列宽与外观草稿预览卡片 | Implemented（布局检查） | 13 页 × 浅/深 × 中/英 1280×820，13 页 940×620 浅色中文/深色英文隔离普通窗口截图检查通过；修复 NAT STUN 表格窄窗列裁切；保留 IPC/写队列/键盘/焦点/无障碍与 `LINKPILOT_UI_PAGE` |
+| 安全隔离资源测量脚本 | release UI/backend 空闲资源测量 | `ui/scripts/measure-resources.ps1`：临时无引擎目录、临时 `LINKPILOT_DATA_DIR` fixture、普通窗口、正常 `WM_CLOSE`、残留检查、默认/壁纸模式与 JSON 输出 | Implemented（实测） | 默认与壁纸各 3 次运行退出码 0、无残留；脚本已提交；详细前后表见 [`docs/cpui-phase3.md`](../cpui-phase3.md) |
 
 补充说明：
 

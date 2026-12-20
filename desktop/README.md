@@ -1,13 +1,13 @@
-# HypoMux Desktop
+# LinkPilot Desktop
 
-HypoMux 的 Windows 桌面客户端，使用 Wails v3、React、TypeScript、Vite 与 Fluent UI React v9 构建。
+LinkPilot 的 Windows 桌面客户端，使用 Wails v3、React、TypeScript、Vite 与 Fluent UI React v9 构建。
 
-桌面 WebView2 进程始终以普通用户权限运行。TUN、WFP、路由、DNS 与网络恢复操作由独立的 Go Core 承担；正式安装时 Core 注册为 `HypoMuxCore` Windows Service，开发环境可回退到原生 UAC 按需启动。
+桌面 WebView2 进程始终以普通用户权限运行。TUN、WFP、路由、DNS 与网络恢复操作由独立的 Go Core 承担；正式安装时 Core 注册为 `LinkPilotCore` Windows Service，开发环境可回退到原生 UAC 按需启动。
 
 ## 目录结构
 
 ```text
-HypoMux/
+LinkPilot/
 ├─ frontend/          React/TypeScript 前端、Wails bindings 与静态资源
 ├─ internal/
 │  ├─ engineclient/   Core IPC 客户端与权限边界
@@ -22,10 +22,13 @@ HypoMux/
 
 迁移与架构总文档位于仓库根目录：
 
-- `FEATURE_INVENTORY.md`
-- `UI_MIGRATION_MATRIX.md`
-- `WAILS_ARCHITECTURE.md`
-- `MIGRATION_PLAN.md`
+- `docs/migration/feature-inventory.md`
+- `docs/migration/ui-migration-matrix.md`
+- `docs/migration/wails-architecture.md`
+- `docs/migration/migration-plan.md`
+- `docs/rename-linkpilot.md`（产品重命名、旧数据/安装/服务清理、环境变量与更新渠道兼容边界）
+
+当前 Wails 与 CPUI 安装器、事务助手和设置服务均使用 LinkPilot 名称，并在覆盖安装/卸载时安全清理旧 HypoMux 服务、卸载项、自启动项与精确拥有的旧文件；旧用户数据只复制不删除。
 
 ## 开发
 
@@ -71,8 +74,8 @@ Engine 测试与构建在仓库根目录的 `engine/` 模块执行。
 仍使用 `system`，不额外修改 endpoint-independent NAT 参数。
 
 sing-box 默认启用 `experimental.cache_file`；使用 FakeIP 时同时启用
-`store_fakeip`。缓存固定保存在 HypoMux 数据目录下的 `cache/sing-box.db`
-（默认 `%USERPROFILE%\.hypomux\cache\sing-box.db`，支持 `HYPOMUX_DATA_DIR`），
+`store_fakeip`。缓存固定保存在 LinkPilot 数据目录下的 `cache/sing-box.db`
+（默认 `%USERPROFILE%\.linkpilot\cache\sing-box.db`，支持 `LINKPILOT_DATA_DIR`），
 不会因运行配置重新生成、IPv4 回退或 TUN 重启而清除。该文件包含域名映射，属于本地隐私数据。
 远程规则集接入后可使用同一缓存机制；当前本地规则集仍使用原有文件更新流程，未增加远程下载或自动更新。
 

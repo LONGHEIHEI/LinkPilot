@@ -1,4 +1,4 @@
-# HypoMux Go Engine
+# LinkPilot Go Engine
 
 This directory is the migration boundary between the desktop UI and the
 network engine. The executable provides a versioned IPC contract, owns the
@@ -16,7 +16,7 @@ cd engine
 go mod download
 go test ./...
 go vet ./...
-go build -trimpath -o ..\dist\hypomux-engine.exe .\cmd\hypomux-engine
+go build -trimpath -o ..\dist\linkpilot-engine.exe .\cmd\linkpilot-engine
 ```
 
 The only non-standard dependency is the version-pinned
@@ -26,7 +26,7 @@ and IP Helper API access.
 Run the production-compatible one-shot diagnostic:
 
 ```powershell
-.\dist\hypomux-engine.exe diagnose --src-ip 192.168.1.100 --target-ip 223.5.5.5
+.\dist\linkpilot-engine.exe diagnose --src-ip 192.168.1.100 --target-ip 223.5.5.5
 ```
 
 The command emits one JSON object with the same status, loss, latency, jitter,
@@ -84,7 +84,7 @@ Protocol-v1 methods:
 - `tun.status`: inspect the managed sidecar state, PID, timestamps, exit code,
   and last error.
 - `tun.deactivate`: stop the exact sidecar process tree and clean only the
-  HypoMux TUN routes and adapter while leaving the prepared pool available for
+  LinkPilot TUN routes and adapter while leaving the prepared pool available for
   the enclosing transaction.
 - `dns.resolve`: resolve an A or AAAA record through a running engine and a
   selected adapter for diagnostics. With no record type, IPv6-only adapters
@@ -156,8 +156,13 @@ listeners, source-bound DNS, connection scheduling, telemetry, sing-box
 containment, and TUN cleanup. There is no alternate Python network backend.
 
 Installed builds discover the signed engine at
-`<runtime>\bin\hypomux-engine.exe`. Source builds stage the engine through the
-desktop Wails task:
+`<runtime>\bin\linkpilot-engine.exe`. The privileged service is registered as
+`LinkPilotCore` with policy under `SOFTWARE\LinkPilot\CoreServicePolicy`;
+install/remove paths also safely clean legacy pre-rename service/policy state,
+while new policy loading accepts only canonical LinkPilot names and pipes.
+Engine environment lookups use `engine/internal/envcompat`: canonical
+`LINKPILOT_*` variables win, with pre-rename `HYPOMUX_*` names supported only as
+read fallback. Source builds stage the engine through the desktop Wails task:
 
 ```powershell
 cd desktop
