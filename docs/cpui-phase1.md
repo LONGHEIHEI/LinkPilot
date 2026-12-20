@@ -177,13 +177,23 @@ Phase 1 把 Phase 0 的垂直切片扩展为可运行的 HypoMux CPUI 桌面应�
 | `go build -o bin\hypomux-backend.exe ./cmd/hypomux-backend` | 成功；`desktop/bin/hypomux-backend.exe` 15,506,944 字节，2026-12-20 13:52:00 |
 | Go Phase 0/Phase 1 协议/事件/校验 | `server_test.go` 覆盖握手/前置守卫、真实快照、拦截域名与事件、错误/超时/取消、关闭、超长行恢复；`phase1_test.go` 覆盖设置/外观/主机、路由/规则集/拦截域名、诊断/NAT/MTU/AI 以及 `host.quit` 结束 Serve |
 
-未运行/不可运行项：Wails 构建对比（本机无 Node/pnpm/Wails，`desktop/frontend/dist` 不存在）；真实主机破坏性/外部交互操作；交互式 IME/托盘/多 DPI/屏幕阅读器验收。
+未运行/不可运行项：Wails 构建对比（本机无 Node/pnpm/Wails，`desktop/frontend/dist` 不存在）；真实主机破坏性/外部交互操作；交互式 IME/托盘/多 DPI/屏幕阅读器验收。所有自动化测试均遵守下方云主机 RDP 安全约束，未对真实主机网络/防火墙/桌面会话做破坏性操作。
 
 ## 6. 差距与后续建议
 
 1. **Live2D Option A 未验证**：仅发布明确标注的 Option C 占位回退，未捆绑精灵资源；需要独立 spike 环境后再做透明 WebView2 overlay 与 Cubism 集成。
 2. **人工交互与可访问性验收未完成**：RDP 会话无法注入鼠标/键盘，真实中文 IME 组合输入/候选/Enter 提交、托盘点击/菜单、多 DPI（100/125/150%）、高对比度与屏幕阅读器测试均待有交互桌面会话时执行。
-3. **破坏性/主机级操作只做了测试覆盖**：`settings.setAutostart` / `autostart.set`、`mtu.detect/apply/restore`、`wfp.repair`、`diagnostics.nat.allowFirewall`、真实 `host.openDirectory/openURL`、`updater.check/download/launchInstaller`、真实 profile 上的 `appearance.importWallpaper` 和网络诊断/NAT 探测未做人工端到端实测；避免在测试中改动真实主机状态。
+3. **破坏性/主机级操作未在本机实测（云主机 RDP 安全约束）**：`settings.setAutostart` / `autostart.set`、`mtu.detect/apply/restore`、`wfp.repair`、`diagnostics.nat.allowFirewall`、真实 `host.openDirectory/openURL`、`updater.check/download/launchInstaller`、真实 profile 上的 `appearance.importWallpaper` 和网络诊断/NAT 探测未做人工端到端实测；当前环境是云主机 RDP 会话，按第 7 节约束禁止真实执行这些可能中断远程桌面/网络的操作，需改用隔离测试机或服务层 fake/临时目录验证。
 4. **外观视觉与 CPUI 限制**：CPUI 0.4.0 无边框窗口下未实现原生 DWM Mica 或全窗口壁纸合成；材质/壁纸仅作为外观文档保存/校验，本地 PNG 有页内预览，JPEG/BMP/WebP 仅校验与保存、不显示像素预览。
 5. **协议扩展与 UI 范围**：热点、Steam CDN、规则批量预览、进程候选列表已在 Go 后端暴露但无独立 Rust 类型化封装/CPUI 页面；`autostart.set`、`blockedDomains.replaceRuntime`、`host.quit` 已在协议/客户端/后端测试，但 UI 不直接调用。
 6. **发布与打包前仍需完成**：Wails 对比/旧前端构建验证、CPUI 可执行文件接入安装器/升级器/签名与真实安装卸载矩阵，以及 Phase 0 已记录的 DWM/IME/多 DPI 人工验收项。
+
+## 7. 云主机 RDP 安全约束（测试与验证必读）
+
+当前开发/验证机器通过远程桌面（RDP）连接，是云主机。**任何操作都不能断开 RDP 连接或让机器失联**；以下约束适用于本仓库 CPUI 及相关测试，后续修改测试时必须继续遵守：
+
+- 禁止在真实环境执行可能中断远程桌面/网络连接的操作，包括但不限于：真实启动/停止代理引擎或 TUN（尤其是修改路由/默认网关/WinTUN/虚拟网卡的操作）、WFP 修复、防火墙/安全策略改动、修改网卡启用状态/IP/网关/路由表/DNS、切换系统代理或 WinINET 代理、停止或重启网络相关服务（BFE、WinHTTP、Dnscache、TermService、Remote Desktop Services、DHCP、NetNat 等）、修改 RDP 监听端口/防火墙 3389/禁用 NLA、修改显示分辨率/全屏独占/禁用显卡驱动、破坏性注册表网络改动、系统关机/重启/注销、强制杀死 explorer 或当前会话进程。
+- 不得以“真实端到端测试”为理由调用会触发上述行为的 IPC 方法，例如 `engine.start`、`engine.stop`、`wfp.repair`、`tun.preflight` 之外真正修改 TUN/WFP 的调用、`adapter.saveSelection`/`adapter.refresh` 的真实写生效、系统代理接管、`routing.save` 后的真实生效、`autostart` 写入真实用户启动项等。这些方法作为面向用户的真实功能保留，但本机测试与集成验证必须使用 mock/fixture/临时数据目录/只读调用，或服务层可注入的 fake，绝不真正触碰本机网络、防火墙、RDP 配置。
+- 可以安全进行：`cargo`/`go` 单元与集成测试（临时目录、`io.Pipe`、mock 后端）、只读快照调用、构建、静态分析、文档、文件系统内工作，以及对 mock 后端的 GUI 冒烟。启动 `hypomux-ui.exe`/`hypomux-poc.exe`/托盘做 GUI 冒烟时只能以普通窗口运行，测完用正常关闭（WM_CLOSE/关闭按钮），不要占用或关闭 RDP 会话，不要全屏，不要改系统 DPI/分辨率，不要接管键鼠导致会话锁定。
+- 如需验证真实网络改动，必须明确跳过并在报告标注“未在本机实测（云主机 RDP 安全约束）”，改用独立隔离测试机或离线 fixture/fake；不得在本机运行 `tests` 外的破坏性脚本。
+- 现有 Phase 1 测试满足该约束：`desktop/internal/headless/phase1_test.go` 使用临时数据目录且对宿主修改方法只覆盖参数/校验/错误路径（例如 `mtu.detect` 使用无效适配器/目标，`updater.*` 仅空参数，`diagnostics.nat.run` 仅无效适配器）、`real_backend_vertical_slice` 只做临时 profile 内的读写、只读 Phase 1 探针与校验错误测试，Rust mock 测试不触及真实主机。

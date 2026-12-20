@@ -181,6 +181,12 @@ fn expiry_seconds() -> i64 {
         + 1800
 }
 
+// Real backend vertical slice: runs with a temporary HYPOMUX_DATA_DIR and only
+// read-only Phase 1 probes, temporary fixture writes, and validation errors.
+// Cloud-host RDP safety: never add calls that start/stop the engine or TUN,
+// change WFP/firewall/system proxy/adapters/DNS/autostart, open real host
+// windows/URLs, or otherwise risk disconnecting an RDP session. Use mocks or
+// an isolated test machine for those paths.
 #[test]
 fn real_backend_vertical_slice() {
     let program = match discover_backend() {

@@ -15,6 +15,12 @@ import (
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
 )
 
+// Phase 1 protocol tests use a temporary HYPOMUX_DATA_DIR (newTestServices) and
+// only invalid/no-op parameters for host-mutating methods. Do not add calls
+// that start/stop the real engine or TUN, change WFP/firewall/system proxy/
+// adapters/DNS/autostart, or otherwise risk disconnecting a cloud-host RDP
+// session; use fakes, fixtures, or an isolated test machine instead.
+
 func decodeResult(t *testing.T, msg rpcMessage, out any) {
 	t.Helper()
 	if msg.Error != nil {

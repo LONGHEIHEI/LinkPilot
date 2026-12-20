@@ -180,3 +180,4 @@
 
 - 协议额外暴露但 CPUI 无独立页面的功能：`engine.hotspot.*`、`engine.steamCdn.status/setEnabled`、`routing.previewBatch`、`routing.listProcessChoices`；`autostart.set`、`blockedDomains.replaceRuntime`、`host.quit` 已由协议/客户端/后端测试覆盖，UI 不直接调用。
 - 详细方法/事件覆盖、托盘 vs CPUI 弹出层取舍、Live2D 决策、验证命令与差距见 [`docs/cpui-phase1.md`](../cpui-phase1.md)。
+- 安全约束：本机是云主机 RDP 会话，禁止在真实环境执行断网/断远程桌面风险操作（真实启停引擎/TUN、WFP/防火墙/路由/网卡/DNS/系统代理/网络服务/RDP 配置改动、关机注销等）；自动化测试仅使用临时数据目录、mock/fake、只读快照与参数校验错误路径，真实主机破坏性验证需另找隔离测试机，详见 [`docs/cpui-phase1.md`](../cpui-phase1.md) 第 7 节。

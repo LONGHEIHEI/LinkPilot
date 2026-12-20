@@ -113,6 +113,15 @@ Canonical details, error codes and lifecycle rules are in [`../docs/cpui-phase0.
 - Host RPCs: `host.openDirectory` accepts only an absolute existing directory path; `host.openURL` accepts only credential-free `http(s)` URLs with no whitespace/control characters. Other host actions (dialogs/window/tray) remain in the Rust shell; `host.quit` ends the headless server through the normal shutdown path.
 - `engine.snapshot` on a machine without `hypomux-engine.exe` returns `-32010 engine_unavailable`; the UI shows this as a warning card instead of a connection failure.
 
+## Cloud-host RDP safety constraints (tests and verification)
+
+This workspace is validated on a cloud host accessed over Remote Desktop (RDP). **Never run anything that can disconnect RDP or make the host unreachable.** In particular, do not call real operations that start/stop the engine or TUN, change routes/default gateway/WinTUN/adapters/DNS, change system/WinINET proxy, touch WFP or firewall rules, restart network services (BFE, WinHTTP, Dnscache, TermService, Remote Desktop Services, DHCP, NetNat, etc.), change RDP listener/3389/NLA/display settings, modify destructive network registry keys, shut down/restart/log off, or kill explorer/session processes.
+
+- Keep the user-facing methods in the product, but in tests and integration validation use only mocks, fixtures, temporary data directories, read-only snapshots, invalid/no-op request parameters, or injectable service fakes. Do not call `engine.start/stop`, real TUN/WFP repair, real adapter/DNS/system-proxy/autostart writes, real firewall allow, or real updater/installer execution against the host from tests.
+- GUI smoke runs of `hypomux-ui.exe`/`hypomux-poc.exe`/tray must use ordinary windows only, close via normal WM_CLOSE/close button, never go fullscreen, never change system DPI/resolution, and never capture the keyboard/mouse in a way that locks the session.
+- Anything requiring real network mutation is explicitly “not tested on this host (cloud-host RDP safety constraint)” and must be validated later on an isolated test machine.
+- Current Phase 1 tests obey this: Go `phase1_test.go` uses a temporary data directory and only invalid/error paths for host-mutating methods; Rust `real_backend_vertical_slice` writes only to its temporary profile and performs read-only Phase 1 probes plus validation errors; mock tests never touch host networking. See section 7 of [`../docs/cpui-phase1.md`](../docs/cpui-phase1.md) for the full constraint list.
+
 ## Testing
 
 - Go: `go test ./internal/headless ./internal/services/... -count=1 -timeout 180s` covers Phase 0 and Phase 1 protocol behavior: handshake/pre-handshake guard, real service snapshots, blocked-domain mutations/events, errors/timeouts/cancel, shutdown, over-long line recovery, settings/appearance/host RPCs, routing/rule sets, diagnostics/NAT/MTU/AI, and `host.quit` ending `Serve` (10 tests in `internal/headless`; `phase1_test.go` adds 4 Phase 1 tests). `go vet` and `gofmt` are clean.
