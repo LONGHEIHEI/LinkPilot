@@ -219,6 +219,52 @@ pub(crate) fn about_qr_text_width(content_width: f32) -> f32 {
     (content_width - ABOUT_QR_SIZE - ABOUT_QR_GAP).max(140.0)
 }
 
+/// Page header with explicit kicker/title copy. Used by pages whose Wails
+/// layout uses a descriptive kicker and title instead of the navigation label.
+pub(crate) fn page_header_with_copy(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    page: Page,
+    kicker: &str,
+    title: &str,
+    subtitle: &str,
+    actions: impl FnOnce(&mut Ui<'_>),
+) {
+    let t = ui.theme();
+    ui.row()
+        .w_fill()
+        .items_end()
+        .gap(16)
+        .flex_wrap()
+        .children(|ui| {
+            ui.column().w_fill().gap(1).children(|ui| {
+                ui.row().items_center().gap(5).children(|ui| {
+                    ui.icon(page.icon()).size(13).text_color(t.muted_foreground);
+                    ui.text(kicker.to_string())
+                        .text_size(11.0)
+                        .font_semibold()
+                        .letter_spacing(0.6)
+                        .text_color(t.muted_foreground);
+                });
+                ui.text(title.to_string())
+                    .text_size(PAGE_HEADER_TITLE)
+                    .font_semibold()
+                    .line_height(34.0)
+                    .text_color(t.foreground);
+                ui.text(subtitle.to_string())
+                    .text_size(PAGE_HEADER_SUBTITLE)
+                    .text_color(t.muted_foreground);
+            });
+            ui.row()
+                .min_h(CONTROL_HEIGHT)
+                .items_center()
+                .gap(8)
+                .flex_wrap()
+                .children(actions);
+        });
+    let _ = lang;
+}
+
 /// Page header with right-aligned primary page actions.
 pub(crate) fn page_header_with(
     ui: &mut Ui<'_>,
@@ -258,6 +304,26 @@ pub(crate) fn page_header_with(
                 .gap(8)
                 .flex_wrap()
                 .children(actions);
+        });
+}
+
+/// Quiet text badge: muted capsule with secondary text (never a coloured pill
+/// alert). Used for status/type/egress tags in list rows.
+pub(crate) fn tag(ui: &mut Ui<'_>, label: &str, tone: Tone) {
+    let t = ui.theme();
+    let color = tone_color(&t, tone);
+    ui.row()
+        .items_center()
+        .gap(4)
+        .px(7)
+        .py(2)
+        .rounded_full()
+        .bg(color.alpha(if t.is_dark() { 0.18 } else { 0.12 }))
+        .children(|ui| {
+            ui.text(label.to_string())
+                .text_size(11.0)
+                .font_medium()
+                .text_color(color);
         });
 }
 
@@ -851,9 +917,9 @@ mod tests {
             .split("fn page_overview(")
             .nth(1)
             .expect("page_overview exists")
-            .split("fn page_connections(")
+            .split("fn page_blocked(")
             .next()
-            .expect("page_connections follows page_overview");
+            .expect("page_blocked follows page_overview");
         assert!(overview.contains("overview_columns(ui.available_width())"));
         assert!(overview.contains("ui.grid_cols(columns)"));
         assert!(overview.contains(".items_stretch()"));
@@ -1018,6 +1084,7 @@ mod tests {
         );
         for (name, source) in [
             ("pages.rs", include_str!("pages.rs")),
+            ("pages_parity.rs", include_str!("pages_parity.rs")),
             ("pages_tools.rs", include_str!("pages_tools.rs")),
             ("pages_prefs.rs", include_str!("pages_prefs.rs")),
         ] {
@@ -1068,6 +1135,7 @@ mod tests {
             ("main.rs", include_str!("main.rs")),
             ("util.rs", include_str!("util.rs")),
             ("pages.rs", include_str!("pages.rs")),
+            ("pages_parity.rs", include_str!("pages_parity.rs")),
             ("pages_tools.rs", include_str!("pages_tools.rs")),
             ("pages_prefs.rs", include_str!("pages_prefs.rs")),
         ] {
@@ -1200,6 +1268,7 @@ mod tests {
     fn pages_avoid_nested_card_widgets_and_shadows() {
         for (name, source) in [
             ("pages.rs", include_str!("pages.rs")),
+            ("pages_parity.rs", include_str!("pages_parity.rs")),
             ("pages_prefs.rs", include_str!("pages_prefs.rs")),
             ("pages_tools.rs", include_str!("pages_tools.rs")),
             ("main.rs", include_str!("main.rs")),
@@ -1326,7 +1395,9 @@ mod tests {
         assert!(prefs.contains("ABOUT_QR_SIZE"));
         assert!(prefs.contains(".col_span(2)"));
         let pages = include_str!("pages.rs");
-        assert!(pages.contains("form_row(ui"));
-        assert!(pages.contains("button_group(ui"));
+        assert!(pages.contains("overview_columns(ui.available_width())"));
+        let parity = include_str!("pages_parity.rs");
+        assert!(parity.contains("form_row(ui"));
+        assert!(parity.contains("button_group(ui"));
     }
 }

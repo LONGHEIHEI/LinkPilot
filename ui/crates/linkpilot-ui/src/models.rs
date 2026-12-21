@@ -5,7 +5,8 @@
 //! own optional/default handling. All fields default so additive backend
 //! changes cannot break rendering.
 
-use serde::{Deserialize, Deserializer};
+use linkpilot_ipc::RoutingRule;
+use serde::{Deserialize, Deserializer, Serialize};
 
 fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
@@ -22,7 +23,7 @@ pub struct TraySnapshot {
     pub mode: String,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ConnectionView {
     pub id: u64,
@@ -41,7 +42,7 @@ pub struct ConnectionView {
     pub bytes_down: i64,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ConnectionListSnapshot {
     pub phase: String,
@@ -178,7 +179,44 @@ pub struct NATFirewallState {
     pub detail: String,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct RoutingValidation {
+    pub valid: bool,
+    pub rule: Option<RoutingRule>,
+    pub message: String,
+    pub duplicate: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct RoutingBatchItem {
+    pub input: String,
+    pub status: String,
+    pub rule: Option<RoutingRule>,
+    pub message: String,
+    pub existing_outbound: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct RoutingBatchPreview {
+    #[serde(deserialize_with = "null_as_default")]
+    pub items: Vec<RoutingBatchItem>,
+    pub add_count: i32,
+    pub duplicate_count: i32,
+    pub conflict_count: i32,
+    pub invalid_count: i32,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct RunningProcess {
+    pub name: String,
+    pub icon: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct RuleSet {
     pub id: String,
@@ -192,19 +230,19 @@ pub struct RuleSet {
     pub last_modified: String,
     pub content_sha256: String,
     pub format: String,
-    pub entry_count: i32,
+    pub entry_count: Option<i32>,
     pub ignored_count: i32,
     pub last_error: String,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct RuleSetEntry {
     pub kind: String,
     pub value: String,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct RuleSetEntries {
     #[serde(deserialize_with = "null_as_default")]

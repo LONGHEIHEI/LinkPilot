@@ -4,25 +4,37 @@
 //! mutations through `UiApp::start_op`, keeping input handling and writes in
 //! the same places so the real vertical slice is exercised end to end.
 
+use std::cmp::Ordering;
+use std::collections::{HashMap, VecDeque};
+
 use cpui::{IconName, TableColumn, Tone, Ui};
-use linkpilot_ipc::{BlockedDomainEntry, RoutingRule};
+use linkpilot_ipc::{BlockedDomainEntry, Outbound, RoutingRule, RoutingSnapshot};
 use serde_json::{json, Value};
 
 use crate::design::{
-    action_row, button_group, danger_button_theme, disabled_button_theme, empty_state, form_row,
-    group_surface, group_surface_with, info_tip, meta_pair, notice, notice_with_detail,
-    overview_adapter_slider_width, overview_columns, page_header_with, stat_tile, status_text,
-    OVERVIEW_COLUMN_GAP,
+    action_row, danger_button_theme, disabled_button_theme, empty_state, group_surface,
+    group_surface_with, info_tip, meta_pair, notice_with_detail, overview_adapter_slider_width,
+    overview_columns, page_header_with, stat_tile, status_text, OVERVIEW_COLUMN_GAP,
 };
 pub(crate) use crate::design::{alert_error, field_label, loading_row};
 use crate::models::*;
 use crate::util::*;
-use crate::{LoadKind, OpTag, UiApp};
+use crate::{ConnectionSort, ConnectionSortKey, DraftRoutingRule, LoadKind, OpTag, UiApp};
 
 pub(crate) const PAGE_SIZE_CONNECTIONS: usize = 25;
 pub(crate) const PAGE_SIZE_BLOCKED: usize = 20;
 pub(crate) const PAGE_SIZE_RULES: usize = 12;
 pub(crate) const PAGE_SIZE_ENTRIES: usize = 40;
+pub(crate) const ROUTING_BATCH_MAX_VALUES: usize = 2000;
+
+pub(crate) const MATCH_ORDERS: [&str; 6] = [
+    "process,domain,ip",
+    "process,ip,domain",
+    "domain,process,ip",
+    "domain,ip,process",
+    "ip,process,domain",
+    "ip,domain,process",
+];
 
 pub(crate) const STRATEGIES: [(&str, &str, &str); 4] = [
     ("round-robin", "轮询", "Round robin"),
@@ -90,7 +102,775 @@ pub(crate) fn ruleset_to_value(set: &RuleSet) -> Value {
         "outbound": set.outbound,
         "priority": set.priority,
         "disabled": set.disabled,
+        "updated_at": set.updated_at,
+        "etag": set.etag,
+        "last_modified": set.last_modified,
+        "content_sha256": set.content_sha256,
+        "format": set.format,
+        "entry_count": set.entry_count,
+        "ignored_count": set.ignored_count,
+        "last_error": set.last_error,
     })
+}
+
+// ---------------------------------------------------------------------------
+// Pure routing helpers (mirroring the Wails Routing page logic)
+// ---------------------------------------------------------------------------
+
+pub(crate) fn routing_rule_identity(match_type: &str, value: &str) -> String {
+    format!("{match_type}\u{0000}{}", value.to_lowercase())
+}
+
+pub(crate) fn normalize_match_order_str(order: &str) -> String {
+    if MATCH_ORDERS.contains(&order) {
+        order.to_string()
+    } else {
+        MATCH_ORDERS[0].to_string()
+    }
+}
+
+pub(crate) fn normalize_match_order(order: &[String]) -> String {
+    normalize_match_order_str(&order.join(","))
+}
+
+pub(crate) fn new_routing_draft_id() -> String {
+    format!("rule-{}", crate::new_ui_id())
+}
+
+pub(crate) fn make_routing_drafts(rules: &[RoutingRule]) -> Vec<DraftRoutingRule> {
+    rules
+        .iter()
+        .map(|rule| DraftRoutingRule {
+            id: new_routing_draft_id(),
+            rule: rule.clone(),
+            validating: false,
+            error: None,
+            dirty: false,
+        })
+        .collect()
+}
+
+pub(crate) fn serialize_routing_rule(rule: &RoutingRule) -> RoutingRule {
+    RoutingRule {
+        match_type: rule.match_type.clone(),
+        value: rule.value.clone(),
+        outbound: rule.outbound.clone(),
+        disabled: rule.disabled,
+        priority: rule.priority,
+    }
+}
+
+pub(crate) fn serialize_routing_rules(rules: &[DraftRoutingRule]) -> Vec<RoutingRule> {
+    rules
+        .iter()
+        .map(|draft| serialize_routing_rule(&draft.rule))
+        .collect()
+}
+
+/// Reconciles backend-saved rules with the submitted drafts, preserving the
+/// submitted draft ids for matching identities and the saved order/content.
+pub(crate) fn reconcile_routing_drafts(
+    saved: &[RoutingRule],
+    submitted: Vec<DraftRoutingRule>,
+) -> Vec<DraftRoutingRule> {
+    let mut available: HashMap<String, VecDeque<DraftRoutingRule>> = HashMap::new();
+    for draft in submitted {
+        let key = routing_rule_identity(&draft.rule.match_type, &draft.rule.value);
+        available.entry(key).or_default().push_back(draft);
+    }
+    saved
+        .iter()
+        .map(|rule| {
+            let key = routing_rule_identity(&rule.match_type, &rule.value);
+            let id = available
+                .get_mut(&key)
+                .and_then(|queue| queue.pop_front())
+                .map(|draft| draft.id)
+                .unwrap_or_else(new_routing_draft_id);
+            DraftRoutingRule {
+                id,
+                rule: rule.clone(),
+                validating: false,
+                error: None,
+                dirty: false,
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn routing_apply_state(
+    snapshot: &RoutingSnapshot,
+    phase: &str,
+    mode: &str,
+) -> &'static str {
+    if mode != "tun" {
+        "inactive_mode"
+    } else if phase != "running" && phase != "degraded" {
+        "next_tun_start"
+    } else if snapshot.restart_required {
+        "restart_required"
+    } else {
+        "hot_reloaded"
+    }
+}
+
+// Keep the lifetime explicit for callers that only compare the returned state.
+
+pub(crate) fn parse_routing_batch_values(input: &str, match_type: &str) -> Vec<String> {
+    let split: Vec<&str> = if match_type == "process" {
+        input
+            .split(|c: char| matches!(c, '\r' | '\n' | '\t'))
+            .collect()
+    } else {
+        input
+            .split(|c: char| c.is_whitespace() || matches!(c, ',' | '，' | ';' | '；'))
+            .collect()
+    };
+    split
+        .into_iter()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Validation result rule patch merged into the draft like JS `{...item, ...result.rule}`:
+/// only keys present in the raw JSON object override the current draft fields.
+pub(crate) fn apply_routing_rule_patch(rule: &mut RoutingRule, patch: &Value) {
+    let Some(map) = patch.as_object() else {
+        return;
+    };
+    if let Some(value) = map.get("match_type").and_then(Value::as_str) {
+        rule.match_type = value.to_string();
+    }
+    if let Some(value) = map.get("value").and_then(Value::as_str) {
+        rule.value = value.to_string();
+    }
+    if let Some(value) = map.get("outbound").and_then(Value::as_str) {
+        rule.outbound = value.to_string();
+    }
+    if let Some(value) = map.get("disabled").and_then(Value::as_bool) {
+        rule.disabled = value;
+    }
+    if let Some(value) = map.get("priority").and_then(Value::as_i64) {
+        rule.priority = value as i32;
+    }
+}
+
+pub(crate) fn routing_priority_error(lang: Lang, priority: i32) -> Option<String> {
+    if (0..=999).contains(&priority) {
+        None
+    } else {
+        Some(
+            tr(
+                lang,
+                "优先级必须是 0–999 的整数",
+                "Priority must be an integer from 0 to 999",
+            )
+            .to_string(),
+        )
+    }
+}
+
+pub(crate) fn routing_tab_label(lang: Lang, match_type: &str) -> &'static str {
+    match match_type {
+        "process" => tr(lang, "进程规则", "Process Rules"),
+        "domain" => tr(lang, "域名规则", "Domain Rules"),
+        "ip" => tr(lang, "IP 规则", "IP Rules"),
+        _ => "",
+    }
+}
+
+pub(crate) fn routing_placeholder(lang: Lang, match_type: &str) -> &'static str {
+    match match_type {
+        "process" => tr(lang, "例如 cs2.exe", "e.g. cs2.exe"),
+        "domain" => tr(
+            lang,
+            "例如 example.com（包含子域名）",
+            "e.g. example.com (includes subdomains)",
+        ),
+        "ip" => tr(
+            lang,
+            "例如 203.0.113.8 或 203.0.113.0/24",
+            "e.g. 203.0.113.8 or 203.0.113.0/24",
+        ),
+        _ => "",
+    }
+}
+
+pub(crate) fn routing_short_type_label(lang: Lang, match_type: &str) -> &'static str {
+    match match_type {
+        "process" => tr(lang, "进程", "Process"),
+        "domain" => tr(lang, "域名", "Domain"),
+        "ip" => "IP",
+        _ => "",
+    }
+}
+
+pub(crate) fn routing_outbound_label(lang: Lang, id: &str, outbounds: &[Outbound]) -> String {
+    match id {
+        "aggregation" => return tr(lang, "多卡聚合叠加", "Multi-NIC Aggregation").to_string(),
+        "direct" => return tr(lang, "直连", "Direct").to_string(),
+        "reject" => return tr(lang, "拒绝连接", "Reject connection").to_string(),
+        _ => {}
+    }
+    if let Some(outbound) = outbounds.iter().find(|outbound| outbound.id == id) {
+        return outbound.label.clone();
+    }
+    id.strip_prefix("nic_").unwrap_or(id).to_string()
+}
+
+/// Outbound names used by the Connections quick-rule dialog.
+pub(crate) fn quick_outbound_label(lang: Lang, id: &str, outbounds: &[Outbound]) -> String {
+    match id {
+        "aggregation" => return tr(lang, "多网卡聚合", "Aggregated").to_string(),
+        "direct" => return tr(lang, "直连 / 绕过", "Direct / bypass").to_string(),
+        _ => {}
+    }
+    if let Some(outbound) = outbounds.iter().find(|outbound| outbound.id == id) {
+        return outbound.label.clone();
+    }
+    id.strip_prefix("nic_").unwrap_or(id).to_string()
+}
+
+pub(crate) fn routing_order_display(lang: Lang, order: &str) -> String {
+    order
+        .split(',')
+        .map(|kind| match kind {
+            "ip" => "IP".to_string(),
+            "domain" => tr(lang, "域名", "Domain").to_string(),
+            "process" => tr(lang, "进程", "Process").to_string(),
+            other => other.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(" → ")
+}
+
+/// Merges accepted batch preview items into the current draft rules.
+pub(crate) fn routing_batch_merge(
+    previous: &[DraftRoutingRule],
+    preview: &RoutingBatchPreview,
+    replace_conflicts: bool,
+) -> Vec<DraftRoutingRule> {
+    let accepted: Vec<&RoutingBatchItem> = preview
+        .items
+        .iter()
+        .filter(|item| item.status == "add" || (replace_conflicts && item.status == "conflict"))
+        .collect();
+    let replacement_keys: std::collections::HashSet<String> = accepted
+        .iter()
+        .filter(|item| item.status == "conflict")
+        .filter_map(|item| item.rule.as_ref())
+        .map(|rule| routing_rule_identity(&rule.match_type, &rule.value))
+        .collect();
+    let mut previous_by_identity: HashMap<String, &DraftRoutingRule> = HashMap::new();
+    for rule in previous {
+        previous_by_identity.insert(
+            routing_rule_identity(&rule.rule.match_type, &rule.rule.value),
+            rule,
+        );
+    }
+    let mut next: Vec<DraftRoutingRule> = previous
+        .iter()
+        .filter(|rule| {
+            !replacement_keys.contains(&routing_rule_identity(
+                &rule.rule.match_type,
+                &rule.rule.value,
+            ))
+        })
+        .cloned()
+        .collect();
+    for item in accepted {
+        let Some(rule) = item.rule.as_ref() else {
+            continue;
+        };
+        let key = routing_rule_identity(&rule.match_type, &rule.value);
+        if let Some(existing) = previous_by_identity.get(&key) {
+            next.push(DraftRoutingRule {
+                id: existing.id.clone(),
+                rule: RoutingRule {
+                    disabled: existing.rule.disabled,
+                    priority: existing.rule.priority,
+                    match_type: rule.match_type.clone(),
+                    value: rule.value.clone(),
+                    outbound: rule.outbound.clone(),
+                },
+                validating: false,
+                error: None,
+                dirty: true,
+            });
+        } else {
+            next.push(DraftRoutingRule {
+                id: new_routing_draft_id(),
+                rule: rule.clone(),
+                validating: false,
+                error: None,
+                dirty: true,
+            });
+        }
+    }
+    next
+}
+
+// ---------------------------------------------------------------------------
+// Pure connections helpers (mirroring Wails connectionView/Groups/Sort)
+// ---------------------------------------------------------------------------
+
+fn natural_compare(left: &str, right: &str) -> Ordering {
+    let left = left.to_lowercase();
+    let right = right.to_lowercase();
+    let mut a = left.chars().peekable();
+    let mut b = right.chars().peekable();
+    loop {
+        match (a.peek().copied(), b.peek().copied()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(ca), Some(cb)) => {
+                if ca.is_ascii_digit() && cb.is_ascii_digit() {
+                    let mut na = String::new();
+                    while let Some(c) = a.peek().copied().filter(|c| c.is_ascii_digit()) {
+                        na.push(c);
+                        a.next();
+                    }
+                    let mut nb = String::new();
+                    while let Some(c) = b.peek().copied().filter(|c| c.is_ascii_digit()) {
+                        nb.push(c);
+                        b.next();
+                    }
+                    let ta = na.trim_start_matches('0');
+                    let tb = nb.trim_start_matches('0');
+                    let ord = ta.len().cmp(&tb.len()).then_with(|| ta.cmp(tb));
+                    if ord != Ordering::Equal {
+                        return ord;
+                    }
+                } else {
+                    a.next();
+                    b.next();
+                    let ord = ca.cmp(&cb);
+                    if ord != Ordering::Equal {
+                        return ord;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn connection_process_key(connection: &ConnectionView) -> String {
+    [
+        connection.process.as_str(),
+        connection.domain.as_str(),
+        connection.remote_ip.as_str(),
+        connection.target.as_str(),
+    ]
+    .into_iter()
+    .find(|value| !value.is_empty())
+    .unwrap_or("")
+    .to_string()
+}
+
+fn connection_destination_key(connection: &ConnectionView) -> String {
+    [
+        connection.domain.as_str(),
+        connection.remote_ip.as_str(),
+        connection.target.as_str(),
+    ]
+    .into_iter()
+    .find(|value| !value.is_empty())
+    .unwrap_or("")
+    .to_string()
+}
+
+fn connection_policy_key(connection: &ConnectionView) -> String {
+    [
+        connection.outbound.as_str(),
+        connection.outbound_detail.as_str(),
+        connection.adapter.as_str(),
+    ]
+    .into_iter()
+    .filter(|value| !value.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
+fn connection_traffic_key(connection: &ConnectionView) -> i64 {
+    connection.bytes_up.saturating_add(connection.bytes_down)
+}
+
+fn connection_duration_key(connection: &ConnectionView) -> i64 {
+    match parse_rfc3339_seconds(&connection.started_at) {
+        Some(seconds) => -seconds,
+        None => i64::MAX,
+    }
+}
+
+fn compare_connections(
+    left: &ConnectionView,
+    right: &ConnectionView,
+    sort: ConnectionSort,
+) -> Ordering {
+    let ordering = match sort.key {
+        ConnectionSortKey::Process => natural_compare(
+            &connection_process_key(left),
+            &connection_process_key(right),
+        ),
+        ConnectionSortKey::Destination => natural_compare(
+            &connection_destination_key(left),
+            &connection_destination_key(right),
+        ),
+        ConnectionSortKey::Policy => {
+            natural_compare(&connection_policy_key(left), &connection_policy_key(right))
+        }
+        ConnectionSortKey::Traffic => {
+            connection_traffic_key(left).cmp(&connection_traffic_key(right))
+        }
+        ConnectionSortKey::Duration => {
+            connection_duration_key(left).cmp(&connection_duration_key(right))
+        }
+    };
+    if sort.ascending {
+        ordering
+    } else {
+        ordering.reverse()
+    }
+}
+
+pub(crate) fn sort_connections(
+    connections: &[ConnectionView],
+    sort: ConnectionSort,
+) -> Vec<ConnectionView> {
+    let mut out = connections.to_vec();
+    out.sort_by(|left, right| compare_connections(left, right, sort));
+    out
+}
+
+pub(crate) fn select_connections(
+    connections: &[ConnectionView],
+    query: &str,
+    outbound_filter: &str,
+    adapter_filter: &str,
+    sort: ConnectionSort,
+) -> Vec<ConnectionView> {
+    let needle = query.trim().to_lowercase();
+    let adapter = adapter_filter.trim();
+    let filtered: Vec<ConnectionView> = connections
+        .iter()
+        .filter(|connection| outbound_filter == "all" || connection.outbound == outbound_filter)
+        .filter(|connection| adapter.is_empty() || connection.adapter == adapter)
+        .filter(|connection| {
+            if needle.is_empty() {
+                return true;
+            }
+            [
+                connection.process.as_str(),
+                connection.domain.as_str(),
+                connection.remote_ip.as_str(),
+                connection.remote_port.as_str(),
+                connection.target.as_str(),
+                connection.adapter.as_str(),
+                connection.outbound.as_str(),
+                connection.outbound_detail.as_str(),
+                connection.protocol.as_str(),
+            ]
+            .iter()
+            .any(|value| value.to_lowercase().contains(&needle))
+        })
+        .cloned()
+        .collect();
+    sort_connections(&filtered, sort)
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ProcessConnectionGroup {
+    pub key: String,
+    pub summary: ConnectionView,
+    pub connections: Vec<ConnectionView>,
+}
+
+pub(crate) fn group_connections_by_process(
+    connections: &[ConnectionView],
+    sort: ConnectionSort,
+) -> Vec<ProcessConnectionGroup> {
+    let mut order: Vec<String> = Vec::new();
+    let mut groups: HashMap<String, ProcessConnectionGroup> = HashMap::new();
+    for connection in connections {
+        let process = connection.process.trim();
+        let key = if process.is_empty() {
+            format!("connection:{}", connection.id)
+        } else {
+            format!("process:{}", process.to_lowercase())
+        };
+        if let Some(group) = groups.get_mut(&key) {
+            group.connections.push(connection.clone());
+            group.summary.bytes_up = group.summary.bytes_up.saturating_add(connection.bytes_up);
+            group.summary.bytes_down = group
+                .summary
+                .bytes_down
+                .saturating_add(connection.bytes_down);
+            if let (Some(current), Some(candidate)) = (
+                parse_rfc3339_seconds(&group.summary.started_at),
+                parse_rfc3339_seconds(&connection.started_at),
+            ) {
+                if candidate < current {
+                    group.summary.started_at = connection.started_at.clone();
+                }
+            }
+        } else {
+            let mut summary = connection.clone();
+            summary.process = process.to_string();
+            order.push(key.clone());
+            groups.insert(
+                key.clone(),
+                ProcessConnectionGroup {
+                    key,
+                    summary,
+                    connections: vec![connection.clone()],
+                },
+            );
+        }
+    }
+    let mut out: Vec<ProcessConnectionGroup> = order
+        .into_iter()
+        .filter_map(|key| groups.remove(&key))
+        .collect();
+    out.sort_by(|left, right| compare_connections(&left.summary, &right.summary, sort));
+    out
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct AdapterConnectionGroup {
+    pub adapter: String,
+    pub download_bps: f64,
+    pub upload_bps: f64,
+    pub connections: Vec<ConnectionView>,
+}
+
+pub(crate) fn group_connections_by_adapter(
+    connections: &[ConnectionView],
+    adapters: &[(String, f64, f64)],
+) -> Vec<AdapterConnectionGroup> {
+    let throughput: HashMap<&str, (f64, f64)> = adapters
+        .iter()
+        .map(|(name, download, upload)| (name.as_str(), (*download, *upload)))
+        .collect();
+    let mut order: Vec<String> = Vec::new();
+    let mut groups: HashMap<String, AdapterConnectionGroup> = HashMap::new();
+    for connection in connections {
+        let adapter = connection.adapter.trim().to_string();
+        if let Some(group) = groups.get_mut(&adapter) {
+            group.connections.push(connection.clone());
+        } else {
+            let (download_bps, upload_bps) = throughput
+                .get(adapter.as_str())
+                .copied()
+                .unwrap_or((0.0, 0.0));
+            order.push(adapter.clone());
+            groups.insert(
+                adapter.clone(),
+                AdapterConnectionGroup {
+                    adapter,
+                    download_bps,
+                    upload_bps,
+                    connections: vec![connection.clone()],
+                },
+            );
+        }
+    }
+    let mut out: Vec<AdapterConnectionGroup> = order
+        .into_iter()
+        .filter_map(|key| groups.remove(&key))
+        .collect();
+    out.sort_by(|left, right| {
+        let left_total = left.download_bps + left.upload_bps;
+        let right_total = right.download_bps + right.upload_bps;
+        right_total
+            .partial_cmp(&left_total)
+            .unwrap_or(Ordering::Equal)
+    });
+    out
+}
+
+pub(crate) fn connection_outbound_filter_label(lang: Lang, filter: &str) -> &'static str {
+    match filter {
+        "aggregation" => tr(lang, "多网卡聚合", "Aggregated"),
+        "direct" => tr(lang, "直连", "Direct"),
+        "adapter" => tr(lang, "单网卡分流", "Single-NIC routing"),
+        _ => tr(lang, "全部出口", "All egress"),
+    }
+}
+
+pub(crate) fn connection_policy_label(connection: &ConnectionView, lang: Lang) -> String {
+    if connection.outbound == "direct" {
+        return tr(lang, "直连", "Direct").to_string();
+    }
+    if connection.outbound == "adapter" {
+        let detail = if !connection.outbound_detail.is_empty() {
+            connection.outbound_detail.as_str()
+        } else if !connection.adapter.is_empty() {
+            connection.adapter.as_str()
+        } else {
+            "—"
+        };
+        return tr(lang, "单网卡分流 · {detail}", "Single-NIC route · {detail}")
+            .replace("{detail}", detail);
+    }
+    tr(lang, "多网卡聚合", "Aggregated").to_string()
+}
+
+pub(crate) fn connection_identity_raw(connection: &ConnectionView) -> String {
+    [
+        connection.process.as_str(),
+        connection.domain.as_str(),
+        connection.remote_ip.as_str(),
+        connection.target.as_str(),
+    ]
+    .into_iter()
+    .find(|value| !value.is_empty())
+    .unwrap_or("")
+    .to_string()
+}
+
+pub(crate) fn connection_identity_source(connection: &ConnectionView, lang: Lang) -> String {
+    if !connection.process.is_empty() {
+        let client = if connection.client.is_empty() {
+            "—"
+        } else {
+            connection.client.as_str()
+        };
+        return format!("{} · {}", connection.protocol.to_uppercase(), client);
+    }
+    if !connection.domain.is_empty() {
+        return tr(lang, "按目标域名显示", "Shown by destination domain").to_string();
+    }
+    if !connection.remote_ip.is_empty() || !connection.target.is_empty() {
+        return tr(lang, "按远端 IP 显示", "Shown by remote IP").to_string();
+    }
+    tr(lang, "未识别连接", "Unidentified connection").to_string()
+}
+
+pub(crate) fn connection_destination_primary(connection: &ConnectionView) -> String {
+    [
+        connection.domain.as_str(),
+        connection.remote_ip.as_str(),
+        connection.target.as_str(),
+    ]
+    .into_iter()
+    .find(|value| !value.is_empty())
+    .unwrap_or("—")
+    .to_string()
+}
+
+pub(crate) fn connection_destination_secondary(connection: &ConnectionView) -> String {
+    if !connection.remote_ip.is_empty() && !connection.domain.is_empty() {
+        format!("{}:{}", connection.remote_ip, connection.remote_port)
+    } else if !connection.target.is_empty() {
+        connection.target.clone()
+    } else {
+        "—".to_string()
+    }
+}
+
+pub(crate) fn connection_rule_candidates(
+    connection: &ConnectionView,
+) -> Vec<(&'static str, String)> {
+    [
+        ("process", connection.process.trim()),
+        ("domain", connection.domain.trim()),
+        ("ip", connection.remote_ip.trim()),
+    ]
+    .into_iter()
+    .filter(|(_, value)| !value.is_empty())
+    .map(|(kind, value)| (kind, value.to_string()))
+    .collect()
+}
+
+pub(crate) fn preferred_connection_rule_outbound(
+    connection: &ConnectionView,
+    outbounds: &[Outbound],
+) -> String {
+    if outbounds
+        .iter()
+        .any(|outbound| outbound.id == connection.outbound)
+    {
+        return connection.outbound.clone();
+    }
+    if connection.outbound == "adapter" {
+        let adapter_names: Vec<String> =
+            [connection.outbound_detail.trim(), connection.adapter.trim()]
+                .into_iter()
+                .filter(|value| !value.is_empty())
+                .map(str::to_lowercase)
+                .collect();
+        if let Some(found) = outbounds.iter().find(|outbound| {
+            let label = outbound.label.trim().to_lowercase();
+            let id = outbound
+                .id
+                .strip_prefix("nic_")
+                .unwrap_or(&outbound.id)
+                .trim()
+                .to_lowercase();
+            adapter_names
+                .iter()
+                .any(|name| name == &label || name == &id)
+        }) {
+            return found.id.clone();
+        }
+    }
+    if outbounds
+        .iter()
+        .any(|outbound| outbound.id == "aggregation")
+    {
+        return "aggregation".to_string();
+    }
+    outbounds
+        .first()
+        .map(|outbound| outbound.id.clone())
+        .unwrap_or_default()
+}
+
+pub(crate) fn connection_has_view_filter(
+    query: &str,
+    outbound_filter: &str,
+    grouped_by_adapter: bool,
+) -> bool {
+    !query.trim().is_empty() || outbound_filter != "all" || grouped_by_adapter
+}
+
+// ---------------------------------------------------------------------------
+// Pure rule-set helpers
+// ---------------------------------------------------------------------------
+
+pub(crate) fn ruleset_kind_label(lang: Lang, kind: &str) -> String {
+    match kind {
+        "domain" => tr(lang, "完整域名", "Domain").to_string(),
+        "domain_suffix" => tr(lang, "域名后缀", "Domain suffix").to_string(),
+        "domain_keyword" => tr(lang, "域名关键词", "Domain keyword").to_string(),
+        "domain_regex" => tr(lang, "域名正则", "Domain regex").to_string(),
+        "ip_cidr" => "IP / CIDR".to_string(),
+        other => other.to_string(),
+    }
+}
+
+pub(crate) fn ruleset_outbound_label(lang: Lang, id: &str, outbounds: &[Outbound]) -> String {
+    routing_outbound_label(lang, id, outbounds)
+}
+
+pub(crate) fn ruleset_priority_valid(text: &str) -> bool {
+    if text.is_empty() || !text.chars().all(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    text.parse::<u32>()
+        .map(|value| value <= 999)
+        .unwrap_or(false)
+}
+
+pub(crate) fn format_ruleset_time(seconds: i64, lang: Lang) -> String {
+    if seconds == 0 {
+        String::new()
+    } else {
+        format_local_datetime(seconds, lang)
+    }
 }
 
 impl UiApp {
@@ -174,7 +954,11 @@ impl UiApp {
         };
         group_surface(ui, |ui| {
             ui.flow().w_fill().gap(10).children(|ui| {
-                let connections = self.connections.as_ref().map(|c| c.connections.len());
+                let connections = if self.connections_ui.has_snapshot {
+                    Some(self.connections_ui.snapshot.connections.len())
+                } else {
+                    None
+                };
                 let blocked = self.blocked.as_ref().map(|b| b.entries.len());
                 let selected = self
                     .adapters
@@ -730,193 +1514,6 @@ impl UiApp {
             });
     }
 
-    fn page_connections(&mut self, ui: &mut Ui<'_>) {
-        let lang = self.lang;
-        let page = self.page;
-        page_header_with(
-            ui,
-            lang,
-            page,
-            tr(
-                lang,
-                "查看活动连接，按进程、目标或出站过滤",
-                "Live connections filtered by process, target or outbound",
-            ),
-            |ui| {
-                if ui
-                    .button(tr(lang, "刷新", "Refresh"))
-                    .primary()
-                    .icon(IconName::Refresh)
-                    .clicked()
-                {
-                    self.connections_page = 0;
-                    self.start_load(LoadKind::Connections);
-                    self.start_load(LoadKind::Engine);
-                }
-            },
-        );
-        ui.row().w_fill().gap(10).items_center().children(|ui| {
-            ui.text_input(&mut self.connections_filter)
-                .placeholder(tr(
-                    lang,
-                    "过滤进程 / 域名 / 目标 / 出站",
-                    "Filter process / domain / target / outbound",
-                ))
-                .icon(IconName::Search)
-                .clearable()
-                .w_fill();
-        });
-        if let Some(error) = self.connections_err.clone() {
-            alert_error(
-                ui,
-                lang,
-                "连接列表读取失败",
-                "Connection list failed",
-                &error,
-            );
-            return;
-        }
-        let Some(snapshot) = self.connections.clone() else {
-            loading_row(ui, lang);
-            return;
-        };
-        ui.row()
-            .w_fill()
-            .gap(14)
-            .items_center()
-            .flex_wrap()
-            .children(|ui| {
-                meta_pair(ui, tr(lang, "阶段", "phase"), &snapshot.phase);
-                meta_pair(ui, tr(lang, "模式", "mode"), &snapshot.mode);
-                meta_pair(ui, tr(lang, "采样", "sampled"), &snapshot.sampled_at);
-                ui.spacer();
-                ui.text(format!(
-                    "{} {}",
-                    snapshot.connections.len(),
-                    tr(lang, "条连接", "connections")
-                ))
-                .text_sm()
-                .muted();
-            });
-        let filtered: Vec<&ConnectionView> = snapshot
-            .connections
-            .iter()
-            .filter(|conn| {
-                self.connections_filter.trim().is_empty()
-                    || [
-                        conn.process.as_str(),
-                        conn.protocol.as_str(),
-                        conn.client.as_str(),
-                        conn.target.as_str(),
-                        conn.domain.as_str(),
-                        conn.remote_ip.as_str(),
-                        conn.outbound.as_str(),
-                        conn.adapter.as_str(),
-                    ]
-                    .iter()
-                    .any(|field| contains_ignore_case(field, &self.connections_filter))
-            })
-            .collect();
-        if filtered.is_empty() {
-            empty_state(
-                ui,
-                IconName::Plug,
-                tr(lang, "没有匹配的连接", "No matching connections"),
-                tr(
-                    lang,
-                    if snapshot.connections.is_empty() {
-                        "引擎未运行或当前没有活动连接。"
-                    } else {
-                        "调整过滤条件以查看其他连接。"
-                    },
-                    if snapshot.connections.is_empty() {
-                        "The engine is stopped or has no active connections."
-                    } else {
-                        "Adjust the filter to see other connections."
-                    },
-                ),
-            );
-            return;
-        }
-        let pages = filtered.len().div_ceil(PAGE_SIZE_CONNECTIONS);
-        if self.connections_page >= pages {
-            self.connections_page = pages.saturating_sub(1);
-        }
-        let start = self.connections_page * PAGE_SIZE_CONNECTIONS;
-        let rows: Vec<&ConnectionView> = filtered
-            .into_iter()
-            .skip(start)
-            .take(PAGE_SIZE_CONNECTIONS)
-            .collect();
-        let columns = [
-            TableColumn::new(tr(lang, "进程", "Process")).w(120),
-            TableColumn::new(tr(lang, "协议", "Proto")).w(60),
-            TableColumn::new(tr(lang, "目标", "Target")).w_fill(),
-            TableColumn::new(tr(lang, "出站", "Outbound")).w(120),
-            TableColumn::new(tr(lang, "网卡", "Adapter")).w(90),
-            TableColumn::new(tr(lang, "流量", "Traffic")).w(120),
-        ];
-        group_surface(ui, |ui| {
-            let response =
-                ui.table(&columns, rows.len())
-                    .row_height(44.0)
-                    .h(430)
-                    .show(|row, index| {
-                        let conn = rows[index];
-                        row.text(if conn.process.is_empty() {
-                            "—"
-                        } else {
-                            &conn.process
-                        });
-                        row.text(if conn.protocol.is_empty() {
-                            "—"
-                        } else {
-                            &conn.protocol
-                        });
-                        let target = if !conn.domain.is_empty() {
-                            format!("{}:{} ({})", conn.domain, conn.remote_port, conn.remote_ip)
-                        } else if !conn.target.is_empty() {
-                            conn.target.clone()
-                        } else {
-                            format!("{}:{}", conn.remote_ip, conn.remote_port)
-                        };
-                        row.text(target).selectable();
-                        row.text(if conn.outbound_detail.is_empty() {
-                            if conn.outbound.is_empty() {
-                                "—"
-                            } else {
-                                &conn.outbound
-                            }
-                        } else {
-                            &conn.outbound_detail
-                        });
-                        row.text(if conn.adapter.is_empty() {
-                            "—"
-                        } else {
-                            &conn.adapter
-                        });
-                        row.cell(|ui| {
-                            ui.text(format!(
-                                "↑ {} ↓ {}",
-                                format_bytes(conn.bytes_up),
-                                format_bytes(conn.bytes_down)
-                            ))
-                            .text_sm()
-                            .mono();
-                        });
-                        let _ = index;
-                    });
-            let _ = response;
-            if pages > 1 {
-                ui.row().w_fill().justify_end().children(|ui| {
-                    ui.pagination(&mut self.connections_page, pages)
-                        .siblings(2)
-                        .simple();
-                });
-            }
-        });
-    }
-
     fn page_blocked(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
         let page = self.page;
@@ -1209,1051 +1806,6 @@ impl UiApp {
                 });
             }
         });
-    }
-
-    fn page_routing(&mut self, ui: &mut Ui<'_>) {
-        let lang = self.lang;
-        let page = self.page;
-        page_header_with(
-            ui,
-            lang,
-            page,
-            tr(
-                lang,
-                "编辑有序路由规则，支持校验与导入导出",
-                "Edit ordered routing rules, validate and import/export",
-            ),
-            |ui| {
-                if ui
-                    .button(tr(lang, "刷新", "Refresh"))
-                    .ghost()
-                    .icon(IconName::Refresh)
-                    .clicked()
-                {
-                    self.start_load(LoadKind::Routing);
-                }
-                if ui
-                    .button(tr(lang, "保存", "Save"))
-                    .primary()
-                    .icon(IconName::Save)
-                    .clicked()
-                {
-                    self.begin_routing_save();
-                }
-            },
-        );
-        if let Some(error) = self.routing_err.clone() {
-            alert_error(
-                ui,
-                lang,
-                "路由快照读取失败",
-                "Routing snapshot failed",
-                &error,
-            );
-        }
-        let Some(snapshot) = self.routing.clone() else {
-            loading_row(ui, lang);
-            return;
-        };
-        ui.row()
-            .w_fill()
-            .gap(14)
-            .items_center()
-            .flex_wrap()
-            .children(|ui| {
-                meta_pair(ui, "rev", &truncate_chars(&snapshot.revision, 12));
-                meta_pair(
-                    ui,
-                    tr(lang, "出站数", "outbounds"),
-                    &snapshot.outbounds.len().to_string(),
-                );
-                meta_pair(
-                    ui,
-                    tr(lang, "规则数", "rules"),
-                    &self.routing_draft_rules.len().to_string(),
-                );
-                if self.routing_draft_is_dirty() {
-                    status_text(ui, Tone::Warning, tr(lang, "草稿未保存", "Unsaved draft"));
-                }
-                ui.spacer();
-                if !snapshot.match_order.is_empty() {
-                    ui.text(format!(
-                        "{}: {}",
-                        tr(lang, "匹配顺序", "Match order"),
-                        snapshot.match_order.join(" → ")
-                    ))
-                    .text_sm()
-                    .muted();
-                }
-            });
-        if snapshot.restart_required {
-            notice(
-                ui,
-                Tone::Warning,
-                Some(tr(lang, "需要重启引擎", "Engine restart required")),
-                &snapshot.restart_reason.clone().unwrap_or_else(|| {
-                    tr(
-                        lang,
-                        "规则已保存，重启引擎后生效。",
-                        "Rules saved; restart the engine to apply.",
-                    )
-                    .into()
-                }),
-            );
-        }
-
-        // Add / edit rule form.
-        let editing = self
-            .routing_edit_index
-            .filter(|index| *index < self.routing_draft_rules.len());
-        let match_types: Vec<(String, String)> = MATCH_TYPES
-            .iter()
-            .map(|(id, zh, en)| (id.to_string(), tr(lang, zh, en).to_string()))
-            .collect();
-        let outbound_options: Vec<(String, String)> = if snapshot.outbounds.is_empty() {
-            vec![("direct".to_string(), "direct".to_string())]
-        } else {
-            snapshot
-                .outbounds
-                .iter()
-                .map(|outbound| {
-                    let label = if outbound.label.is_empty() {
-                        outbound.id.clone()
-                    } else {
-                        outbound.label.clone()
-                    };
-                    (outbound.id.clone(), label)
-                })
-                .collect()
-        };
-        if !outbound_options
-            .iter()
-            .any(|(id, _)| id == &self.routing_new_outbound)
-        {
-            self.routing_new_outbound = outbound_options[0].0.clone();
-        }
-        let mut match_type_value = self.routing_new_match_type.clone();
-        let mut outbound_value = self.routing_new_outbound.clone();
-        let mut priority_value: i32 = self.routing_new_priority.trim().parse().unwrap_or(0);
-        group_surface(ui, |ui| {
-            ui.row().items_center().children(|ui| {
-                ui.heading(if editing.is_some() {
-                    tr(lang, "编辑规则", "Edit rule")
-                } else {
-                    tr(lang, "添加规则", "Add rule")
-                });
-                ui.spacer();
-                if editing.is_some() {
-                    status_text(
-                        ui,
-                        Tone::Warning,
-                        tr(lang, "正在编辑已有规则", "editing existing rule"),
-                    );
-                }
-            });
-            form_row(ui, |ui| {
-                ui.column().gap(4).w(150.0).children(|ui| {
-                    field_label(ui, tr(lang, "匹配类型", "Match type"));
-                    if ui
-                        .select(&mut match_type_value, &match_types)
-                        .w_fill()
-                        .changed()
-                    {
-                        self.routing_new_match_type = match_type_value.clone();
-                    }
-                });
-                ui.column().gap(4).w_fill().min_w(200.0).children(|ui| {
-                    field_label(ui, tr(lang, "匹配值", "Value"));
-                    ui.text_input(&mut self.routing_new_value)
-                        .placeholder(match self.routing_new_match_type.as_str() {
-                            "domain" => "example.com",
-                            "ip" => "1.1.1.1/32",
-                            _ => "chrome.exe",
-                        })
-                        .clearable()
-                        .w_fill();
-                });
-                ui.column().gap(4).w(210.0).children(|ui| {
-                    field_label(ui, tr(lang, "出站", "Outbound"));
-                    if ui
-                        .select(&mut outbound_value, &outbound_options)
-                        .w_fill()
-                        .changed()
-                    {
-                        self.routing_new_outbound = outbound_value.clone();
-                    }
-                });
-            });
-            form_row(ui, |ui| {
-                ui.column().gap(4).children(|ui| {
-                    field_label(ui, tr(lang, "优先级", "Priority"));
-                    if ui
-                        .number_input(&mut priority_value, -1000..=1000)
-                        .w(110)
-                        .changed()
-                    {
-                        self.routing_new_priority = priority_value.to_string();
-                    }
-                });
-                ui.spacer();
-                button_group(ui, |ui| {
-                    if ui
-                        .button(tr(lang, "添加", "Add"))
-                        .primary()
-                        .icon(IconName::Plus)
-                        .clicked()
-                    {
-                        match validate_routing_draft(
-                            &self.routing_new_match_type,
-                            &self.routing_new_value,
-                            &self.routing_new_outbound,
-                        ) {
-                            Ok(()) => {
-                                let rule = RoutingRule {
-                                    disabled: false,
-                                    priority: self.routing_new_priority.trim().parse().unwrap_or(0),
-                                    match_type: self.routing_new_match_type.clone(),
-                                    value: self.routing_new_value.trim().to_string(),
-                                    outbound: self.routing_new_outbound.clone(),
-                                };
-                                if let Some(index) = editing {
-                                    if let Some(slot) = self.routing_draft_rules.get_mut(index) {
-                                        slot.priority = rule.priority;
-                                        slot.match_type = rule.match_type;
-                                        slot.value = rule.value;
-                                        slot.outbound = rule.outbound;
-                                    }
-                                    self.routing_edit_index = None;
-                                    self.ok_toast("规则已更新到草稿", "Rule updated in draft");
-                                } else {
-                                    self.routing_draft_rules.push(rule);
-                                    self.ok_toast("规则已加入草稿", "Rule added to draft");
-                                }
-                                self.routing_new_value.clear();
-                                self.routing_new_priority = "0".into();
-                                self.routing_validate_msg = None;
-                            }
-                            Err(error) => self.toast_error(error),
-                        }
-                    }
-                    if ui
-                        .button(tr(lang, "校验", "Validate"))
-                        .icon(IconName::Check)
-                        .clicked()
-                    {
-                        match validate_routing_draft(
-                            &self.routing_new_match_type,
-                            &self.routing_new_value,
-                            &self.routing_new_outbound,
-                        ) {
-                            Ok(()) => {
-                                let rule = RoutingRule {
-                                    disabled: false,
-                                    priority: self.routing_new_priority.trim().parse().unwrap_or(0),
-                                    match_type: self.routing_new_match_type.clone(),
-                                    value: self.routing_new_value.trim().to_string(),
-                                    outbound: self.routing_new_outbound.clone(),
-                                };
-                                let existing: Vec<RoutingRule> = self
-                                    .routing_draft_rules
-                                    .iter()
-                                    .enumerate()
-                                    .filter(|(index, _)| Some(*index) != editing)
-                                    .map(|(_, rule)| rule.clone())
-                                    .collect();
-                                self.start_op(OpTag::RoutingValidate { rule, existing });
-                            }
-                            Err(error) => self.toast_error(error),
-                        }
-                    }
-                    if editing.is_some()
-                        && ui
-                            .button(tr(lang, "取消编辑", "Cancel edit"))
-                            .ghost()
-                            .clicked()
-                    {
-                        self.routing_edit_index = None;
-                    }
-                });
-            });
-            if let Some(message) = self.routing_validate_msg.clone() {
-                notice_with_detail(
-                    ui,
-                    lang,
-                    Tone::Neutral,
-                    Some(tr(lang, "校验结果", "Validation result")),
-                    &crate::design::excerpt(&message, crate::design::SUMMARY_MAX_CHARS),
-                    &message,
-                );
-            }
-        });
-
-        // Import / export row.
-        group_surface(ui, |ui| {
-            ui.heading(tr(lang, "导入与导出", "Import & export"));
-            ui.row()
-                .w_fill()
-                .gap(10)
-                .items_end()
-                .flex_wrap()
-                .children(|ui| {
-                    ui.column().gap(4).w(360.0).children(|ui| {
-                        field_label(ui, tr(lang, "导入路径", "Import path"));
-                        ui.text_input(&mut self.routing_import_path)
-                            .placeholder(tr(lang, "JSON 备份路径", "JSON backup path"))
-                            .mono()
-                            .w_fill();
-                    });
-                    if ui
-                        .button(tr(lang, "导入", "Import"))
-                        .icon(IconName::Upload)
-                        .clicked()
-                    {
-                        match linkpilot_ipc::validate_path(self.routing_import_path.trim()) {
-                            Ok(()) => {
-                                if self.routing_draft_is_dirty() {
-                                    ui.open_dialog("confirm-routing-import");
-                                } else {
-                                    let path = self.routing_import_path.trim().to_string();
-                                    self.start_op(OpTag::RoutingImport { path });
-                                }
-                            }
-                            Err(error) => self.toast_error(error),
-                        }
-                    }
-                    ui.column().gap(4).w(360.0).children(|ui| {
-                        field_label(ui, tr(lang, "导出路径", "Export path"));
-                        ui.text_input(&mut self.routing_export_path)
-                            .placeholder(tr(
-                                lang,
-                                "留空则由后端选择",
-                                "Leave empty for backend default",
-                            ))
-                            .mono()
-                            .w_fill();
-                    });
-                    if ui
-                        .button(tr(lang, "导出", "Export"))
-                        .icon(IconName::Download)
-                        .clicked()
-                    {
-                        let trimmed = self.routing_export_path.trim().to_string();
-                        if !trimmed.is_empty() {
-                            if let Err(error) = linkpilot_ipc::validate_path(&trimmed) {
-                                self.toast_error(error);
-                            } else {
-                                self.start_op(OpTag::RoutingExport {
-                                    rules: self.routing_draft_rules.clone(),
-                                    order: self.routing_draft_order.clone(),
-                                    path: trimmed,
-                                });
-                            }
-                        } else {
-                            self.start_op(OpTag::RoutingExport {
-                                rules: self.routing_draft_rules.clone(),
-                                order: self.routing_draft_order.clone(),
-                                path: String::new(),
-                            });
-                        }
-                    }
-                });
-            if ui
-                .alert_dialog(
-                    "confirm-routing-import",
-                    tr(lang, "导入会覆盖未保存的路由草稿？", "Import will replace the unsaved routing draft?"),
-                )
-                .description(tr(
-                    lang,
-                    "当前草稿尚未保存，导入后的规则会替换内存中的草稿。",
-                    "Your current draft has unsaved edits; imported rules replace the in-memory draft.",
-                ))
-                .confirm(tr(lang, "继续导入", "Import anyway"))
-                .cancel(tr(lang, "取消", "Cancel"))
-                .danger()
-                .confirmed()
-            {
-                let path = self.routing_import_path.trim().to_string();
-                self.start_op(OpTag::RoutingImport { path });
-            }
-        });
-
-        // Process picker row.
-        ui.row()
-            .w_fill()
-            .gap(10)
-            .items_center()
-            .flex_wrap()
-            .children(|ui| {
-                if ui
-                    .button(tr(lang, "列出运行进程", "List running processes"))
-                    .icon(IconName::List)
-                    .clicked()
-                {
-                    self.start_op(OpTag::RoutingListProcesses);
-                }
-                ui.text(format!(
-                    "{} {}",
-                    self.routing_processes.len(),
-                    tr(lang, "个进程可用", "processes available")
-                ))
-                .text_sm()
-                .muted();
-                if let Some(first) = self.routing_processes.first() {
-                    if ui.button(format!("+ {first}")).ghost().clicked() {
-                        self.routing_new_match_type = "process".into();
-                        self.routing_new_value = first.clone();
-                    }
-                }
-            });
-
-        // Rules table.
-        ui.text_input(&mut self.routing_filter)
-            .placeholder(tr(lang, "过滤匹配值或出站", "Filter value or outbound"))
-            .icon(IconName::Search)
-            .clearable()
-            .w_fill();
-        let filter = self.routing_filter.trim().to_string();
-        let indexed: Vec<(usize, RoutingRule)> = self
-            .routing_draft_rules
-            .iter()
-            .enumerate()
-            .filter(|(_, rule)| {
-                filter.is_empty()
-                    || contains_ignore_case(&rule.value, &filter)
-                    || contains_ignore_case(&rule.outbound, &filter)
-                    || contains_ignore_case(&rule.match_type, &filter)
-            })
-            .map(|(index, rule)| (index, rule.clone()))
-            .collect();
-        if indexed.is_empty() {
-            empty_state(
-                ui,
-                IconName::Globe,
-                tr(lang, "没有路由规则", "No routing rules"),
-                tr(
-                    lang,
-                    "使用上方表单添加第一条规则，或调整过滤条件。",
-                    "Add the first rule using the form above or adjust the filter.",
-                ),
-            );
-            return;
-        }
-        let pages = indexed.len().div_ceil(PAGE_SIZE_RULES);
-        if self.routing_page >= pages {
-            self.routing_page = pages.saturating_sub(1);
-        }
-        let start = self.routing_page * PAGE_SIZE_RULES;
-        let rows: Vec<(usize, RoutingRule)> = indexed
-            .into_iter()
-            .skip(start)
-            .take(PAGE_SIZE_RULES)
-            .collect();
-        let columns = [
-            TableColumn::new(tr(lang, "匹配类型", "Match type")).w(90),
-            TableColumn::new(tr(lang, "匹配值", "Value")).w_fill(),
-            TableColumn::new(tr(lang, "出站", "Outbound")).w(100),
-            TableColumn::new(tr(lang, "优先级", "Priority")).w(56),
-            TableColumn::new(tr(lang, "启用", "Enabled")).w(48),
-            TableColumn::new(tr(lang, "操作", "Actions")).w(236),
-        ];
-        enum RuleAction {
-            Edit(usize),
-            Delete(usize),
-            Duplicate(usize),
-            MoveUp(usize),
-            MoveDown(usize),
-            Toggle(usize),
-        }
-        let mut action: Option<RuleAction> = None;
-        group_surface(ui, |ui| {
-            ui.table(&columns, rows.len())
-                .row_height(44.0)
-                .h(430)
-                .show(|row, index| {
-                    let (real_index, rule) = &rows[index];
-                    let real_index = *real_index;
-                    row.text(rule.match_type.clone());
-                    row.text(rule.value.clone()).selectable();
-                    row.text(rule.outbound.clone());
-                    row.text(rule.priority.to_string());
-                    row.cell(|ui| {
-                        status_text(
-                            ui,
-                            if rule.disabled {
-                                Tone::Neutral
-                            } else {
-                                Tone::Success
-                            },
-                            if rule.disabled {
-                                tr(lang, "停用", "off")
-                            } else {
-                                tr(lang, "启用", "on")
-                            },
-                        );
-                    });
-                    row.cell(|ui| {
-                        ui.row().gap(4).children(|ui| {
-                            if icon_button(ui, IconName::Edit, tr(lang, "编辑", "Edit")) {
-                                action = Some(RuleAction::Edit(real_index));
-                            }
-                            if icon_button(ui, IconName::Copy, tr(lang, "复制", "Duplicate")) {
-                                action = Some(RuleAction::Duplicate(real_index));
-                            }
-                            if icon_button(ui, IconName::ArrowUp, tr(lang, "上移", "Move up")) {
-                                action = Some(RuleAction::MoveUp(real_index));
-                            }
-                            if icon_button(ui, IconName::ArrowDown, tr(lang, "下移", "Move down"))
-                            {
-                                action = Some(RuleAction::MoveDown(real_index));
-                            }
-                            if icon_button(
-                                ui,
-                                IconName::Power,
-                                tr(lang, "切换启用", "Toggle enabled"),
-                            ) {
-                                action = Some(RuleAction::Toggle(real_index));
-                            }
-                            if icon_button(ui, IconName::Trash, tr(lang, "删除", "Delete")) {
-                                action = Some(RuleAction::Delete(real_index));
-                            }
-                        });
-                    });
-                });
-            if pages > 1 {
-                ui.row().w_fill().justify_end().children(|ui| {
-                    ui.pagination(&mut self.routing_page, pages)
-                        .siblings(2)
-                        .simple();
-                });
-            }
-        });
-        if let Some(action) = action {
-            match action {
-                RuleAction::Edit(index) => {
-                    if let Some(rule) = self.routing_draft_rules.get(index).cloned() {
-                        self.routing_edit_index = Some(index);
-                        self.routing_new_match_type = rule.match_type;
-                        self.routing_new_value = rule.value;
-                        self.routing_new_outbound = rule.outbound;
-                        self.routing_new_priority = rule.priority.to_string();
-                    }
-                }
-                RuleAction::Delete(index) => {
-                    if index < self.routing_draft_rules.len() {
-                        self.routing_draft_rules.remove(index);
-                        self.routing_edit_index = None;
-                    }
-                }
-                RuleAction::Duplicate(index) => {
-                    if let Some(rule) = self.routing_draft_rules.get(index).cloned() {
-                        self.routing_draft_rules.insert(index + 1, rule);
-                    }
-                }
-                RuleAction::MoveUp(index) => {
-                    if index > 0 && index < self.routing_draft_rules.len() {
-                        self.routing_draft_rules.swap(index, index - 1);
-                        self.routing_edit_index = None;
-                    }
-                }
-                RuleAction::MoveDown(index) => {
-                    if index + 1 < self.routing_draft_rules.len() {
-                        self.routing_draft_rules.swap(index, index + 1);
-                        self.routing_edit_index = None;
-                    }
-                }
-                RuleAction::Toggle(index) => {
-                    if let Some(rule) = self.routing_draft_rules.get_mut(index) {
-                        rule.disabled = !rule.disabled;
-                    }
-                }
-            }
-        }
-    }
-
-    fn page_rulesets(&mut self, ui: &mut Ui<'_>) {
-        let lang = self.lang;
-        let page = self.page;
-        page_header_with(
-            ui,
-            lang,
-            page,
-            tr(
-                lang,
-                "管理规则集订阅、来源绑定与条目",
-                "Manage rule-set subscriptions, sources and entries",
-            ),
-            |ui| {
-                if ui
-                    .button(tr(lang, "刷新", "Refresh"))
-                    .ghost()
-                    .icon(IconName::Refresh)
-                    .clicked()
-                {
-                    self.start_load(LoadKind::RuleSets);
-                }
-                if ui
-                    .button(tr(lang, "保存全部", "Save all"))
-                    .primary()
-                    .icon(IconName::Save)
-                    .clicked()
-                {
-                    let sets: Vec<Value> = self.rulesets.iter().map(ruleset_to_value).collect();
-                    self.start_op(OpTag::RuleSetsSave { sets });
-                }
-            },
-        );
-        if let Some(error) = self.rulesets_err.clone() {
-            alert_error(ui, lang, "规则集读取失败", "Rule sets failed", &error);
-        }
-        ui.row()
-            .w_fill()
-            .gap(12)
-            .items_center()
-            .flex_wrap()
-            .children(|ui| {
-                meta_pair(
-                    ui,
-                    tr(lang, "规则集", "Rule sets"),
-                    &format!("{} / 16", self.rulesets.len()),
-                );
-            });
-
-        // Add rule-set form.
-        let mut priority_value: i32 = self.ruleset_new_priority.trim().parse().unwrap_or(0);
-        group_surface(ui, |ui| {
-            ui.heading(tr(lang, "添加规则集", "Add rule set"));
-            form_row(ui, |ui| {
-                ui.column().gap(4).w(220.0).children(|ui| {
-                    field_label(ui, tr(lang, "名称", "Name"));
-                    ui.text_input(&mut self.ruleset_new_name)
-                        .placeholder(tr(lang, "例如：广告域名", "e.g. Ad domains"))
-                        .clearable()
-                        .w_fill();
-                });
-                ui.column().gap(4).w_fill().min_w(240.0).children(|ui| {
-                    field_label(ui, tr(lang, "来源 URL（HTTPS）", "Source URL (HTTPS)"));
-                    ui.text_input(&mut self.ruleset_new_url)
-                        .placeholder("https://example.com/list.json")
-                        .mono()
-                        .clearable()
-                        .w_fill();
-                });
-            });
-            form_row(ui, |ui| {
-                ui.column().gap(4).w(210.0).children(|ui| {
-                    field_label(ui, tr(lang, "出站", "Outbound"));
-                    ui.text_input(&mut self.ruleset_new_outbound)
-                        .placeholder("direct")
-                        .clearable()
-                        .w_fill();
-                });
-                ui.column().gap(4).children(|ui| {
-                    field_label(ui, tr(lang, "优先级", "Priority"));
-                    if ui
-                        .number_input(&mut priority_value, 0..=999)
-                        .w(110)
-                        .changed()
-                    {
-                        self.ruleset_new_priority = priority_value.to_string();
-                    }
-                });
-                let mut disabled = self.ruleset_new_disabled;
-                if ui
-                    .checkbox(&mut disabled, tr(lang, "停用", "Disabled"))
-                    .changed()
-                {
-                    self.ruleset_new_disabled = disabled;
-                }
-                ui.spacer();
-                button_group(ui, |ui| {
-                    if ui
-                        .button(tr(lang, "添加", "Add"))
-                        .primary()
-                        .icon(IconName::Plus)
-                        .clicked()
-                    {
-                        match validate_ruleset_draft(
-                            &self.ruleset_new_name,
-                            &self.ruleset_new_url,
-                            &self.ruleset_new_outbound,
-                            priority_value,
-                        ) {
-                            Ok(()) => {
-                                let millis = std::time::SystemTime::now()
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .map(|d| d.as_millis())
-                                    .unwrap_or(0);
-                                let set = RuleSet {
-                                    id: format!("rs-{millis:x}"),
-                                    name: self.ruleset_new_name.trim().to_string(),
-                                    url: self.ruleset_new_url.trim().to_string(),
-                                    outbound: self.ruleset_new_outbound.trim().to_string(),
-                                    priority: priority_value,
-                                    disabled: self.ruleset_new_disabled,
-                                    ..RuleSet::default()
-                                };
-                                self.rulesets.push(set);
-                                let sets: Vec<Value> =
-                                    self.rulesets.iter().map(ruleset_to_value).collect();
-                                self.ruleset_new_name.clear();
-                                self.ruleset_new_url.clear();
-                                self.ruleset_new_priority = "0".into();
-                                self.ruleset_new_disabled = false;
-                                self.start_op(OpTag::RuleSetsSave { sets });
-                            }
-                            Err(error) => self.toast_error(error),
-                        }
-                    }
-                });
-            });
-            ui.text(tr(
-                lang,
-                "最多 16 个；HTTPS 来源，出站需为有效 outbound id。",
-                "Up to 16; HTTPS sources, with a declared outbound id.",
-            ))
-            .text_sm()
-            .muted();
-        });
-
-        if !self.rulesets_loaded {
-            loading_row(ui, lang);
-            return;
-        }
-        if self.rulesets.is_empty() {
-            empty_state(
-                ui,
-                IconName::List,
-                tr(lang, "还没有规则集", "No rule sets yet"),
-                tr(
-                    lang,
-                    "使用上方表单添加规则集订阅，或检查过滤条件。",
-                    "Add a rule-set subscription with the form above.",
-                ),
-            );
-            return;
-        }
-
-        enum RuleSetAction {
-            Save,
-            Update(String),
-            Remove(String),
-            ShowEntries(String),
-        }
-        let mut action: Option<RuleSetAction> = None;
-        let count = self.rulesets.len();
-        group_surface(ui, |ui| {
-            for index in 0..count {
-                if index > 0 {
-                    ui.separator();
-                }
-                let id = self.rulesets[index].id.clone();
-                let mut name = self.rulesets[index].name.clone();
-                let mut url = self.rulesets[index].url.clone();
-                let mut outbound = self.rulesets[index].outbound.clone();
-                let mut priority = self.rulesets[index].priority;
-                let mut disabled = self.rulesets[index].disabled;
-                let updated_at = self.rulesets[index].updated_at;
-                let entry_count = self.rulesets[index].entry_count;
-                let ignored_count = self.rulesets[index].ignored_count;
-                let last_error = self.rulesets[index].last_error.clone();
-                let format = self.rulesets[index].format.clone();
-                let etag = self.rulesets[index].etag.clone();
-                let last_modified = self.rulesets[index].last_modified.clone();
-                let digest = self.rulesets[index].content_sha256.clone();
-                ui.row()
-                    .w_fill()
-                    .items_center()
-                    .gap(8)
-                    .flex_wrap()
-                    .children(|ui| {
-                        ui.text(format!("#{id}")).text_sm().mono().muted();
-                        status_text(
-                            ui,
-                            if disabled {
-                                Tone::Neutral
-                            } else {
-                                Tone::Success
-                            },
-                            if disabled {
-                                tr(lang, "已停用", "disabled")
-                            } else {
-                                tr(lang, "启用中", "enabled")
-                            },
-                        );
-                        if !format.is_empty() {
-                            ui.text(format.clone()).text_sm().mono().muted();
-                        }
-                        meta_pair(ui, tr(lang, "条目", "entries"), &entry_count.to_string());
-                        if ignored_count > 0 {
-                            let t = ui.theme();
-                            ui.text(format!("{}: {ignored_count}", tr(lang, "忽略", "ignored")))
-                                .text_sm()
-                                .text_color(t.warning);
-                        }
-                        ui.spacer();
-                        if ui
-                            .button(tr(lang, "查看条目", "Entries"))
-                            .icon(IconName::List)
-                            .clicked()
-                        {
-                            action = Some(RuleSetAction::ShowEntries(id.clone()));
-                        }
-                        if ui
-                            .button(tr(lang, "更新订阅", "Update"))
-                            .icon(IconName::Refresh)
-                            .clicked()
-                        {
-                            action = Some(RuleSetAction::Update(id.clone()));
-                        }
-                        if ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
-                            ui.button(tr(lang, "删除", "Delete"))
-                                .danger()
-                                .icon(IconName::Trash)
-                                .clicked()
-                        }) {
-                            ui.open_dialog(("confirm-ruleset-remove", id.clone()));
-                        }
-                        if ui
-                            .button(tr(lang, "保存", "Save"))
-                            .primary()
-                            .icon(IconName::Save)
-                            .clicked()
-                        {
-                            action = Some(RuleSetAction::Save);
-                        }
-                    });
-                if !last_error.is_empty() {
-                    notice_with_detail(
-                        ui,
-                        lang,
-                        Tone::Warning,
-                        Some(tr(lang, "最近一次更新失败", "Last update failed")),
-                        tr(lang, "展开详情查看原因。", "Open Details for the cause."),
-                        &last_error,
-                    );
-                }
-                ui.row()
-                    .w_fill()
-                    .gap(10)
-                    .items_end()
-                    .flex_wrap()
-                    .children(|ui| {
-                        ui.column().gap(4).w(220.0).children(|ui| {
-                            field_label(ui, tr(lang, "名称", "Name"));
-                            ui.text_input(&mut name).w_fill();
-                        });
-                        ui.column().gap(4).w(400.0).children(|ui| {
-                            field_label(ui, tr(lang, "来源 URL", "Source URL"));
-                            ui.text_input(&mut url).mono().w_fill();
-                        });
-                        ui.column().gap(4).w(150.0).children(|ui| {
-                            field_label(ui, tr(lang, "出站", "Outbound"));
-                            ui.text_input(&mut outbound).w_fill();
-                        });
-                        ui.column().gap(4).children(|ui| {
-                            field_label(ui, tr(lang, "优先级", "Priority"));
-                            ui.number_input(&mut priority, 0..=999).w(110);
-                        });
-                        ui.checkbox(&mut disabled, tr(lang, "停用", "Disabled"));
-                    });
-                if updated_at > 0
-                    || !etag.is_empty()
-                    || !last_modified.is_empty()
-                    || !digest.is_empty()
-                {
-                    ui.collapsible(tr(lang, "技术元数据", "Technical metadata"))
-                        .children(|ui| {
-                            if updated_at > 0 {
-                                ui.text(format!(
-                                    "{}: {}",
-                                    tr(lang, "更新时间", "Updated"),
-                                    format_timestamp(updated_at)
-                                ))
-                                .text_sm()
-                                .muted();
-                            }
-                            if !etag.is_empty() {
-                                ui.text(format!("ETag: {}", truncate_chars(&etag, 24)))
-                                    .text_sm()
-                                    .mono()
-                                    .muted();
-                            }
-                            if !last_modified.is_empty() {
-                                ui.text(format!(
-                                    "Last-Modified: {}",
-                                    truncate_chars(&last_modified, 40)
-                                ))
-                                .text_sm()
-                                .mono()
-                                .muted();
-                            }
-                            if !digest.is_empty() {
-                                ui.text(format!("sha256: {}", truncate_chars(&digest, 20)))
-                                    .text_sm()
-                                    .mono()
-                                    .muted();
-                            }
-                        });
-                }
-                if ui
-                    .alert_dialog(
-                        ("confirm-ruleset-remove", id.clone()),
-                        tr(lang, "删除这个规则集？", "Delete this rule set?"),
-                    )
-                    .description(tr(
-                        lang,
-                        "规则集会从设置中移除，相关订阅缓存也会失效。",
-                        "The rule set is removed from settings and its cached subscription becomes stale.",
-                    ))
-                    .confirm(tr(lang, "删除", "Delete"))
-                    .cancel(tr(lang, "取消", "Cancel"))
-                    .danger()
-                    .confirmed()
-                {
-                    action = Some(RuleSetAction::Remove(id.clone()));
-                }
-                if let Some(set) = self.rulesets.get_mut(index) {
-                    set.name = name;
-                    set.url = url;
-                    set.outbound = outbound;
-                    set.priority = priority;
-                    set.disabled = disabled;
-                }
-            }
-        });
-        match action {
-            Some(RuleSetAction::Save) => {
-                let sets: Vec<Value> = self.rulesets.iter().map(ruleset_to_value).collect();
-                self.start_op(OpTag::RuleSetsSave { sets });
-            }
-            Some(RuleSetAction::Update(id)) => {
-                self.rule_entries = None;
-                self.start_op(OpTag::RuleSetsUpdate { id });
-            }
-            Some(RuleSetAction::Remove(id)) => {
-                self.rulesets.retain(|set| set.id != id);
-                if self.rule_entries_id == id {
-                    self.rule_entries = None;
-                    self.rule_entries_id.clear();
-                }
-                let sets: Vec<Value> = self.rulesets.iter().map(ruleset_to_value).collect();
-                self.start_op(OpTag::RuleSetsSave { sets });
-            }
-            Some(RuleSetAction::ShowEntries(id)) => {
-                self.rule_entries = None;
-                self.rule_entries_query.clear();
-                self.rule_entries_offset = 0;
-                self.start_op(OpTag::RuleSetsEntries {
-                    id,
-                    query: String::new(),
-                    offset: 0,
-                    limit: PAGE_SIZE_ENTRIES,
-                });
-            }
-            None => {}
-        }
-
-        // Entries browser for the selected rule set.
-        if !self.rule_entries_id.is_empty() {
-            let active_id = self.rule_entries_id.clone();
-            group_surface(ui, |ui| {
-                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    ui.heading(format!(
-                        "{}: {active_id}",
-                        tr(lang, "规则集条目", "Rule set entries")
-                    ));
-                    ui.spacer();
-                    if ui.button(tr(lang, "关闭", "Close")).ghost().clicked() {
-                        self.rule_entries = None;
-                        self.rule_entries_id.clear();
-                    }
-                });
-                let submitted = ui
-                    .text_input(&mut self.rule_entries_query)
-                    .placeholder(tr(
-                        lang,
-                        "过滤条目（回车应用）",
-                        "Filter entries (Enter to apply)",
-                    ))
-                    .icon(IconName::Search)
-                    .clearable()
-                    .w_fill()
-                    .submitted();
-                if submitted {
-                    self.rule_entries_offset = 0;
-                    self.start_op(OpTag::RuleSetsEntries {
-                        id: active_id.clone(),
-                        query: self.rule_entries_query.clone(),
-                        offset: 0,
-                        limit: PAGE_SIZE_ENTRIES,
-                    });
-                }
-                if let Some(error) = self.rule_entries_err.clone() {
-                    alert_error(ui, lang, "条目读取失败", "Entries failed", &error);
-                }
-                let Some(entries) = self.rule_entries.clone() else {
-                    loading_row(ui, lang);
-                    return;
-                };
-                ui.row().gap(14).items_center().flex_wrap().children(|ui| {
-                    meta_pair(
-                        ui,
-                        tr(lang, "已显示", "shown"),
-                        &format!("{} / {}", entries.entries.len(), entries.total),
-                    );
-                    if entries.downloaded {
-                        status_text(ui, Tone::Neutral, tr(lang, "来自缓存", "from cache"));
-                    } else {
-                        status_text(ui, Tone::Accent, tr(lang, "实时抓取", "fetched live"));
-                    }
-                });
-                if entries.entries.is_empty() {
-                    empty_state(
-                        ui,
-                        IconName::List,
-                        tr(lang, "没有匹配条目", "No matching entries"),
-                        tr(
-                            lang,
-                            "调整过滤条件，或刷新规则集后重试。",
-                            "Adjust the filter or refresh the rule set and try again.",
-                        ),
-                    );
-                } else {
-                    let columns = [
-                        TableColumn::new(tr(lang, "类型", "Kind")).w(120),
-                        TableColumn::new(tr(lang, "值", "Value")).w_fill(),
-                    ];
-                    let rows = entries.entries.clone();
-                    ui.table(&columns, rows.len())
-                        .row_height(40.0)
-                        .h(320)
-                        .show(|row, index| {
-                            let entry = &rows[index];
-                            row.text(entry.kind.clone());
-                            row.text(entry.value.clone()).selectable();
-                        });
-                }
-                let total = entries.total.max(0) as usize;
-                let pages = total.div_ceil(PAGE_SIZE_ENTRIES);
-                let current = self.rule_entries_offset / PAGE_SIZE_ENTRIES;
-                let mut next_page = current;
-                if pages > 1
-                    && ui
-                        .pagination(&mut next_page, pages)
-                        .siblings(2)
-                        .simple()
-                        .changed()
-                {
-                    let offset = next_page * PAGE_SIZE_ENTRIES;
-                    self.start_op(OpTag::RuleSetsEntries {
-                        id: active_id,
-                        query: self.rule_entries_query.clone(),
-                        offset,
-                        limit: PAGE_SIZE_ENTRIES,
-                    });
-                }
-            });
-        }
     }
 }
 
