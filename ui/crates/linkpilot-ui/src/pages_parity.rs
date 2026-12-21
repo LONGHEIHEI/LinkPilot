@@ -1255,32 +1255,37 @@ impl UiApp {
                 )
             })
             .collect();
-        if ui.tabs(&mut active_type, &type_tabs).line().changed()
-            && active_type != self.routing_ui.active_type
-        {
+        let mut type_tab_changed = false;
+        ui.row()
+            .w_fill()
+            .items_center()
+            .justify_between()
+            .gap(12)
+            .flex_wrap()
+            .children(|ui| {
+                if ui.tabs(&mut active_type, &type_tabs).line().changed() {
+                    type_tab_changed = true;
+                }
+                ui.row().items_center().gap(8).flex_wrap().children(|ui| {
+                    field_label(ui, tr(lang, "匹配顺序", "Match order"));
+                    let options: Vec<(String, String)> = MATCH_ORDERS
+                        .iter()
+                        .map(|order| (order.to_string(), routing_order_display(lang, order)))
+                        .collect();
+                    ui.select(&mut match_order, &options)
+                        .aria_label(tr(lang, "匹配顺序", "Match order"))
+                        .disabled(loading || saving || batch_applying)
+                        .changed();
+                    ui.text(tr(lang, "从左到右优先", "Leftmost first"))
+                        .text_sm()
+                        .muted();
+                });
+            });
+        if type_tab_changed && active_type != self.routing_ui.active_type {
             self.routing_ui.active_type = active_type.clone();
             self.routing_ui.selected.clear();
         }
         let active_type = self.routing_ui.active_type.clone();
-
-        ui.row()
-            .w_fill()
-            .items_center()
-            .gap(8)
-            .flex_wrap()
-            .children(|ui| {
-                field_label(ui, tr(lang, "匹配顺序", "Match order"));
-                let options: Vec<(String, String)> = MATCH_ORDERS
-                    .iter()
-                    .map(|order| (order.to_string(), routing_order_display(lang, order)))
-                    .collect();
-                ui.select(&mut match_order, &options)
-                    .disabled(loading || saving || batch_applying)
-                    .changed();
-                ui.text(tr(lang, "从左到右优先", "Leftmost first"))
-                    .text_sm()
-                    .muted();
-            });
         if match_order != self.routing_ui.match_order {
             self.routing_set_match_order(&match_order);
         }
@@ -2888,5 +2893,67 @@ impl UiApp {
         } else if confirm {
             self.rulesets_remove_target();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn routing_tabs_and_match_order_share_one_wrapping_row() {
+        let src = include_str!("pages_parity.rs");
+        let routing = src
+            .split("pub(crate) fn page_routing(")
+            .nth(1)
+            .expect("page_routing exists")
+            .split("let outbound_options = routing_outbound_options")
+            .next()
+            .expect("add-rule form follows tabs/order row");
+        let header = routing
+            .split("let mut type_tab_changed = false;")
+            .nth(1)
+            .expect("combined tab/order row exists")
+            .split("if match_order != self.routing_ui.match_order")
+            .next()
+            .expect("match order wiring follows row");
+        let normalized = header.split_whitespace().collect::<Vec<_>>().join(" ");
+        // Type tabs stay on the left and the match-order group (label,
+        // select, hint) sits on the right of the same wrapping row.
+        assert!(normalized.contains(
+            "ui.row() .w_fill() .items_center() .justify_between() .gap(12) .flex_wrap() .children(|ui| { if ui.tabs(&mut active_type, &type_tabs).line().changed() { type_tab_changed = true; } ui.row().items_center().gap(8).flex_wrap().children(|ui| {"
+        ));
+        assert_eq!(header.matches("ui.tabs(").count(), 1);
+        let tabs = header
+            .find("ui.tabs(&mut active_type, &type_tabs).line()")
+            .expect("type tabs");
+        let order_label = header
+            .find("field_label(ui, tr(lang, \"匹配顺序\", \"Match order\"))")
+            .expect("match order label");
+        let order_select = header
+            .find("ui.select(&mut match_order, &options)")
+            .expect("match order select");
+        let order_hint = header
+            .find("tr(lang, \"从左到右优先\", \"Leftmost first\")")
+            .expect("match order hint");
+        assert!(tabs < order_label && order_label < order_select && order_select < order_hint);
+        assert_eq!(
+            header
+                .matches("field_label(ui, tr(lang, \"匹配顺序\", \"Match order\"))")
+                .count(),
+            1
+        );
+        // Accessibility label and disabled state are preserved.
+        assert!(normalized.contains(
+            "ui.select(&mut match_order, &options) .aria_label(tr(lang, \"匹配顺序\", \"Match order\")) .disabled(loading || saving || batch_applying) .changed();"
+        ));
+        // Tab switching still updates the active type and clears selection.
+        assert!(normalized.contains(
+            "if type_tab_changed && active_type != self.routing_ui.active_type { self.routing_ui.active_type = active_type.clone(); self.routing_ui.selected.clear(); }"
+        ));
+        // Match-order changes still flow through the existing setter.
+        let tail = routing
+            .split("if match_order != self.routing_ui.match_order")
+            .nth(1)
+            .expect("match order wiring exists");
+        assert!(tail.contains("self.routing_set_match_order(&match_order);"));
     }
 }

@@ -34,8 +34,8 @@ Status: parity landed.
 | Header: reload, status, save | done |
 | Manual rules vs rule-set subscription tabs | done |
 | TUN-only / restart-required / hot-reload notices | done |
-| Match type tabs with counts | done |
-| Match order selector | done |
+| Match type tabs with counts (left side of the match-order row) | done |
+| Match order selector + hint (right side of the same row; wraps below tabs on narrow widths) | done |
 | Add rule row (type / value / outbound), Enter submits | done |
 | Batch add dialog: textarea, max 2000 values, preview, conflicts/invalid issues, submit | done |
 | Running-process picker dialog (search, refresh, multi-select) | done |
