@@ -1,13 +1,13 @@
 //! Apple/macOS HIG design tokens and reusable CPUI components.
 //!
 //! All shell chrome and page surfaces derive their colors, radii, type and
-//! spacing from the active CPUI `Theme`. Phase 5 keeps grouped surfaces
-//! single-layered and quiet: light mode relies on background/surface contrast,
-//! dark mode uses a very low-contrast hairline, in-group feedback is a flat
-//! notice row, empty states use a plain icon, and toolbar danger/disabled
+//! spacing from the active CPUI `Theme`. Grouped surfaces stay single-layered
+//! with a quiet hairline, a subtle theme-derived vertical gradient, one soft
+//! static ambient shadow and a 12–16 px card radius. In-group feedback is a
+//! flat notice row, empty states use a plain icon, and toolbar danger/disabled
 //! actions stay restrained until the final confirmation dialog.
 
-use cpui::{Color, IconName, Style, Theme, Tone, Ui};
+use cpui::{Color, Gradient, IconName, Style, Theme, Tone, Ui};
 
 use crate::appearance::{build_theme, AppearanceVisual};
 use crate::dwm::WindowMaterial;
@@ -93,14 +93,51 @@ pub(crate) fn chrome_hairline(theme: &Theme) -> Color {
     theme.border.alpha(0.55)
 }
 
-/// Grouped surface stroke: no outer border in light mode (white surface on
-/// the grouped background is enough) and a very low-contrast hairline in dark.
+/// Grouped surface stroke: a quiet hairline in both modes so cards stay legible
+/// over grouped backgrounds, wallpapers and translucent backdrops.
 pub(crate) fn surface_stroke(theme: &Theme) -> Color {
+    theme
+        .border
+        .alpha(if theme.is_dark() { 0.50 } else { 0.62 })
+}
+
+/// Ambient shadow for grouped surfaces: single soft static shadow derived
+/// from the theme shadow token, restrained in both modes.
+pub(crate) const SURFACE_SHADOW_BLUR: f32 = 14.0;
+pub(crate) const SURFACE_SHADOW_OFFSET: f32 = 2.0;
+pub(crate) fn surface_shadow(theme: &Theme) -> Color {
+    theme
+        .shadow
+        .alpha(if theme.is_dark() { 0.22 } else { 0.06 })
+}
+
+fn surface_tint(theme: &Theme, tint: Color, amount: f32) -> Color {
+    theme.surface.mix(tint, amount).alpha(theme.surface.a)
+}
+
+/// Vertical gradient stops for grouped surfaces derived from the active
+/// theme: light cards are nearly white at the top with a whisper of grouped
+/// background tint toward the bottom; dark cards lift slightly at the top and
+/// settle darker toward the bottom. Alpha follows the active surface so
+/// translucent blur cards stay translucent.
+pub(crate) fn surface_gradient_stops(theme: &Theme) -> (Color, Color) {
     if theme.is_dark() {
-        theme.border.alpha(0.36)
+        (
+            surface_tint(theme, Color::hex(0xFFFFFF), 0.03),
+            surface_tint(theme, theme.background, 0.30),
+        )
     } else {
-        Color::hex(0).alpha(0.0)
+        (
+            surface_tint(theme, Color::hex(0xFFFFFF), 0.35),
+            surface_tint(theme, theme.background, 0.35),
+        )
     }
+}
+
+/// Subtle top-to-bottom gradient painted over the grouped surface.
+pub(crate) fn surface_gradient(theme: &Theme) -> Gradient {
+    let (top, bottom) = surface_gradient_stops(theme);
+    Gradient::linear(180.0, top, bottom)
 }
 
 /// Scoped theme for toolbar/in-group destructive actions. Danger stays
@@ -460,14 +497,34 @@ pub(crate) fn section_header(ui: &mut Ui<'_>, title: &str, hint: Option<&str>) {
 }
 
 /// Grouped inset radius derived from the user's control radius, restrained to
-/// the Apple 10–12 px surface range.
+/// the Apple 12–16 px card range (~14.5 px for the default 10 px control radius).
 pub(crate) fn group_radius(radius: f32) -> f32 {
-    (radius * 1.35).clamp(10.0, 12.0)
+    (radius * 1.45).clamp(12.0, 16.0)
+}
+
+/// Base grouped surface style shared by `group_surface_with`: one surface
+/// layer per page region with a subtle theme-derived gradient, a quiet
+/// hairline, a 12–16 px corner radius, 14 px padding and a single soft static
+/// ambient shadow.
+fn group_surface_style(theme: &Theme) -> Style {
+    Style::column()
+        .w_fill()
+        .p(GROUP_PADDING)
+        .gap(10)
+        .bg(theme.surface)
+        .bg_gradient(surface_gradient(theme))
+        .border(1, surface_stroke(theme))
+        .rounded(group_radius(theme.radius))
+        .shadow(
+            SURFACE_SHADOW_BLUR,
+            SURFACE_SHADOW_OFFSET,
+            surface_shadow(theme),
+        )
 }
 
 /// Apple-style grouped inset surface. One surface layer per page region with
-/// no shadow, a 11–12 px corner radius, 14 px padding and only a quiet dark
-/// hairline border.
+/// a subtle gradient, quiet hairline, 12–16 px corner radius, 14 px padding
+/// and one restrained static shadow.
 pub(crate) fn group_surface<R>(ui: &mut Ui<'_>, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {
     group_surface_with(ui, |style| style, f)
 }
@@ -479,14 +536,7 @@ pub(crate) fn group_surface_with<R>(
     configure: impl FnOnce(Style) -> Style,
     f: impl FnOnce(&mut Ui<'_>) -> R,
 ) -> R {
-    let t = ui.theme();
-    let style = Style::column()
-        .w_fill()
-        .p(GROUP_PADDING)
-        .gap(10)
-        .bg(t.surface)
-        .border(1, surface_stroke(&t))
-        .rounded(group_radius(t.radius));
+    let style = group_surface_style(&ui.theme());
     ui.container(configure(style)).children(f)
 }
 
@@ -907,17 +957,18 @@ mod tests {
 
     #[test]
     fn grouped_surfaces_use_restrained_radii_and_compact_tokens() {
-        assert_eq!(group_radius(4.0), 10.0);
-        assert!((group_radius(8.0) - 10.8).abs() < 1e-4);
-        assert_eq!(group_radius(10.0), 12.0);
-        assert_eq!(group_radius(14.0), 12.0);
+        assert_eq!(group_radius(4.0), 12.0);
+        assert_eq!(group_radius(8.0), 12.0);
+        assert_eq!(group_radius(10.0), 14.5);
+        assert_eq!(group_radius(14.0), 16.0);
+        assert_eq!(group_radius(30.0), 16.0);
         assert_eq!(TITLE_BAR_HEIGHT, 38.0);
         assert_eq!(TITLE_BAR_BUTTON, 30.0);
         assert_eq!(CONTROL_HEIGHT, 30.0);
         assert!((28.0..=30.0).contains(&PAGE_HEADER_TITLE));
         assert_eq!(PAGE_HEADER_SUBTITLE, 13.0);
         assert!((24.0..=26.0).contains(&STAT_VALUE_SIZE));
-        assert!((14.0..=16.0).contains(&GROUP_PADDING));
+        assert_eq!(GROUP_PADDING, 14.0);
         assert_eq!(STAT_TILE_MIN_WIDTH, 156.0);
         assert_eq!(KV_COMPACT_LABEL_WIDTH, 96.0);
         const { assert!(KV_COMPACT_LABEL_WIDTH < KV_LABEL_WIDTH) };
@@ -1023,14 +1074,83 @@ mod tests {
     }
 
     #[test]
-    fn grouped_surfaces_have_no_light_border_and_quiet_dark_hairline() {
+    fn grouped_surfaces_have_quiet_hairlines_gradient_and_shadow() {
+        for (dark, stroke_range, shadow_range) in [
+            (false, 0.50..=0.65, 0.05..=0.07),
+            (true, 0.45..=0.60, 0.18..=0.26),
+        ] {
+            let theme = base_theme(dark);
+            let stroke = surface_stroke(&theme);
+            assert!(
+                stroke_range.contains(&stroke.a),
+                "dark={dark}: stroke alpha {} is outside the quiet hairline range",
+                stroke.a
+            );
+            assert!(stroke.a > 0.0);
+            assert!(stroke.a < theme.border.a);
+
+            let (top, bottom) = surface_gradient_stops(&theme);
+            assert_ne!(top, bottom, "dark={dark}: card gradient should be visible");
+            assert_eq!(top.a, theme.surface.a);
+            assert_eq!(bottom.a, theme.surface.a);
+            let top_luma = (top.r + top.g + top.b) / 3.0;
+            let bottom_luma = (bottom.r + bottom.g + bottom.b) / 3.0;
+            assert!(
+                top_luma > bottom_luma,
+                "dark={dark}: card gradient should darken top-to-bottom"
+            );
+
+            // Gradient endpoints must re-derive from active theme surface/background.
+            let mut custom = theme;
+            custom.surface = Color::hex(0x336699);
+            custom.background = Color::hex(0x112233);
+            assert_ne!(surface_gradient(&custom), surface_gradient(&theme));
+            let (custom_top, custom_bottom) = surface_gradient_stops(&custom);
+            assert_ne!(custom_top, top);
+            assert_ne!(custom_bottom, bottom);
+
+            let style = group_surface_style(&theme);
+            assert_eq!(style.background, Some(theme.surface));
+            assert_eq!(style.gradient, Some(surface_gradient(&theme)));
+            assert_eq!(style.border, Some((1.0, stroke)));
+            assert_eq!(style.radius.to_array(), [group_radius(theme.radius); 4]);
+            assert!((12.0..=16.0).contains(&group_radius(theme.radius)));
+            let shadow = style.shadow.expect("grouped surface has one outer shadow");
+            assert!((12.0..=18.0).contains(&shadow.blur));
+            assert!((2.0..=3.0).contains(&shadow.offset));
+            assert_eq!(shadow.color, surface_shadow(&theme));
+            assert!(shadow_range.contains(&shadow.color.a));
+            assert_eq!(style.shadow_offset_x, 0.0);
+            assert_eq!(style.shadow_spread, 0.0);
+
+            // Layout tokens stay compact: padding and child gap unchanged.
+            assert_eq!(style.padding.left, GROUP_PADDING);
+            assert_eq!(style.padding.top, GROUP_PADDING);
+            assert_eq!(style.gap, 10.0);
+        }
         let light = base_theme(false);
         let dark = base_theme(true);
-        assert_eq!(surface_stroke(&light).a, 0.0);
-        assert!(surface_stroke(&dark).a > 0.0);
-        assert!(surface_stroke(&dark).a < dark.border.a);
         assert!(chrome_hairline(&light).a < light.border.a);
-        assert!(chrome_hairline(&dark).a <= dark.border.a);
+        assert!(chrome_hairline(&dark).a < dark.border.a);
+
+        // Centralized application: grouped surfaces route through the helpers.
+        let src = include_str!("design.rs");
+        let style_src = src
+            .split("fn group_surface_style")
+            .nth(1)
+            .expect("group_surface_style exists")
+            .split("pub(crate) fn group_surface<")
+            .next()
+            .expect("group_surface follows group_surface_style");
+        assert!(style_src.contains(".bg(theme.surface)"));
+        assert!(style_src.contains(".bg_gradient(surface_gradient(theme))"));
+        assert!(style_src.contains(".border(1, surface_stroke(theme))"));
+        assert!(style_src.contains(".rounded(group_radius(theme.radius))"));
+        assert_eq!(style_src.matches(".shadow(").count(), 1);
+        assert!(!src.contains(concat!(
+            ".bg_gradient(Gradient::linear(",
+            "180.0, Color::hex"
+        )));
     }
 
     #[test]

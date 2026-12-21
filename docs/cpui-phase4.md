@@ -3,7 +3,7 @@
 - 分支：`LONGHEIHEI/cpui-refactor`（起点提交 `8651320`，即重命名工作完成后的干净工作树）
 - 范围：按 Apple/macOS System Settings 视觉语言重做 CPUI 主题令牌、分组内嵌表面、侧边栏/标题栏与 13 页布局；清除页面内 `ui.card()` 嵌套卡片与阴影；补充回归测试、安全隔离资源测量、104 张隔离窗口截图检查与文档同步
 - 前置报告：[`docs/cpui-phase3.md`](cpui-phase3.md)、[`docs/cpui-phase2b.md`](cpui-phase2b.md)、[`docs/cpui-phase2.md`](cpui-phase2.md)、[`docs/cpui-phase1.md`](cpui-phase1.md)、[`docs/cpui-phase0.md`](cpui-phase0.md)
-- 后续报告：[`docs/cpui-phase5.md`](cpui-phase5.md)（视觉与交互细节打磨、对比度/布局回归测试与同会话资源对比）
+- 后续报告：[`docs/cpui-phase5.md`](cpui-phase5.md)（视觉与交互细节打磨、对比度/布局回归测试与同会话资源对比）；卡片/表面样式的后续刷新见 [`docs/cpui-layout-polish.md`](cpui-layout-polish.md)（本报告保留 Phase 4 历史卡片样式记录）
 - 日期：2026-12-20
 
 ## 摘要
