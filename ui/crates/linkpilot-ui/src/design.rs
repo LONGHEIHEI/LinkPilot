@@ -942,7 +942,7 @@ mod tests {
 
         assert_eq!(overview_side_columns(2), OVERVIEW_SIDE_COLUMNS);
         assert_eq!(overview_side_columns(1), 1);
-        assert!(OVERVIEW_SIDE_COLUMNS >= 2);
+        const { assert!(OVERVIEW_SIDE_COLUMNS >= 2) };
         assert_eq!(
             overview_stat_columns(OVERVIEW_STATS_FIVE_COLUMN_MIN_WIDTH),
             5

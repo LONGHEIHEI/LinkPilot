@@ -81,7 +81,7 @@ impl UiApp {
             sort,
         );
         let filtered_count = filtered.len();
-        let pages = (filtered_count + PAGE_SIZE_CONNECTIONS - 1) / PAGE_SIZE_CONNECTIONS;
+        let pages = filtered_count.div_ceil(PAGE_SIZE_CONNECTIONS);
         let current_page = page.min(pages.saturating_sub(1));
         if self.connections_ui.page != current_page {
             self.connections_ui.page = current_page;
@@ -270,14 +270,14 @@ impl UiApp {
                         &mut new_group_processes,
                         tr(lang, "合并同名进程", "Group by process"),
                     );
-                    if group_processes && filtered_count > 0 {
-                        if ui
+                    if group_processes
+                        && filtered_count > 0
+                        && ui
                             .button(tr(lang, "全部收起", "Collapse all"))
                             .ghost()
                             .clicked()
-                        {
-                            collapse_all = true;
-                        }
+                    {
+                        collapse_all = true;
                     }
                     if grouped_by_adapter {
                         ui.row().items_center().gap(6).children(|ui| {
@@ -972,12 +972,9 @@ fn render_process_group(
                         .truncate()
                         .tooltip(process.clone());
                     ui.text(format!(
-                        "{} · {}",
-                        format!(
-                            "{} {}",
-                            group.connections.len(),
-                            tr(lang, "条连接", "connections")
-                        ),
+                        "{} {} · {}",
+                        group.connections.len(),
+                        tr(lang, "条连接", "connections"),
                         if is_expanded {
                             tr(lang, "点击收起", "Collapse")
                         } else {
@@ -1277,11 +1274,9 @@ impl UiApp {
                     .iter()
                     .map(|order| (order.to_string(), routing_order_display(lang, order)))
                     .collect();
-                if ui
-                    .select(&mut match_order, &options)
+                ui.select(&mut match_order, &options)
                     .disabled(loading || saving || batch_applying)
-                    .changed()
-                {}
+                    .changed();
                 ui.text(tr(lang, "从左到右优先", "Leftmost first"))
                     .text_sm()
                     .muted();
