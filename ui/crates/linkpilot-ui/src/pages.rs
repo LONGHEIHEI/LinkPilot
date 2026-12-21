@@ -1416,30 +1416,38 @@ impl UiApp {
                                 if ui.checkbox(&mut selected, "").changed() {
                                     adapter.selected = selected;
                                 }
-                                ui.column().gap(1).w_fill().children(|ui| {
-                                    ui.row().gap(8).items_center().flex_wrap().children(|ui| {
-                                        ui.text(adapter.name.clone()).font_medium();
-                                        ui.text(format!(
-                                            "{} · if {} · metric {}",
-                                            adapter.kind, adapter.if_index, adapter.metric
-                                        ))
-                                        .text_sm()
-                                        .muted();
-                                        if adapter.is_virtual {
-                                            ui.text(tr(lang, "虚拟", "virtual")).text_sm().muted();
-                                        }
-                                        if !adapter.operational {
-                                            status_text(
-                                                ui,
-                                                Tone::Warning,
-                                                tr(lang, "未连接", "down"),
-                                            );
-                                        }
-                                    });
+                                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                    ui.text(adapter.name.clone())
+                                        .font_medium()
+                                        .truncate()
+                                        .layout_priority(2.0);
+                                    ui.text(format!(
+                                        "{} · if {} · metric {}",
+                                        adapter.kind, adapter.if_index, adapter.metric
+                                    ))
+                                    .text_sm()
+                                    .muted()
+                                    .truncate()
+                                    .layout_priority(1.0);
+                                    if adapter.is_virtual {
+                                        ui.text(tr(lang, "虚拟", "virtual"))
+                                            .text_sm()
+                                            .muted()
+                                            .truncate()
+                                            .layout_priority(1.0);
+                                    }
+                                    if !adapter.operational {
+                                        status_text(
+                                            ui,
+                                            Tone::Warning,
+                                            tr(lang, "未连接", "down"),
+                                        );
+                                    }
                                     ui.text(adapter.description.clone())
                                         .text_sm()
                                         .muted()
-                                        .truncate();
+                                        .truncate()
+                                        .layout_priority(0.0);
                                 });
                                 let mut weight = adapter.weight.clamp(1, 100);
                                 let slider = ui
@@ -2202,6 +2210,49 @@ mod tests {
         assert!(overview.contains("tr(lang, \"已选网卡\", \"Selected adapters\")"));
         assert!(overview.contains("tr(lang, \"拦截域名\", \"Blocked domains\")"));
         assert!(overview.contains("tr(lang, \"连接\", \"Connections\")"));
+    }
+
+    #[test]
+    fn overview_adapter_row_keeps_identity_on_one_line() {
+        let src = include_str!("pages.rs");
+        let overview = src
+            .split("fn page_overview(")
+            .nth(1)
+            .expect("page_overview exists")
+            .split("fn page_blocked(")
+            .next()
+            .expect("page_blocked follows page_overview");
+        let adapter_row = overview
+            .split("for (index, adapter) in self.adapters.iter_mut().enumerate()")
+            .nth(1)
+            .expect("adapter rows exist")
+            .split("let mut weight = adapter.weight.clamp(1, 100);")
+            .next()
+            .expect("weight control follows adapter identity");
+        // Name, metadata and description share one compact horizontal row
+        // instead of stacking the subtitle lines below the title.
+        assert!(adapter_row.contains("ui.row().w_fill().items_center().gap(8).children(|ui| {"));
+        assert!(!adapter_row.contains("ui.column()"));
+        assert!(!adapter_row.contains(".flex_wrap()"));
+        assert_eq!(adapter_row.matches(".truncate()").count(), 4);
+        assert!(adapter_row.contains("ui.text(adapter.name.clone())"));
+        assert!(adapter_row.contains(".layout_priority(2.0);"));
+        assert!(adapter_row.contains("adapter.kind, adapter.if_index, adapter.metric"));
+        assert!(adapter_row.contains(".layout_priority(1.0);"));
+        assert!(adapter_row.contains("ui.text(adapter.description.clone())"));
+        assert!(adapter_row.contains(".layout_priority(0.0);"));
+        let name = adapter_row.find("adapter.name.clone()").expect("name");
+        let meta = adapter_row
+            .find("adapter.kind, adapter.if_index, adapter.metric")
+            .expect("metadata");
+        let description = adapter_row
+            .find("adapter.description.clone()")
+            .expect("description");
+        assert!(name < meta && meta < description);
+        // Selection and weight controls stay on the same row after the text.
+        assert!(overview.contains("if ui.checkbox(&mut selected, \"\").changed()"));
+        assert!(overview.contains(".slider(&mut weight, 1..=100)"));
+        assert!(overview.contains(".disabled(!weighted || !adapter.selected)"));
     }
 
     #[test]
