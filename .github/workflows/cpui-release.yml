@@ -4,21 +4,9 @@ on:
   push:
     tags:
       - 'v*'
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: Existing v* release tag to build and publish
-        required: true
-        type: string
-      signing_mode:
-        description: Build/signing mode (publish also creates the CPUI release and update channel)
-        required: true
-        type: choice
-        options: [none, publish]
-        default: none
 
 concurrency:
-  group: cpui-release-${{ inputs.tag || github.ref }}
+  group: cpui-release-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -41,14 +29,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          ref: ${{ github.ref }}
           fetch-depth: 0
 
       - name: Resolve release tag
         id: release
         shell: pwsh
         env:
-          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           if ($env:RELEASE_TAG -notmatch '^v[0-9]') {
             throw "CPUI releases must use a v* tag, got '$env:RELEASE_TAG'."
@@ -80,7 +68,7 @@ jobs:
         env:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
-          go -C desktop run ./cmd/release-version -tag $env:RELEASE_TAG -write -notes
+          go -C desktop run ./cmd/release-version -tag $env:RELEASE_TAG -write
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Install pinned portable NSIS in runner temp
@@ -173,9 +161,6 @@ jobs:
   publish:
     name: Publish CPUI release and update channel
     needs: build
-    if: |
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-      (github.event_name == 'workflow_dispatch' && inputs.signing_mode == 'publish' && startsWith(inputs.tag, 'v'))
     runs-on: ubuntu-latest
     concurrency:
       group: linkpilot-cpui-release-publish
@@ -187,7 +172,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          ref: ${{ github.ref }}
           fetch-depth: 0
 
       - name: Set up Go
@@ -202,15 +187,39 @@ jobs:
           name: ${{ needs.build.outputs.artifact_name }}
           path: artifacts
 
+      - name: Detect optional publishing capabilities
+        id: capabilities
+        shell: bash
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          UPDATE_MANIFEST_ED25519_PRIVATE_KEY: ${{ secrets.LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.HYPOMUX_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.UPDATE_MANIFEST_ED25519_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${CNB_TOKEN:-}" ]]; then
+            echo "cnb=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "cnb=false" >> "${GITHUB_OUTPUT}"
+            echo "CNB_TOKEN is not configured; skipping CNB Release and update-channel publishing."
+          fi
+          if [[ -n "${UPDATE_MANIFEST_ED25519_PRIVATE_KEY:-}" ]]; then
+            echo "manifest_signing=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "manifest_signing=false" >> "${GITHUB_OUTPUT}"
+            echo "Update manifest signing key is not configured; skipping manifest signing and update-channel publishing."
+          fi
+          if [[ -z "${CNB_TOKEN:-}" || -z "${UPDATE_MANIFEST_ED25519_PRIVATE_KEY:-}" ]]; then
+            echo "Optional CNB/update-channel publishing is disabled; GitHub Release publishing will still run with GITHUB_TOKEN."
+          fi
+
       - name: Resolve release tag
         id: release
         shell: bash
         env:
-          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          if [[ "${RELEASE_TAG}" != v* ]]; then
-            echo "CPUI releases must use a v* tag: ${RELEASE_TAG}"
+          if [[ ! "${RELEASE_TAG}" =~ ^v[0-9] ]]; then
+            echo "CPUI releases must use a v* tag starting with v<digit>: ${RELEASE_TAG}"
             exit 1
           fi
           echo "tag=${RELEASE_TAG}" >> "${GITHUB_OUTPUT}"
@@ -222,7 +231,7 @@ jobs:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
           set -euo pipefail
-          go -C desktop run ./cmd/release-version -tag "${RELEASE_TAG}" -notes -github-output "${GITHUB_OUTPUT}"
+          go -C desktop run ./cmd/release-version -tag "${RELEASE_TAG}" -github-output "${GITHUB_OUTPUT}"
           if [[ "${RELEASE_TAG}" != v* ]]; then
             echo "CPUI releases must use a v* tag: ${RELEASE_TAG}"
             exit 1
@@ -233,17 +242,24 @@ jobs:
             echo "cpui_channel=linkpilot-cpui-update-channel" >> "${GITHUB_OUTPUT}"
           fi
 
-      - name: Validate versioned release notes
+      - name: Prepare CPUI release notes
         id: release_notes
         shell: bash
         env:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           release_notes_path=".github/release-notes/${RELEASE_TAG}.md"
-          if [[ ! -s "${release_notes_path}" ]]; then
-            echo "Missing or empty release notes for ${RELEASE_TAG}: ${release_notes_path}"
-            exit 1
+          if [[ -s "${release_notes_path}" ]]; then
+            echo "Using versioned release notes: ${release_notes_path}"
+          else
+            release_notes_path="${RUNNER_TEMP}/cpui-release-notes-${RELEASE_TAG}.md"
+            {
+              printf '## LinkPilot CPUI %s\n\n' "${VERSION}"
+              printf 'Release tag: `%s`\n' "${RELEASE_TAG}"
+            } > "${release_notes_path}"
+            echo "No versioned release notes found for ${RELEASE_TAG}; using generated fallback notes."
           fi
           printf 'path=%s\n' "${release_notes_path}" >> "${GITHUB_OUTPUT}"
 
@@ -310,6 +326,7 @@ jobs:
           cmp --silent "${release_notes_path}" artifacts/manifest-notes.md
 
       - name: Sign CPUI update manifest
+        if: steps.capabilities.outputs.cnb == 'true' && steps.capabilities.outputs.manifest_signing == 'true'
         shell: bash
         env:
           UPDATE_MANIFEST_ED25519_PRIVATE_KEY: ${{ secrets.LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.HYPOMUX_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.UPDATE_MANIFEST_ED25519_PRIVATE_KEY }}
@@ -322,6 +339,7 @@ jobs:
           test "$(stat -c%s artifacts/latest.json.sig)" -eq 64
 
       - name: Preflight synchronized GitHub and CNB tags
+        if: steps.capabilities.outputs.cnb == 'true'
         shell: bash
         env:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
@@ -350,6 +368,7 @@ jobs:
           echo "CPUI release tag ${tag} is synchronized at ${expected_commit}."
 
       - name: Ensure CNB Release and upload CPUI assets
+        if: steps.capabilities.outputs.cnb == 'true'
         shell: bash
         env:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
@@ -449,6 +468,7 @@ jobs:
             artifacts/${{ steps.stage_release.outputs.installer_name }}
             artifacts/${{ steps.stage_release.outputs.installer_name }}.sha256
             artifacts/cpui-package-manifest.json
+            artifacts/SHA256SUMS.txt
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -463,7 +483,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts/github-existing
-          for name in "${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "cpui-package-manifest.json"; do
+          for name in "${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "cpui-package-manifest.json" "SHA256SUMS.txt"; do
             file="artifacts/${name}"
             release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}")"
             if jq -e --arg name "${name}" 'any(.assets[]; .name == $name)' <<< "${release_json}" >/dev/null; then
@@ -481,14 +501,47 @@ jobs:
             fi
           done
 
-      - name: Verify both Release asset mirrors are byte-identical
+      - name: Verify GitHub Release assets are byte-identical
         shell: bash
         env:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
           INSTALLER_NAME: ${{ steps.stage_release.outputs.installer_name }}
         run: |
           set -euo pipefail
-          mkdir -p artifacts/verify-github artifacts/verify-cnb
+          mkdir -p artifacts/verify-github
+          verify_download() {
+            local label="$1"
+            local url="$2"
+            local expected="$3"
+            local destination="$4"
+            for attempt in $(seq 1 12); do
+              if curl --fail --silent --show-error --location --output "${destination}" "${url}" &&
+                 cmp --silent "${expected}" "${destination}"; then
+                echo "${label} matches the published CPUI build."
+                return 0
+              fi
+              rm -f "${destination}"
+              sleep 5
+            done
+            echo "${label} did not become available or was not byte-identical."
+            return 1
+          }
+          for name in "${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "cpui-package-manifest.json" "SHA256SUMS.txt"; do
+            verify_download "GitHub ${name}" \
+              "https://github.com/LONGHEIHEI/LinkPilot/releases/download/${RELEASE_TAG}/${name}" \
+              "artifacts/${name}" "artifacts/verify-github/${name}"
+          done
+          sha256sum "artifacts/${INSTALLER_NAME}" "artifacts/verify-github/${INSTALLER_NAME}"
+
+      - name: Verify CNB Release assets are byte-identical
+        if: steps.capabilities.outputs.cnb == 'true'
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          INSTALLER_NAME: ${{ steps.stage_release.outputs.installer_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/verify-cnb
           verify_download() {
             local label="$1"
             local url="$2"
@@ -507,16 +560,14 @@ jobs:
             return 1
           }
           for name in "${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "cpui-package-manifest.json"; do
-            verify_download "GitHub ${name}" \
-              "https://github.com/LONGHEIHEI/LinkPilot/releases/download/${RELEASE_TAG}/${name}" \
-              "artifacts/${name}" "artifacts/verify-github/${name}"
             verify_download "CNB ${name}" \
               "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/${RELEASE_TAG}/${name}" \
               "artifacts/${name}" "artifacts/verify-cnb/${name}"
           done
-          sha256sum "artifacts/${INSTALLER_NAME}" "artifacts/verify-github/${INSTALLER_NAME}" "artifacts/verify-cnb/${INSTALLER_NAME}"
+          sha256sum "artifacts/${INSTALLER_NAME}" "artifacts/verify-cnb/${INSTALLER_NAME}"
 
       - name: Publish CPUI update channel to GitHub and CNB
+        if: steps.capabilities.outputs.cnb == 'true' && steps.capabilities.outputs.manifest_signing == 'true'
         shell: bash
         env:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
@@ -570,6 +621,7 @@ jobs:
           echo "CPUI update channel ${CPUI_CHANNEL} synchronized at ${channel_commit}."
 
       - name: Verify both raw CPUI update channels and Ed25519 signature
+        if: steps.capabilities.outputs.cnb == 'true' && steps.capabilities.outputs.manifest_signing == 'true'
         shell: bash
         env:
           CPUI_CHANNEL: ${{ steps.version.outputs.cpui_channel }}

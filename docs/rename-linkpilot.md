@@ -144,8 +144,8 @@ GitHub Actions 使用新的规范 secret 名称，并在工作流中临时兼容
 
 1. **GitHub 仓库重命名**：确保主仓库最终为 `LONGHEIHEI/LinkPilot`，并让旧仓库 URL 的重定向保持可用（便于旧用户找到新安装包）；检查 Actions 默认分支、环境/审批与分支保护是否仍正常。
 2. **官网仓库与子模块**：确认 `LONGHEIHEI/LinkPilot-web`（原官网仓库）已重命名/创建并同步内容，更新其中旧品牌残留与部署配置。当前仓库 `.gitmodules` 已指向 `https://github.com/LONGHEIHEI/LinkPilot-web.git`，但 `website` 子模块 gitlink 仍指向旧提交 `2196e158a2bbe4cc8a3e916146a22f1759d070b8` 且本地未检出；外部仓库就绪后需检出/更新官网内容并提交新的 gitlink 引用。
-3. **CNB 镜像仓库**：将 CNB 仓库/镜像路径确认或重命名为 `https://cnb.cool/LONGHEIHEI/LinkPilot`，同步提交与标签；发布工作流会向该 URL 校验标签、上传 Release 资产并推送更新渠道分支。首次发布前确认 `CNB_TOKEN` 对新路径有读写权限。
-4. **新更新渠道分支**：首次 Wails/CPUI 新版本发布时由工作流自动创建 `linkpilot-update-channel` / `linkpilot-update-channel-preview` 与 `linkpilot-cpui-update-channel` / `linkpilot-cpui-update-channel-preview`（或提前手动创建并保护）。确认旧四个渠道分支保持冻结、不再推送；不要将新清单复制到旧分支。确认 GitHub/CNB 两端的标签、Release 资产与渠道分支提交一致。
+3. **CNB 镜像仓库**：将 CNB 仓库/镜像路径确认或重命名为 `https://cnb.cool/LONGHEIHEI/LinkPilot`，同步提交与标签；配置 `CNB_TOKEN` 时发布工作流会向该 URL 校验标签、上传 Release 资产并推送更新渠道分支（未配置 `CNB_TOKEN` 时 CPUI 工作流仅发布 GitHub Release，跳过 CNB 步骤）。首次启用前确认 `CNB_TOKEN` 对新路径有读写权限。
+4. **新更新渠道分支**：首次 Wails/CPUI 新版本发布时由工作流自动创建 `linkpilot-update-channel` / `linkpilot-update-channel-preview` 与 `linkpilot-cpui-update-channel` / `linkpilot-cpui-update-channel-preview`（或提前手动创建并保护）；CPUI 更新渠道仅在同时配置 `CNB_TOKEN` 与更新清单签名密钥时推送。确认旧四个渠道分支保持冻结、不再推送；不要将新清单复制到旧分支。确认 GitHub/CNB 两端的标签、Release 资产与渠道分支提交一致。
 5. **Secrets 迁移**：按第 4.2 节创建 `LINKPILOT_*` secrets 并验证，再删除旧 secret；确认 `SIGNPATH_API_TOKEN` 对应项目的仓库/工作流配置仍允许新仓库名，SignPath 策略与审批人仍为 `Hypostasis-Cat`/SignPath Foundation 现有配置。
 6. **CPUI 签名**：若启用 CPUI 发布签名，确认新的 `LINKPILOT_CPUI_SIGN_*` hooks/secrets 已配置。未配置时 CPUI 安装包仍为未签名产物，而更新器信任策略要求可信发布者（SignPath Foundation），真实 CPUI 自动更新会被拒绝；需在真实签名环境验证。
 7. **旧版本/旧渠道清理**：无需也不应删除历史 Release/旧客户端；保留旧渠道冻结状态，并通过官网/README/公告告知旧用户手动下载一次新的 LinkPilot 安装包。

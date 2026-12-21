@@ -34,12 +34,20 @@ Windows 数字版本和产品展示版本分别生成。例如：
 
 ## 发布步骤
 
-1. 准备 `.github/release-notes/<完整标签>.md`，例如 `v2.8.0-beta.1.md`，内容不能为空；把代码和说明合入 main。
+1. 准备 `.github/release-notes/<完整标签>.md`，例如 `v2.8.0-beta.1.md`，内容不能为空；把代码和说明合入 main。CPUI 标签发布不再强制要求该文件：缺失或为空时工作流会在 runner 临时目录生成回退说明。
 2. 在 main 上运行 **Create Release Tag**，填入完整标签。工作流先验证格式和发布说明，再同步 GitHub / CNB 标签。
 3. 运行 **Build Desktop**，选择该标签，`signing_mode` 选择 `publish`。标签版本会在构建、测试、签名前注入所有产品版本字段，避免安装包文件名与内部版本不一致。
 4. 可用 **Release Trust Smoke Test** 指定同一标签，只读核对对应更新渠道和签名。
 
 普通 main / PR 构建会校验 `VERSION` 和生成字段是否一致。发布 Beta / RC 仍使用正式代码签名；`test` signing mode 只是签名测试，不是预发布渠道。
+
+## CPUI 标签自动打包发布
+
+`.github/workflows/cpui-release.yml` 只由新创建的 `v*` 标签 push 触发（不再支持 `workflow_dispatch`），并在构建和发布阶段校验标签以 `^v[0-9]` 开头。
+
+- **构建**（`windows-2025`）：同步 `release-version -tag <tag> -write`（不要求发布说明文件），使用固定版本与 SHA-256 的便携 NSIS 3.10 运行 `desktop/build/cpui/package.ps1`，保留现有 `LINKPILOT_CPUI_SIGN_*` 可选签名钩子，校验并上传安装器、`.sha256`、`cpui-package-manifest.json` 与 `SHA256SUMS.txt`。
+- **GitHub Release（始终执行）**：`publish`（`ubuntu-latest`，`contents: write`）仅使用内置 `GITHUB_TOKEN` 即可创建或更新 GitHub Release 并上传/校验上述资产，即使仓库没有配置任何 Actions secrets 也能完成首次发布。`.github/release-notes/<tag>.md` 存在且非空时沿用原文；缺失或为空时自动生成包含版本与标签的回退说明。
+- **CNB / 更新渠道（可选）**：仅当配置 `CNB_TOKEN` 时执行 CNB 标签同步预检、CNB Release 创建与资产上传/校验；仅当同时配置 `CNB_TOKEN` 与更新清单签名密钥（`LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY`，兼容 `HYPOMUX_*` / `UPDATE_MANIFEST_ED25519_PRIVATE_KEY` 回退）时才签名 `latest.json`、推送 `linkpilot-cpui-update-channel` / `linkpilot-cpui-update-channel-preview` 并校验原始清单与 Ed25519 签名。缺少对应 secret 时这些步骤会明确记录并跳过，不会阻塞 GitHub Release。
 
 ## 更新渠道
 
