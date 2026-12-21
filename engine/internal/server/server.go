@@ -235,6 +235,8 @@ func (s *Server) handle(ctx context.Context, line []byte) (protocol.Response, bo
 		return s.resolveDNS(ctx, request), false
 	case api.MethodDNSStatus:
 		return s.dnsStatus(request.ID), false
+	case api.MethodDNSClearCache:
+		return s.dnsClearCache(request.ID), false
 	case api.MethodDNSDoHRelay:
 		return s.dnsDoHRelay(request), false
 	case api.MethodHealthCheck:
@@ -600,6 +602,19 @@ func (s *Server) dnsStatus(requestID string) protocol.Response {
 		return protocol.Failure(requestID, "invalid_state", "proxy engine is not running", nil)
 	}
 	return protocol.Result(requestID, status)
+}
+
+func (s *Server) dnsClearCache(requestID string) protocol.Response {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	if s.proxy == nil {
+		return protocol.Failure(requestID, "invalid_state", "proxy engine is not running", nil)
+	}
+	cleared, ok := s.proxy.ClearDNSCache()
+	if !ok {
+		return protocol.Failure(requestID, "invalid_state", "proxy engine is not running", nil)
+	}
+	return protocol.Result(requestID, api.DNSClearCacheResult{ClearedEntries: cleared})
 }
 
 func (s *Server) handleDNSFallback(event dns.FallbackEvent) {

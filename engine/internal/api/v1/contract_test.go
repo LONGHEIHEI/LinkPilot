@@ -229,6 +229,7 @@ func decodeRequestParams(t *testing.T, request protocol.Request) {
 		MethodTunStatus,
 		MethodTunDeactivate,
 		MethodDNSStatus,
+		MethodDNSClearCache,
 		MethodHealthCheck,
 		MethodHotspotInspect,
 		MethodHostShutdown:
@@ -272,6 +273,8 @@ func decodeResult(t *testing.T, method string, payload json.RawMessage) {
 		target = &dns.Result{}
 	case MethodDNSStatus:
 		target = &dns.Status{}
+	case MethodDNSClearCache:
+		target = &DNSClearCacheResult{}
 	case MethodDNSDoHRelay:
 		target = &DNSDoHRelayResult{}
 	case MethodHealthCheck:

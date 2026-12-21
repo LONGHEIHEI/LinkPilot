@@ -375,6 +375,7 @@ pub const PHASE1_METHODS: &[&str] = &[
     "mtu.restore",
     "tun.preflight",
     "tun.latest",
+    "dns.clearCache",
     "wfp.repair",
     "appearance.snapshot",
     "appearance.update",

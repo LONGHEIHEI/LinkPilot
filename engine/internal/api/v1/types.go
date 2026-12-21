@@ -31,6 +31,7 @@ const (
 	MethodTunDeactivate          = "tun.deactivate"
 	MethodDNSResolve             = "dns.resolve"
 	MethodDNSStatus              = "dns.status"
+	MethodDNSClearCache          = "dns.clearCache"
 	MethodDNSDoHRelay            = "dns.dohRelay"
 	MethodHealthCheck            = "health.check"
 	MethodDiagnosticRun          = "diagnostic.run"
@@ -60,6 +61,7 @@ var capabilities = []string{
 	MethodTunDeactivate,
 	MethodDNSResolve,
 	MethodDNSStatus,
+	MethodDNSClearCache,
 	MethodDNSDoHRelay,
 	MethodHealthCheck,
 	MethodDiagnosticRun,
@@ -311,6 +313,10 @@ type DNSDoHRelayParams struct {
 
 type DNSDoHRelayResult struct {
 	Address string `json:"address"`
+}
+
+type DNSClearCacheResult struct {
+	ClearedEntries int `json:"cleared_entries"`
 }
 
 type ShutdownResult struct {

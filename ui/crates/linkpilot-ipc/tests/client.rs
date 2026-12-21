@@ -456,6 +456,17 @@ fn mock_handshake_advertises_phase1_surface() {
 }
 
 #[test]
+fn dns_clear_cache_returns_mock_result() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    let result = client.dns_clear_cache().expect("dns.clearCache");
+    assert_eq!(result["memory_cleared"], 3);
+    assert_eq!(result["persistent_cleared"], false);
+    assert_eq!(result["persistent_pending"], false);
+    assert_eq!(result["tun_running"], false);
+    client.shutdown();
+}
+
+#[test]
 fn phase1_typed_helpers_round_trip_against_mock() {
     let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
 
@@ -621,6 +632,11 @@ fn phase1_typed_helpers_round_trip_against_mock() {
     assert!(client.wfp_repair().expect("wfp.repair")["repaired"]
         .as_bool()
         .unwrap_or(false));
+    let cleared = client.dns_clear_cache().expect("dns.clearCache");
+    assert_eq!(cleared["memory_cleared"], 3);
+    assert_eq!(cleared["persistent_cleared"], false);
+    assert_eq!(cleared["persistent_pending"], false);
+    assert_eq!(cleared["tun_running"], false);
 
     // Appearance / updater / host / about.
     assert!(client

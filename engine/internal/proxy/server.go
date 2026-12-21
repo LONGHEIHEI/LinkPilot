@@ -353,6 +353,17 @@ func (s *Server) DNSStatus() (dns.Status, bool) {
 	return resolver.Status(), true
 }
 
+func (s *Server) ClearDNSCache() (int, bool) {
+	s.mu.RLock()
+	resolver := s.resolver
+	running := s.running
+	s.mu.RUnlock()
+	if resolver == nil || !running {
+		return 0, false
+	}
+	return resolver.ClearCache(), true
+}
+
 func (s *Server) ResolveDNS(
 	ctx context.Context,
 	domain string,

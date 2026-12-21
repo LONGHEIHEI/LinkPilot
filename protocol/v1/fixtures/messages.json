@@ -1,4 +1,6 @@
 [
+  {"name":"dns_clear_cache_request","kind":"request","method":"dns.clearCache","message":{"protocol":1,"id":"fixture-dns-clear-cache","method":"dns.clearCache"}},
+  {"name":"dns_clear_cache_response","kind":"response","method":"dns.clearCache","message":{"protocol":1,"id":"fixture-dns-clear-cache","result":{"cleared_entries":2}}},
   {"name":"dns_doh_relay_request","kind":"request","method":"dns.dohRelay","message":{"protocol":1,"id":"fixture-doh-relay","method":"dns.dohRelay","params":{"adapter":"Ethernet","endpoint":{"ip":"192.0.2.53","host":"dns.example.com","path":"/dns-query?profile=test","port":8443}}}},
   {"name":"dns_doh_relay_response","kind":"response","method":"dns.dohRelay","message":{"protocol":1,"id":"fixture-doh-relay","result":{"address":"127.0.0.1:19153"}}},
   {"name":"mtu_set_request","kind":"request","method":"mtu.set","message":{"protocol":1,"id":"fixture-mtu","method":"mtu.set","params":{"if_index":7,"guid":"12345678-1234-1234-1234-123456789abc","expected":1500,"value":1492}}},
@@ -53,6 +55,7 @@
           "tun.deactivate",
           "dns.resolve",
           "dns.status",
+          "dns.clearCache",
           "dns.dohRelay",
           "health.check",
           "diagnostic.run",

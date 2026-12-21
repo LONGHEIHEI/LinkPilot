@@ -182,6 +182,7 @@ func (s *Server) SupportedMethods() []string {
 		"diagnostics.nat.servers",
 		"diagnostics.openLogDirectory",
 		"diagnostics.run",
+		"dns.clearCache",
 		"engine.connections",
 		"engine.hotspot.adapters",
 		"engine.hotspot.preferences",

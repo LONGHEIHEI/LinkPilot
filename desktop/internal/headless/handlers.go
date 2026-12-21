@@ -27,6 +27,7 @@ var phase1Handlers = map[string]func(*Server, context.Context, json.RawMessage) 
 	"engine.start":                   (*Server).handleEngineStart,
 	"engine.stop":                    (*Server).handleEngineStop,
 	"engine.connections":             (*Server).handleEngineConnections,
+	"dns.clearCache":                 (*Server).handleDNSClearCache,
 	"engine.trayStatus":              (*Server).handleEngineTrayStatus,
 	"engine.saveScheduling":          (*Server).handleEngineSaveScheduling,
 	"engine.hotspot.adapters":        (*Server).handleEngineHotspotAdapters,
@@ -366,6 +367,21 @@ func (s *Server) handleEngineConnections(ctx context.Context, params json.RawMes
 		return nil, s.serviceError(ctx, err, "engine"), nil
 	}
 	return snapshot, nil, nil
+}
+
+func (s *Server) handleDNSClearCache(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var ignored struct{}
+	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	result, err := awaitOp(ctx, s.services.Engine.ClearDNSCache)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, contextRPCError(ctx), nil
+		}
+		return nil, s.serviceError(ctx, err, "dns"), nil
+	}
+	return result, nil, nil
 }
 
 func (s *Server) handleEngineTrayStatus(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {

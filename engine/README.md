@@ -91,6 +91,9 @@ Protocol-v1 methods:
   prefer AAAA and fall back to A for connection-layer NAT64 synthesis.
 - `dns.status`: inspect DNS policy, upstreams, cache, in-flight work, and
   counters without starting a query.
+- `dns.clearCache`: drop cached DNS answers and forget in-flight lookups in a
+  running engine, returning the number of cleared entries. Existing waiters
+  still receive their results, but those lookups do not repopulate the cache.
 - `health.check`: verify that the engine process and protocol loop respond.
 - `diagnostic.run`: run the same source-bound ICMP diagnostic exposed by the
   one-shot `diagnose` command.

@@ -1146,6 +1146,10 @@ impl BackendClient {
         self.phase1_ok("wfp.repair", json!({}), Some(Duration::from_secs(30)))
     }
 
+    pub fn dns_clear_cache(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("dns.clearCache", json!({}), Some(Duration::from_secs(10)))
+    }
+
     // Appearance.
 
     pub fn appearance_snapshot(&self) -> Result<String, IpcError> {

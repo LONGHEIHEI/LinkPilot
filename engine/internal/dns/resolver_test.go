@@ -74,6 +74,102 @@ func TestResolverCachesAndSharesInflightLookup(t *testing.T) {
 	}
 }
 
+func TestClearCacheDropsEntriesAndResetsExpiryIndex(t *testing.T) {
+	var dials atomic.Int64
+	resolver, err := New(context.Background(), Config{
+		Policy:          PolicyOff,
+		LegacyServers:   []string{"192.0.2.53"},
+		CacheTTL:        time.Minute,
+		QueryTimeout:    time.Second,
+		MaxCacheEntries: 16,
+	}, answeringDialer(t, &dials, "192.0.2.47", 60, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := Query{Domain: "clear.example", RecordType: RecordA, Binding: loopbackBinding}
+	if _, err := resolver.Resolve(context.Background(), query); err != nil {
+		t.Fatal(err)
+	}
+	if cached, err := resolver.Resolve(context.Background(), query); err != nil || !cached.Cached {
+		t.Fatalf("expected cache hit: %+v %v", cached, err)
+	}
+	other := Query{Domain: "other.example", RecordType: RecordA, Binding: loopbackBinding}
+	if _, err := resolver.Resolve(context.Background(), other); err != nil {
+		t.Fatal(err)
+	}
+	if cleared := resolver.ClearCache(); cleared != 2 {
+		t.Fatalf("clear count = %d, want 2", cleared)
+	}
+	if status := resolver.Status(); status.CacheEntries != 0 || status.Inflight != 0 || status.Queries != 3 || status.CacheHits != 1 {
+		t.Fatalf("status after clear = %#v", status)
+	}
+	if cleared := resolver.ClearCache(); cleared != 0 {
+		t.Fatalf("second clear count = %d, want 0", cleared)
+	}
+	result, err := resolver.Resolve(context.Background(), query)
+	if err != nil || result.Cached || dials.Load() != 3 {
+		t.Fatalf("result after clear = %+v, dials = %d, err = %v", result, dials.Load(), err)
+	}
+	if status := resolver.Status(); status.CacheEntries != 1 {
+		t.Fatalf("cache after resolve = %#v", status)
+	}
+}
+
+func TestClearCacheDoesNotBackfillFromInflightLookup(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var dials atomic.Int64
+	dial := func(_ context.Context, network string, _ string, _ Binding) (net.Conn, error) {
+		if dials.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		return answeringConnection(t, "192.0.2.48", 60, 0, network), nil
+	}
+	resolver, err := New(context.Background(), Config{
+		Policy:          PolicyOff,
+		LegacyServers:   []string{"192.0.2.53"},
+		CacheTTL:        time.Minute,
+		QueryTimeout:    2 * time.Second,
+		MaxCacheEntries: 16,
+	}, dial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type outcome struct {
+		result Result
+		err    error
+	}
+	query := Query{Domain: "inflight.example", RecordType: RecordA, Binding: loopbackBinding}
+	first := make(chan outcome, 1)
+	go func() {
+		result, err := resolver.Resolve(context.Background(), query)
+		first <- outcome{result: result, err: err}
+	}()
+	<-started
+	if cleared := resolver.ClearCache(); cleared != 0 {
+		t.Fatalf("clear count = %d, want 0", cleared)
+	}
+	if status := resolver.Status(); status.CacheEntries != 0 || status.Inflight != 0 {
+		t.Fatalf("status after clear = %#v", status)
+	}
+	close(release)
+	got := <-first
+	if got.err != nil || got.result.Address != "192.0.2.48" {
+		t.Fatalf("first result = %+v, err = %v", got.result, got.err)
+	}
+	if status := resolver.Status(); status.CacheEntries != 0 {
+		t.Fatalf("stale in-flight lookup backfilled cache: %#v", status)
+	}
+	second, err := resolver.Resolve(context.Background(), query)
+	if err != nil || second.Cached || dials.Load() != 2 {
+		t.Fatalf("second result = %+v, dials = %d, err = %v", second, dials.Load(), err)
+	}
+	if status := resolver.Status(); status.CacheEntries != 1 {
+		t.Fatalf("fresh lookup was not cached: %#v", status)
+	}
+}
+
 func TestResolverExpiresCacheAndCapsDNSAnswerTTL(t *testing.T) {
 	var dials atomic.Int64
 	resolver, err := New(context.Background(), Config{

@@ -302,6 +302,7 @@ func newEngineService(
 			supportLogs.RecordEvent("system_proxy", "startup_recovery_notice", map[string]any{"message": service.proxyRecoveryNotice})
 		}
 	}
+	service.applyPendingDNSCacheClear("init")
 	adapters.saveRuntimeSelection = service.saveRuntimeSelection
 	service.bindingMonitorDone = make(chan struct{})
 	go service.consumeCoreEvents()
@@ -1014,6 +1015,9 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 		if s.logs != nil {
 			s.logs.RecordEvent("tun_address", "selected", map[string]any{"ipv4": tunAddress})
 		}
+		// A clear requested while TUN owned the sing-box store is applied
+		// before the new sidecar opens it.
+		s.applyPendingDNSCacheClear("start")
 		configOptions := tunConfigOptions{
 			DefaultOutbound:     settings.DefaultOutbound,
 			ForceStart:          settings.ForceTUNBypass,
@@ -1240,6 +1244,8 @@ func (s *EngineService) stopLocked(ctx context.Context) (EngineSnapshot, error) 
 	}
 	hello, ensureErr := s.client.Ensure(ctx)
 	var firstError error
+	var deactivateErr error
+	var stopErr error
 	if ensureErr == nil {
 		if slices.Contains(hello.Capabilities, "steam_cdn.configure") && s.logs != nil {
 			var status SteamCDNStatus
@@ -1250,14 +1256,16 @@ func (s *EngineService) stopLocked(ctx context.Context) (EngineSnapshot, error) 
 			}
 		}
 		var tunResult tunLifecycleResult
-		if err := s.client.Request(ctx, "tun.deactivate", nil, &tunResult); err != nil {
+		deactivateErr = s.client.Request(ctx, "tun.deactivate", nil, &tunResult)
+		if err := deactivateErr; err != nil {
 			var remote *engineclient.RemoteError
 			if !errors.As(err, &remote) || remote.Code != "invalid_state" {
 				firstError = fmt.Errorf("停止 TUN 失败：%w", err)
 			}
 		}
 		var stopResult any
-		if err := s.client.Request(ctx, "engine.stop", nil, &stopResult); err != nil {
+		stopErr = s.client.Request(ctx, "engine.stop", nil, &stopResult)
+		if err := stopErr; err != nil {
 			var remote *engineclient.RemoteError
 			if !errors.As(err, &remote) || remote.Code != "invalid_state" {
 				if firstError == nil {
@@ -1265,6 +1273,11 @@ func (s *EngineService) stopLocked(ctx context.Context) (EngineSnapshot, error) 
 				}
 			}
 		}
+	}
+	if ensureErr == nil && engineStateRequestSucceeded(deactivateErr) && engineStateRequestSucceeded(stopErr) {
+		// sing-box has released the persistent store, so a deferred clear can
+		// now be applied without racing the sidecar.
+		s.applyPendingDNSCacheClear("stop")
 	}
 	if err := restoreSystemProxy(); err != nil && firstError == nil {
 		firstError = err

@@ -139,7 +139,7 @@ func TestPhase1HandshakeSettingsAppearanceAndHost(t *testing.T) {
 		"settings.update", "engine.start", "engine.stop", "adapter.refresh", "adapter.saveSelection",
 		"blockedDomains.add", "blockedDomains.replaceRuntime", "routing.save", "routing.validate",
 		"routing.listProcesses", "routing.import", "routing.export", "diagnostics.run", "diagnostics.cancel",
-		"diagnostics.nat.run", "diagnostics.nat.servers", "mtu.detect", "tun.preflight", "wfp.repair",
+		"diagnostics.nat.run", "diagnostics.nat.servers", "dns.clearCache", "mtu.detect", "tun.preflight", "wfp.repair",
 		"appearance.update", "appearance.importWallpaper", "autostart.get", "autostart.set",
 		"updater.check", "updater.download", "updater.launchInstaller", "updater.progress",
 		"host.openDirectory", "host.openURL", "host.quit", "system.about", "mcp.status", "mcp.enable",
@@ -556,6 +556,34 @@ func TestPhase1DiagnosticsNATMTUAndAI(t *testing.T) {
 	decodeResult(t, session.call(32, "mcp.status", nil, 0), &mcpStatus)
 	if mcpStatus.Enabled {
 		t.Fatalf("MCP still enabled after disable: %+v", mcpStatus)
+	}
+}
+
+func TestPhase1DNSClearCache(t *testing.T) {
+	srv, dir := newTestServices(t)
+	cacheDir := filepath.Join(dir, "cache")
+	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	storePath := filepath.Join(cacheDir, "sing-box.db")
+	if err := os.WriteFile(storePath, []byte("cached"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	session := startSession(t, NewServer(srv, nil))
+	session.handshake()
+
+	var result struct {
+		MemoryCleared     int  `json:"memory_cleared"`
+		PersistentCleared bool `json:"persistent_cleared"`
+		PersistentPending bool `json:"persistent_pending"`
+		TunRunning        bool `json:"tun_running"`
+	}
+	decodeResult(t, session.call(2, "dns.clearCache", nil, 0), &result)
+	if result.MemoryCleared != 0 || !result.PersistentCleared || result.PersistentPending || result.TunRunning {
+		t.Fatalf("dns.clearCache result = %+v", result)
+	}
+	if _, err := os.Stat(storePath); !os.IsNotExist(err) {
+		t.Fatalf("sing-box store was not removed: %v", err)
 	}
 }
 

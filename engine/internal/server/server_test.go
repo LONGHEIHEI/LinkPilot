@@ -805,6 +805,47 @@ func TestServerReportsDNSStatusAndStructuredResolutionFailure(t *testing.T) {
 	}
 }
 
+func TestServerClearsDNSCacheOnlyWhileRunning(t *testing.T) {
+	input := strings.Join([]string{
+		`{"protocol":1,"id":"clear-stopped","method":"dns.clearCache"}`,
+		`{"protocol":1,"id":"start-1","method":"engine.start","params":{"mode":"proxy","socks_port":0,"http_port":0,"dns":{"policy":"off","legacy_servers":["127.0.0.1"]},"adapters":[{"name":"loopback","source_ip":"127.0.0.1"}]}}`,
+		`{"protocol":1,"id":"clear-running","method":"dns.clearCache"}`,
+		`{"protocol":1,"id":"stop-1","method":"engine.stop"}`,
+		`{"protocol":1,"id":"clear-after-stop","method":"dns.clearCache"}`,
+		`{"protocol":1,"id":"shutdown-1","method":"host.shutdown"}`,
+	}, "\n")
+	var output bytes.Buffer
+
+	if err := New(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
+		t.Fatalf("Run() failed: %v", err)
+	}
+	byID := map[string]map[string]any{}
+	for _, message := range decodeMessages(t, output.String()) {
+		id, _ := message["id"].(string)
+		if id != "" {
+			byID[id] = message
+		}
+	}
+	for _, id := range []string{"clear-stopped", "clear-after-stop"} {
+		message, ok := byID[id]
+		if !ok {
+			t.Fatalf("missing response %q in %s", id, output.String())
+		}
+		errorObject, ok := message["error"].(map[string]any)
+		if !ok || errorObject["code"] != "invalid_state" {
+			t.Fatalf("%s response = %#v", id, message)
+		}
+	}
+	running, ok := byID["clear-running"]
+	if !ok {
+		t.Fatalf("missing response clear-running in %s", output.String())
+	}
+	result := resultObject(t, running)
+	if result["cleared_entries"] != float64(0) {
+		t.Fatalf("clear-running result = %#v", result)
+	}
+}
+
 func TestServerStartsAndReportsTUNTCPPoolMode(t *testing.T) {
 	input := strings.Join([]string{
 		`{"protocol":1,"id":"start-1","method":"engine.start","params":{"mode":"tun_tcp_pool","adapters":[{"name":"loopback","source_ip":"127.0.0.1"}],"channels":[{"name":"nic_ethernet","port":0,"adapter_names":["loopback"]},{"name":"nic_wifi","port":0,"adapter_names":["loopback"]},{"name":"aggregation","port":0,"adapter_names":["loopback"]}]}}`,

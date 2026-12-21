@@ -361,6 +361,12 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
             "issues": []
         })),
         "wfp.repair" => Ok(json!({"ok": true, "repaired": true, "detail": "mock repaired"})),
+        "dns.clearCache" => Ok(json!({
+            "memory_cleared": 3,
+            "persistent_cleared": false,
+            "persistent_pending": false,
+            "tun_running": false
+        })),
         "appearance.load" => Ok(json!({"payload": "{}"})),
         "appearance.snapshot" => Ok(json!({"payload": "{\"preset\":\"glass\"}"})),
         "appearance.update" => {
@@ -564,7 +570,7 @@ fn handle(
                         "diagnostics.nat.resetServers", "diagnostics.nat.firewallState",
                         "diagnostics.nat.allowFirewall",
                         "mtu.current", "mtu.detect", "mtu.cancel", "mtu.apply", "mtu.restore",
-                        "tun.preflight", "tun.latest", "wfp.repair",
+                        "tun.preflight", "tun.latest", "dns.clearCache", "wfp.repair",
                         "appearance.load", "appearance.snapshot", "appearance.update",
                         "appearance.importWallpaper",
                         "updater.check", "updater.download", "updater.launchInstaller", "updater.progress",
