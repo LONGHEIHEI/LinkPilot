@@ -8,13 +8,13 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, VecDeque};
 
 use cpui::{IconName, TableColumn, Tone, Ui};
-use linkpilot_ipc::{BlockedDomainEntry, Outbound, RoutingRule, RoutingSnapshot};
+use linkpilot_ipc::{BlockedDomainEntry, EngineSnapshot, Outbound, RoutingRule, RoutingSnapshot};
 use serde_json::{json, Value};
 
 use crate::design::{
     action_row, danger_button_theme, disabled_button_theme, empty_state, group_surface,
     group_surface_with, info_tip, meta_pair, notice_with_detail, overview_adapter_slider_width,
-    overview_columns, page_header_with, stat_tile, status_text, OVERVIEW_COLUMN_GAP,
+    overview_columns, page_header_with, stat_tile, status_text, tone_color, OVERVIEW_COLUMN_GAP,
 };
 pub(crate) use crate::design::{alert_error, field_label, loading_row};
 use crate::models::*;
@@ -899,6 +899,104 @@ pub(crate) fn overview_engine_phase_display(lang: Lang, phase: &str) -> (Tone, S
     }
 }
 
+/// Formatted live throughput readout for the Overview Engine card.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct OverviewSpeedDisplay {
+    pub available: bool,
+    pub download: String,
+    pub upload: String,
+    pub status: String,
+}
+
+/// Builds the Overview Download/Upload readout. A missing engine snapshot is
+/// rendered as an explicit localized unavailable state with em-dash values so
+/// safe preview never shows fake zero throughput as if it were live data.
+pub(crate) fn overview_speed_display(
+    lang: Lang,
+    engine: Option<&EngineSnapshot>,
+) -> OverviewSpeedDisplay {
+    match engine {
+        Some(engine) => OverviewSpeedDisplay {
+            available: true,
+            download: format_bps(engine.download_bps),
+            upload: format_bps(engine.upload_bps),
+            status: tr(lang, "实时速率", "Live speed").to_string(),
+        },
+        None => OverviewSpeedDisplay {
+            available: false,
+            download: "—".to_string(),
+            upload: "—".to_string(),
+            status: tr(lang, "实时速率不可用", "Live speed unavailable").to_string(),
+        },
+    }
+}
+
+fn overview_speed_metric(
+    ui: &mut Ui<'_>,
+    icon: IconName,
+    label: &str,
+    value: &str,
+    available: bool,
+    tone: Tone,
+) {
+    let t = ui.theme();
+    ui.row().items_center().gap(7).children(|ui| {
+        ui.icon(icon).size(16).text_color(tone_color(&t, tone));
+        ui.column().gap(1).children(|ui| {
+            ui.text(label.to_string()).text_sm().muted();
+            ui.text(value.to_string())
+                .text_size(20.0)
+                .font_semibold()
+                .tabular_nums(true)
+                .text_color(if available {
+                    t.foreground
+                } else {
+                    t.muted_foreground
+                });
+        });
+    });
+}
+
+fn overview_speed_strip(ui: &mut Ui<'_>, lang: Lang, speed: &OverviewSpeedDisplay) {
+    let tone = if speed.available {
+        Tone::Accent
+    } else {
+        Tone::Neutral
+    };
+    ui.row()
+        .w_fill()
+        .gap(18)
+        .items_center()
+        .flex_wrap()
+        .children(|ui| {
+            overview_speed_metric(
+                ui,
+                IconName::ArrowDown,
+                tr(lang, "下载", "Download"),
+                &speed.download,
+                speed.available,
+                tone,
+            );
+            overview_speed_metric(
+                ui,
+                IconName::ArrowUp,
+                tr(lang, "上传", "Upload"),
+                &speed.upload,
+                speed.available,
+                tone,
+            );
+            status_text(
+                ui,
+                if speed.available {
+                    Tone::Success
+                } else {
+                    Tone::Warning
+                },
+                &speed.status,
+            );
+        });
+}
+
 impl UiApp {
     pub(crate) fn render_page(&mut self, ui: &mut Ui<'_>) {
         match self.page {
@@ -969,6 +1067,7 @@ impl UiApp {
                     .and_then(|snapshot| snapshot.settings.strategy.clone())
             })
             .unwrap_or_else(|| "round-robin".into());
+        let speed = overview_speed_display(lang, self.engine.as_ref());
 
         // Quick stats row.
         group_surface(ui, |ui| {
@@ -1072,6 +1171,7 @@ impl UiApp {
                             });
                         }
                     });
+                    overview_speed_strip(ui, lang, &speed);
                     if let Some(error) = self.engine_err.clone() {
                         if self.engine_unavailable {
                             notice_with_detail(
@@ -1173,16 +1273,6 @@ impl UiApp {
                                 .items_center()
                                 .flex_wrap()
                                 .children(|ui| {
-                                    meta_pair(
-                                        ui,
-                                        tr(lang, "下载", "Download"),
-                                        &format_bps(engine.download_bps),
-                                    );
-                                    meta_pair(
-                                        ui,
-                                        tr(lang, "上传", "Upload"),
-                                        &format_bps(engine.upload_bps),
-                                    );
                                     meta_pair(
                                         ui,
                                         tr(lang, "会话流量", "Session bytes"),
@@ -1977,5 +2067,66 @@ mod tests {
         assert!(overview.contains("tr(lang, \"引擎暂不可用。\", \"Engine unavailable.\")"));
         assert!(overview.contains("&error,"));
         assert!(!overview.contains("\"unknown\".into()"));
+    }
+
+    #[test]
+    fn overview_speed_display_formats_live_download_and_upload() {
+        let engine = EngineSnapshot {
+            download_bps: 2.0 * 1024.0,
+            upload_bps: 512.0,
+            ..EngineSnapshot::default()
+        };
+        let en = overview_speed_display(Lang::En, Some(&engine));
+        assert!(en.available);
+        assert_eq!(en.download, "2.0 KiB/s");
+        assert_eq!(en.upload, "512.0 B/s");
+        assert_eq!(en.status, "Live speed");
+
+        let zh = overview_speed_display(Lang::Zh, Some(&engine));
+        assert!(zh.available);
+        assert_eq!(zh.download, "2.0 KiB/s");
+        assert_eq!(zh.upload, "512.0 B/s");
+        assert_eq!(zh.status, "实时速率");
+
+        let fast = EngineSnapshot {
+            download_bps: 5.0 * 1024.0 * 1024.0,
+            upload_bps: 1.5 * 1024.0 * 1024.0,
+            ..EngineSnapshot::default()
+        };
+        let fast = overview_speed_display(Lang::En, Some(&fast));
+        assert_eq!(fast.download, "5.0 MiB/s");
+        assert_eq!(fast.upload, "1.5 MiB/s");
+    }
+
+    #[test]
+    fn overview_speed_display_uses_unavailable_fallback_without_fake_zeros() {
+        for (lang, status) in [
+            (Lang::Zh, "实时速率不可用"),
+            (Lang::En, "Live speed unavailable"),
+        ] {
+            let display = overview_speed_display(lang, None);
+            assert!(!display.available);
+            assert_eq!(display.download, "—");
+            assert_eq!(display.upload, "—");
+            assert_eq!(display.status, status);
+            assert!(!display.download.contains("0 B/s"));
+            assert!(!display.upload.contains("0 B/s"));
+        }
+    }
+
+    #[test]
+    fn overview_wires_speed_strip_into_engine_card() {
+        let src = include_str!("pages.rs");
+        let overview = src
+            .split("fn page_overview(")
+            .nth(1)
+            .expect("page_overview exists")
+            .split("fn page_blocked(")
+            .next()
+            .expect("page_blocked follows page_overview");
+        assert!(overview.contains("overview_speed_display(lang, self.engine.as_ref())"));
+        assert!(overview.contains("overview_speed_strip(ui, lang, &speed)"));
+        assert!(src.contains("tr(lang, \"下载\", \"Download\")"));
+        assert!(src.contains("tr(lang, \"上传\", \"Upload\")"));
     }
 }

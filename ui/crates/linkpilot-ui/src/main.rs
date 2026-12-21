@@ -76,6 +76,56 @@ const STARTUP_LOADS: [LoadKind; 5] = [
     LoadKind::Appearance,
 ];
 
+/// Live speed refresh cadence while the Overview page is visible.
+const OVERVIEW_SPEED_POLL_INTERVAL: Duration = Duration::from_millis(1000);
+
+/// Timer bookkeeping for the Overview engine-snapshot poll. Only one poll
+/// timer is scheduled at a time; generation bumps invalidate stale timers after
+/// page changes or backend disconnects.
+#[derive(Debug, Default)]
+pub(crate) struct OverviewPollState {
+    generation: u64,
+    scheduled: bool,
+}
+
+impl OverviewPollState {
+    pub(crate) fn cancel(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.scheduled = false;
+    }
+
+    pub(crate) fn schedule(&mut self) -> Option<u64> {
+        if self.scheduled {
+            return None;
+        }
+        self.generation = self.generation.wrapping_add(1);
+        self.scheduled = true;
+        Some(self.generation)
+    }
+
+    pub(crate) fn timer_fired(&mut self, generation: u64) -> bool {
+        if generation != self.generation {
+            return false;
+        }
+        self.scheduled = false;
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_scheduled(&self) -> bool {
+        self.scheduled
+    }
+
+    #[cfg(test)]
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+}
+
+fn overview_poll_allowed(page: Page, connected: bool) -> bool {
+    page == Page::Overview && connected
+}
+
 impl LoadKind {
     fn label(self) -> &'static str {
         match self {
@@ -1173,6 +1223,7 @@ pub(crate) struct UiApp {
     appearance_visual_cache: Option<(Value, Option<String>, Rc<AppearanceVisual>)>,
     page: Page,
     last_loaded_page: Option<Page>,
+    overview_poll: OverviewPollState,
     compact_nav: bool,
 
     started: bool,
@@ -1377,6 +1428,7 @@ impl UiApp {
             appearance_visual_cache: None,
             page,
             last_loaded_page: None,
+            overview_poll: OverviewPollState::default(),
             compact_nav: false,
             started: false,
             waker: None,
@@ -1580,6 +1632,7 @@ impl UiApp {
         self.update_progress = None;
         self.update_downloaded_path = None;
         self.last_loaded_page = None;
+        self.overview_poll.cancel();
     }
 
     fn spawn_backend(&mut self, waker: Waker) {
@@ -1672,6 +1725,7 @@ impl UiApp {
     fn load_page(&mut self, page: Page) {
         match page {
             Page::Overview => {
+                self.overview_on_page_enter();
                 self.start_load(LoadKind::Engine);
                 self.start_load(LoadKind::Tray);
                 self.start_load(LoadKind::Adapters);
@@ -1716,6 +1770,54 @@ impl UiApp {
                 self.start_load(LoadKind::Updater);
             }
         }
+    }
+
+    fn overview_poll_active(&self) -> bool {
+        overview_poll_allowed(self.page, self.connected())
+    }
+
+    pub(crate) fn overview_on_page_enter(&mut self) {
+        // The initial LoadKind::Engine load kicked off by `load_page` schedules
+        // the first refresh timer when its reply arrives.
+        self.overview_poll.cancel();
+    }
+
+    pub(crate) fn overview_on_page_leave(&mut self) {
+        self.overview_poll.cancel();
+    }
+
+    pub(crate) fn overview_schedule_poll(&mut self) {
+        if !self.overview_poll_active() {
+            self.overview_poll.cancel();
+            return;
+        }
+        let Some(generation) = self.overview_poll.schedule() else {
+            return;
+        };
+        self.start_timer(
+            format!("overview-poll|{generation}"),
+            OVERVIEW_SPEED_POLL_INTERVAL,
+        );
+    }
+
+    fn overview_poll_tick(&mut self, generation: u64) -> bool {
+        if !self.overview_poll.timer_fired(generation) {
+            return false;
+        }
+        if !self.overview_poll_active() {
+            self.overview_poll.cancel();
+            return false;
+        }
+        if self.inflight.contains(&LoadKind::Engine) {
+            // The in-flight Engine reply schedules the next timer.
+            return false;
+        }
+        self.start_load(LoadKind::Engine);
+        if !self.inflight.contains(&LoadKind::Engine) {
+            self.overview_schedule_poll();
+            return false;
+        }
+        true
     }
 
     fn start_load(&mut self, kind: LoadKind) {
@@ -4068,6 +4170,7 @@ impl UiApp {
                     self.last_error = Some(text.clone());
                     self.queue.clear();
                     self.mutating = 0;
+                    self.overview_poll.cancel();
                     self.push_toast(text, ToastKind::Error);
                 }
             }
@@ -4130,6 +4233,13 @@ impl UiApp {
                     self.load_connections(false);
                 }
             }
+            Some("overview-poll") => {
+                let Some(generation) = parts.next().and_then(|value| value.parse::<u64>().ok())
+                else {
+                    return;
+                };
+                self.overview_poll_tick(generation);
+            }
             _ => {}
         }
     }
@@ -4160,32 +4270,35 @@ impl UiApp {
                     self.autostart_err = Some(error);
                 }
             },
-            LoadKind::Engine => match result {
-                Ok(value) => match serde_json::from_value::<EngineSnapshot>(value) {
-                    Ok(snapshot) => {
-                        if self.routing_ui.routing_engine_request.is_none()
-                            || self.routing_ui.routing_engine_request
-                                == Some(self.routing_ui.load_request)
-                        {
-                            self.apply_routing_engine(&snapshot);
+            LoadKind::Engine => {
+                match result {
+                    Ok(value) => match serde_json::from_value::<EngineSnapshot>(value) {
+                        Ok(snapshot) => {
+                            if self.routing_ui.routing_engine_request.is_none()
+                                || self.routing_ui.routing_engine_request
+                                    == Some(self.routing_ui.load_request)
+                            {
+                                self.apply_routing_engine(&snapshot);
+                            }
+                            self.routing_ui.routing_engine_request = None;
+                            self.engine = Some(snapshot);
+                            self.engine_err = None;
+                            self.engine_unavailable = false;
                         }
-                        self.routing_ui.routing_engine_request = None;
-                        self.engine = Some(snapshot);
-                        self.engine_err = None;
-                        self.engine_unavailable = false;
-                    }
+                        Err(error) => {
+                            self.engine = None;
+                            self.engine_unavailable = false;
+                            self.engine_err = Some(format!("decode engine.snapshot: {error}"));
+                        }
+                    },
                     Err(error) => {
                         self.engine = None;
-                        self.engine_unavailable = false;
-                        self.engine_err = Some(format!("decode engine.snapshot: {error}"));
+                        self.engine_unavailable = error.is_engine_unavailable();
+                        self.engine_err = Some(describe_error(&error));
                     }
-                },
-                Err(error) => {
-                    self.engine = None;
-                    self.engine_unavailable = error.is_engine_unavailable();
-                    self.engine_err = Some(describe_error(&error));
                 }
-            },
+                self.overview_schedule_poll();
+            }
             LoadKind::Tray => match decode_reply::<TraySnapshot>(result) {
                 Ok(tray) => {
                     self.tray_status = Some(tray);
@@ -5267,6 +5380,11 @@ impl UiApp {
                 });
         });
         if target != self.page {
+            match self.page {
+                Page::Overview => self.overview_on_page_leave(),
+                Page::Connections => self.connections_on_page_leave(),
+                _ => {}
+            }
             self.page = target;
             self.last_loaded_page = None;
         }
@@ -5451,6 +5569,9 @@ impl App for UiApp {
         if self.connected() && self.last_loaded_page != Some(self.page) {
             if self.last_loaded_page == Some(Page::Connections) && self.page != Page::Connections {
                 self.connections_on_page_leave();
+            }
+            if self.last_loaded_page == Some(Page::Overview) && self.page != Page::Overview {
+                self.overview_on_page_leave();
             }
             self.last_loaded_page = Some(self.page);
             let page = self.page;
@@ -6157,5 +6278,98 @@ mod tests {
             ..EngineSnapshot::default()
         });
         assert_eq!(app.tray_signature() & 0b101, 0b001);
+    }
+
+    #[test]
+    fn overview_poll_state_coalesces_timers_and_ignores_stale_generations() {
+        let mut state = OverviewPollState::default();
+        let first = state.schedule().expect("first timer");
+        assert!(state.is_scheduled());
+        assert!(
+            state.schedule().is_none(),
+            "an outstanding timer must not be duplicated"
+        );
+        assert!(state.timer_fired(first));
+        assert!(!state.is_scheduled());
+
+        let second = state.schedule().expect("next timer");
+        assert_ne!(second, first);
+        state.cancel();
+        assert!(!state.is_scheduled());
+        assert!(
+            !state.timer_fired(second),
+            "a canceled generation must be ignored"
+        );
+
+        let third = state.schedule().expect("timer after cancel");
+        assert_ne!(third, second);
+        assert!(!state.timer_fired(first));
+        assert!(!state.timer_fired(second));
+        assert!(state.timer_fired(third));
+    }
+
+    #[test]
+    fn overview_poll_runs_only_on_connected_overview() {
+        for page in Page::ALL {
+            assert_eq!(
+                overview_poll_allowed(page, true),
+                page == Page::Overview,
+                "only Overview may poll while connected"
+            );
+            assert!(!overview_poll_allowed(page, false));
+        }
+        assert_eq!(OVERVIEW_SPEED_POLL_INTERVAL, Duration::from_millis(1000));
+    }
+
+    #[test]
+    fn overview_poll_cancels_on_leave_disconnect_reset_and_enter() {
+        let mut app = UiApp::new(None, None);
+        app.page = Page::Overview;
+        let first = app.overview_poll.schedule().expect("scheduled");
+        app.overview_on_page_leave();
+        assert!(!app.overview_poll.is_scheduled());
+        assert!(!app.overview_poll_tick(first));
+        assert!(!app.inflight.contains(&LoadKind::Engine));
+
+        let second = app.overview_poll.schedule().expect("rescheduled");
+        app.overview_on_page_enter();
+        assert!(!app.overview_poll.is_scheduled());
+        assert!(!app.overview_poll_tick(second));
+
+        let third = app
+            .overview_poll
+            .schedule()
+            .expect("scheduled before reset");
+        app.reset_backend_state();
+        assert!(!app.overview_poll.is_scheduled());
+        assert!(!app.overview_poll.timer_fired(third));
+
+        let fourth = app
+            .overview_poll
+            .schedule()
+            .expect("scheduled before close");
+        app.handle_message(Msg::Closed {
+            code: Some(1),
+            stderr_tail: String::new(),
+        });
+        assert!(!app.overview_poll.is_scheduled());
+        assert!(!app.overview_poll.timer_fired(fourth));
+        assert!(!app.overview_poll_tick(fourth));
+        assert!(!app.inflight.contains(&LoadKind::Engine));
+    }
+
+    #[test]
+    fn overview_poll_timer_key_routes_to_poll_handler() {
+        let mut app = UiApp::new(None, None);
+        app.page = Page::Overview;
+        let generation = app.overview_poll.schedule().expect("scheduled");
+        app.handle_timer(format!("overview-poll|{generation}"));
+        assert!(!app.overview_poll.is_scheduled());
+        assert_eq!(
+            app.overview_poll.generation(),
+            generation.wrapping_add(1),
+            "disconnected tick cancels its generation"
+        );
+        assert!(!app.inflight.contains(&LoadKind::Engine));
     }
 }
