@@ -11,7 +11,8 @@ use std::path::Path;
 
 use cpui::{IconName, Rect, Tone, Ui};
 use linkpilot_ipc::{
-    validate_directory_path, validate_path, validate_url, AppSettings, SettingsSnapshot,
+    validate_directory_path, validate_path, validate_url, AppSettings, DnsDomainRule,
+    SettingsSnapshot,
 };
 use serde_json::{json, Value};
 
@@ -38,6 +39,8 @@ const ALLOWED_DNS_POLICIES: [&str; 8] = [
     "auto", "off", "system", "alidns", "dnspod", "google", "custom", "dot",
 ];
 const ALLOWED_EGRESS_MODES: [&str; 3] = ["auto", "system", "adapter"];
+const ALLOWED_DNS_MODES: [&str; 2] = ["fakeip", "redir-host"];
+const MAX_DNS_DOMAIN_RULES: usize = 64;
 const ALLOWED_LANGUAGES: [&str; 2] = ["zh", "en"];
 const ALLOWED_UPDATE_CHANNELS: [&str; 2] = ["stable", "preview"];
 const ALLOWED_MATERIALS: [&str; 5] = ["mica", "mica-alt", "acrylic", "transparent", "solid"];
@@ -79,6 +82,14 @@ const DNS_EGRESS_OPTIONS: [(&str, &str, &str); 3] = [
     ("auto", "自动", "Auto"),
     ("system", "系统路由", "System routing"),
     ("adapter", "指定网卡", "Specific adapter"),
+];
+const DNS_MODE_OPTIONS: [(&str, &str, &str); 2] = [
+    ("fakeip", "FakeIP", "FakeIP"),
+    (
+        "redir-host",
+        "Redir-Host（真实 IP）",
+        "Redir-Host (real IP)",
+    ),
 ];
 const APPEARANCE_PRESET_OPTIONS: [(&str, &str, &str); 3] = [
     ("windows-mica", "Windows Mica", "Windows Mica"),
@@ -317,6 +328,397 @@ fn validate_dot_url(value: &str) -> Result<(), String> {
     validate_host_address(&host, "DoT", true)
 }
 
+fn normalize_dns_domain_pattern(value: &str) -> Result<(String, bool, String), &'static str> {
+    let mut rest = value.trim();
+    if rest.is_empty() {
+        return Err("domain-empty");
+    }
+    let mut suffix_only = false;
+    if let Some(after) = rest.strip_prefix("*.") {
+        suffix_only = true;
+        rest = after;
+    } else if rest.starts_with('*') {
+        return Err("domain-wildcard");
+    }
+    if let Some(after) = rest.strip_prefix('.') {
+        suffix_only = true;
+        rest = after;
+    }
+    let rest = rest.trim_matches('.');
+    if rest.is_empty() {
+        return Err("domain-empty");
+    }
+    if rest.contains('*') {
+        return Err("domain-wildcard");
+    }
+    if rest.chars().any(|ch| {
+        ch.is_whitespace()
+            || ch.is_control()
+            || matches!(ch, '/' | '\\' | ':' | '@' | '?' | '#' | '%')
+    }) || !rest.is_ascii()
+    {
+        return Err("domain-invalid");
+    }
+    if rest.parse::<IpAddr>().is_ok() {
+        return Err("domain-ip");
+    }
+    let ascii = rest.to_ascii_lowercase();
+    if ascii.len() > 253 {
+        return Err("domain-too-long");
+    }
+    let labels: Vec<&str> = ascii.split('.').collect();
+    for label in &labels {
+        if label.is_empty()
+            || label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        {
+            return Err("domain-invalid");
+        }
+    }
+    if labels.len() == 1 {
+        suffix_only = true;
+    }
+    let canonical = if suffix_only {
+        format!("*.{ascii}")
+    } else {
+        ascii.clone()
+    };
+    Ok((ascii, suffix_only, canonical))
+}
+
+fn canonical_dns_rule_ip(value: &str) -> Result<String, &'static str> {
+    let ip: IpAddr = value.trim().parse().map_err(|_| "server-host")?;
+    if !valid_unicast_ip(ip) {
+        return Err("server-host");
+    }
+    Ok(match ip {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => v6.to_string(),
+        },
+    })
+}
+
+fn format_rule_url_host(host: &str) -> String {
+    if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_string()
+    }
+}
+
+fn join_rule_host_port(host: &str, port: u16) -> String {
+    if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
+fn split_rule_authority(authority: &str) -> Result<(String, Option<u16>), &'static str> {
+    if authority.is_empty() {
+        return Err("server-host");
+    }
+    if let Some(rest) = authority.strip_prefix('[') {
+        let Some((host, after)) = rest.split_once(']') else {
+            return Err("server-host");
+        };
+        if after.is_empty() {
+            return Ok((host.to_string(), None));
+        }
+        let Some(port_text) = after.strip_prefix(':') else {
+            return Err("server-invalid");
+        };
+        let port: u32 = port_text.parse().map_err(|_| "server-port")?;
+        if !(1..=65535).contains(&port) {
+            return Err("server-port");
+        }
+        return Ok((host.to_string(), Some(port as u16)));
+    }
+    if authority.matches(':').count() > 1 {
+        return Err("server-invalid");
+    }
+    if let Some((host, port_text)) = authority.rsplit_once(':') {
+        if host.is_empty() {
+            return Err("server-host");
+        }
+        let port: u32 = port_text.parse().map_err(|_| "server-port")?;
+        if !(1..=65535).contains(&port) {
+            return Err("server-port");
+        }
+        return Ok((host.to_string(), Some(port as u16)));
+    }
+    Ok((authority.to_string(), None))
+}
+
+fn parse_dns_domain_rule_server(value: &str) -> Result<String, &'static str> {
+    let original = value.trim();
+    if original.is_empty() {
+        return Err("server-empty");
+    }
+    if original.len() > 512 {
+        return Err("server-too-long");
+    }
+    if original
+        .chars()
+        .any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        return Err("server-invalid");
+    }
+    if let Some((scheme_raw, rest)) = original.split_once("://") {
+        let scheme = scheme_raw.to_ascii_lowercase();
+        if !matches!(scheme.as_str(), "udp" | "tcp" | "tls" | "https") {
+            return Err("server-scheme");
+        }
+        if rest.is_empty() || rest.contains('@') || rest.contains('#') {
+            return Err("server-invalid");
+        }
+        let split_at = rest.find(['/', '?']).unwrap_or(rest.len());
+        let (authority, tail) = rest.split_at(split_at);
+        let (host_text, port_opt) = split_rule_authority(authority)?;
+        let host = canonical_dns_rule_ip(&host_text)?;
+        let default_port = match scheme.as_str() {
+            "tcp" => 53,
+            "tls" => 853,
+            "https" => 443,
+            _ => 53,
+        };
+        let port = port_opt.unwrap_or(default_port);
+        if scheme == "https" {
+            let (path, query) = match tail.split_once('?') {
+                Some((path, query)) => (path, Some(query)),
+                None => (tail, None),
+            };
+            let path = if path.is_empty() {
+                "/dns-query"
+            } else if path.starts_with('/') {
+                path
+            } else {
+                return Err("server-path");
+            };
+            let authority_out = if port == 443 {
+                format_rule_url_host(&host)
+            } else {
+                join_rule_host_port(&host, port)
+            };
+            let mut canonical = format!("https://{authority_out}{path}");
+            if let Some(query) = query {
+                canonical.push('?');
+                canonical.push_str(query);
+            } else if tail == "?" {
+                canonical.push('?');
+            }
+            return Ok(canonical);
+        }
+        if !tail.is_empty() {
+            return Err("server-path");
+        }
+        if scheme == "udp" {
+            if port == 53 {
+                return Ok(host);
+            }
+            return Ok(join_rule_host_port(&host, port));
+        }
+        let authority_out = if port == default_port {
+            format_rule_url_host(&host)
+        } else {
+            join_rule_host_port(&host, port)
+        };
+        return Ok(format!("{scheme}://{authority_out}"));
+    }
+    if let Ok(ip) = original.parse::<IpAddr>() {
+        if !valid_unicast_ip(ip) {
+            return Err("server-host");
+        }
+        return canonical_dns_rule_ip(original);
+    }
+    if let Some(inner) = original
+        .strip_prefix('[')
+        .and_then(|value| value.strip_suffix(']'))
+    {
+        return canonical_dns_rule_ip(inner);
+    }
+    let Some((host_text, port_text)) = original.rsplit_once(':') else {
+        return Err("server-host");
+    };
+    if host_text.is_empty() || host_text.contains(':') {
+        return Err("server-host");
+    }
+    let host = canonical_dns_rule_ip(host_text)?;
+    let port: u32 = port_text.parse().map_err(|_| "server-port")?;
+    if !(1..=65535).contains(&port) {
+        return Err("server-port");
+    }
+    if port == 53 {
+        Ok(host)
+    } else {
+        Ok(join_rule_host_port(&host, port as u16))
+    }
+}
+
+fn domain_rule_error_message(key: &str) -> &'static str {
+    match key {
+        "domain-empty" => "domain is required",
+        "domain-wildcard" => "only *.example.com wildcards are supported",
+        "domain-ip" => "enter a domain, not an IP address",
+        "domain-too-long" => "domain is too long",
+        _ => "domain format is invalid",
+    }
+}
+
+fn server_rule_error_message(key: &str) -> &'static str {
+    match key {
+        "server-empty" => "DNS server is required",
+        "server-too-long" => "DNS server is too long",
+        "server-scheme" => "use an IP, udp://, tcp://, tls:// or https:// server",
+        "server-host" => "DNS server must be a valid unicast IP literal",
+        "server-port" => "DNS server port is invalid",
+        "server-path" => "DNS server path or query is invalid",
+        _ => "DNS server format is invalid",
+    }
+}
+
+fn domain_rule_error_label(lang: Lang, key: &str) -> &'static str {
+    match key {
+        "domain-empty" => tr(lang, "域名不能为空", "Domain is required"),
+        "domain-wildcard" => tr(
+            lang,
+            "通配符仅支持 *.example.com",
+            "Only *.example.com wildcards are supported",
+        ),
+        "domain-ip" => tr(
+            lang,
+            "请输入域名而不是 IP",
+            "Enter a domain, not an IP address",
+        ),
+        "domain-too-long" => tr(lang, "域名过长", "Domain is too long"),
+        "server-empty" => tr(lang, "DNS 服务器不能为空", "DNS server is required"),
+        "server-too-long" => tr(lang, "DNS 服务器地址过长", "DNS server is too long"),
+        "server-scheme" => tr(
+            lang,
+            "仅支持 IP、udp://、tcp://、tls://、https://",
+            "Use IP, udp://, tcp://, tls:// or https://",
+        ),
+        "server-host" => tr(
+            lang,
+            "DNS 服务器必须是有效 IP 地址",
+            "DNS server must be a valid unicast IP literal",
+        ),
+        "server-port" => tr(lang, "DNS 服务器端口无效", "DNS server port is invalid"),
+        "server-path" => tr(
+            lang,
+            "DNS 服务器路径或查询参数无效",
+            "DNS server path or query is invalid",
+        ),
+        "domain-invalid" => tr(lang, "域名格式无效", "Domain format is invalid"),
+        _ => tr(lang, "DNS 服务器格式无效", "DNS server format is invalid"),
+    }
+}
+
+/// Validates, canonicalizes, de-duplicates and orders per-domain DNS rules
+/// the same way as the backend: most specific suffix first, later duplicate
+/// domains replace the server while keeping their first slot.
+pub(crate) fn normalize_dns_domain_rules(
+    rules: &[DnsDomainRule],
+) -> Result<Vec<DnsDomainRule>, String> {
+    if rules.len() > MAX_DNS_DOMAIN_RULES {
+        return Err(format!(
+            "at most {MAX_DNS_DOMAIN_RULES} domain-specific DNS rules are supported"
+        ));
+    }
+    let mut compiled: Vec<(String, String, bool, usize)> = Vec::new();
+    for (index, rule) in rules.iter().enumerate() {
+        let (base, suffix_only, canonical) =
+            normalize_dns_domain_pattern(&rule.domain).map_err(|key| {
+                format!(
+                    "DNS domain rule #{}: {}",
+                    index + 1,
+                    domain_rule_error_message(key)
+                )
+            })?;
+        let server = parse_dns_domain_rule_server(&rule.server).map_err(|key| {
+            format!(
+                "DNS domain rule #{}: {}",
+                index + 1,
+                server_rule_error_message(key)
+            )
+        })?;
+        let labels = base.split('.').count();
+        if let Some(existing) = compiled.iter_mut().find(|entry| entry.0 == canonical) {
+            existing.1 = server;
+        } else {
+            compiled.push((canonical, server, suffix_only, labels));
+        }
+    }
+    compiled.sort_by(|left, right| right.3.cmp(&left.3).then_with(|| left.2.cmp(&right.2)));
+    Ok(compiled
+        .into_iter()
+        .map(|(domain, server, _, _)| DnsDomainRule { domain, server })
+        .collect())
+}
+
+pub(crate) fn canonical_dns_domain_rules_for_compare(
+    rules: &[DnsDomainRule],
+) -> Vec<(String, String)> {
+    match normalize_dns_domain_rules(rules) {
+        Ok(normalized) => normalized
+            .into_iter()
+            .map(|rule| (rule.domain, rule.server))
+            .collect(),
+        Err(_) => {
+            let mut raw: Vec<(String, String)> = rules
+                .iter()
+                .map(|rule| {
+                    (
+                        rule.domain.trim().to_ascii_lowercase(),
+                        rule.server.trim().to_string(),
+                    )
+                })
+                .collect();
+            raw.sort();
+            raw
+        }
+    }
+}
+
+pub(crate) fn format_dns_cache_clear_result(
+    lang: Lang,
+    result: &crate::models::DNSCacheClearResult,
+) -> String {
+    if result.persistent_pending {
+        return tr(
+            lang,
+            "内存缓存已清除；持久缓存将在停止 TUN 后清理",
+            "Memory cache cleared; persistent cache will be removed after TUN stops",
+        )
+        .to_string();
+    }
+    if result.persistent_cleared {
+        return match lang {
+            Lang::Zh => format!(
+                "已清除 {} 条内存缓存，持久缓存已清理",
+                result.memory_cleared.max(0)
+            ),
+            Lang::En => format!(
+                "Cleared {} memory entries; persistent cache deleted",
+                result.memory_cleared.max(0)
+            ),
+        };
+    }
+    match lang {
+        Lang::Zh => format!("已清除 {} 条内存缓存", result.memory_cleared.max(0)),
+        Lang::En => format!(
+            "Cleared {} memory cache entries",
+            result.memory_cleared.max(0)
+        ),
+    }
+}
+
 fn validate_dns_settings(settings: &AppSettings) -> Result<(), String> {
     let dns_servers: Vec<String> = match &settings.dns_servers {
         Some(list) => list.clone(),
@@ -394,6 +796,10 @@ pub(crate) fn validate_settings_draft(draft: &AppSettings) -> Result<(), String>
     }
     validate_dns_settings(draft)?;
     allowed_or_err(&draft.dns_policy, &ALLOWED_DNS_POLICIES, "DNS policy")?;
+    if !draft.dns_mode.is_empty() {
+        allowed_or_err(&draft.dns_mode, &ALLOWED_DNS_MODES, "DNS mode")?;
+    }
+    normalize_dns_domain_rules(&draft.dns_domain_rules)?;
     allowed_or_err(
         &draft.dns_egress_mode,
         &ALLOWED_EGRESS_MODES,
@@ -655,6 +1061,7 @@ enum SettingsAction {
     SetAutoStartEngine(bool),
     MigrateLegacy,
     RollbackLegacy,
+    ClearDnsCache,
 }
 
 impl UiApp {
@@ -758,6 +1165,10 @@ impl UiApp {
         let mut doh_servers_text = self.doh_servers_text.clone();
         let mut dot_servers_text = self.dot_servers_text.clone();
         let mut dns_adapter_id_text = self.dns_adapter_id_text.clone();
+        let mut domain_rule_domain = self.dns_domain_rule_domain.clone();
+        let mut domain_rule_server = self.dns_domain_rule_server.clone();
+        let mut domain_rule_err = self.dns_domain_rule_err.clone();
+        let mut remove_domain_rule: Option<usize> = None;
         let mut actions: Vec<SettingsAction> = header_actions;
         let dirty = self.settings_texts_dirty(&snapshot);
 
@@ -1210,12 +1621,21 @@ impl UiApp {
         if !ALLOWED_DNS_POLICIES.contains(&dns_policy.as_str()) {
             dns_policy = "auto".into();
         }
+        let mut dns_mode = draft.dns_mode.clone();
+        if dns_mode.is_empty() || !ALLOWED_DNS_MODES.contains(&dns_mode.as_str()) {
+            dns_mode = "fakeip".into();
+        }
         let mut dns_egress_mode = draft.dns_egress_mode.clone();
         if !ALLOWED_EGRESS_MODES.contains(&dns_egress_mode.as_str()) {
             dns_egress_mode = "auto".into();
         }
         let mut dns_server = draft.dns_server.clone();
+        let mut domain_rules = draft.dns_domain_rules.clone();
+        let cache_busy = self.dns_cache_busy;
+        let cache_result = self.dns_cache_result.clone();
+        let cache_err = self.dns_cache_err.clone();
         let policy_options = select_options(&DNS_POLICY_OPTIONS, lang);
+        let mode_options = select_options(&DNS_MODE_OPTIONS, lang);
         let egress_options = select_options(&DNS_EGRESS_OPTIONS, lang);
         section_header(
             ui,
@@ -1233,6 +1653,19 @@ impl UiApp {
                 .items_end()
                 .flex_wrap()
                 .children(|ui| {
+                    ui.column().gap(4).w(220.0).children(|ui| {
+                        field_label(ui, tr(lang, "代理 DNS 模式", "Proxy DNS mode"));
+                        if ui
+                            .select(&mut dns_mode, &mode_options)
+                            .tooltip(tr(
+                                lang,
+                                "切换后需重启 TUN 生效。FakeIP 返回虚拟 IP 并由映射还原域名；Redir-Host 返回真实 IP，靠嗅探匹配域名，无法嗅探域名的连接仅按 IP 匹配。",
+                                "Restart TUN after switching. FakeIP returns virtual IPs mapped back to domains; Redir-Host returns real IPs and matches domains by sniffing, so connections that cannot be sniffed match by IP only.",
+                            ))
+                            .w_fill()
+                            .changed()
+                        {}
+                    });
                     ui.column().gap(4).w(220.0).children(|ui| {
                         field_label(ui, tr(lang, "解析策略", "Resolution policy"));
                         if ui
@@ -1340,10 +1773,197 @@ impl UiApp {
                             .w_fill();
                     });
                 });
+            ui.separator();
+            ui.column().gap(6).w_fill().children(|ui| {
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .gap(8)
+                    .flex_wrap()
+                    .children(|ui| {
+                        ui.text(tr(lang, "域名指定 DNS", "Domain-specific DNS"))
+                            .font_semibold();
+                        info_tip(
+                            ui,
+                            tr(lang, "匹配顺序", "Match order"),
+                            tr(
+                                lang,
+                                "示例：example.com 匹配自身及子域名；*.example.com 或 .cn 仅匹配子域名；单标签按后缀处理。更具体的域名优先，同长度按添加顺序。上游仅支持 IP、tcp://、tls://、https://（IP 字面量）。修改后需重启 TUN 生效；解析策略为关闭或系统 DNS 时仅影响内部解析。",
+                                "Example: example.com matches itself and subdomains; *.example.com or .cn matches subdomains only; a single label is treated as a suffix. More specific domains match first, ties keep input order. Upstreams accept only IP literals via IP, tcp://, tls:// or https://. Restart TUN after changes; with DNS policy Off or System these rules only affect internal resolution.",
+                            ),
+                        );
+                    });
+                if domain_rules.is_empty() {
+                    ui.text(tr(
+                        lang,
+                        "暂无规则，未命中域名使用上方 DNS 策略。",
+                        "No rules yet; unmatched domains use the DNS policy above.",
+                    ))
+                    .text_sm()
+                    .muted();
+                }
+                for (index, rule) in domain_rules.iter().enumerate() {
+                    ui.row()
+                        .w_fill()
+                        .items_center()
+                        .gap(8)
+                        .children(|ui| {
+                            ui.text(rule.domain.clone())
+                                .mono()
+                                .text_sm()
+                                .w_fill()
+                                .truncate()
+                                .tooltip(rule.domain.clone());
+                            ui.text("→").text_sm().muted();
+                            ui.text(rule.server.clone())
+                                .mono()
+                                .text_sm()
+                                .w_fill()
+                                .truncate()
+                                .tooltip(rule.server.clone());
+                            if ui
+                                .button(tr(lang, "删除", "Remove"))
+                                .ghost()
+                                .icon(IconName::Trash)
+                                .icon_only()
+                                .tooltip(tr(lang, "删除规则", "Remove rule"))
+                                .clicked()
+                            {
+                                remove_domain_rule = Some(index);
+                            }
+                        });
+                }
+                if let Some(index) = remove_domain_rule.take() {
+                    if index < domain_rules.len() {
+                        domain_rules.remove(index);
+                        domain_rule_err = None;
+                    }
+                }
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .gap(8)
+                    .flex_wrap()
+                    .children(|ui| {
+                        let domain_changed = ui
+                            .text_input(&mut domain_rule_domain)
+                            .placeholder("example.com")
+                            .mono()
+                            .clearable()
+                            .aria_label(tr(lang, "域名或后缀", "Domain or suffix"))
+                            .w(220.0)
+                            .changed();
+                        let server_changed = ui
+                            .text_input(&mut domain_rule_server)
+                            .placeholder("1.1.1.1 / tls://1.1.1.1 / https://1.1.1.1/dns-query")
+                            .mono()
+                            .clearable()
+                            .aria_label(tr(lang, "DNS 服务器", "DNS server"))
+                            .w_fill()
+                            .changed();
+                        let add_clicked = ui
+                            .button(tr(lang, "添加", "Add"))
+                            .icon(IconName::Plus)
+                            .clicked();
+                        if add_clicked {
+                            match (
+                                normalize_dns_domain_pattern(&domain_rule_domain),
+                                parse_dns_domain_rule_server(&domain_rule_server),
+                            ) {
+                                (Err(key), _) | (_, Err(key)) => {
+                                    domain_rule_err =
+                                        Some(domain_rule_error_label(lang, key).to_string());
+                                }
+                                (Ok((_, _, canonical)), Ok(server)) => {
+                                    let mut next = domain_rules.clone();
+                                    next.push(DnsDomainRule {
+                                        domain: canonical,
+                                        server,
+                                    });
+                                    match normalize_dns_domain_rules(&next) {
+                                        Ok(normalized) => {
+                                            domain_rules = normalized;
+                                            domain_rule_domain.clear();
+                                            domain_rule_server.clear();
+                                            domain_rule_err = None;
+                                        }
+                                        Err(_) => {
+                                            domain_rule_err = Some(
+                                                tr(
+                                                    lang,
+                                                    "最多 64 条规则",
+                                                    "At most 64 rules are allowed",
+                                                )
+                                                .to_string(),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        } else if domain_changed || server_changed {
+                            domain_rule_err = None;
+                        }
+                    });
+                if let Some(error) = domain_rule_err.clone() {
+                    let danger = ui.theme().danger;
+                    ui.text(error).text_sm().text_color(danger);
+                }
+            });
+            ui.separator();
+            ui.column().gap(4).w_fill().children(|ui| {
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .gap(8)
+                    .flex_wrap()
+                    .children(|ui| {
+                        ui.text(tr(lang, "DNS 缓存", "DNS cache")).font_semibold();
+                        info_tip(
+                            ui,
+                            tr(lang, "缓存清除说明", "Cache clear details"),
+                            tr(
+                                lang,
+                                "清理 Core 内存 DNS 缓存与持久 FakeIP/规则集缓存。TUN 运行时会标记并在停止或下次启动前清理；不会清除 Windows 系统 DNS 缓存或其他应用的缓存。",
+                                "Clears the Core in-memory DNS cache and persistent FakeIP/rule-set cache. While TUN runs, clearing is deferred until it stops or before the next start; it does not clear the Windows system DNS cache or other apps' caches.",
+                            ),
+                        );
+                        ui.spacer();
+                        let clicked = if cache_busy {
+                            ui.button(tr(lang, "清除 DNS 缓存", "Clear DNS cache"))
+                                .ghost()
+                                .icon(IconName::Refresh)
+                                .loading(true)
+                                .clicked()
+                        } else {
+                            ui.button(tr(lang, "清除 DNS 缓存", "Clear DNS cache"))
+                                .ghost()
+                                .icon(IconName::Refresh)
+                                .clicked()
+                        };
+                        if clicked {
+                            actions.push(SettingsAction::ClearDnsCache);
+                        }
+                    });
+                if let Some(error) = cache_err.clone() {
+                    alert_error(
+                        ui,
+                        lang,
+                        "清除 DNS 缓存失败",
+                        "Failed to clear DNS cache",
+                        &error,
+                    );
+                }
+                if let Some(result) = cache_result.clone() {
+                    let text = format_dns_cache_clear_result(lang, &result);
+                    status_text(ui, Tone::Success, &text);
+                }
+            });
         });
+        draft.dns_mode = dns_mode;
         draft.dns_policy = dns_policy;
         draft.dns_egress_mode = dns_egress_mode;
         draft.dns_server = dns_server;
+        draft.dns_domain_rules = domain_rules;
 
         // Confirmation dialogs.
         if ui
@@ -1413,6 +2033,9 @@ impl UiApp {
         self.doh_servers_text = doh_servers_text;
         self.dot_servers_text = dot_servers_text;
         self.dns_adapter_id_text = dns_adapter_id_text;
+        self.dns_domain_rule_domain = domain_rule_domain;
+        self.dns_domain_rule_server = domain_rule_server;
+        self.dns_domain_rule_err = domain_rule_err;
 
         for action in actions {
             match action {
@@ -1442,6 +2065,14 @@ impl UiApp {
                 }
                 SettingsAction::RollbackLegacy => {
                     self.start_op(OpTag::SettingsRollbackLegacy);
+                }
+                SettingsAction::ClearDnsCache => {
+                    if self.connected() {
+                        self.dns_cache_result = None;
+                        self.dns_cache_err = None;
+                        self.dns_cache_busy = true;
+                        self.start_op(OpTag::DnsClearCache);
+                    }
                 }
             }
         }
@@ -3101,6 +3732,193 @@ mod tests {
         assert!(validate_settings_draft(&egress).is_ok());
         egress.dns_egress_mode = "bogus".into();
         assert!(validate_settings_draft(&egress).is_err());
+    }
+
+    #[test]
+    fn settings_validator_checks_dns_mode_and_domain_rules() {
+        let mut settings = valid_settings();
+        assert!(validate_settings_draft(&settings).is_ok());
+        settings.dns_mode = "redir-host".into();
+        assert!(validate_settings_draft(&settings).is_ok());
+        settings.dns_mode = "bogus".into();
+        assert!(validate_settings_draft(&settings).is_err());
+        settings.dns_mode = "fakeip".into();
+
+        let raw = vec![
+            DnsDomainRule {
+                domain: "example.com".into(),
+                server: "1.1.1.1".into(),
+            },
+            DnsDomainRule {
+                domain: " cn ".into(),
+                server: "223.5.5.5".into(),
+            },
+            DnsDomainRule {
+                domain: "sub.example.com".into(),
+                server: "tls://1.1.1.1".into(),
+            },
+            DnsDomainRule {
+                domain: "EXAMPLE.com.".into(),
+                server: "8.8.8.8".into(),
+            },
+            DnsDomainRule {
+                domain: "*.example.com".into(),
+                server: "https://1.1.1.1".into(),
+            },
+            DnsDomainRule {
+                domain: "dot.example.com".into(),
+                server: "tcp://[2606:4700:4700::1111]:5353".into(),
+            },
+        ];
+        let normalized = normalize_dns_domain_rules(&raw).expect("valid rules");
+        let domains: Vec<&str> = normalized.iter().map(|r| r.domain.as_str()).collect();
+        assert_eq!(
+            domains,
+            vec![
+                "sub.example.com",
+                "dot.example.com",
+                "example.com",
+                "*.example.com",
+                "*.cn"
+            ]
+        );
+        assert_eq!(normalized[2].server, "8.8.8.8");
+        assert_eq!(normalized[0].server, "tls://1.1.1.1");
+        assert_eq!(normalized[3].server, "https://1.1.1.1/dns-query");
+        assert_eq!(normalized[1].server, "tcp://[2606:4700:4700::1111]:5353");
+
+        for (domain, server) in [
+            ("", "1.1.1.1"),
+            ("*example.com", "1.1.1.1"),
+            ("a.*.example.com", "1.1.1.1"),
+            ("2606:4700:4700::1111", "1.1.1.1"),
+            ("bad/domain", "1.1.1.1"),
+            ("example.com", ""),
+            ("example.com", "tls://dns.google"),
+            ("example.com", "0.0.0.0"),
+            ("example.com", "1.1.1.1:99999"),
+            ("example.com", "https://1.1.1.1:bad/dns-query"),
+            ("example.com", "tls://1.1.1.1/path"),
+            ("example.com", "ftp://1.1.1.1"),
+        ] {
+            let rules = vec![DnsDomainRule {
+                domain: domain.into(),
+                server: server.into(),
+            }];
+            assert!(
+                normalize_dns_domain_rules(&rules).is_err(),
+                "{domain} -> {server} should be rejected"
+            );
+        }
+        for (input, expected) in [
+            ("1.1.1.1", "1.1.1.1"),
+            ("1.1.1.1:53", "1.1.1.1"),
+            ("1.1.1.1:5353", "1.1.1.1:5353"),
+            ("[2606:4700:4700::1111]", "2606:4700:4700::1111"),
+            ("tcp://1.1.1.1:53", "tcp://1.1.1.1"),
+            ("tls://1.1.1.1:853", "tls://1.1.1.1"),
+            ("https://1.1.1.1:443/dns-query", "https://1.1.1.1/dns-query"),
+            ("https://1.1.1.1/query?x=1", "https://1.1.1.1/query?x=1"),
+            ("udp://1.1.1.1", "1.1.1.1"),
+        ] {
+            assert_eq!(
+                parse_dns_domain_rule_server(input).unwrap(),
+                expected,
+                "{input}"
+            );
+        }
+
+        let mut too_many: Vec<DnsDomainRule> = (0..MAX_DNS_DOMAIN_RULES)
+            .map(|i| DnsDomainRule {
+                domain: "d".to_string() + &i.to_string() + ".example.com",
+                server: "1.1.1.1".into(),
+            })
+            .collect();
+        assert!(normalize_dns_domain_rules(&too_many).is_ok());
+        too_many.push(DnsDomainRule {
+            domain: "extra.example.com".into(),
+            server: "1.1.1.1".into(),
+        });
+        assert!(normalize_dns_domain_rules(&too_many).is_err());
+        settings.dns_domain_rules = normalized;
+        assert!(validate_settings_draft(&settings).is_ok());
+        settings.dns_domain_rules = vec![DnsDomainRule {
+            domain: "bad/domain".into(),
+            server: "1.1.1.1".into(),
+        }];
+        assert!(validate_settings_draft(&settings).is_err());
+
+        let mut wrong_mode = valid_settings();
+        wrong_mode.dns_mode = "bogus".into();
+        assert!(crate::settings_dirty_fields(&valid_settings(), &wrong_mode).contains(&"dns_mode"));
+        let mut with_rules = valid_settings();
+        with_rules.dns_domain_rules = vec![DnsDomainRule {
+            domain: "example.com".into(),
+            server: "1.1.1.1:53".into(),
+        }];
+        let mut base_rules = valid_settings();
+        base_rules.dns_domain_rules = vec![DnsDomainRule {
+            domain: "example.com".into(),
+            server: "1.1.1.1".into(),
+        }];
+        assert!(crate::settings_dirty_fields(&base_rules, &with_rules).is_empty());
+        with_rules.dns_domain_rules[0].server = "8.8.8.8".into();
+        assert!(
+            crate::settings_dirty_fields(&base_rules, &with_rules).contains(&"dns_domain_rules")
+        );
+        let mut merged = valid_settings();
+        crate::copy_settings_field(&mut merged, &wrong_mode, "dns_mode");
+        assert_eq!(merged.dns_mode, "bogus");
+        let mut merged_rules = valid_settings();
+        crate::copy_settings_field(&mut merged_rules, &with_rules, "dns_domain_rules");
+        assert_eq!(merged_rules.dns_domain_rules[0].server, "8.8.8.8");
+    }
+
+    #[test]
+    fn dns_cache_clear_result_formatting() {
+        use crate::models::DNSCacheClearResult;
+        let pending = DNSCacheClearResult {
+            memory_cleared: 3,
+            persistent_cleared: false,
+            persistent_pending: true,
+            tun_running: true,
+        };
+        assert_eq!(
+            format_dns_cache_clear_result(Lang::Zh, &pending),
+            "内存缓存已清除；持久缓存将在停止 TUN 后清理"
+        );
+        assert_eq!(
+            format_dns_cache_clear_result(Lang::En, &pending),
+            "Memory cache cleared; persistent cache will be removed after TUN stops"
+        );
+        let cleared = DNSCacheClearResult {
+            memory_cleared: 5,
+            persistent_cleared: true,
+            persistent_pending: false,
+            tun_running: false,
+        };
+        assert_eq!(
+            format_dns_cache_clear_result(Lang::Zh, &cleared),
+            "已清除 5 条内存缓存，持久缓存已清理"
+        );
+        assert_eq!(
+            format_dns_cache_clear_result(Lang::En, &cleared),
+            "Cleared 5 memory entries; persistent cache deleted"
+        );
+        let memory_only = DNSCacheClearResult {
+            memory_cleared: 2,
+            persistent_cleared: false,
+            persistent_pending: false,
+            tun_running: false,
+        };
+        assert_eq!(
+            format_dns_cache_clear_result(Lang::Zh, &memory_only),
+            "已清除 2 条内存缓存"
+        );
+        assert_eq!(
+            format_dns_cache_clear_result(Lang::En, &memory_only),
+            "Cleared 2 memory cache entries"
+        );
     }
 
     #[test]

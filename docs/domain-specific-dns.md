@@ -93,5 +93,5 @@
 
 ## 未验证项与后续
 
-- CPUI 设置页 UI（`ui/crates/linkpilot-ui/**`、`ui/Cargo.lock`、`desktop/frontend`）按任务边界未修改：规则编辑列表、输入校验提示、草稿/脏字段/保存/放弃/重载、截图矩阵与资源测量仍待 UI 集成。
+- CPUI 设置页（`ui/crates/linkpilot-ui/src/{main,pages_prefs,models}.rs`）已集成：FakeIP / Redir-Host 选择、域名指定 DNS 规则列表（添加、删除、同域去重、最具体优先排序、简短本地校验错误、草稿/脏字段/保存/放弃/重载）以及 DNS 缓存清除操作与结果提示；完整说明见 `docs/cpui-dns-features.md`。截图矩阵与资源测量未在本轮重跑。
 - 真实 TUN 下的域名解析与分流、真实 DoT/DoH/UDP 上游、系统 DNS `off`/`system` 场景、Windows 网卡/路由/WFP 交互需在本地桌面或隔离实机人工验收；本轮仅在云主机上使用临时目录、mock、回环与 bundled sing-box `check`/回环进程验证。

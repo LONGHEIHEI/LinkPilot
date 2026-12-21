@@ -308,6 +308,15 @@ pub struct TunPreflightSnapshot {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
+pub struct DNSCacheClearResult {
+    pub memory_cleared: i64,
+    pub persistent_cleared: bool,
+    pub persistent_pending: bool,
+    pub tun_running: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct WFPRepairResult {
     pub elevated: bool,
     pub bfe_running: bool,

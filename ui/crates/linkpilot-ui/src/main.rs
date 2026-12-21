@@ -587,6 +587,7 @@ enum OpTag {
         adapter_ids: Vec<String>,
     },
     WfpRepair,
+    DnsClearCache,
     AppearanceUpdate {
         payload: String,
     },
@@ -671,6 +672,7 @@ impl OpTag {
             OpTag::MtuRestore { .. } => "mtu.restore",
             OpTag::TunPreflight { .. } => "tun.preflight",
             OpTag::WfpRepair => "wfp.repair",
+            OpTag::DnsClearCache => "dns.clearCache",
             OpTag::AppearanceUpdate { .. } => "appearance.update",
             OpTag::AppearanceImportWallpaper { .. } => "appearance.importWallpaper",
             OpTag::UpdaterCheck => "updater.check",
@@ -1012,6 +1014,7 @@ fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcError> {
         OpTag::MtuRestore { adapter_id } => client.mtu_restore(adapter_id),
         OpTag::TunPreflight { adapter_ids } => client.tun_preflight(adapter_ids),
         OpTag::WfpRepair => client.wfp_repair(),
+        OpTag::DnsClearCache => client.dns_clear_cache(),
         OpTag::AppearanceUpdate { payload } => {
             enc("appearance.update", client.appearance_update(payload))
         }
@@ -1054,6 +1057,8 @@ pub(crate) const SETTINGS_FIELDS: &[&str] = &[
     "system_proxy_takeover",
     "strict_route",
     "tun_stack",
+    "dns_mode",
+    "dns_domain_rules",
     "force_tun_connectivity_bypass",
     "blocked_domain_bypass",
     "blocked_domain_expiry",
@@ -1114,6 +1119,14 @@ pub(crate) fn settings_dirty_fields(old: &AppSettings, draft: &AppSettings) -> V
     if old.tun_stack != draft.tun_stack {
         out.push("tun_stack");
     }
+    if old.dns_mode != draft.dns_mode {
+        out.push("dns_mode");
+    }
+    if crate::pages_prefs::canonical_dns_domain_rules_for_compare(&old.dns_domain_rules)
+        != crate::pages_prefs::canonical_dns_domain_rules_for_compare(&draft.dns_domain_rules)
+    {
+        out.push("dns_domain_rules");
+    }
     if old.force_tun_connectivity_bypass != draft.force_tun_connectivity_bypass {
         out.push("force_tun_connectivity_bypass");
     }
@@ -1168,6 +1181,8 @@ pub(crate) fn copy_settings_field(draft: &mut AppSettings, source: &AppSettings,
         "system_proxy_takeover" => draft.system_proxy_takeover = source.system_proxy_takeover,
         "strict_route" => draft.strict_route = source.strict_route,
         "tun_stack" => draft.tun_stack = source.tun_stack.clone(),
+        "dns_mode" => draft.dns_mode = source.dns_mode.clone(),
+        "dns_domain_rules" => draft.dns_domain_rules = source.dns_domain_rules.clone(),
         "force_tun_connectivity_bypass" => {
             draft.force_tun_connectivity_bypass = source.force_tun_connectivity_bypass
         }
@@ -1285,6 +1300,12 @@ pub(crate) struct UiApp {
     tun_err: Option<String>,
     wfp_result: Option<WFPRepairResult>,
     wfp_err: Option<String>,
+    dns_cache_result: Option<DNSCacheClearResult>,
+    dns_cache_err: Option<String>,
+    dns_cache_busy: bool,
+    dns_domain_rule_domain: String,
+    dns_domain_rule_server: String,
+    dns_domain_rule_err: Option<String>,
     appearance: Option<AppearanceDocument>,
     appearance_err: Option<String>,
     appearance_base: Value,
@@ -1489,6 +1510,12 @@ impl UiApp {
             tun_err: None,
             wfp_result: None,
             wfp_err: None,
+            dns_cache_result: None,
+            dns_cache_err: None,
+            dns_cache_busy: false,
+            dns_domain_rule_domain: String::new(),
+            dns_domain_rule_server: String::new(),
+            dns_domain_rule_err: None,
             appearance: None,
             appearance_err: None,
             appearance_base: json!({}),
@@ -1596,6 +1623,12 @@ impl UiApp {
         self.tun_err = None;
         self.wfp_result = None;
         self.wfp_err = None;
+        self.dns_cache_result = None;
+        self.dns_cache_err = None;
+        self.dns_cache_busy = false;
+        self.dns_domain_rule_domain.clear();
+        self.dns_domain_rule_server.clear();
+        self.dns_domain_rule_err = None;
         self.appearance = None;
         self.appearance_err = None;
         self.appearance_preview = None;
@@ -1830,6 +1863,9 @@ impl UiApp {
         self.doh_servers_text = normalize_list(&draft.doh_servers).join(", ");
         self.dot_servers_text = normalize_list(&draft.dot_servers).join(", ");
         self.dns_adapter_id_text = draft.dns_adapter_id.clone().unwrap_or_default();
+        self.dns_domain_rule_domain.clear();
+        self.dns_domain_rule_server.clear();
+        self.dns_domain_rule_err = None;
     }
 
     fn sync_settings_texts_to_draft(&mut self) -> Result<(), String> {
@@ -4919,6 +4955,29 @@ impl UiApp {
                     self.toast_error(error);
                 }
             },
+            OpTag::DnsClearCache => {
+                self.dns_cache_busy = false;
+                match decode_reply::<DNSCacheClearResult>(result) {
+                    Ok(cleared) => {
+                        let pending = cleared.persistent_pending;
+                        self.dns_cache_result = Some(cleared);
+                        self.dns_cache_err = None;
+                        if pending {
+                            self.info_toast(
+                                "DNS 缓存已清除；持久缓存将在 TUN 停止后清理",
+                                "DNS cache cleared; persistent cache will be removed after TUN stops",
+                            );
+                        } else {
+                            self.ok_toast("DNS 缓存已清除", "DNS cache cleared");
+                        }
+                    }
+                    Err(error) => {
+                        self.dns_cache_err = Some(error.clone());
+                        self.dns_cache_result = None;
+                        self.toast_error(error);
+                    }
+                }
+            }
             OpTag::AppearanceUpdate { .. } => {
                 match decode_reply::<String>(result) {
                     Ok(payload) => match self.apply_appearance_payload(&payload) {

@@ -60,6 +60,16 @@ Status: parity landed.
 | Entry table + pagination 100 rows/page | done |
 | Delete confirmation dialog | done |
 
+## Owner-requested DNS features
+
+| Feature | CPUI status |
+| --- | --- |
+| Clear DNS cache button + result/error line in Settings → DNS | done |
+| Proxy DNS mode (`FakeIP` / `Redir-Host`) select in Settings → DNS | done |
+| Domain-specific DNS rule list + add row + delete + validation | done |
+| New settings fields in dirty/save/discard/reload flow | done |
+| Visual screenshots of updated Settings page | not yet run |
+
 ## Remaining pages (next batches)
 
 Not yet audited in depth against legacy; each needs the same feature table and
