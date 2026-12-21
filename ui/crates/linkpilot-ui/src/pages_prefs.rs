@@ -19,9 +19,10 @@ use serde_json::{json, Value};
 use crate::appearance::AppearanceVisual;
 use crate::design::{
     about_qr_text_width, action_row_end, appearance_material_columns, appearance_preview_card,
-    danger_button_theme, disabled_button_theme, excerpt, group_surface, info_tip, meta_pair,
-    notice, notice_auto, notice_with_detail, page_header_with, section_header, status_text,
-    ABOUT_QR_GAP, ABOUT_QR_SIZE, SUMMARY_MAX_CHARS,
+    button_group, danger_button_theme, disabled_button_theme, excerpt, group_surface, info_tip,
+    meta_pair, notice, notice_auto, notice_with_detail, page_header_with, section_header,
+    settings_switch_columns, split_row, status_text, ABOUT_QR_GAP, ABOUT_QR_SIZE,
+    SUMMARY_MAX_CHARS,
 };
 use crate::dwm::WindowMaterial;
 use crate::pages::{alert_error, field_label, loading_row};
@@ -1099,39 +1100,41 @@ impl UiApp {
                 "Preferences, appearance and network",
             ),
             |ui| {
-                if ui
-                    .button(tr(lang, "保存设置", "Save settings"))
-                    .primary()
-                    .icon(IconName::Save)
-                    .clicked()
-                {
-                    header_actions.push(SettingsAction::Save);
-                }
-                if ui
-                    .button(tr(lang, "重新加载", "Reload"))
-                    .ghost()
-                    .icon(IconName::Refresh)
-                    .clicked()
-                {
-                    header_actions.push(SettingsAction::Reload);
-                }
-                let discard_clicked = if header_dirty {
-                    ui.button(tr(lang, "放弃更改", "Discard changes"))
-                        .ghost()
-                        .icon(IconName::RotateCcw)
+                button_group(ui, |ui| {
+                    if ui
+                        .button(tr(lang, "保存设置", "Save settings"))
+                        .primary()
+                        .icon(IconName::Save)
                         .clicked()
-                } else {
-                    ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                    {
+                        header_actions.push(SettingsAction::Save);
+                    }
+                    if ui
+                        .button(tr(lang, "重新加载", "Reload"))
+                        .ghost()
+                        .icon(IconName::Refresh)
+                        .clicked()
+                    {
+                        header_actions.push(SettingsAction::Reload);
+                    }
+                    let discard_clicked = if header_dirty {
                         ui.button(tr(lang, "放弃更改", "Discard changes"))
                             .ghost()
                             .icon(IconName::RotateCcw)
-                            .disabled(true)
                             .clicked()
-                    })
-                };
-                if discard_clicked {
-                    ui.open_dialog("confirm-settings-discard");
-                }
+                    } else {
+                        ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                            ui.button(tr(lang, "放弃更改", "Discard changes"))
+                                .ghost()
+                                .icon(IconName::RotateCcw)
+                                .disabled(true)
+                                .clicked()
+                        })
+                    };
+                    if discard_clicked {
+                        ui.open_dialog("confirm-settings-discard");
+                    }
+                });
             },
         );
         let Some(snapshot) = self.settings.clone() else {
@@ -1232,28 +1235,53 @@ impl UiApp {
             if snapshot.migration.legacy_found {
                 ui.separator();
                 ui.column().w_fill().gap(4).children(|ui| {
-                    ui.row()
-                        .w_fill()
-                        .items_center()
-                        .gap(8)
-                        .flex_wrap()
-                        .children(|ui| {
-                            ui.text(tr(lang, "旧版配置迁移", "Legacy configuration migration"))
-                                .font_semibold();
-                            status_text(
-                                ui,
-                                if snapshot.migration.applied {
-                                    Tone::Success
-                                } else {
-                                    Tone::Warning
-                                },
-                                if snapshot.migration.applied {
-                                    tr(lang, "已迁移", "Migrated")
-                                } else {
-                                    tr(lang, "待迁移", "Pending")
-                                },
-                            );
+                    split_row(ui, |ui| {
+                        ui.row()
+                            .w_fill()
+                            .items_center()
+                            .gap(8)
+                            .flex_wrap()
+                            .children(|ui| {
+                                ui.text(tr(lang, "旧版配置迁移", "Legacy configuration migration"))
+                                    .font_semibold();
+                                status_text(
+                                    ui,
+                                    if snapshot.migration.applied {
+                                        Tone::Success
+                                    } else {
+                                        Tone::Warning
+                                    },
+                                    if snapshot.migration.applied {
+                                        tr(lang, "已迁移", "Migrated")
+                                    } else {
+                                        tr(lang, "待迁移", "Pending")
+                                    },
+                                );
+                            });
+                        button_group(ui, |ui| {
+                            if snapshot.migration.applied {
+                                if ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
+                                    ui.button(tr(
+                                        lang,
+                                        "回滚旧版迁移",
+                                        "Roll back legacy migration",
+                                    ))
+                                    .danger()
+                                    .icon(IconName::RotateCcw)
+                                    .clicked()
+                                }) {
+                                    ui.open_dialog("confirm-settings-rollback");
+                                }
+                            } else if ui
+                                .button(tr(lang, "迁移旧版配置", "Migrate legacy configuration"))
+                                .primary()
+                                .icon(IconName::Check)
+                                .clicked()
+                            {
+                                ui.open_dialog("confirm-settings-migrate");
+                            }
                         });
+                    });
                     if !snapshot.migration.message.is_empty() {
                         notice_auto(ui, lang, Tone::Neutral, None, &snapshot.migration.message);
                     }
@@ -1268,23 +1296,6 @@ impl UiApp {
                         if !path.is_empty() {
                             kv_mono(ui, tr(lang, "备份文件", "Backup file"), path);
                         }
-                    }
-                    if snapshot.migration.applied {
-                        if ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
-                            ui.button(tr(lang, "回滚旧版迁移", "Roll back legacy migration"))
-                                .danger()
-                                .icon(IconName::RotateCcw)
-                                .clicked()
-                        }) {
-                            ui.open_dialog("confirm-settings-rollback");
-                        }
-                    } else if ui
-                        .button(tr(lang, "迁移旧版配置", "Migrate legacy configuration"))
-                        .primary()
-                        .icon(IconName::Check)
-                        .clicked()
-                    {
-                        ui.open_dialog("confirm-settings-migrate");
                     }
                 });
             }
@@ -1313,48 +1324,43 @@ impl UiApp {
             )),
         );
         group_surface(ui, |ui| {
-            ui.row()
-                .w_fill()
-                .gap(10)
-                .items_end()
-                .flex_wrap()
-                .children(|ui| {
-                    ui.column().gap(4).w(190.0).children(|ui| {
-                        field_label(ui, tr(lang, "界面语言", "Interface language"));
-                        if ui
-                            .select(&mut language, &language_options)
-                            .w_fill()
-                            .changed()
-                        {
-                            actions_changed_marker();
-                        }
-                    });
-                    ui.column().gap(4).w(190.0).children(|ui| {
-                        field_label(ui, tr(lang, "更新渠道", "Update channel"));
-                        if ui
-                            .select(&mut update_channel, &channel_options)
-                            .w_fill()
-                            .changed()
-                        {
-                            channel_changed = true;
-                        }
-                    });
-                    ui.column().gap(4).w(300.0).children(|ui| {
-                        field_label(ui, tr(lang, "默认出口", "Default outbound"));
-                        ui.text_input(&mut default_outbound)
-                            .placeholder("aggregation / direct / reject / nic_ethernet")
-                            .mono()
-                            .clearable()
-                            .tooltip(tr(
-                                lang,
-                                "默认出口支持 aggregation、direct、reject 或 nic_* 网卡出口。",
-                                "Default outbound accepts aggregation, direct, reject or a nic_* adapter id.",
-                            ))
-                            .w_fill();
-                    });
+            ui.grid_cols(3).w_fill().gap(10).children(|ui| {
+                ui.column().gap(4).children(|ui| {
+                    field_label(ui, tr(lang, "界面语言", "Interface language"));
+                    if ui
+                        .select(&mut language, &language_options)
+                        .w_fill()
+                        .changed()
+                    {
+                        actions_changed_marker();
+                    }
                 });
+                ui.column().gap(4).children(|ui| {
+                    field_label(ui, tr(lang, "更新渠道", "Update channel"));
+                    if ui
+                        .select(&mut update_channel, &channel_options)
+                        .w_fill()
+                        .changed()
+                    {
+                        channel_changed = true;
+                    }
+                });
+                ui.column().gap(4).children(|ui| {
+                    field_label(ui, tr(lang, "默认出口", "Default outbound"));
+                    ui.text_input(&mut default_outbound)
+                        .placeholder("aggregation / direct / reject / nic_ethernet")
+                        .mono()
+                        .clearable()
+                        .tooltip(tr(
+                            lang,
+                            "默认出口支持 aggregation、direct、reject 或 nic_* 网卡出口。",
+                            "Default outbound accepts aggregation, direct, reject or a nic_* adapter id.",
+                        ))
+                        .w_fill();
+                });
+            });
             ui.separator();
-            ui.column().gap(6).w_fill().children(|ui| {
+            ui.grid_cols(2).w_fill().gap(10).children(|ui| {
                 let _ = ui
                     .switch(
                         &mut close_to_tray,
@@ -1456,46 +1462,50 @@ impl UiApp {
                         ),
                     );
                 });
-            ui.column().gap(6).w_fill().children(|ui| {
-                if ui
-                    .switch(
-                        &mut autostart_toggle,
-                        tr(lang, "开机自动启动 LinkPilot", "Start LinkPilot at sign-in"),
-                    )
-                    .changed()
-                {
-                    actions.push(SettingsAction::SetAutostart(autostart_toggle));
-                }
-                let autostart_dependency = tr(
-                    lang,
-                    "自动启动引擎依赖开机自启；自动连接 Wi-Fi 需同时开启开机自启与自动启动引擎。",
-                    "Auto-starting the engine requires autostart; auto-connect Wi-Fi needs both autostart and engine auto-start.",
-                );
-                if ui
-                    .switch(
-                        &mut engine_toggle,
-                        tr(
-                            lang,
-                            "开机后自动启动引擎",
-                            "Start engine automatically at sign-in",
-                        ),
-                    )
-                    .tooltip(autostart_dependency)
-                    .disabled(!autostart_configured && !autostart_toggle)
-                    .changed()
-                {
-                    actions.push(SettingsAction::SetAutoStartEngine(engine_toggle));
-                }
-                if ui
-                    .switch(
-                        &mut auto_connect_wifi,
-                        tr(lang, "自动连接 Wi-Fi 网卡", "Auto-connect Wi-Fi adapters"),
-                    )
-                    .tooltip(autostart_dependency)
-                    .disabled(!auto_connect_allowed)
-                    .changed()
-                {}
-            });
+            let switch_columns = settings_switch_columns(ui.available_width());
+            ui.grid_cols(switch_columns)
+                .w_fill()
+                .gap(10)
+                .children(|ui| {
+                    if ui
+                        .switch(
+                            &mut autostart_toggle,
+                            tr(lang, "开机自动启动 LinkPilot", "Start LinkPilot at sign-in"),
+                        )
+                        .changed()
+                    {
+                        actions.push(SettingsAction::SetAutostart(autostart_toggle));
+                    }
+                    let autostart_dependency = tr(
+                        lang,
+                        "自动启动引擎依赖开机自启；自动连接 Wi-Fi 需同时开启开机自启与自动启动引擎。",
+                        "Auto-starting the engine requires autostart; auto-connect Wi-Fi needs both autostart and engine auto-start.",
+                    );
+                    if ui
+                        .switch(
+                            &mut engine_toggle,
+                            tr(
+                                lang,
+                                "开机后自动启动引擎",
+                                "Start engine automatically at sign-in",
+                            ),
+                        )
+                        .tooltip(autostart_dependency)
+                        .disabled(!autostart_configured && !autostart_toggle)
+                        .changed()
+                    {
+                        actions.push(SettingsAction::SetAutoStartEngine(engine_toggle));
+                    }
+                    if ui
+                        .switch(
+                            &mut auto_connect_wifi,
+                            tr(lang, "自动连接 Wi-Fi 网卡", "Auto-connect Wi-Fi adapters"),
+                        )
+                        .tooltip(autostart_dependency)
+                        .disabled(!auto_connect_allowed)
+                        .changed()
+                    {}
+                });
         });
         draft.auto_connect_wifi = auto_connect_wifi;
 
@@ -1523,77 +1533,76 @@ impl UiApp {
             )),
         );
         group_surface(ui, |ui| {
-            ui.row()
+            ui.grid_cols(3).w_fill().gap(10).children(|ui| {
+                ui.column().gap(4).children(|ui| {
+                    field_label(
+                        ui,
+                        tr(lang, "SOCKS5 端口 (1-65534)", "SOCKS5 port (1-65534)"),
+                    );
+                    ui.text_input(&mut socks_text)
+                        .placeholder("10800")
+                        .mono()
+                        .clearable()
+                        .w_fill();
+                });
+                ui.column().gap(4).children(|ui| {
+                    field_label(ui, tr(lang, "HTTP 端口 (1-65534)", "HTTP port (1-65534)"));
+                    ui.text_input(&mut http_text)
+                        .placeholder("10801")
+                        .mono()
+                        .clearable()
+                        .w_fill();
+                });
+                ui.column().gap(4).children(|ui| {
+                    field_label(ui, tr(lang, "TUN 协议栈", "TUN stack"));
+                    let _ = ui
+                        .select(&mut tun_stack, &tun_options)
+                        .tooltip(tr(
+                            lang,
+                            "启动或切换模式时可能需要重启引擎。",
+                            "Starting or switching modes may require an engine restart.",
+                        ))
+                        .w_fill()
+                        .changed();
+                });
+            });
+            ui.separator();
+            let switch_columns = settings_switch_columns(ui.available_width());
+            ui.grid_cols(switch_columns)
                 .w_fill()
                 .gap(10)
-                .items_end()
-                .flex_wrap()
                 .children(|ui| {
-                    ui.column().gap(4).w(170.0).children(|ui| {
-                        field_label(
-                            ui,
-                            tr(lang, "SOCKS5 端口 (1-65534)", "SOCKS5 port (1-65534)"),
-                        );
-                        ui.text_input(&mut socks_text)
-                            .placeholder("10800")
-                            .mono()
-                            .clearable()
-                            .w_fill();
-                    });
-                    ui.column().gap(4).w(170.0).children(|ui| {
-                        field_label(ui, tr(lang, "HTTP 端口 (1-65534)", "HTTP port (1-65534)"));
-                        ui.text_input(&mut http_text)
-                            .placeholder("10801")
-                            .mono()
-                            .clearable()
-                            .w_fill();
-                    });
-                    ui.column().gap(4).w(190.0).children(|ui| {
-                        field_label(ui, tr(lang, "TUN 协议栈", "TUN stack"));
-                        let _ = ui
-                            .select(&mut tun_stack, &tun_options)
-                            .tooltip(tr(
-                                lang,
-                                "启动或切换模式时可能需要重启引擎。",
-                                "Starting or switching modes may require an engine restart.",
-                            ))
-                            .w_fill()
-                            .changed();
-                    });
+                    let _ = ui
+                        .switch(
+                            &mut system_proxy_takeover,
+                            tr(lang, "接管系统代理", "Take over system proxy"),
+                        )
+                        .changed();
+                    let _ = ui
+                        .switch(
+                            &mut strict_route,
+                            tr(lang, "启用严格路由", "Enable strict route"),
+                        )
+                        .changed();
+                    let _ = ui
+                        .switch(
+                            &mut force_tun_connectivity_bypass,
+                            tr(lang, "强制 TUN 连通性绕过", "Force TUN connectivity bypass"),
+                        )
+                        .changed();
+                    let _ = ui
+                        .switch(
+                            &mut blocked_domain_bypass,
+                            tr(lang, "拦截域名绕过规则", "Blocked-domain bypass"),
+                        )
+                        .changed();
+                    let _ = ui
+                        .switch(
+                            &mut blocked_domain_expiry,
+                            tr(lang, "拦截域名使用过期时间", "Blocked-domain expiry"),
+                        )
+                        .changed();
                 });
-            ui.separator();
-            ui.column().gap(6).w_fill().children(|ui| {
-                let _ = ui
-                    .switch(
-                        &mut system_proxy_takeover,
-                        tr(lang, "接管系统代理", "Take over system proxy"),
-                    )
-                    .changed();
-                let _ = ui
-                    .switch(
-                        &mut strict_route,
-                        tr(lang, "启用严格路由", "Enable strict route"),
-                    )
-                    .changed();
-                let _ = ui
-                    .switch(
-                        &mut force_tun_connectivity_bypass,
-                        tr(lang, "强制 TUN 连通性绕过", "Force TUN connectivity bypass"),
-                    )
-                    .changed();
-                let _ = ui
-                    .switch(
-                        &mut blocked_domain_bypass,
-                        tr(lang, "拦截域名绕过规则", "Blocked-domain bypass"),
-                    )
-                    .changed();
-                let _ = ui
-                    .switch(
-                        &mut blocked_domain_expiry,
-                        tr(lang, "拦截域名使用过期时间", "Blocked-domain expiry"),
-                    )
-                    .changed();
-            });
             ui.text(tr(lang, "保存后生效。", "Applies after saving."))
                 .text_sm()
                 .muted();
@@ -4254,5 +4263,56 @@ mod tests {
         ] {
             assert!(dns.contains(marker), "DNS page is missing {marker}");
         }
+    }
+
+    #[test]
+    fn settings_layout_groups_switches_and_inlines_migration_action() {
+        let src = include_str!("pages_prefs.rs");
+        let settings_start = src.find("pub(crate) fn page_settings").unwrap();
+        let dns_section = src.find("// DNS page").unwrap();
+        let settings = &src[settings_start..dns_section];
+
+        // Switches live in responsive multi-column grids instead of one-per-row
+        // vertical stacks.
+        assert_eq!(
+            settings.matches(".switch(").count(),
+            10,
+            "Settings should keep all ten switches"
+        );
+        assert!(
+            !settings.contains(".column().gap(6).w_fill()"),
+            "Settings still stacks controls in a vertical one-per-row column"
+        );
+        assert!(settings.contains("ui.grid_cols(2).w_fill().gap(10)"));
+        assert_eq!(
+            settings
+                .matches("settings_switch_columns(ui.available_width())")
+                .count(),
+            2,
+            "Startup and Network switches should both use the responsive switch grid"
+        );
+        assert_eq!(
+            settings.matches("ui.grid_cols(switch_columns)").count(),
+            2,
+            "Startup and Network switches should render through the grid"
+        );
+
+        // The legacy migration action shares the title/status row instead of
+        // sitting on an orphan row below the legacy/backup file metadata.
+        assert!(settings.contains("split_row(ui, |ui| {"));
+        let legacy_file = settings.find("旧版文件").unwrap();
+        let migrate = settings.find("迁移旧版配置").unwrap();
+        let rollback = settings.find("回滚旧版迁移").unwrap();
+        assert!(
+            migrate < legacy_file && rollback < legacy_file,
+            "Legacy migration actions should render in the title/status row before metadata"
+        );
+        assert!(
+            !settings.contains("ui.column().gap(6)"),
+            "Settings should not keep any old vertical control stack"
+        );
+
+        // Header actions stay in one compact button group.
+        assert!(settings.contains("button_group(ui, |ui| {"));
     }
 }
