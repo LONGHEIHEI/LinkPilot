@@ -1027,6 +1027,7 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 			Stack:               settings.TUNStack,
 			DNSPolicy:           effectiveDNSPolicy,
 			DNSMode:             settings.DNSMode,
+			DNSDomainRules:      settings.DNSDomainRules,
 			IPv6Available:       selectedAdaptersHaveIPv6(selected),
 			IPv4Unavailable:     !selectedAdaptersHaveIPv4(selected),
 			ConfigName:          "sing-box.json",

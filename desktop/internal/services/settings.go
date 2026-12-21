@@ -49,6 +49,7 @@ type AppSettings struct {
 	StrictRoute         bool                  `json:"strict_route"`
 	TUNStack            string                `json:"tun_stack"`
 	DNSMode             string                `json:"dns_mode,omitempty"`
+	DNSDomainRules      []DNSDomainRule       `json:"dns_domain_rules,omitempty"`
 	WFPCompatibility    WFPCompatibilityState `json:"wfp_compatibility_state,omitempty"`
 	ForceTUNBypass      bool                  `json:"force_tun_connectivity_bypass"`
 	BlockedDomainBypass bool                  `json:"blocked_domain_bypass"`
@@ -90,6 +91,7 @@ func DefaultSettings() AppSettings {
 		StrictRoute:         true,
 		TUNStack:            "system",
 		DNSMode:             DNSModeFakeIP,
+		DNSDomainRules:      []DNSDomainRule{},
 		BlockedDomainExpiry: true,
 		CloseToTray:         false,
 		HideVirtualAdapters: true,
@@ -342,6 +344,9 @@ func (s *SettingsService) RollbackLegacyMigration() (AppSettings, error) {
 		} else {
 			restored.DNSMode = DefaultSettings().DNSMode
 		}
+		if _, exists := storedFields["dns_domain_rules"]; !exists {
+			restored.DNSDomainRules = []DNSDomainRule{}
+		}
 	} else {
 		restored = DefaultSettings()
 	}
@@ -399,6 +404,8 @@ func (s *SettingsService) UpdateFields(values AppSettings, fields []string) (App
 			next.TUNStack = values.TUNStack
 		case "dns_mode":
 			next.DNSMode = values.DNSMode
+		case "dns_domain_rules":
+			next.DNSDomainRules = append([]DNSDomainRule{}, values.DNSDomainRules...)
 		case "force_tun_connectivity_bypass":
 			next.ForceTUNBypass = values.ForceTUNBypass
 		case "blocked_domain_bypass":
@@ -446,6 +453,15 @@ func (s *SettingsService) updateLocked(next AppSettings) (AppSettings, error) {
 		if strings.TrimSpace(next.DNSMode) == "" {
 			next.DNSMode = DNSModeFakeIP
 		}
+	}
+	if next.DNSDomainRules == nil {
+		// Older full-replacement clients omit the field entirely; keep the
+		// persisted rules instead of clearing them. An explicit [] still clears.
+		next.DNSDomainRules = append([]DNSDomainRule{}, s.settings.DNSDomainRules...)
+	}
+	next.DNSDomainRules, err = normalizeDNSDomainRules(next.DNSDomainRules)
+	if err != nil {
+		return AppSettings{}, err
 	}
 	if next.UpdateChannel == "" {
 		next.UpdateChannel = s.settings.UpdateChannel
@@ -701,6 +717,13 @@ func (s *SettingsService) reload() error {
 	if loaded.RuleSets == nil {
 		loaded.RuleSets = []RuleSet{}
 	}
+	if loaded.DNSDomainRules == nil {
+		loaded.DNSDomainRules = []DNSDomainRule{}
+	}
+	loaded.DNSDomainRules, err = normalizeDNSDomainRules(loaded.DNSDomainRules)
+	if err != nil {
+		return fmt.Errorf("DNS 域名规则无效：%w", err)
+	}
 	if loaded.WFPCompatibility.Status != "failed" &&
 		loaded.WFPCompatibility.Status != "healthy" {
 		loaded.WFPCompatibility = WFPCompatibilityState{}
@@ -776,11 +799,17 @@ func migrateLegacySettings(data []byte) (AppSettings, error) {
 	decode("dns_server", &result.DNSServer)
 	decode("doh_provider", &result.DNSPolicy)
 	decode("dns_mode", &result.DNSMode)
+	decode("dns_domain_rules", &result.DNSDomainRules)
 	if mode, modeErr := normalizeDNSMode(result.DNSMode); modeErr == nil {
 		result.DNSMode = mode
 	} else {
 		result.DNSMode = DefaultSettings().DNSMode
 	}
+	normalizedDNSRules, normalizeErr := normalizeDNSDomainRules(result.DNSDomainRules)
+	if normalizeErr != nil {
+		return AppSettings{}, fmt.Errorf("旧版配置校验失败：%w", normalizeErr)
+	}
+	result.DNSDomainRules = normalizedDNSRules
 	decode("nic_bandwidth_limits", &result.AdapterWeights)
 	if payload := raw["routing_rules"]; payload != nil {
 		rules, err := parseRoutingRulesJSON(payload)
@@ -866,6 +895,9 @@ func validateSettings(value AppSettings) error {
 	if _, err := normalizeDNSSettings(value); err != nil {
 		return err
 	}
+	if _, err := normalizeDNSDomainRules(value.DNSDomainRules); err != nil {
+		return err
+	}
 	if err := validateRuleSets(value.RuleSets); err != nil {
 		return err
 	}
@@ -938,6 +970,10 @@ func (s *SettingsService) commitLocked(next AppSettings) error {
 	if err != nil {
 		return err
 	}
+	next.DNSDomainRules, err = normalizeDNSDomainRules(next.DNSDomainRules)
+	if err != nil {
+		return err
+	}
 	next.DefaultOutbound, err = normalizeDefaultOutbound(next.DefaultOutbound)
 	if err != nil {
 		return err
@@ -1007,6 +1043,9 @@ func cloneSettings(value AppSettings) AppSettings {
 	result.SelectedAdapterIDs = append([]string(nil), value.SelectedAdapterIDs...)
 	result.AdapterWeights = cloneWeights(value.AdapterWeights)
 	result.RoutingRules = append([]RoutingRule(nil), value.RoutingRules...)
+	if value.DNSDomainRules != nil {
+		result.DNSDomainRules = append([]DNSDomainRule{}, value.DNSDomainRules...)
+	}
 	result.RuleSets = cloneRuleSets(value.RuleSets)
 	return result
 }

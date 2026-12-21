@@ -116,7 +116,7 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
     match method {
         "settings.snapshot" => Ok(json!({
             "config_path": "/mock/settings.json",
-            "settings": {"language": "en", "mode": "rule", "socks_port": 7890, "http_port": 7891, "dns_mode": "fakeip"},
+            "settings": {"language": "en", "mode": "rule", "socks_port": 7890, "http_port": 7891, "dns_mode": "fakeip", "dns_domain_rules": []},
             "migration": {"legacy_found": false, "applied": false}
         })),
         "settings.update" => {
@@ -133,6 +133,8 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
                 map.insert("language".into(), json!("en"));
                 map.entry("dns_mode".to_string())
                     .or_insert_with(|| json!("fakeip"));
+                map.entry("dns_domain_rules".to_string())
+                    .or_insert_with(|| json!([]));
             }
             Ok(json!({
                 "config_path": "/mock/settings.json",
@@ -150,6 +152,7 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
                     "language": "en",
                     "mode": "rule",
                     "dns_mode": "fakeip",
+                    "dns_domain_rules": [],
                     "autostart": params.get("enabled").and_then(Value::as_bool).unwrap_or(false)
                 },
                 "migration": {"legacy_found": false, "applied": false}
@@ -157,7 +160,7 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
         }
         "settings.migrateLegacy" | "settings.rollbackLegacy" => Ok(json!({
             "config_path": "/mock/settings.json",
-            "settings": {"language": "en", "mode": "rule", "dns_mode": "fakeip"},
+            "settings": {"language": "en", "mode": "rule", "dns_mode": "fakeip", "dns_domain_rules": []},
             "migration": {"legacy_found": false, "applied": false}
         })),
         "autostart.get" => {

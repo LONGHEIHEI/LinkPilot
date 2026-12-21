@@ -102,6 +102,13 @@ fn default_dns_mode() -> String {
     "fakeip".to_string()
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct DnsDomainRule {
+    pub domain: String,
+    pub server: String,
+}
+
 /// Mirrors `services.AppSettings` (all fields the UI reads; extras ignored).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -125,6 +132,8 @@ pub struct AppSettings {
     pub tun_stack: String,
     #[serde(default = "default_dns_mode")]
     pub dns_mode: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub dns_domain_rules: Vec<DnsDomainRule>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wfp_compatibility_state: Option<WfpCompatibilityState>,
     pub force_tun_connectivity_bypass: bool,
@@ -172,6 +181,7 @@ impl Default for AppSettings {
             strict_route: false,
             tun_stack: String::new(),
             dns_mode: default_dns_mode(),
+            dns_domain_rules: Vec::new(),
             wfp_compatibility_state: None,
             force_tun_connectivity_bypass: false,
             blocked_domain_bypass: false,

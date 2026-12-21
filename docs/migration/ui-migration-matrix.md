@@ -285,3 +285,17 @@
 | Rust IPC / mock | 移除 `ai.*` 类型与方法；新增 MCP 类型与方法；`MCPPendingSnapshot` 兼容裸数组/包装对象/`null` | `linkpilot-ipc/src/{types.rs,client.rs,lib.rs}`、`bin/linkpilot-mock-backend.rs`、集成测试；`linkpilot-ui/src/models.rs` | Implemented | IPC 单测/集成测试与 UI 模型解码测试 |
 | 历史 Wails 范围 | 旧 Wails 前端、`desktop/main.go` 与遗留 `AIService` 聊天/提供方代码保持不变 | 仅 `docs/AI_ASSISTANT.md`、`docs/AI_FEATURE_SWITCH.md` 顶部加旧版说明链接至 `docs/mcp-only.md` | 未改动 | 文件对比与文档说明 |
 | 安全边界 | 不执行真实 TUN/路由/网卡/DNS/代理/WFP/RDP/服务/关机注销操作；仅临时目录、mock/fake、回环测试 | 测试与截图均使用隔离目录/无引擎路径 | Implemented | 本说明与 `docs/cpui-parity-audit.md` 记录 |
+
+## 指定域名走指定 DNS（后端与 IPC）补充说明
+
+> 本节记录“指定域名走指定 DNS”后端与 IPC 变更：`AppSettings.dns_domain_rules` 的模型/兼容性、TUN/DNS 配置生成、规则集 manifests 指纹与重启提示。不修改上方历史矩阵状态；CPUI 设置页 UI 编辑/校验/截图集成按边界排除，仍为待办。
+
+| 范围 | 变更 | 主要实现 | 当前状态 | 验收方式 |
+| --- | --- | --- | --- | --- |
+| 设置模型与兼容 | 新增 `dns_domain_rules`（`domain`/`server`，无 `enabled`）；默认空数组；旧配置缺字段为空；部分更新/旧全量写入保留/显式清空；迁移/回滚/归一化/校验；`cloneSettings` | `desktop/internal/services/settings.go`、`dns_domain_rules.go` | Implemented | Go 设置兼容/读写/非法规则拒绝/排序去重测试；headless snapshot/update 往返测试 |
+| 域名与服务器校验 | 小写/去空白与点/IDNA；普通域名匹配自身+子域、`*.`/`.` 仅子域、`.cn`/`cn` 后缀；同域后者覆盖保留首槽；标签数降序、普通优先后缀、稳定排序；IP/UDP/TCP/TLS/HTTPS-IP 服务器；拒绝域名上游/非法地址/端口等；64 条/253/63/512 限制 | `dns_domain_rules.go` | Implemented | `dns_domain_rules_test.go` 归一化/校验/去重/排序/指纹/绑定与排除测试 |
+| TUN/DNS 生成 | 每个唯一服务器稳定 `dns-rule-N`（复用 adapter 绑定/egress/路由排除）；规则顺序 FakeIP（始终 `protocol:["dns"]`）→ 域名规则 → pool；Redir-Host 返回真实指定解析且无 FakeIP；FakeIP 拦截仍 FakeIP、resolve 省略固定 server 按规则解析；pool/单 upstream 与 off/system 保持原行为 | `tun_config.go`、`dns_domain_rules.go` | Implemented | 48 组模式/策略/池/规则矩阵 bundled `sing-box check`；4 组回环 mock Redir-Host/FakeIP 行为测试 |
+| manifest 与重启提示 | manifest 记录规范化规则 SHA-256 指纹；规则变更报 `dns_domain_rules_changed`（优先于 `enable_fakeip`）；等价规则不误报；headless 路由变化键含 DNS 模式与域名规则 | `singbox_rules.go`、`routing.go`、`engine.go`、`desktop/internal/headless/events.go` | Implemented | `dns_domain_rules_restart_test.go`、路由快照重启测试、headless `routing.changed` 测试 |
+| Rust IPC / mock | 新增 `DnsDomainRule` 与 `AppSettings.dns_domain_rules`（缺失/`null` 默认空）；mock backend 默认/保留该字段；旧快照往返测试 | `ui/crates/linkpilot-ipc/src/{types.rs,lib.rs}`、`bin/linkpilot-mock-backend.rs`、`tests/client.rs` | Implemented（IPC 层） | `cargo fmt --all -- --check`、`cargo clippy -p linkpilot-ipc --all-targets --locked --offline -- -D warnings`、`cargo test -p linkpilot-ipc --locked --offline` |
+| CPUI 设置页 UI | 域名规则列表/输入校验/草稿/保存/截图矩阵 | `ui/crates/linkpilot-ui/**` 未修改 | Pending（任务边界排除） | 待 UI 集成后补 UI 单测与隔离截图/资源测量 |
+| 安全边界与文档 | 不执行真实 TUN/路由/网卡/DNS/WFP/服务/RDP 操作；仅临时目录、mock、回环与 bundled `sing-box check`；CPUI 仍 `=0.4.0`，无新依赖 | `docs/domain-specific-dns.md`、`docs/README.md`、`ui/README.md`、本矩阵 | Implemented（文档/离线验证） | 真实 TUN 下域名解析与分流待本地桌面/隔离实机人工验收 |

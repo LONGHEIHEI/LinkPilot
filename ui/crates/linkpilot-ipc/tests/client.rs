@@ -458,15 +458,52 @@ fn mock_handshake_advertises_phase1_surface() {
 }
 
 #[test]
-fn app_settings_defaults_dns_mode_for_old_snapshots() {
+fn app_settings_defaults_dns_mode_and_domain_rules_for_old_snapshots() {
     let legacy: linkpilot_ipc::AppSettings =
         serde_json::from_value(json!({"language": "en"})).expect("deserialize old settings");
     assert_eq!(legacy.dns_mode, "fakeip");
+    assert!(legacy.dns_domain_rules.is_empty());
     assert_eq!(linkpilot_ipc::AppSettings::default().dns_mode, "fakeip");
+    assert!(linkpilot_ipc::AppSettings::default()
+        .dns_domain_rules
+        .is_empty());
+
+    let null_rules: linkpilot_ipc::AppSettings =
+        serde_json::from_value(json!({"dns_domain_rules": null})).expect("deserialize null rules");
+    assert!(null_rules.dns_domain_rules.is_empty());
 
     let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
     let snapshot = client.settings_snapshot().expect("settings.snapshot");
     assert_eq!(snapshot.settings.dns_mode, "fakeip");
+    assert!(snapshot.settings.dns_domain_rules.is_empty());
+    client.shutdown();
+}
+
+#[test]
+fn dns_domain_rules_round_trip_against_mock() {
+    let mut settings = linkpilot_ipc::AppSettings::default();
+    let rules = vec![
+        linkpilot_ipc::DnsDomainRule {
+            domain: "example.com".into(),
+            server: "1.1.1.1".into(),
+        },
+        linkpilot_ipc::DnsDomainRule {
+            domain: "*.example.net".into(),
+            server: "tls://1.1.1.1".into(),
+        },
+    ];
+    settings.dns_domain_rules = rules.clone();
+    let encoded = serde_json::to_value(&settings).expect("serialize settings");
+    assert_eq!(
+        encoded["dns_domain_rules"].as_array().map(Vec::len),
+        Some(2)
+    );
+
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    let updated = client
+        .settings_update(&settings, &["dns_domain_rules"])
+        .expect("settings.update");
+    assert_eq!(updated.settings.dns_domain_rules, rules);
     client.shutdown();
 }
 

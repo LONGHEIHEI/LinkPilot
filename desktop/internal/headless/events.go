@@ -34,9 +34,11 @@ func hashString(value string) string {
 
 func routingSettingsKey(settings services.AppSettings) string {
 	return hashJSON(struct {
-		Rules []services.RoutingRule
-		Order []string
-	}{settings.RoutingRules, settings.RoutingMatchOrder})
+		Rules          []services.RoutingRule
+		Order          []string
+		DNSMode        string
+		DNSDomainRules []services.DNSDomainRule
+	}{settings.RoutingRules, settings.RoutingMatchOrder, settings.DNSMode, settings.DNSDomainRules})
 }
 
 func diagnosticProgressKey(snapshot services.DiagnosticSnapshot) string {

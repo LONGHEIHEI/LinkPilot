@@ -104,7 +104,10 @@ func TestBundledSingBoxRestoresFakeIPCheckpointAfterForcedTermination(t *testing
 		"type": "direct", "listen": "127.0.0.1", "listen_port": port, "network": "udp",
 	}}
 	config["outbounds"] = []any{map[string]any{"type": "direct", "tag": "direct"}}
-	config["route"] = map[string]any{"rules": []any{map[string]any{"action": "hijack-dns"}}, "final": "direct", "default_domain_resolver": "dns-local"}
+	config["route"] = map[string]any{"rules": []any{
+		map[string]any{"action": "sniff", "timeout": "100ms"},
+		map[string]any{"action": "hijack-dns"},
+	}, "final": "direct", "default_domain_resolver": "dns-local"}
 	delete(config["experimental"].(map[string]any), "clash_api")
 	data, err = json.Marshal(config)
 	if err != nil {
