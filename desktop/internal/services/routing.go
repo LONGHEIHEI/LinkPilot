@@ -201,7 +201,7 @@ func (s *RoutingRuleService) Snapshot() (RoutingSnapshot, error) {
 	if err != nil {
 		return RoutingSnapshot{}, err
 	}
-	restartRequired, restartReason := singBoxRuleSetRestartRequirement(rules, settings.RuleSets)
+	restartRequired, restartReason := singBoxRuleSetRestartRequirement(rules, settings.RuleSets, settings.DNSMode)
 	return RoutingSnapshot{
 		Revision: routingRevision(settings),
 		Rules:    rules, Outbounds: outbounds, MatchOrder: routingMatchOrder(settings),

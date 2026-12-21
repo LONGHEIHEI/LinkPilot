@@ -40,6 +40,7 @@ type tunConfigOptions struct {
 	IPv4Address     string
 	Stack           string
 	DNSPolicy       string
+	DNSMode         string
 	IPv6Available   bool
 	IPv4Unavailable bool
 	ConfigName      string
@@ -97,6 +98,10 @@ func writeSingBoxConfigWithOptions(
 		}
 	}
 	stack, err := normalizeTunStack(options.Stack)
+	if err != nil {
+		return "", "", clashAPIConfig{}, err
+	}
+	proxyDNSMode, err := normalizeDNSMode(options.DNSMode)
 	if err != nil {
 		return "", "", clashAPIConfig{}, err
 	}
@@ -161,8 +166,8 @@ func writeSingBoxConfigWithOptions(
 			ruleSetOutbounds = append(ruleSetOutbounds, name)
 		}
 	}
-	usesFakeIP := tunDNSNeedsFakeIP(dnsPolicy, rules, options.RuleSets)
-	ruleSetPlan, err := writeSingBoxRuleSetPlan(rules, options.RuleSets, ruleSetOutbounds, usesFakeIP)
+	usesFakeIP := proxyDNSMode == DNSModeFakeIP && tunDNSNeedsFakeIP(dnsPolicy, rules, options.RuleSets)
+	ruleSetPlan, err := writeSingBoxRuleSetPlan(rules, options.RuleSets, ruleSetOutbounds, usesFakeIP, proxyDNSMode)
 	if err != nil {
 		return "", "", clashAPIConfig{}, err
 	}
@@ -180,10 +185,12 @@ func writeSingBoxConfigWithOptions(
 			map[string]any{"protocol": []string{"dns"}, "action": "hijack-dns"},
 		)
 	}
-	if dnsPolicy != "system" {
+	if dnsPolicy != "system" && proxyDNSMode == DNSModeFakeIP {
 		// Resolve FakeIP/domain destinations before compatibility IP overrides
 		// decide whether to bypass user routing. DNS and self-process bypasses
-		// above must remain ahead of resolution to avoid routing loops.
+		// above must remain ahead of resolution to avoid routing loops. In
+		// redir-host mode destinations already carry real IPs, so resolving again
+		// would only add redundant/recursive lookups.
 		strategy := "prefer_ipv4"
 		if options.IPv6Available && options.IPv4Unavailable {
 			strategy = "prefer_ipv6"
@@ -295,7 +302,8 @@ func writeSingBoxConfigWithOptions(
 		tunInbound["route_exclude_address"] = uniqueNonEmpty(exclusions)
 	}
 	// Keep the database outside runtime: config staging, IPv4 fallback and
-	// sidecar restarts must all reuse the same persistent FakeIP/rule-set store.
+	// sidecar restarts must all reuse the same persistent rule-set store (and
+	// FakeIP mappings when fakeip mode is active).
 	cacheDirectory := filepath.Join(settingsDirectory(), "cache")
 	if err := os.MkdirAll(cacheDirectory, 0o700); err != nil {
 		return "", "", clashAPIConfig{}, fmt.Errorf("创建 sing-box 缓存目录失败：%w", err)
@@ -546,7 +554,16 @@ func buildDNSUpstream(adapter AdapterView, result dnsResolveResult) (map[string]
 	return upstream, nil
 }
 
-func tunDNSNeedsFakeIP(policy string, rules []RoutingRule, sets []RuleSet) bool {
+func tunDNSNeedsFakeIP(policy string, rules []RoutingRule, sets []RuleSet, dnsMode ...string) bool {
+	mode := DNSModeFakeIP
+	if len(dnsMode) > 0 {
+		if normalized, err := normalizeDNSMode(dnsMode[0]); err == nil {
+			mode = normalized
+		}
+	}
+	if mode != DNSModeFakeIP {
+		return false
+	}
 	if policy != "off" && policy != "system" {
 		return true
 	}

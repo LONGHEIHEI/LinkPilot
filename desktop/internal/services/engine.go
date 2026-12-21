@@ -767,6 +767,7 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 			"weighted":              settings.Weighted,
 			"strategy":              effectiveSchedulingStrategy(settings),
 			"dns_policy":            settings.DNSPolicy,
+			"dns_mode":              settings.DNSMode,
 			"dns_egress_mode":       settings.DNSEgressMode,
 		})
 		s.logs.RecordEvent("engine", "start_requested", map[string]any{
@@ -1005,6 +1006,7 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 		dnsResult, dnsPool := prepared.Result, prepared.Pool
 		s.recordStartStage("dns_prepared", map[string]any{
 			"adapter": dnsEgress.Adapter.Name, "policy": effectiveDNSPolicy,
+			"dns_mode":  settings.DNSMode,
 			"transport": dnsResult.Transport, "server": dnsResult.Server,
 			"force_start": settings.ForceTUNBypass, "egress_source": dnsEgress.Source,
 		})
@@ -1024,6 +1026,7 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 			IPv4Address:         tunAddress,
 			Stack:               settings.TUNStack,
 			DNSPolicy:           effectiveDNSPolicy,
+			DNSMode:             settings.DNSMode,
 			IPv6Available:       selectedAdaptersHaveIPv6(selected),
 			IPv4Unavailable:     !selectedAdaptersHaveIPv4(selected),
 			ConfigName:          "sing-box.json",
@@ -1071,6 +1074,7 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 			})
 			s.logs.RecordEvent("tun_dns", "upstream_selected", map[string]any{
 				"policy":             effectiveDNSPolicy,
+				"dns_mode":           configOptions.DNSMode,
 				"egress_mode":        dnsEgress.Mode,
 				"egress_source":      dnsEgress.Source,
 				"adapter_id":         dnsEgress.Adapter.ID,
@@ -1163,7 +1167,7 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 	if s.logs != nil {
 		s.logs.RecordEvent("engine", "started", map[string]any{
 			"mode": mode, "core_version": hello.EngineVersion, "elevated": hello.Elevated,
-			"effective_dns_policy": effectiveDNSPolicy,
+			"effective_dns_policy": effectiveDNSPolicy, "dns_mode": settings.DNSMode,
 		})
 	}
 	return EngineSnapshot{

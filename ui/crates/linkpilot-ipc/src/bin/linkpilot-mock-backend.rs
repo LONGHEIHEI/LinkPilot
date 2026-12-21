@@ -116,7 +116,7 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
     match method {
         "settings.snapshot" => Ok(json!({
             "config_path": "/mock/settings.json",
-            "settings": {"language": "en", "mode": "rule", "socks_port": 7890, "http_port": 7891},
+            "settings": {"language": "en", "mode": "rule", "socks_port": 7890, "http_port": 7891, "dns_mode": "fakeip"},
             "migration": {"legacy_found": false, "applied": false}
         })),
         "settings.update" => {
@@ -131,6 +131,8 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
             let mut settings = params.get("settings").cloned().unwrap_or_else(|| json!({}));
             if let Some(map) = settings.as_object_mut() {
                 map.insert("language".into(), json!("en"));
+                map.entry("dns_mode".to_string())
+                    .or_insert_with(|| json!("fakeip"));
             }
             Ok(json!({
                 "config_path": "/mock/settings.json",
@@ -147,6 +149,7 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
                 "settings": {
                     "language": "en",
                     "mode": "rule",
+                    "dns_mode": "fakeip",
                     "autostart": params.get("enabled").and_then(Value::as_bool).unwrap_or(false)
                 },
                 "migration": {"legacy_found": false, "applied": false}
@@ -154,7 +157,7 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
         }
         "settings.migrateLegacy" | "settings.rollbackLegacy" => Ok(json!({
             "config_path": "/mock/settings.json",
-            "settings": {"language": "en", "mode": "rule"},
+            "settings": {"language": "en", "mode": "rule", "dns_mode": "fakeip"},
             "migration": {"legacy_found": false, "applied": false}
         })),
         "autostart.get" => {

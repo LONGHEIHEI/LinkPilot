@@ -98,8 +98,12 @@ fn is_zero_i32(value: &i32) -> bool {
     *value == 0
 }
 
+fn default_dns_mode() -> String {
+    "fakeip".to_string()
+}
+
 /// Mirrors `services.AppSettings` (all fields the UI reads; extras ignored).
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
     pub ai_enabled: bool,
@@ -119,6 +123,8 @@ pub struct AppSettings {
     pub weighted: bool,
     pub strict_route: bool,
     pub tun_stack: String,
+    #[serde(default = "default_dns_mode")]
+    pub dns_mode: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wfp_compatibility_state: Option<WfpCompatibilityState>,
     pub force_tun_connectivity_bypass: bool,
@@ -146,6 +152,47 @@ pub struct AppSettings {
     pub adapter_weights: HashMap<String, i32>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub routing_rules: Vec<RoutingRule>,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            ai_enabled: false,
+            routing_match_order: None,
+            default_outbound: String::new(),
+            steam_cdn_enabled: false,
+            mode: String::new(),
+            language: String::new(),
+            update_channel: None,
+            socks_port: 0,
+            http_port: 0,
+            system_proxy_takeover: false,
+            strategy: None,
+            weighted: false,
+            strict_route: false,
+            tun_stack: String::new(),
+            dns_mode: default_dns_mode(),
+            wfp_compatibility_state: None,
+            force_tun_connectivity_bypass: false,
+            blocked_domain_bypass: false,
+            blocked_domain_expiry: false,
+            close_to_tray: false,
+            hide_virtual_adapters: false,
+            autostart: false,
+            auto_start_engine: false,
+            auto_connect_wifi: false,
+            dns_server: String::new(),
+            dns_servers: None,
+            doh_servers: None,
+            dot_servers: None,
+            dns_policy: String::new(),
+            dns_egress_mode: String::new(),
+            dns_adapter_id: None,
+            selected_adapter_ids: Vec::new(),
+            adapter_weights: HashMap::new(),
+            routing_rules: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

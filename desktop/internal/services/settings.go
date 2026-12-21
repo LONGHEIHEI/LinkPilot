@@ -28,6 +28,11 @@ const (
 	autostartCacheTTL = 5 * time.Second
 )
 
+const (
+	DNSModeFakeIP    = "fakeip"
+	DNSModeRedirHost = "redir-host"
+)
+
 type AppSettings struct {
 	AIEnabled           bool                  `json:"ai_enabled"`
 	RoutingMatchOrder   []string              `json:"routing_match_order,omitempty"`
@@ -43,6 +48,7 @@ type AppSettings struct {
 	Weighted            bool                  `json:"weighted"`
 	StrictRoute         bool                  `json:"strict_route"`
 	TUNStack            string                `json:"tun_stack"`
+	DNSMode             string                `json:"dns_mode,omitempty"`
 	WFPCompatibility    WFPCompatibilityState `json:"wfp_compatibility_state,omitempty"`
 	ForceTUNBypass      bool                  `json:"force_tun_connectivity_bypass"`
 	BlockedDomainBypass bool                  `json:"blocked_domain_bypass"`
@@ -83,6 +89,7 @@ func DefaultSettings() AppSettings {
 		SystemProxyTakeover: true,
 		StrictRoute:         true,
 		TUNStack:            "system",
+		DNSMode:             DNSModeFakeIP,
 		BlockedDomainExpiry: true,
 		CloseToTray:         false,
 		HideVirtualAdapters: true,
@@ -330,6 +337,11 @@ func (s *SettingsService) RollbackLegacyMigration() (AppSettings, error) {
 		if restored.DNSEgressMode == "" {
 			restored.DNSEgressMode = DNSEgressAuto
 		}
+		if mode, modeErr := normalizeDNSMode(restored.DNSMode); modeErr == nil {
+			restored.DNSMode = mode
+		} else {
+			restored.DNSMode = DefaultSettings().DNSMode
+		}
 	} else {
 		restored = DefaultSettings()
 	}
@@ -385,6 +397,8 @@ func (s *SettingsService) UpdateFields(values AppSettings, fields []string) (App
 			next.StrictRoute = values.StrictRoute
 		case "tun_stack":
 			next.TUNStack = values.TUNStack
+		case "dns_mode":
+			next.DNSMode = values.DNSMode
 		case "force_tun_connectivity_bypass":
 			next.ForceTUNBypass = values.ForceTUNBypass
 		case "blocked_domain_bypass":
@@ -426,6 +440,12 @@ func (s *SettingsService) updateLocked(next AppSettings) (AppSettings, error) {
 	next, err = normalizeDNSSettings(next)
 	if err != nil {
 		return AppSettings{}, err
+	}
+	if strings.TrimSpace(next.DNSMode) == "" {
+		next.DNSMode = s.settings.DNSMode
+		if strings.TrimSpace(next.DNSMode) == "" {
+			next.DNSMode = DNSModeFakeIP
+		}
 	}
 	if next.UpdateChannel == "" {
 		next.UpdateChannel = s.settings.UpdateChannel
@@ -660,6 +680,11 @@ func (s *SettingsService) reload() error {
 	} else {
 		loaded.TUNStack = defaults.TUNStack
 	}
+	if mode, err := normalizeDNSMode(loaded.DNSMode); err == nil {
+		loaded.DNSMode = mode
+	} else {
+		loaded.DNSMode = defaults.DNSMode
+	}
 	loaded.DNSAdapterID = strings.TrimSpace(loaded.DNSAdapterID)
 	if loaded.Language != "zh" && loaded.Language != "en" {
 		loaded.Language = defaults.Language
@@ -750,6 +775,12 @@ func migrateLegacySettings(data []byte) (AppSettings, error) {
 	decode("blocked_domain_expiry", &result.BlockedDomainExpiry)
 	decode("dns_server", &result.DNSServer)
 	decode("doh_provider", &result.DNSPolicy)
+	decode("dns_mode", &result.DNSMode)
+	if mode, modeErr := normalizeDNSMode(result.DNSMode); modeErr == nil {
+		result.DNSMode = mode
+	} else {
+		result.DNSMode = DefaultSettings().DNSMode
+	}
 	decode("nic_bandwidth_limits", &result.AdapterWeights)
 	if payload := raw["routing_rules"]; payload != nil {
 		rules, err := parseRoutingRulesJSON(payload)
@@ -811,6 +842,9 @@ func validateSettings(value AppSettings) error {
 	if _, err := normalizeTunStack(value.TUNStack); err != nil {
 		return err
 	}
+	if _, err := normalizeDNSMode(value.DNSMode); err != nil {
+		return err
+	}
 	if value.Mode != "proxy" && value.Mode != "tun" {
 		return fmt.Errorf("不支持的运行模式：%s", value.Mode)
 	}
@@ -860,6 +894,18 @@ func validateSettings(value AppSettings) error {
 	return nil
 }
 
+func normalizeDNSMode(value string) (string, error) {
+	value = strings.ToLower(strings.TrimSpace(value))
+	switch value {
+	case "":
+		return DNSModeFakeIP, nil
+	case DNSModeFakeIP, DNSModeRedirHost:
+		return value, nil
+	default:
+		return "", fmt.Errorf("不支持的代理 DNS 模式：%s（可选 fakeip、redir-host）", value)
+	}
+}
+
 func limitSettingText(value string, limit int) string {
 	if limit <= 0 || len(value) <= limit {
 		return value
@@ -888,6 +934,10 @@ func (s *SettingsService) commitLocked(next AppSettings) error {
 		return err
 	}
 	next.TUNStack = stack
+	next.DNSMode, err = normalizeDNSMode(next.DNSMode)
+	if err != nil {
+		return err
+	}
 	next.DefaultOutbound, err = normalizeDefaultOutbound(next.DefaultOutbound)
 	if err != nil {
 		return err

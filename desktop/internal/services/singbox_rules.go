@@ -35,6 +35,7 @@ type singBoxRuleSetManifest struct {
 	Version        int      `json:"version"`
 	Outbounds      []string `json:"outbounds"`
 	UsesFakeIP     bool     `json:"uses_fakeip"`
+	DNSMode        string   `json:"dns_mode,omitempty"`
 	CustomPriority bool     `json:"custom_priority"`
 	// ExternalSets lists the external rule-sets the pinned main configuration
 	// declares route rules for. A refresh may only recompose these, because the
@@ -137,10 +138,19 @@ func declaredExternalRuleSets(directory string, sets []RuleSet, declaresItself b
 //
 // External rule-set files are published by ingestion, never rewritten here; this
 // function only declares and references the ones that already have a file.
-func writeSingBoxRuleSetPlan(rules []RoutingRule, sets []RuleSet, outbounds []string, usesFakeIP bool) (singBoxRuleSetPlan, error) {
+func writeSingBoxRuleSetPlan(rules []RoutingRule, sets []RuleSet, outbounds []string, usesFakeIP bool, dnsMode ...string) (singBoxRuleSetPlan, error) {
 	singBoxRuleSetMu.Lock()
 	defer singBoxRuleSetMu.Unlock()
-	plan, _, err := writeSingBoxRuleSetPlanLocked(rules, sets, outbounds, true, usesFakeIP, replaceSingBoxRuleSet)
+	mode := DNSModeFakeIP
+	if len(dnsMode) > 0 {
+		if normalized, err := normalizeDNSMode(dnsMode[0]); err == nil {
+			mode = normalized
+		}
+	}
+	if mode != DNSModeFakeIP {
+		usesFakeIP = false
+	}
+	plan, _, err := writeSingBoxRuleSetPlanLocked(rules, sets, outbounds, true, usesFakeIP, mode, replaceSingBoxRuleSet)
 	return plan, err
 }
 
@@ -150,6 +160,7 @@ func writeSingBoxRuleSetPlanLocked(
 	outbounds []string,
 	writeManifest bool,
 	usesFakeIP bool,
+	dnsMode string,
 	replace func(string, []byte, os.FileMode) error,
 ) (singBoxRuleSetPlan, func() error, error) {
 	directory := ruleSetDirectory()
@@ -234,9 +245,14 @@ func writeSingBoxRuleSetPlanLocked(
 		plan.PriorityRuleSets = append(plan.PriorityRuleSets, tag)
 	}
 	if writeManifest {
+		if mode, modeErr := normalizeDNSMode(dnsMode); modeErr == nil {
+			dnsMode = mode
+		} else {
+			dnsMode = DNSModeFakeIP
+		}
 		manifest, err := json.MarshalIndent(singBoxRuleSetManifest{
 			Version: singBoxRuleSetManifestVersion, Outbounds: outbounds, UsesFakeIP: usesFakeIP,
-			CustomPriority: true, ExternalSets: externalRuleSetRecords(external),
+			DNSMode: dnsMode, CustomPriority: true, ExternalSets: externalRuleSetRecords(external),
 		}, "", "  ")
 		if err != nil {
 			return singBoxRuleSetPlan{}, nil, fmt.Errorf("编码 sing-box 规则集清单失败：%w", err)
@@ -443,7 +459,7 @@ func refreshSingBoxRuleSetsAndCommitLocked(rules []RoutingRule, sets []RuleSet, 
 		return fmt.Errorf("读取 sing-box 规则集清单失败：%w", err)
 	}
 	_, rollback, err := writeSingBoxRuleSetPlanLocked(
-		rules, sets, manifest.Outbounds, false, manifest.UsesFakeIP, replaceSingBoxRuleSet,
+		rules, sets, manifest.Outbounds, false, manifest.UsesFakeIP, manifest.DNSMode, replaceSingBoxRuleSet,
 	)
 	if err != nil {
 		return err
@@ -508,12 +524,25 @@ func rollbackSnapshots(snapshots []ruleSetFileSnapshot) error {
 	return errors.Join(failures...)
 }
 
-func singBoxRuleSetRestartRequirement(rules []RoutingRule, sets []RuleSet) (bool, string) {
+func singBoxRuleSetRestartRequirement(rules []RoutingRule, sets []RuleSet, dnsMode ...string) (bool, string) {
 	singBoxRuleSetMu.Lock()
 	defer singBoxRuleSetMu.Unlock()
 	manifest, err := readSingBoxRuleSetManifest()
 	if err != nil {
 		return false, ""
+	}
+	currentMode := DNSModeFakeIP
+	if len(dnsMode) > 0 {
+		if normalized, modeErr := normalizeDNSMode(dnsMode[0]); modeErr == nil {
+			currentMode = normalized
+		}
+	}
+	manifestMode := DNSModeFakeIP
+	if normalized, modeErr := normalizeDNSMode(manifest.DNSMode); modeErr == nil {
+		manifestMode = normalized
+	}
+	if manifestMode != currentMode {
+		return true, "dns_mode_changed"
 	}
 	live := liveExternalRuleSets(ruleSetDirectory(), sets)
 	// An older manifest carries no declaration list, so any enabled list is a
@@ -538,9 +567,10 @@ func singBoxRuleSetRestartRequirement(rules []RoutingRule, sets []RuleSet) (bool
 			return true, "outbound_changed"
 		}
 	}
-	if !manifest.UsesFakeIP {
+	if currentMode == DNSModeFakeIP && !manifest.UsesFakeIP {
 		// Every external rule-set matches domains, so one that is live needs the
-		// same FakeIP resolution an enabled domain rule needs.
+		// same FakeIP resolution an enabled domain rule needs. In redir-host
+		// mode domains are matched by sniffing and need no FakeIP restart.
 		if len(live) > 0 {
 			return true, "enable_fakeip"
 		}

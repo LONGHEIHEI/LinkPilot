@@ -109,6 +109,53 @@ func TestMatchClashConnectionsRestoresDomainWhenFakeIPDiffersFromCoreTarget(t *t
 	}
 }
 
+func TestMatchClashConnectionsRestoresSniffedDomainForRedirHostRealIP(t *testing.T) {
+	started := time.Now().UTC()
+	got := matchClashConnections(
+		[]connectionTelemetry{{ID: 40, Target: "203.0.113.9:443", StartedAt: started}},
+		[]clashConnection{{
+			Metadata: clashConnectionMetadata{
+				Network: "tcp", Host: "sniffed.example.com", DestinationIP: "203.0.113.9",
+				DestinationPort: "443", ProcessPath: `C:\Apps\browser.exe`,
+			},
+			Start: started,
+		}},
+	)
+	if got[40].Domain != "sniffed.example.com" || got[40].Process != "browser.exe" {
+		t.Fatalf("redir-host sniffed domain details = %#v", got)
+	}
+}
+
+func TestMatchClashConnectionsWithoutHostFallsBackToRealIP(t *testing.T) {
+	started := time.Now().UTC()
+	got := matchClashConnections(
+		[]connectionTelemetry{{ID: 41, Target: "203.0.113.9:443", StartedAt: started}},
+		[]clashConnection{{
+			Metadata: clashConnectionMetadata{
+				Network: "tcp", DestinationIP: "203.0.113.9",
+				DestinationPort: "443", ProcessPath: `C:\Apps\game.exe`,
+			},
+			Start: started,
+		}},
+	)
+	if got[41].Domain != "" || got[41].Process != "game.exe" {
+		t.Fatalf("connection without sniffed host should keep IP only: %#v", got)
+	}
+	// Metadata with neither sniffed host nor process must be ignored safely.
+	empty := matchClashConnections(
+		[]connectionTelemetry{{ID: 42, Target: "203.0.113.9:443", StartedAt: started}},
+		[]clashConnection{{
+			Metadata: clashConnectionMetadata{
+				Network: "tcp", DestinationIP: "203.0.113.9", DestinationPort: "443",
+			},
+			Start: started,
+		}},
+	)
+	if _, exists := empty[42]; exists {
+		t.Fatalf("host-less, process-less metadata was matched: %#v", empty)
+	}
+}
+
 func TestMatchClashConnectionsDoesNotGuessAcrossWideStartGap(t *testing.T) {
 	started := time.Now().UTC()
 	got := matchClashConnections(

@@ -214,6 +214,7 @@ fn real_backend_vertical_slice() {
         "weighted": false,
         "strict_route": true,
         "tun_stack": "system",
+        "dns_mode": "fakeip",
         "wfp_compatibility_state": {},
         "force_tun_connectivity_bypass": false,
         "blocked_domain_bypass": true,
@@ -296,6 +297,7 @@ fn real_backend_vertical_slice() {
         assert_eq!(snapshot.settings.language, "en");
         assert_eq!(snapshot.settings.mode, "proxy");
         assert_eq!(snapshot.settings.socks_port, 12345);
+        assert_eq!(snapshot.settings.dns_mode, "fakeip");
         assert!(snapshot
             .config_path
             .starts_with(&dir.to_string_lossy().to_string()));
@@ -452,6 +454,19 @@ fn mock_handshake_advertises_phase1_surface() {
             "mock handshake missing Phase 1 event topic {topic}"
         );
     }
+    client.shutdown();
+}
+
+#[test]
+fn app_settings_defaults_dns_mode_for_old_snapshots() {
+    let legacy: linkpilot_ipc::AppSettings =
+        serde_json::from_value(json!({"language": "en"})).expect("deserialize old settings");
+    assert_eq!(legacy.dns_mode, "fakeip");
+    assert_eq!(linkpilot_ipc::AppSettings::default().dns_mode, "fakeip");
+
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    let snapshot = client.settings_snapshot().expect("settings.snapshot");
+    assert_eq!(snapshot.settings.dns_mode, "fakeip");
     client.shutdown();
 }
 
