@@ -1,15 +1,17 @@
 # CPUI DNS features: cache clear, Redir-Host and domain-specific DNS
 
-This note covers the CPUI settings-page integration layered on top of the
+This note covers the CPUI dedicated DNS page integration (moved out of
+Settings) layered on top of the
 backend commits `45d9fac` (DNS cache clear), `ab85d2e` (Redir-Host DNS mode) and
-`e49e800` (domain-specific DNS).
+`e49e800` (domain-specific DNS). The page lives at `Page::Dns` / `LINKPILOT_UI_PAGE=dns`
+in the sidebar Network & Tools group; Settings no longer contains DNS controls.
 
-## Settings page (DNS group)
+## Dedicated DNS page
 
 - **Proxy DNS mode** — compact select (`FakeIP` / `Redir-Host (real IP)`) in
-  the existing DNS row. The tooltip explains the difference and that TUN must
-  restart for a change to take effect. Saved through the normal settings draft
-  and dirty-field path (`dns_mode`).
+  the Resolution & upstreams group. The tooltip explains the difference and
+  that TUN must restart for a change to take effect. Saved through the normal
+  settings draft and dirty-field path (`dns_mode`).
 - **Domain-specific DNS** — inside the same flat DNS grouping surface:
   - existing rules show `domain → server` rows with a compact icon-only delete
     button (tooltip + text label for accessibility);
@@ -32,13 +34,24 @@ backend commits `45d9fac` (DNS cache clear), `ab85d2e` (Redir-Host DNS mode) and
   error below the row. Invokes `dns.clearCache` via `OpTag::DnsClearCache`;
   state resets on disconnect.
 
+## DNS page groups
+
+The dedicated DNS page keeps three flat single-layer groups (no nested cards):
+Resolution & upstreams (mode, policy, default/upstream servers, egress),
+Domain-specific DNS (rule list + add row, validated/deduped/sorted as before),
+and DNS cache (clear button, status/error line). Save/Reload/Discard in the
+page header operate on the shared settings draft with the same dirty-field and
+confirmation flow as Settings.
+
 ## Validation and tests
 
 - `cargo fmt --check`, `cargo check -p linkpilot-ui`, and
-  `cargo test -p linkpilot-ui` (78 tests) pass.
-- New unit tests cover DNS mode/domain-rule validation, normalization, dedupe
+  `cargo test -p linkpilot-ui` (81 UI tests; DNS page key/nav, control placement
+  and cache state tests included) pass.
+- Unit tests cover DNS mode/domain-rule validation, normalization, dedupe
   and ordering, canonical server forms, max-rule limit, dirty-field/copy
-  behavior, and DNS cache result copy in both languages.
+  behavior, DNS page vs Settings control placement, cache result copy in both
+  languages, and DNS cache result/error/reset state handling.
 
 ## Not yet verified
 

@@ -64,12 +64,13 @@ Status: parity landed.
 
 | Feature | CPUI status |
 | --- | --- |
-| Clear DNS cache button + result/error line in Settings → DNS | done |
-| Proxy DNS mode (`FakeIP` / `Redir-Host`) select in Settings → DNS | done |
-| Domain-specific DNS rule list + add row + delete + validation | done |
+| Clear DNS cache button + result/error line on the DNS page | done |
+| Proxy DNS mode (`FakeIP` / `Redir-Host`) select on the DNS page | done |
+| Domain-specific DNS rule list + add row + delete + validation on the DNS page | done |
+| Dedicated `Page::Dns` (`dns`) in the sidebar Network & Tools group; Settings DNS controls removed | done |
 | New settings fields in dirty/save/discard/reload flow | done |
 | Remove desktop pet section/code from CPUI and PoC (no pet/Live2D deps in `ui/`) | done |
-| Visual screenshots of updated Settings page | not yet run |
+| Visual screenshots of updated DNS page | not yet run |
 
 ## Remaining pages (next batches)
 

@@ -881,6 +881,7 @@ impl UiApp {
             Page::Blocked => self.page_blocked(ui),
             Page::Routing => self.page_routing(ui),
             Page::RuleSets => self.page_rulesets(ui),
+            Page::Dns => self.page_dns(ui),
             Page::Diagnostics => self.page_diagnostics(ui),
             Page::Health => self.page_health(ui),
             Page::Mtu => self.page_mtu(ui),

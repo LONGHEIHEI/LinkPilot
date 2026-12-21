@@ -1689,6 +1689,9 @@ impl UiApp {
                 self.rulesets_refresh_meta();
                 self.start_load(LoadKind::Engine);
             }
+            Page::Dns => {
+                self.start_load(LoadKind::Settings);
+            }
             Page::Diagnostics => {
                 self.start_load(LoadKind::Diagnostics);
                 self.start_load(LoadKind::Logs);
@@ -5193,7 +5196,13 @@ impl UiApp {
                             }
                         }
                         ui.sidebar_label(tr(lang, "网络与工具", "Network & Tools"));
-                        for page in [Page::Diagnostics, Page::Health, Page::Mtu, Page::Mcp] {
+                        for page in [
+                            Page::Dns,
+                            Page::Diagnostics,
+                            Page::Health,
+                            Page::Mtu,
+                            Page::Mcp,
+                        ] {
                             ui.sidebar_item(&mut target, page, page.nav_label(lang))
                                 .icon(page.icon());
                         }
@@ -6046,6 +6055,65 @@ mod tests {
         assert!(!Rc::ptr_eq(&third, &fourth));
         assert_eq!(fourth.accent_rgb, 0x7455C3);
         assert_eq!(fourth.wallpaper_sha.as_deref(), Some("sha"));
+    }
+
+    #[test]
+    fn dns_page_is_wired_into_sidebar_and_navigation() {
+        let main = include_str!("main.rs");
+        assert!(
+            main.contains("Page::Dns => {\n                self.start_load(LoadKind::Settings);")
+        );
+        let sidebar = main
+            .split("fn sidebar(&mut self")
+            .nth(1)
+            .expect("sidebar exists")
+            .split("fn page_banner")
+            .next()
+            .expect("sidebar ends");
+        assert!(sidebar.contains("Page::Dns,"));
+        let pages = include_str!("pages.rs");
+        assert!(pages.contains("Page::Dns => self.page_dns(ui)"));
+    }
+
+    #[test]
+    fn dns_cache_state_handles_result_error_and_reset() {
+        let mut app = UiApp::new(None, None);
+        app.dns_cache_busy = true;
+        app.dns_domain_rule_domain = "example.com".into();
+        app.dns_domain_rule_server = "1.1.1.1".into();
+        app.dns_domain_rule_err = Some("old".into());
+        app.handle_done(
+            OpTag::DnsClearCache,
+            Ok(json!({
+                "memory_cleared": 4,
+                "persistent_cleared": false,
+                "persistent_pending": true,
+                "tun_running": true
+            })),
+        );
+        assert!(!app.dns_cache_busy);
+        assert!(app.dns_cache_err.is_none());
+        let result = app.dns_cache_result.clone().expect("cache result");
+        assert_eq!(result.memory_cleared, 4);
+        assert!(result.persistent_pending);
+        assert!(!app.toasts.is_empty());
+
+        app.dns_cache_busy = true;
+        app.handle_done(OpTag::DnsClearCache, Err(IpcError::Protocol("boom".into())));
+        assert!(!app.dns_cache_busy);
+        assert!(app.dns_cache_result.is_none());
+        assert!(app
+            .dns_cache_err
+            .as_deref()
+            .is_some_and(|error| error.contains("boom")));
+
+        app.reset_backend_state();
+        assert!(app.dns_cache_result.is_none());
+        assert!(app.dns_cache_err.is_none());
+        assert!(!app.dns_cache_busy);
+        assert!(app.dns_domain_rule_domain.is_empty());
+        assert!(app.dns_domain_rule_server.is_empty());
+        assert!(app.dns_domain_rule_err.is_none());
     }
 
     #[test]

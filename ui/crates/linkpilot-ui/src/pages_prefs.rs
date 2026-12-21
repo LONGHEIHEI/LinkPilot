@@ -1061,7 +1061,6 @@ enum SettingsAction {
     SetAutoStartEngine(bool),
     MigrateLegacy,
     RollbackLegacy,
-    ClearDnsCache,
 }
 
 impl UiApp {
@@ -1161,14 +1160,6 @@ impl UiApp {
         let mut socks_text = self.socks_port_text.clone();
         let mut http_text = self.http_port_text.clone();
         let mut update_channel_text = self.update_channel_text.clone();
-        let mut dns_servers_text = self.dns_servers_text.clone();
-        let mut doh_servers_text = self.doh_servers_text.clone();
-        let mut dot_servers_text = self.dot_servers_text.clone();
-        let mut dns_adapter_id_text = self.dns_adapter_id_text.clone();
-        let mut domain_rule_domain = self.dns_domain_rule_domain.clone();
-        let mut domain_rule_server = self.dns_domain_rule_server.clone();
-        let mut domain_rule_err = self.dns_domain_rule_err.clone();
-        let mut remove_domain_rule: Option<usize> = None;
         let mut actions: Vec<SettingsAction> = header_actions;
         let dirty = self.settings_texts_dirty(&snapshot);
 
@@ -1616,7 +1607,216 @@ impl UiApp {
         draft.blocked_domain_bypass = blocked_domain_bypass;
         draft.blocked_domain_expiry = blocked_domain_expiry;
 
-        // DNS preferences.
+        // Confirmation dialogs.
+        if ui
+            .alert_dialog(
+                "confirm-settings-discard",
+                tr(
+                    lang,
+                    "放弃未保存的设置更改？",
+                    "Discard unsaved settings changes?",
+                ),
+            )
+            .description(tr(
+                lang,
+                "所有未保存的设置改动都会恢复为已保存的值。",
+                "All unsaved settings changes return to the saved values.",
+            ))
+            .confirm(tr(lang, "放弃更改", "Discard"))
+            .cancel(tr(lang, "取消", "Cancel"))
+            .danger()
+            .confirmed()
+        {
+            actions.push(SettingsAction::Discard);
+        }
+        if ui
+            .alert_dialog(
+                "confirm-settings-migrate",
+                tr(lang, "迁移旧版 LinkPilot 配置？", "Migrate legacy LinkPilot settings?"),
+            )
+            .description(tr(
+                lang,
+                "旧版网络配置与分流规则会迁移到当前配置，原旧版文件保持不变；部分字段可能被还原为默认值。",
+                "Legacy network preferences and routing rules are migrated into the current settings while the legacy file stays untouched; some fields may reset to defaults.",
+            ))
+            .confirm(tr(lang, "迁移", "Migrate"))
+            .cancel(tr(lang, "取消", "Cancel"))
+            .confirmed()
+        {
+            actions.push(SettingsAction::MigrateLegacy);
+        }
+        if ui
+            .alert_dialog(
+                "confirm-settings-rollback",
+                tr(lang, "回滚旧版配置迁移？", "Roll back legacy settings migration?"),
+            )
+            .description(tr(
+                lang,
+                "当前设置会恢复到迁移前的备份状态，之后对设置的修改可能丢失。",
+                "Current settings return to the pre-migration backup; recent settings changes may be lost.",
+            ))
+            .confirm(tr(lang, "回滚", "Roll back"))
+            .cancel(tr(lang, "取消", "Cancel"))
+            .danger()
+            .confirmed()
+        {
+            actions.push(SettingsAction::RollbackLegacy);
+        }
+
+        // Assign edited local copies back before executing queued actions.
+        for field in SETTINGS_FIELDS {
+            let _ = field;
+        }
+        self.settings_draft = Some(draft);
+        self.socks_port_text = socks_text;
+        self.http_port_text = http_text;
+        self.update_channel_text = update_channel_text;
+
+        for action in actions {
+            match action {
+                SettingsAction::Save => self.begin_settings_save(),
+                SettingsAction::Reload => {
+                    self.settings_draft = Some(snapshot.settings.clone());
+                    self.sync_texts_from_draft();
+                    self.start_load(LoadKind::Settings);
+                }
+                SettingsAction::Discard => {
+                    self.settings_draft = Some(snapshot.settings.clone());
+                    self.sync_texts_from_draft();
+                    self.info_toast("已放弃未保存的更改", "Unsaved changes discarded");
+                }
+                SettingsAction::OpenDirectory(path) => match validate_directory_path(&path) {
+                    Ok(()) => self.start_op(OpTag::HostOpenDirectory { path }),
+                    Err(error) => self.toast_error(error),
+                },
+                SettingsAction::SetAutostart(enabled) => {
+                    self.start_op(OpTag::SettingsSetAutostart(enabled));
+                }
+                SettingsAction::SetAutoStartEngine(enabled) => {
+                    self.start_op(OpTag::SettingsSetAutoStartEngine(enabled));
+                }
+                SettingsAction::MigrateLegacy => {
+                    self.start_op(OpTag::SettingsMigrateLegacy);
+                }
+                SettingsAction::RollbackLegacy => {
+                    self.start_op(OpTag::SettingsRollbackLegacy);
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// DNS page
+// ---------------------------------------------------------------------------
+
+enum DnsAction {
+    Save,
+    Reload,
+    Discard,
+    ClearDnsCache,
+}
+
+impl UiApp {
+    pub(crate) fn page_dns(&mut self, ui: &mut Ui<'_>) {
+        let lang = self.lang;
+        let page = self.page;
+        let header_dirty = self
+            .settings
+            .as_ref()
+            .map(|snapshot| self.settings_texts_dirty(snapshot))
+            .unwrap_or(false);
+        let mut header_actions: Vec<DnsAction> = Vec::new();
+        page_header_with(
+            ui,
+            lang,
+            page,
+            tr(
+                lang,
+                "解析策略、上游服务器、域名规则与缓存",
+                "Resolution policy, upstream servers, domain rules and cache",
+            ),
+            |ui| {
+                if ui
+                    .button(tr(lang, "保存设置", "Save settings"))
+                    .primary()
+                    .icon(IconName::Save)
+                    .clicked()
+                {
+                    header_actions.push(DnsAction::Save);
+                }
+                if ui
+                    .button(tr(lang, "重新加载", "Reload"))
+                    .ghost()
+                    .icon(IconName::Refresh)
+                    .clicked()
+                {
+                    header_actions.push(DnsAction::Reload);
+                }
+                let discard_clicked = if header_dirty {
+                    ui.button(tr(lang, "放弃更改", "Discard changes"))
+                        .ghost()
+                        .icon(IconName::RotateCcw)
+                        .clicked()
+                } else {
+                    ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                        ui.button(tr(lang, "放弃更改", "Discard changes"))
+                            .ghost()
+                            .icon(IconName::RotateCcw)
+                            .disabled(true)
+                            .clicked()
+                    })
+                };
+                if discard_clicked {
+                    ui.open_dialog("confirm-settings-discard");
+                }
+            },
+        );
+        let Some(snapshot) = self.settings.clone() else {
+            if let Some(error) = self.settings_err.clone() {
+                alert_error(
+                    ui,
+                    lang,
+                    "DNS 设置读取失败",
+                    "DNS settings failed to load",
+                    &error,
+                );
+            } else {
+                loading_row(ui, lang);
+            }
+            if ui
+                .button(tr(lang, "重新读取", "Retry"))
+                .icon(IconName::Refresh)
+                .clicked()
+            {
+                self.start_load(LoadKind::Settings);
+            }
+            return;
+        };
+        if let Some(error) = self.settings_err.clone() {
+            alert_error(
+                ui,
+                lang,
+                "DNS 设置读取失败",
+                "DNS settings failed to load",
+                &error,
+            );
+        }
+
+        let mut draft = self
+            .settings_draft
+            .clone()
+            .unwrap_or_else(|| snapshot.settings.clone());
+        let mut dns_servers_text = self.dns_servers_text.clone();
+        let mut doh_servers_text = self.doh_servers_text.clone();
+        let mut dot_servers_text = self.dot_servers_text.clone();
+        let mut dns_adapter_id_text = self.dns_adapter_id_text.clone();
+        let mut domain_rule_domain = self.dns_domain_rule_domain.clone();
+        let mut domain_rule_server = self.dns_domain_rule_server.clone();
+        let mut domain_rule_err = self.dns_domain_rule_err.clone();
+        let mut remove_domain_rule: Option<usize> = None;
+        let mut actions: Vec<DnsAction> = header_actions;
+
         let mut dns_policy = draft.dns_policy.clone();
         if !ALLOWED_DNS_POLICIES.contains(&dns_policy.as_str()) {
             dns_policy = "auto".into();
@@ -1637,13 +1837,14 @@ impl UiApp {
         let policy_options = select_options(&DNS_POLICY_OPTIONS, lang);
         let mode_options = select_options(&DNS_MODE_OPTIONS, lang);
         let egress_options = select_options(&DNS_EGRESS_OPTIONS, lang);
+
         section_header(
             ui,
-            tr(lang, "DNS", "DNS"),
+            tr(lang, "解析与上游", "Resolution & upstreams"),
             Some(tr(
                 lang,
-                "解析策略、服务器与出口模式",
-                "Resolution policy, servers and egress mode",
+                "代理 DNS 模式、解析策略、服务器与出口网卡",
+                "Proxy DNS mode, resolution policy, servers and egress adapter",
             )),
         );
         group_surface(ui, |ui| {
@@ -1773,143 +1974,158 @@ impl UiApp {
                             .w_fill();
                     });
                 });
-            ui.separator();
-            ui.column().gap(6).w_fill().children(|ui| {
-                ui.row()
-                    .w_fill()
-                    .items_center()
-                    .gap(8)
-                    .flex_wrap()
-                    .children(|ui| {
-                        ui.text(tr(lang, "域名指定 DNS", "Domain-specific DNS"))
-                            .font_semibold();
-                        info_tip(
-                            ui,
-                            tr(lang, "匹配顺序", "Match order"),
-                            tr(
-                                lang,
-                                "示例：example.com 匹配自身及子域名；*.example.com 或 .cn 仅匹配子域名；单标签按后缀处理。更具体的域名优先，同长度按添加顺序。上游仅支持 IP、tcp://、tls://、https://（IP 字面量）。修改后需重启 TUN 生效；解析策略为关闭或系统 DNS 时仅影响内部解析。",
-                                "Example: example.com matches itself and subdomains; *.example.com or .cn matches subdomains only; a single label is treated as a suffix. More specific domains match first, ties keep input order. Upstreams accept only IP literals via IP, tcp://, tls:// or https://. Restart TUN after changes; with DNS policy Off or System these rules only affect internal resolution.",
-                            ),
-                        );
-                    });
-                if domain_rules.is_empty() {
-                    ui.text(tr(
-                        lang,
-                        "暂无规则，未命中域名使用上方 DNS 策略。",
-                        "No rules yet; unmatched domains use the DNS policy above.",
-                    ))
-                    .text_sm()
-                    .muted();
-                }
-                for (index, rule) in domain_rules.iter().enumerate() {
-                    ui.row()
+        });
+
+        section_header(
+            ui,
+            tr(lang, "域名指定 DNS", "Domain-specific DNS"),
+            Some(tr(
+                lang,
+                "按域名或后缀覆盖解析服务器",
+                "Override upstream DNS per domain or suffix",
+            )),
+        );
+        group_surface(ui, |ui| {
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(8)
+                .flex_wrap()
+                .children(|ui| {
+                    ui.text(tr(lang, "规则列表", "Rule list")).font_semibold();
+                    info_tip(
+                        ui,
+                        tr(lang, "匹配顺序", "Match order"),
+                        tr(
+                            lang,
+                            "示例：example.com 匹配自身及子域名；*.example.com 或 .cn 仅匹配子域名；单标签按后缀处理。更具体的域名优先，同长度按添加顺序。上游仅支持 IP、tcp://、tls://、https://（IP 字面量）。修改后需重启 TUN 生效；解析策略为关闭或系统 DNS 时仅影响内部解析。",
+                            "Example: example.com matches itself and subdomains; *.example.com or .cn matches subdomains only; a single label is treated as a suffix. More specific domains match first, ties keep input order. Upstreams accept only IP literals via IP, tcp://, tls:// or https://. Restart TUN after changes; with DNS policy Off or System these rules only affect internal resolution.",
+                        ),
+                    );
+                });
+            if domain_rules.is_empty() {
+                ui.text(tr(
+                    lang,
+                    "暂无规则，未命中域名使用上方 DNS 策略。",
+                    "No rules yet; unmatched domains use the DNS policy above.",
+                ))
+                .text_sm()
+                .muted();
+            }
+            for (index, rule) in domain_rules.iter().enumerate() {
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    ui.text(rule.domain.clone())
+                        .mono()
+                        .text_sm()
                         .w_fill()
-                        .items_center()
-                        .gap(8)
-                        .children(|ui| {
-                            ui.text(rule.domain.clone())
-                                .mono()
-                                .text_sm()
-                                .w_fill()
-                                .truncate()
-                                .tooltip(rule.domain.clone());
-                            ui.text("→").text_sm().muted();
-                            ui.text(rule.server.clone())
-                                .mono()
-                                .text_sm()
-                                .w_fill()
-                                .truncate()
-                                .tooltip(rule.server.clone());
-                            if ui
-                                .button(tr(lang, "删除", "Remove"))
-                                .ghost()
-                                .icon(IconName::Trash)
-                                .icon_only()
-                                .tooltip(tr(lang, "删除规则", "Remove rule"))
-                                .clicked()
-                            {
-                                remove_domain_rule = Some(index);
-                            }
-                        });
-                }
-                if let Some(index) = remove_domain_rule.take() {
-                    if index < domain_rules.len() {
-                        domain_rules.remove(index);
-                        domain_rule_err = None;
+                        .truncate()
+                        .tooltip(rule.domain.clone());
+                    ui.text("→").text_sm().muted();
+                    ui.text(rule.server.clone())
+                        .mono()
+                        .text_sm()
+                        .w_fill()
+                        .truncate()
+                        .tooltip(rule.server.clone());
+                    if ui
+                        .button(tr(lang, "删除", "Remove"))
+                        .ghost()
+                        .icon(IconName::Trash)
+                        .icon_only()
+                        .tooltip(tr(lang, "删除规则", "Remove rule"))
+                        .clicked()
+                    {
+                        remove_domain_rule = Some(index);
                     }
+                });
+            }
+            if let Some(index) = remove_domain_rule.take() {
+                if index < domain_rules.len() {
+                    domain_rules.remove(index);
+                    domain_rule_err = None;
                 }
-                ui.row()
-                    .w_fill()
-                    .items_center()
-                    .gap(8)
-                    .flex_wrap()
-                    .children(|ui| {
-                        let domain_changed = ui
-                            .text_input(&mut domain_rule_domain)
-                            .placeholder("example.com")
-                            .mono()
-                            .clearable()
-                            .aria_label(tr(lang, "域名或后缀", "Domain or suffix"))
-                            .w(220.0)
-                            .changed();
-                        let server_changed = ui
-                            .text_input(&mut domain_rule_server)
-                            .placeholder("1.1.1.1 / tls://1.1.1.1 / https://1.1.1.1/dns-query")
-                            .mono()
-                            .clearable()
-                            .aria_label(tr(lang, "DNS 服务器", "DNS server"))
-                            .w_fill()
-                            .changed();
-                        let add_clicked = ui
-                            .button(tr(lang, "添加", "Add"))
-                            .icon(IconName::Plus)
-                            .clicked();
-                        if add_clicked {
-                            match (
-                                normalize_dns_domain_pattern(&domain_rule_domain),
-                                parse_dns_domain_rule_server(&domain_rule_server),
-                            ) {
-                                (Err(key), _) | (_, Err(key)) => {
-                                    domain_rule_err =
-                                        Some(domain_rule_error_label(lang, key).to_string());
-                                }
-                                (Ok((_, _, canonical)), Ok(server)) => {
-                                    let mut next = domain_rules.clone();
-                                    next.push(DnsDomainRule {
-                                        domain: canonical,
-                                        server,
-                                    });
-                                    match normalize_dns_domain_rules(&next) {
-                                        Ok(normalized) => {
-                                            domain_rules = normalized;
-                                            domain_rule_domain.clear();
-                                            domain_rule_server.clear();
-                                            domain_rule_err = None;
-                                        }
-                                        Err(_) => {
-                                            domain_rule_err = Some(
-                                                tr(
-                                                    lang,
-                                                    "最多 64 条规则",
-                                                    "At most 64 rules are allowed",
-                                                )
-                                                .to_string(),
-                                            );
-                                        }
+            }
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(8)
+                .flex_wrap()
+                .children(|ui| {
+                    let domain_changed = ui
+                        .text_input(&mut domain_rule_domain)
+                        .placeholder("example.com")
+                        .mono()
+                        .clearable()
+                        .aria_label(tr(lang, "域名或后缀", "Domain or suffix"))
+                        .w(220.0)
+                        .changed();
+                    let server_changed = ui
+                        .text_input(&mut domain_rule_server)
+                        .placeholder("1.1.1.1 / tls://1.1.1.1 / https://1.1.1.1/dns-query")
+                        .mono()
+                        .clearable()
+                        .aria_label(tr(lang, "DNS 服务器", "DNS server"))
+                        .w_fill()
+                        .changed();
+                    let add_clicked = ui
+                        .button(tr(lang, "添加", "Add"))
+                        .icon(IconName::Plus)
+                        .clicked();
+                    if add_clicked {
+                        match (
+                            normalize_dns_domain_pattern(&domain_rule_domain),
+                            parse_dns_domain_rule_server(&domain_rule_server),
+                        ) {
+                            (Err(key), _) | (_, Err(key)) => {
+                                domain_rule_err =
+                                    Some(domain_rule_error_label(lang, key).to_string());
+                            }
+                            (Ok((_, _, canonical)), Ok(server)) => {
+                                let mut next = domain_rules.clone();
+                                next.push(DnsDomainRule {
+                                    domain: canonical,
+                                    server,
+                                });
+                                match normalize_dns_domain_rules(&next) {
+                                    Ok(normalized) => {
+                                        domain_rules = normalized;
+                                        domain_rule_domain.clear();
+                                        domain_rule_server.clear();
+                                        domain_rule_err = None;
+                                    }
+                                    Err(_) => {
+                                        domain_rule_err = Some(
+                                            tr(
+                                                lang,
+                                                "最多 64 条规则",
+                                                "At most 64 rules are allowed",
+                                            )
+                                            .to_string(),
+                                        );
                                     }
                                 }
                             }
-                        } else if domain_changed || server_changed {
-                            domain_rule_err = None;
                         }
-                    });
-                if let Some(error) = domain_rule_err.clone() {
-                    let danger = ui.theme().danger;
-                    ui.text(error).text_sm().text_color(danger);
-                }
-            });
-            ui.separator();
+                    } else if domain_changed || server_changed {
+                        domain_rule_err = None;
+                    }
+                });
+            if let Some(error) = domain_rule_err.clone() {
+                let danger = ui.theme().danger;
+                ui.text(error).text_sm().text_color(danger);
+            }
+        });
+
+        section_header(
+            ui,
+            tr(lang, "缓存管理", "Cache management"),
+            Some(tr(
+                lang,
+                "清理 Core 内存与持久缓存",
+                "Clear Core in-memory and persistent cache",
+            )),
+        );
+        group_surface(ui, |ui| {
             ui.column().gap(4).w_fill().children(|ui| {
                 ui.row()
                     .w_fill()
@@ -1941,7 +2157,7 @@ impl UiApp {
                                 .clicked()
                         };
                         if clicked {
-                            actions.push(SettingsAction::ClearDnsCache);
+                            actions.push(DnsAction::ClearDnsCache);
                         }
                     });
                 if let Some(error) = cache_err.clone() {
@@ -1959,76 +2175,36 @@ impl UiApp {
                 }
             });
         });
+
         draft.dns_mode = dns_mode;
         draft.dns_policy = dns_policy;
         draft.dns_egress_mode = dns_egress_mode;
         draft.dns_server = dns_server;
         draft.dns_domain_rules = domain_rules;
 
-        // Confirmation dialogs.
         if ui
             .alert_dialog(
                 "confirm-settings-discard",
                 tr(
                     lang,
-                    "放弃未保存的设置更改？",
-                    "Discard unsaved settings changes?",
+                    "放弃未保存的 DNS 设置更改？",
+                    "Discard unsaved DNS settings changes?",
                 ),
             )
             .description(tr(
                 lang,
-                "所有未保存的端口、DNS 与通用设置改动都会恢复为已保存的值。",
-                "All unsaved port, DNS and general preference changes return to the saved values.",
+                "所有未保存的 DNS 设置改动都会恢复为已保存的值。",
+                "All unsaved DNS preference changes return to the saved values.",
             ))
             .confirm(tr(lang, "放弃更改", "Discard"))
             .cancel(tr(lang, "取消", "Cancel"))
             .danger()
             .confirmed()
         {
-            actions.push(SettingsAction::Discard);
-        }
-        if ui
-            .alert_dialog(
-                "confirm-settings-migrate",
-                tr(lang, "迁移旧版 LinkPilot 配置？", "Migrate legacy LinkPilot settings?"),
-            )
-            .description(tr(
-                lang,
-                "旧版网络配置与分流规则会迁移到当前配置，原旧版文件保持不变；部分字段可能被还原为默认值。",
-                "Legacy network preferences and routing rules are migrated into the current settings while the legacy file stays untouched; some fields may reset to defaults.",
-            ))
-            .confirm(tr(lang, "迁移", "Migrate"))
-            .cancel(tr(lang, "取消", "Cancel"))
-            .confirmed()
-        {
-            actions.push(SettingsAction::MigrateLegacy);
-        }
-        if ui
-            .alert_dialog(
-                "confirm-settings-rollback",
-                tr(lang, "回滚旧版配置迁移？", "Roll back legacy settings migration?"),
-            )
-            .description(tr(
-                lang,
-                "当前设置会恢复到迁移前的备份状态，之后对设置的修改可能丢失。",
-                "Current settings return to the pre-migration backup; recent settings changes may be lost.",
-            ))
-            .confirm(tr(lang, "回滚", "Roll back"))
-            .cancel(tr(lang, "取消", "Cancel"))
-            .danger()
-            .confirmed()
-        {
-            actions.push(SettingsAction::RollbackLegacy);
+            actions.push(DnsAction::Discard);
         }
 
-        // Assign edited local copies back before executing queued actions.
-        for field in SETTINGS_FIELDS {
-            let _ = field;
-        }
         self.settings_draft = Some(draft);
-        self.socks_port_text = socks_text;
-        self.http_port_text = http_text;
-        self.update_channel_text = update_channel_text;
         self.dns_servers_text = dns_servers_text;
         self.doh_servers_text = doh_servers_text;
         self.dot_servers_text = dot_servers_text;
@@ -2039,34 +2215,18 @@ impl UiApp {
 
         for action in actions {
             match action {
-                SettingsAction::Save => self.begin_settings_save(),
-                SettingsAction::Reload => {
+                DnsAction::Save => self.begin_settings_save(),
+                DnsAction::Reload => {
                     self.settings_draft = Some(snapshot.settings.clone());
                     self.sync_texts_from_draft();
                     self.start_load(LoadKind::Settings);
                 }
-                SettingsAction::Discard => {
+                DnsAction::Discard => {
                     self.settings_draft = Some(snapshot.settings.clone());
                     self.sync_texts_from_draft();
                     self.info_toast("已放弃未保存的更改", "Unsaved changes discarded");
                 }
-                SettingsAction::OpenDirectory(path) => match validate_directory_path(&path) {
-                    Ok(()) => self.start_op(OpTag::HostOpenDirectory { path }),
-                    Err(error) => self.toast_error(error),
-                },
-                SettingsAction::SetAutostart(enabled) => {
-                    self.start_op(OpTag::SettingsSetAutostart(enabled));
-                }
-                SettingsAction::SetAutoStartEngine(enabled) => {
-                    self.start_op(OpTag::SettingsSetAutoStartEngine(enabled));
-                }
-                SettingsAction::MigrateLegacy => {
-                    self.start_op(OpTag::SettingsMigrateLegacy);
-                }
-                SettingsAction::RollbackLegacy => {
-                    self.start_op(OpTag::SettingsRollbackLegacy);
-                }
-                SettingsAction::ClearDnsCache => {
+                DnsAction::ClearDnsCache => {
                     if self.connected() {
                         self.dns_cache_result = None;
                         self.dns_cache_err = None;
@@ -4048,5 +4208,51 @@ mod tests {
         );
         assert_eq!(editor_dirty, "raw");
         assert!(dirty2);
+    }
+
+    #[test]
+    fn dns_controls_live_on_dns_page_not_settings() {
+        let src = include_str!("pages_prefs.rs");
+        let settings_start = src.find("pub(crate) fn page_settings").unwrap();
+        let dns_section = src.find("// DNS page").unwrap();
+        let dns_start = src.find("pub(crate) fn page_dns").unwrap();
+        let appearance_start = src.find("pub(crate) fn page_appearance").unwrap();
+        let settings = &src[settings_start..dns_section];
+        let dns = &src[dns_start..appearance_start];
+
+        assert!(
+            !settings.to_ascii_lowercase().contains("dns"),
+            "Settings page still renders DNS controls"
+        );
+        for marker in [
+            "SOCKS5 端口",
+            "TUN 协议栈",
+            "开机自动启动 LinkPilot",
+            "拦截域名绕过规则",
+            "迁移旧版配置",
+        ] {
+            assert!(settings.contains(marker), "Settings page lost {marker}");
+        }
+        assert!(settings.contains("begin_settings_save"));
+
+        for marker in [
+            "Proxy DNS mode",
+            "Redir-Host",
+            "Resolution policy",
+            "DNS egress mode",
+            "Domain-specific DNS",
+            "dns_domain_rules",
+            "normalize_dns_domain_rules",
+            "parse_dns_domain_rule_server",
+            "DNS cache",
+            "Clear DNS cache",
+            "OpTag::DnsClearCache",
+            "begin_settings_save",
+            "start_load(LoadKind::Settings)",
+            "sync_texts_from_draft",
+            "confirm-settings-discard",
+        ] {
+            assert!(dns.contains(marker), "DNS page is missing {marker}");
+        }
     }
 }

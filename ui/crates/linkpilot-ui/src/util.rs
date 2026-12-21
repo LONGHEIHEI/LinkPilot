@@ -49,6 +49,7 @@ pub enum Page {
     Blocked,
     Routing,
     RuleSets,
+    Dns,
     Diagnostics,
     Health,
     Mtu,
@@ -59,12 +60,13 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 12] = [
+    pub const ALL: [Page; 13] = [
         Page::Overview,
         Page::Connections,
         Page::Blocked,
         Page::Routing,
         Page::RuleSets,
+        Page::Dns,
         Page::Diagnostics,
         Page::Health,
         Page::Mtu,
@@ -82,6 +84,7 @@ impl Page {
             Page::Blocked => "blocked",
             Page::Routing => "routing",
             Page::RuleSets => "rulesets",
+            Page::Dns => "dns",
             Page::Diagnostics => "diagnostics",
             Page::Health => "health",
             Page::Mtu => "mtu",
@@ -99,6 +102,7 @@ impl Page {
             "blocked" | "blocked-domains" | "blocked_domains" => Some(Page::Blocked),
             "routing" => Some(Page::Routing),
             "rulesets" | "rules" | "rule-sets" | "rule_sets" => Some(Page::RuleSets),
+            "dns" => Some(Page::Dns),
             "diagnostics" => Some(Page::Diagnostics),
             "health" | "tun" | "wfp" => Some(Page::Health),
             "mtu" => Some(Page::Mtu),
@@ -117,6 +121,7 @@ impl Page {
             Page::Blocked => IconName::Shield,
             Page::Routing => IconName::Globe,
             Page::RuleSets => IconName::Layers,
+            Page::Dns => IconName::Link,
             Page::Diagnostics => IconName::Wrench,
             Page::Health => IconName::ShieldCheck,
             Page::Mtu => IconName::Contrast,
@@ -134,6 +139,7 @@ impl Page {
             Page::Blocked => tr(lang, "拦截域名", "Blocked Domains"),
             Page::Routing => tr(lang, "路由", "Routing"),
             Page::RuleSets => tr(lang, "规则集", "Rule Sets"),
+            Page::Dns => "DNS",
             Page::Diagnostics => tr(lang, "诊断", "Diagnostics"),
             Page::Health => tr(lang, "健康检查", "Health"),
             Page::Mtu => tr(lang, "MTU", "MTU"),
@@ -779,6 +785,7 @@ mod tests {
 
     #[test]
     fn page_keys_round_trip() {
+        assert_eq!(Page::ALL.len(), 13);
         for page in Page::ALL {
             assert_eq!(Page::parse(page.key()), Some(page));
             assert!(!page.label(Lang::Zh).is_empty());
@@ -794,6 +801,19 @@ mod tests {
         assert_eq!(Page::Mcp.nav_label(Lang::En), "MCP");
         assert_eq!(Page::Overview.nav_label(Lang::Zh), "概览");
         assert_eq!(Page::parse("unknown"), None);
+    }
+
+    #[test]
+    fn dns_page_key_label_and_icon() {
+        assert_eq!(Page::Dns.key(), "dns");
+        assert_eq!(Page::parse("dns"), Some(Page::Dns));
+        assert_eq!(Page::parse(" DNS "), Some(Page::Dns));
+        assert_eq!(Page::Dns.label(Lang::Zh), "DNS");
+        assert_eq!(Page::Dns.label(Lang::En), "DNS");
+        assert_eq!(Page::Dns.nav_label(Lang::Zh), "DNS");
+        assert_eq!(Page::Dns.nav_label(Lang::En), "DNS");
+        assert_eq!(Page::Dns.icon(), IconName::Link);
+        assert!(Page::ALL.contains(&Page::Dns));
     }
 
     #[test]

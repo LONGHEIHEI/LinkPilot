@@ -153,7 +153,7 @@ pub(crate) fn page_group(page: Page, lang: Lang) -> &'static str {
         Page::Overview | Page::Connections | Page::Blocked | Page::Routing | Page::RuleSets => {
             tr(lang, "工作台", "Workspace")
         }
-        Page::Diagnostics | Page::Health | Page::Mtu | Page::Mcp => {
+        Page::Dns | Page::Diagnostics | Page::Health | Page::Mtu | Page::Mcp => {
             tr(lang, "网络与工具", "Network & Tools")
         }
         Page::Settings | Page::Appearance | Page::About => tr(lang, "应用", "Application"),
@@ -1293,6 +1293,8 @@ mod tests {
             assert!(!page.label(Lang::Zh).is_empty());
             assert!(!page.label(Lang::En).is_empty());
         }
+        assert_eq!(page_group(Page::Dns, Lang::Zh), "网络与工具");
+        assert_eq!(page_group(Page::Dns, Lang::En), "Network & Tools");
     }
 
     #[test]
