@@ -124,15 +124,6 @@ pub struct SupportLogSnapshot {
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
-pub struct RoutingValidation {
-    pub valid: bool,
-    pub rule: Option<RoutingRule>,
-    pub message: String,
-    pub duplicate: bool,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-#[serde(default)]
 pub struct RoutingBatchItem {
     pub input: String,
     pub status: String,

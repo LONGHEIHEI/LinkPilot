@@ -325,6 +325,7 @@ pub fn format_remaining(entry: &BlockedDomainEntry, lang: Lang) -> String {
     }
 }
 
+#[allow(dead_code)]
 pub fn format_timestamp(unix_seconds: i64) -> String {
     if unix_seconds <= 0 {
         return "—".into();
@@ -411,6 +412,7 @@ pub fn kv_mono(ui: &mut Ui<'_>, label: &str, value: impl std::fmt::Display) {
     });
 }
 
+#[allow(dead_code)]
 pub fn icon_button(ui: &mut Ui<'_>, icon: IconName, tooltip: &str) -> bool {
     ui.button("")
         .icon(icon)

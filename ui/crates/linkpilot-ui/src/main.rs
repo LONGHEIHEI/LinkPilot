@@ -56,6 +56,9 @@ enum LoadKind {
     Adapters,
     Connections,
     Blocked,
+    /// Routing snapshots load lazily through `OpTag::RoutingMeta`; kept so the
+    /// deferred load kind stays aligned with the other pages.
+    #[allow(dead_code)]
     Routing,
     RuleSets,
     Diagnostics,
@@ -209,7 +212,6 @@ pub(crate) enum RoutingSaveKind {
     Import {
         previous: Vec<DraftRoutingRule>,
         previous_order: String,
-        imported: Vec<DraftRoutingRule>,
     },
     Batch {
         previous: Vec<DraftRoutingRule>,
@@ -221,15 +223,14 @@ pub(crate) enum RoutingSaveKind {
 #[derive(Clone, Debug)]
 pub(crate) enum RulesetSaveKind {
     Add,
-    Toggle { id: String },
-    Delete { id: String },
+    Toggle,
+    Delete,
 }
 
 pub(crate) struct RoutingSaveJob {
     pub rules: Vec<RoutingRule>,
     pub order: Vec<String>,
     pub submitted: Vec<DraftRoutingRule>,
-    pub submitted_order: String,
     pub submitted_edit_revision: u64,
     pub revision: u64,
     pub kind: RoutingSaveKind,
@@ -243,7 +244,6 @@ pub(crate) struct RoutingUi {
     pub outbounds: Vec<Outbound>,
     pub active_type: String,
     pub filter: String,
-    pub page: usize,
     pub selected: HashSet<String>,
     pub new_value: String,
     pub new_outbound: String,
@@ -280,7 +280,6 @@ pub(crate) struct RoutingUi {
     pub load_quiet: bool,
     pub validation_sequences: HashMap<String, u64>,
     pub validation_tokens: HashMap<String, u64>,
-    pub validation_drafts: HashMap<String, DraftRoutingRule>,
     pub autosave_generation: u64,
     pub add_pending: bool,
     pub add_sequence: u64,
@@ -311,7 +310,6 @@ impl Default for RoutingUi {
             outbounds: Vec::new(),
             active_type: "process".into(),
             filter: String::new(),
-            page: 0,
             selected: HashSet::new(),
             new_value: String::new(),
             new_outbound: "aggregation".into(),
@@ -348,7 +346,6 @@ impl Default for RoutingUi {
             load_quiet: false,
             validation_sequences: HashMap::new(),
             validation_tokens: HashMap::new(),
-            validation_drafts: HashMap::new(),
             autosave_generation: 0,
             add_pending: false,
             add_sequence: 0,
@@ -528,7 +525,6 @@ enum OpTag {
         rules: Vec<RoutingRule>,
         order: Vec<String>,
         revision: Option<String>,
-        kind: RoutingSaveKind,
     },
     RoutingValidate {
         rule: RoutingRule,
@@ -537,7 +533,6 @@ enum OpTag {
         sequence: u64,
         is_new: bool,
     },
-    RoutingListProcesses,
     RoutingListProcessChoices,
     RoutingMeta {
         request: Option<u64>,
@@ -668,7 +663,6 @@ impl OpTag {
             OpTag::BlockedClear => "blockedDomains.clear",
             OpTag::RoutingSave { .. } => "routing.save",
             OpTag::RoutingValidate { .. } => "routing.validate",
-            OpTag::RoutingListProcesses => "routing.listProcesses",
             OpTag::RoutingListProcessChoices => "routing.listProcessChoices",
             OpTag::RoutingMeta { .. } => "routing.snapshot",
             OpTag::RoutingPreviewBatch { .. } => "routing.previewBatch",
@@ -851,9 +845,6 @@ fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcError> {
             }
             Ok(value)
         }
-        OpTag::RoutingListProcesses => {
-            enc("routing.listProcesses", client.routing_list_processes())
-        }
         OpTag::RoutingListProcessChoices => client.routing_list_process_choices().map(Value::Array),
         OpTag::RoutingMeta { .. } => enc("routing.snapshot", client.routing_snapshot()),
         OpTag::RoutingPreviewBatch {
@@ -916,7 +907,7 @@ fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcError> {
             let latest_rules = latest.rules.clone();
             let preview_value = client.routing_preview_batch(
                 &selection.match_type,
-                &[selection.value.clone()],
+                std::slice::from_ref(&selection.value),
                 outbound,
                 &latest_rules,
             )?;
@@ -2386,15 +2377,7 @@ impl UiApp {
         let edit_revision = self.routing_ui.edit_revision;
         let submitted = self.routing_ui.rules.clone();
         self.routing_ui.submitted_revision = edit_revision;
-        self.routing_enqueue_save(
-            rules,
-            order,
-            submitted,
-            order_str,
-            edit_revision,
-            kind,
-            show_toast,
-        );
+        self.routing_enqueue_save(rules, order, submitted, edit_revision, kind, show_toast);
     }
 
     fn routing_enqueue_save(
@@ -2402,7 +2385,6 @@ impl UiApp {
         rules: Vec<RoutingRule>,
         order: Vec<String>,
         submitted: Vec<DraftRoutingRule>,
-        submitted_order: String,
         submitted_edit_revision: u64,
         kind: RoutingSaveKind,
         show_toast: bool,
@@ -2417,7 +2399,6 @@ impl UiApp {
             rules,
             order,
             submitted,
-            submitted_order,
             submitted_edit_revision,
             revision,
             kind,
@@ -2435,7 +2416,6 @@ impl UiApp {
                 .backend_revision
                 .clone()
                 .filter(|value| !value.is_empty()),
-            kind: job.kind.clone(),
         };
         self.routing_ui.save_active = Some(job);
         self.start_op(tag);
@@ -2657,7 +2637,6 @@ impl UiApp {
                 rules: next.rules.clone(),
                 order: next.order.clone(),
                 revision,
-                kind: next.kind.clone(),
             };
             self.routing_ui.save_active = Some(next);
             self.routing_ui.saving = true;
@@ -2905,7 +2884,6 @@ impl UiApp {
             rules,
             order,
             next,
-            order_str,
             edit_revision,
             RoutingSaveKind::Batch {
                 previous,
@@ -3057,12 +3035,10 @@ impl UiApp {
             rules,
             order,
             imported.clone(),
-            order_str,
             edit_revision,
             RoutingSaveKind::Import {
                 previous,
                 previous_order,
-                imported,
             },
             false,
         );
@@ -3244,7 +3220,7 @@ impl UiApp {
         self.rulesets_ui.notice = None;
         self.start_op(OpTag::RuleSetsSave {
             sets: payload,
-            kind: RulesetSaveKind::Toggle { id: id.to_string() },
+            kind: RulesetSaveKind::Toggle,
         });
     }
 
@@ -3283,7 +3259,7 @@ impl UiApp {
         ui.notice = None;
         self.start_op(OpTag::RuleSetsSave {
             sets: payload,
-            kind: RulesetSaveKind::Delete { id: target.id },
+            kind: RulesetSaveKind::Delete,
         });
     }
 
@@ -3304,8 +3280,8 @@ impl UiApp {
                             tr(lang, "规则集已保存。", "Rule sets saved.").to_string(),
                         ));
                     }
-                    RulesetSaveKind::Toggle { .. } => {}
-                    RulesetSaveKind::Delete { .. } => {
+                    RulesetSaveKind::Toggle => {}
+                    RulesetSaveKind::Delete => {
                         let ui = &mut self.rulesets_ui;
                         ui.delete_target = None;
                         ui.delete_error.clear();
@@ -3324,7 +3300,7 @@ impl UiApp {
             Err(error) => {
                 self.rulesets_ui.busy_id.clear();
                 match kind {
-                    RulesetSaveKind::Delete { .. } => {
+                    RulesetSaveKind::Delete => {
                         self.rulesets_ui.delete_error = error;
                     }
                     _ => {
@@ -4339,8 +4315,7 @@ impl UiApp {
                 ui.loading = false;
                 ui.refreshing = false;
                 match decode_reply::<ConnectionListSnapshot>(result) {
-                    Ok(mut snapshot) => {
-                        snapshot.connections = snapshot.connections;
+                    Ok(snapshot) => {
                         ui.snapshot = snapshot;
                         ui.has_snapshot = true;
                         ui.load_error = false;
@@ -4697,14 +4672,6 @@ impl UiApp {
                 is_new,
                 ..
             } => self.routing_validation_done(draft_id, sequence, is_new, result),
-            OpTag::RoutingListProcesses => match decode_reply::<Vec<String>>(result) {
-                Ok(processes) => {
-                    let count = processes.len();
-                    self.ok_toast("进程列表已刷新", "Process list refreshed");
-                    self.push_toast(format!("{count} processes"), ToastKind::Success);
-                }
-                Err(error) => self.toast_error(error),
-            },
             OpTag::RoutingListProcessChoices => self.routing_processes_done(result),
             OpTag::RoutingMeta { request, quiet } => self.routing_meta_done(request, quiet, result),
             OpTag::RoutingPreviewBatch { request, .. } => {

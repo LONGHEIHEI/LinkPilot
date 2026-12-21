@@ -25,8 +25,6 @@ use crate::{ConnectionSort, ConnectionSortKey, DraftRoutingRule, LoadKind, OpTag
 
 pub(crate) const PAGE_SIZE_CONNECTIONS: usize = 25;
 pub(crate) const PAGE_SIZE_BLOCKED: usize = 20;
-pub(crate) const PAGE_SIZE_RULES: usize = 12;
-pub(crate) const PAGE_SIZE_ENTRIES: usize = 40;
 pub(crate) const ROUTING_BATCH_MAX_VALUES: usize = 2000;
 
 pub(crate) const MATCH_ORDERS: [&str; 6] = [
@@ -45,6 +43,7 @@ pub(crate) const STRATEGIES: [(&str, &str, &str); 4] = [
     ("latency-first", "延迟优先", "Latency first"),
 ];
 
+#[allow(dead_code)]
 pub(crate) const MATCH_TYPES: [(&str, &str, &str); 3] = [
     ("domain", "域名", "Domain"),
     ("ip", "IP / CIDR", "IP / CIDR"),
@@ -53,6 +52,7 @@ pub(crate) const MATCH_TYPES: [(&str, &str, &str); 3] = [
 
 /// Local pre-validation mirroring the backend rule validator: required value,
 /// allowed match type, and no whitespace in values or outbound ids.
+#[allow(dead_code)]
 pub(crate) fn validate_routing_draft(
     match_type: &str,
     value: &str,
@@ -220,9 +220,7 @@ pub(crate) fn routing_apply_state(
 
 pub(crate) fn parse_routing_batch_values(input: &str, match_type: &str) -> Vec<String> {
     let split: Vec<&str> = if match_type == "process" {
-        input
-            .split(|c: char| matches!(c, '\r' | '\n' | '\t'))
-            .collect()
+        input.split(['\r', '\n', '\t']).collect()
     } else {
         input
             .split(|c: char| c.is_whitespace() || matches!(c, ',' | '，' | ';' | '；'))
@@ -691,15 +689,6 @@ pub(crate) fn group_connections_by_adapter(
             .unwrap_or(Ordering::Equal)
     });
     out
-}
-
-pub(crate) fn connection_outbound_filter_label(lang: Lang, filter: &str) -> &'static str {
-    match filter {
-        "aggregation" => tr(lang, "多网卡聚合", "Aggregated"),
-        "direct" => tr(lang, "直连", "Direct"),
-        "adapter" => tr(lang, "单网卡分流", "Single-NIC routing"),
-        _ => tr(lang, "全部出口", "All egress"),
-    }
 }
 
 pub(crate) fn connection_policy_label(connection: &ConnectionView, lang: Lang) -> String {
@@ -1983,36 +1972,6 @@ impl UiApp {
             }
         });
     }
-}
-
-/// Local validation mirroring the backend rule-set validator.
-pub(crate) fn validate_ruleset_draft(
-    name: &str,
-    url: &str,
-    outbound: &str,
-    priority: i32,
-) -> Result<(), String> {
-    let name = name.trim();
-    if name.is_empty() || name.chars().count() > 64 {
-        return Err("rule set name must be 1..=64 characters".into());
-    }
-    let url = url.trim();
-    if url.is_empty()
-        || !url.starts_with("https://")
-        || url.contains(' ')
-        || url.contains('@')
-        || url.contains('#')
-    {
-        return Err("rule set source must be an HTTPS URL without credentials or fragment".into());
-    }
-    let outbound = outbound.trim();
-    if outbound.is_empty() || outbound.chars().any(char::is_whitespace) {
-        return Err("outbound is required and must not contain whitespace".into());
-    }
-    if !(0..=999).contains(&priority) {
-        return Err("priority must be between 0 and 999".into());
-    }
-    Ok(())
 }
 
 #[cfg(test)]
