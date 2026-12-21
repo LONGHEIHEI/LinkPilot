@@ -122,63 +122,6 @@ pub struct SupportLogSnapshot {
     pub sessions: Vec<SupportLogSession>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct NATProbeAttempt {
-    pub server: String,
-    pub resolved: String,
-    pub code: String,
-    pub detail: String,
-    pub duration_ms: i64,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct NATDetectionResult {
-    pub state: String,
-    pub adapter_id: String,
-    pub name: String,
-    pub address: String,
-    pub nat_type: String,
-    pub mapping_behavior: String,
-    pub filtering_behavior: String,
-    pub public_endpoint: String,
-    pub server: String,
-    pub detail: String,
-    pub host_firewall_limited: bool,
-    #[serde(deserialize_with = "null_as_default")]
-    pub attempts: Vec<NATProbeAttempt>,
-    pub duration_ms: i64,
-    pub started_at: String,
-    pub completed_at: String,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct NATServer {
-    pub id: String,
-    pub name: String,
-    pub address: String,
-    pub built_in: bool,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct NATServerSnapshot {
-    pub selected_id: String,
-    #[serde(deserialize_with = "null_as_default")]
-    pub servers: Vec<NATServer>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct NATFirewallState {
-    pub supported: bool,
-    pub enabled: bool,
-    pub allowed: bool,
-    pub detail: String,
-}
-
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct RoutingValidation {

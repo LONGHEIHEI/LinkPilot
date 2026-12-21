@@ -220,6 +220,24 @@ func finishUpdate(wait func() error, launch func() (uint32, error), cleanup func
 	return nil
 }
 
+type shellExecuteInfo struct {
+	Size        uint32
+	Mask        uint32
+	Window      windows.Handle
+	Verb        *uint16
+	File        *uint16
+	Parameters  *uint16
+	Directory   *uint16
+	Show        int32
+	Instance    windows.Handle
+	IDList      uintptr
+	Class       *uint16
+	ClassKey    windows.Handle
+	HotKey      uint32
+	IconMonitor windows.Handle
+	Process     windows.Handle
+}
+
 func executeUpdateInstaller(installer string) (uint32, error) {
 	verb, _ := windows.UTF16PtrFromString("runas")
 	file, e := windows.UTF16PtrFromString(installer)
@@ -230,7 +248,7 @@ func executeUpdateInstaller(installer string) (uint32, error) {
 	if e != nil {
 		return 0, e
 	}
-	info := natFirewallShellExecuteInfo{Mask: 0x40 | 0x100, Verb: verb, File: file, Directory: dir, Show: 1}
+	info := shellExecuteInfo{Mask: 0x40 | 0x100, Verb: verb, File: file, Directory: dir, Show: 1}
 	info.Size = uint32(unsafe.Sizeof(info))
 	result, _, err := windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteExW").Call(uintptr(unsafe.Pointer(&info)))
 	if result == 0 {

@@ -163,7 +163,6 @@ LinkPilot 建立在这些优秀的开源项目之上：
 | [Wintun](https://www.wintun.net/) | Windows 虚拟网卡驱动 |
 | [gVisor](https://github.com/google/gvisor) | sing-box 使用的用户态网络栈 |
 | [React](https://github.com/facebook/react) · [Fluent UI](https://github.com/microsoft/fluentui) | 桌面界面 |
-| [pion/stun](https://github.com/pion/stun) | STUN 与 NAT 检测 |
 | [go-winio](https://github.com/microsoft/go-winio) | Windows 命名管道通信 |
 | [NSIS](https://nsis.sourceforge.io/) | Windows 安装程序 |
 

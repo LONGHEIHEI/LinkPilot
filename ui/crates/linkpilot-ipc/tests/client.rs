@@ -383,11 +383,6 @@ fn real_backend_vertical_slice() {
         client.rulesets_entries("missing-set", "", 0, 10).ok();
         client.diagnostics_latest().expect("diagnostics.latest");
         client.diagnostics_logs().expect("diagnostics.logs");
-        client.nat_latest().expect("diagnostics.nat.latest");
-        client.nat_servers().expect("diagnostics.nat.servers");
-        client
-            .nat_firewall_state()
-            .expect("diagnostics.nat.firewallState");
         client.tun_latest().expect("tun.latest");
         client.mcp_status().expect("mcp.status");
         client.mcp_pending().expect("mcp.pending");
@@ -621,7 +616,7 @@ fn phase1_typed_helpers_round_trip_against_mock() {
     assert!(client.rulesets_save(&[json!({"id": "set-1"})]).is_ok());
     assert!(client.rulesets_update("set-1").is_ok());
 
-    // Diagnostics / NAT / MTU / TUN / WFP.
+    // Diagnostics / MTU / TUN / WFP.
     assert_eq!(
         client.diagnostics_latest().expect("diagnostics.latest")["state"],
         "idle"
@@ -641,25 +636,6 @@ fn phase1_typed_helpers_round_trip_against_mock() {
         "C:\\data\\logs.txt"
     );
     assert!(client.diagnostics_open_log_directory().is_ok());
-    assert_eq!(client.nat_latest().expect("nat.latest")["state"], "idle");
-    assert_eq!(
-        client.nat_run("Ethernet", Some("s1")).expect("nat.run")["state"],
-        "completed"
-    );
-    assert!(client.nat_cancel().is_ok());
-    assert!(client
-        .nat_servers()
-        .expect("nat.servers")
-        .get("servers")
-        .is_some());
-    assert!(client.nat_select_server("s1").is_ok());
-    assert!(client
-        .nat_add_server("Test", "stun.example.com:3478")
-        .is_ok());
-    assert!(client.nat_remove_server("s1").is_ok());
-    assert!(client.nat_reset_servers().is_ok());
-    assert!(client.nat_firewall_state().is_ok());
-    assert!(client.nat_allow_firewall().is_ok());
     assert_eq!(
         client.mtu_current("Ethernet").expect("mtu.current")["mtu"],
         1500
@@ -828,7 +804,6 @@ fn validation_rejects_bad_inputs_on_client_and_backend() {
             "blockedDomains.add",
             json!({"adapter": "Ethernet", "domain": ""}),
         ),
-        ("diagnostics.nat.run", json!({"adapter_id": ""})),
         ("mcp.decide", json!({"id": ""})),
         ("test.invalid", json!({})),
     ] {

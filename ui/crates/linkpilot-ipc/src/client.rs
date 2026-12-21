@@ -1006,7 +1006,7 @@ impl BackendClient {
         )
     }
 
-    // Diagnostics / NAT.
+    // Diagnostics.
 
     pub fn diagnostics_latest(&self) -> Result<Value, IpcError> {
         self.phase1_ok("diagnostics.latest", json!({}), None)
@@ -1042,54 +1042,6 @@ impl BackendClient {
     pub fn diagnostics_open_log_directory(&self) -> Result<(), IpcError> {
         let _: Value = self.request("diagnostics.openLogDirectory", json!({}), None)?;
         Ok(())
-    }
-
-    pub fn nat_latest(&self) -> Result<Value, IpcError> {
-        self.phase1_ok("diagnostics.nat.latest", json!({}), None)
-    }
-
-    pub fn nat_run(&self, adapter_id: &str, server_id: Option<&str>) -> Result<Value, IpcError> {
-        self.request(
-            "diagnostics.nat.run",
-            json!({"adapter_id": adapter_id, "server_id": server_id.unwrap_or("")}),
-            Some(Duration::from_secs(60)),
-        )
-    }
-
-    pub fn nat_cancel(&self) -> Result<Value, IpcError> {
-        self.phase1_ok("diagnostics.nat.cancel", json!({}), None)
-    }
-
-    pub fn nat_servers(&self) -> Result<Value, IpcError> {
-        self.phase1_ok("diagnostics.nat.servers", json!({}), None)
-    }
-
-    pub fn nat_select_server(&self, id: &str) -> Result<Value, IpcError> {
-        self.phase1_ok("diagnostics.nat.selectServer", json!({"id": id}), None)
-    }
-
-    pub fn nat_add_server(&self, name: &str, address: &str) -> Result<Value, IpcError> {
-        self.phase1_ok(
-            "diagnostics.nat.addServer",
-            json!({"name": name, "address": address}),
-            None,
-        )
-    }
-
-    pub fn nat_remove_server(&self, id: &str) -> Result<Value, IpcError> {
-        self.phase1_ok("diagnostics.nat.removeServer", json!({"id": id}), None)
-    }
-
-    pub fn nat_reset_servers(&self) -> Result<Value, IpcError> {
-        self.phase1_ok("diagnostics.nat.resetServers", json!({}), None)
-    }
-
-    pub fn nat_firewall_state(&self) -> Result<Value, IpcError> {
-        self.phase1_ok("diagnostics.nat.firewallState", json!({}), None)
-    }
-
-    pub fn nat_allow_firewall(&self) -> Result<Value, IpcError> {
-        self.phase1_ok("diagnostics.nat.allowFirewall", json!({}), None)
     }
 
     // MTU / TUN / WFP.

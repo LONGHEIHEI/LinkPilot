@@ -415,16 +415,6 @@ pub const PHASE1_METHODS: &[&str] = &[
     "diagnostics.logs",
     "diagnostics.exportLogs",
     "diagnostics.openLogDirectory",
-    "diagnostics.nat.latest",
-    "diagnostics.nat.run",
-    "diagnostics.nat.cancel",
-    "diagnostics.nat.servers",
-    "diagnostics.nat.selectServer",
-    "diagnostics.nat.addServer",
-    "diagnostics.nat.removeServer",
-    "diagnostics.nat.resetServers",
-    "diagnostics.nat.firewallState",
-    "diagnostics.nat.allowFirewall",
     "mtu.current",
     "mtu.detect",
     "mtu.cancel",
@@ -464,7 +454,6 @@ pub const EVENT_TOPICS: &[&str] = &[
     "settings.changed",
     "appearance.changed",
     "routing.changed",
-    "nat.changed",
 ];
 
 /// `autostart.get` result.

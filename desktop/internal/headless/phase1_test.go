@@ -139,7 +139,7 @@ func TestPhase1HandshakeSettingsAppearanceAndHost(t *testing.T) {
 		"settings.update", "engine.start", "engine.stop", "adapter.refresh", "adapter.saveSelection",
 		"blockedDomains.add", "blockedDomains.replaceRuntime", "routing.save", "routing.validate",
 		"routing.listProcesses", "routing.import", "routing.export", "diagnostics.run", "diagnostics.cancel",
-		"diagnostics.nat.run", "diagnostics.nat.servers", "dns.clearCache", "mtu.detect", "tun.preflight", "wfp.repair",
+		"dns.clearCache", "mtu.detect", "tun.preflight", "wfp.repair",
 		"appearance.update", "appearance.importWallpaper", "autostart.get", "autostart.set",
 		"updater.check", "updater.download", "updater.launchInstaller", "updater.progress",
 		"host.openDirectory", "host.openURL", "host.quit", "system.about", "mcp.status", "mcp.enable",
@@ -157,7 +157,7 @@ func TestPhase1HandshakeSettingsAppearanceAndHost(t *testing.T) {
 	for _, topic := range []string{
 		"engine.status", "blockedDomains.changed", "logs.changed", "diagnostics.progress",
 		"diagnostics.result", "updater.progress", "settings.changed", "appearance.changed",
-		"routing.changed", "ruleSets.changed", "nat.changed",
+		"routing.changed", "ruleSets.changed",
 	} {
 		if !containsString(hs.Events, topic) {
 			t.Fatalf("handshake events missing %s", topic)
@@ -417,7 +417,7 @@ func TestPhase1RoutingRuleSetsAndBlockedDomains(t *testing.T) {
 	expectRPCError(t, session.call(19, "ruleSets.update", map[string]any{"id": "missing"}, 0), CodeServiceError, "service_error")
 }
 
-func TestPhase1DiagnosticsNATMTUAndAI(t *testing.T) {
+func TestPhase1DiagnosticsMTUAndAI(t *testing.T) {
 	srv, dir := newTestServices(t)
 	session := startSession(t, NewServer(srv, nil))
 	session.handshake()
@@ -448,58 +448,6 @@ func TestPhase1DiagnosticsNATMTUAndAI(t *testing.T) {
 	if cancelled.State == "" {
 		t.Fatalf("diagnostics.cancel returned empty snapshot")
 	}
-
-	// NAT server CRUD and result baseline.
-	var servers services.NATServerSnapshot
-	decodeResult(t, session.call(7, "diagnostics.nat.servers", nil, 0), &servers)
-	if len(servers.Servers) != 3 || servers.SelectedID != "auto" {
-		t.Fatalf("unexpected default NAT servers: %+v", servers)
-	}
-	var added services.NATServerSnapshot
-	decodeResult(t, session.call(8, "diagnostics.nat.addServer", map[string]any{
-		"name": "Test STUN", "address": "stun.example.com:3478",
-	}, 0), &added)
-	if len(added.Servers) != 4 {
-		t.Fatalf("custom NAT server not added: %+v", added)
-	}
-	customID := ""
-	for _, server := range added.Servers {
-		if server.Name == "Test STUN" {
-			customID = server.ID
-		}
-	}
-	if customID == "" {
-		t.Fatalf("custom NAT server missing id: %+v", added.Servers)
-	}
-	expectRPCError(t, session.call(9, "diagnostics.nat.addServer", map[string]any{
-		"name": "Bad", "address": "not an address",
-	}, 0), CodeServiceError, "service_error")
-	expectRPCError(t, session.call(10, "diagnostics.nat.selectServer", map[string]any{"id": "missing"}, 0), CodeServiceError, "service_error")
-	var selected services.NATServerSnapshot
-	decodeResult(t, session.call(11, "diagnostics.nat.selectServer", map[string]any{"id": customID}, 0), &selected)
-	if selected.SelectedID != customID {
-		t.Fatalf("NAT server not selected: %+v", selected)
-	}
-	var removed services.NATServerSnapshot
-	decodeResult(t, session.call(12, "diagnostics.nat.removeServer", map[string]any{"id": customID}, 0), &removed)
-	if len(removed.Servers) != 3 {
-		t.Fatalf("NAT server not removed: %+v", removed)
-	}
-	var reset services.NATServerSnapshot
-	decodeResult(t, session.call(13, "diagnostics.nat.resetServers", nil, 0), &reset)
-	if len(reset.Servers) != 3 || reset.SelectedID != "auto" {
-		t.Fatalf("NAT servers not reset: %+v", reset)
-	}
-	var natLatest services.NATDetectionResult
-	decodeResult(t, session.call(14, "diagnostics.nat.latest", nil, 0), &natLatest)
-	if natLatest.State == "" {
-		t.Fatalf("empty nat.latest: %+v", natLatest)
-	}
-	expectRPCError(t, session.call(15, "diagnostics.nat.run", map[string]any{"adapter_id": ""}, 0), CodeInvalidParams, "invalid_params")
-	expectRPCError(t, session.call(16, "diagnostics.nat.run", map[string]any{"adapter_id": "no-such-adapter"}, 8000), CodeServiceError, "service_error")
-	var natCancelled services.NATDetectionResult
-	decodeResult(t, session.call(17, "diagnostics.nat.cancel", nil, 0), &natCancelled)
-	_ = natCancelled
 
 	// MTU validation and cancel.
 	expectRPCError(t, session.call(18, "mtu.current", map[string]any{}, 0), CodeInvalidParams, "invalid_params")

@@ -78,13 +78,7 @@ type DiagnosticsService struct {
 	probe        diagnosticProbe
 	listAdapters func() ([]AdapterView, error)
 	cancel       context.CancelFunc
-	natCancel    context.CancelFunc
-	natRunning   bool
-	natRunGuard  func() error
-	detectNAT    func(context.Context, AdapterView, []NATServer) NATDetectionResult
-	natServers   *natServerStore
 	latest       DiagnosticSnapshot
-	natLatest    NATDetectionResult
 	revision     uint64
 }
 
@@ -93,17 +87,12 @@ func NewDiagnosticsService(
 	adapters *AdapterService,
 	desktop platform.DesktopHost,
 	logs *SupportLogStore,
-	natRunGuard func() error,
 ) *DiagnosticsService {
 	return &DiagnosticsService{
 		settings: settings, adapters: adapters, desktop: desktop, logs: logs,
 		probe:        newDiagnosticProbe(),
-		natRunGuard:  natRunGuard,
-		detectNAT:    detectAdapterNAT,
-		natServers:   newDefaultNATServerStore(),
 		listAdapters: adapters.List,
 		latest:       DiagnosticSnapshot{State: "idle", TargetIP: diagnosticTargetIPv4, Results: []DiagnosticResult{}},
-		natLatest:    NATDetectionResult{State: "idle"},
 	}
 }
 
@@ -113,8 +102,8 @@ func (s *DiagnosticsService) Latest() DiagnosticSnapshot {
 	return cloneDiagnosticSnapshot(s.latest)
 }
 
-// Revision advances whenever diagnostics or NAT results change so event
-// pollers can skip cloning snapshots on unchanged ticks.
+// Revision advances whenever diagnostics results change so event pollers can
+// skip cloning snapshots on unchanged ticks.
 func (s *DiagnosticsService) Revision() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -123,158 +112,6 @@ func (s *DiagnosticsService) Revision() uint64 {
 
 func (s *DiagnosticsService) bumpLocked() {
 	s.revision++
-}
-
-func (s *DiagnosticsService) NATLatest() NATDetectionResult {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.natLatest
-}
-
-func (s *DiagnosticsService) NATServers() NATServerSnapshot {
-	return s.natServerStore().snapshot()
-}
-
-func (s *DiagnosticsService) SelectNATServer(id string) (NATServerSnapshot, error) {
-	return s.natServerStore().selectServer(id)
-}
-
-func (s *DiagnosticsService) AddNATServer(name string, address string) (NATServerSnapshot, error) {
-	return s.natServerStore().add(name, address)
-}
-
-func (s *DiagnosticsService) RemoveNATServer(id string) (NATServerSnapshot, error) {
-	return s.natServerStore().remove(id)
-}
-
-func (s *DiagnosticsService) ResetNATServers() (NATServerSnapshot, error) {
-	return s.natServerStore().reset()
-}
-
-func (s *DiagnosticsService) NATFirewallState() NATFirewallState {
-	return currentNATFirewallState()
-}
-
-func (s *DiagnosticsService) AllowNATFirewallTraffic() (NATFirewallState, error) {
-	return allowNATFirewallTraffic()
-}
-
-func (s *DiagnosticsService) natServerStore() *natServerStore {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.natServers == nil {
-		s.natServers = newDefaultNATServerStore()
-	}
-	return s.natServers
-}
-
-func (s *DiagnosticsService) RunNAT(adapterID string, serverID string) (NATDetectionResult, error) {
-	s.mu.Lock()
-	if s.natRunning {
-		s.mu.Unlock()
-		return NATDetectionResult{}, errors.New("NAT 类型检测已在运行")
-	}
-	guard := s.natRunGuard
-	s.mu.Unlock()
-	if guard != nil {
-		if err := guard(); err != nil {
-			return NATDetectionResult{}, err
-		}
-	}
-	s.mu.Lock()
-	if s.natRunning {
-		s.mu.Unlock()
-		return NATDetectionResult{}, errors.New("NAT 类型检测已在运行")
-	}
-	s.natRunning = true
-	s.mu.Unlock()
-	reserved := true
-	defer func() {
-		if !reserved {
-			return
-		}
-		s.mu.Lock()
-		s.natRunning = false
-		s.mu.Unlock()
-	}()
-	servers, err := s.natServerStore().selectedServers(serverID)
-	if err != nil {
-		return NATDetectionResult{}, err
-	}
-
-	available, err := s.listAdapters()
-	if err != nil {
-		return NATDetectionResult{}, fmt.Errorf("扫描网络适配器失败：%w", err)
-	}
-	var selected AdapterView
-	for _, adapter := range available {
-		if adapter.ID == adapterID && adapter.Operational && adapter.Address != "" {
-			selected = adapter
-			break
-		}
-	}
-	if selected.ID == "" {
-		return NATDetectionResult{}, errors.New("请选择一张拥有有效 IPv4 的活动网卡")
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	started := time.Now()
-	s.mu.Lock()
-	s.natCancel = cancel
-	s.natLatest = NATDetectionResult{
-		State: "running", AdapterID: selected.ID, Name: selected.Name,
-		Address: selected.Address, StartedAt: started,
-	}
-	s.bumpLocked()
-	s.mu.Unlock()
-
-	detector := s.detectNAT
-	if detector == nil {
-		detector = detectAdapterNAT
-	}
-	result := detector(ctx, selected, servers)
-	if result.AdapterID == "" {
-		result.AdapterID, result.Name, result.Address = selected.ID, selected.Name, selected.Address
-	}
-	if result.StartedAt.IsZero() {
-		result.StartedAt = started
-	}
-	if result.CompletedAt.IsZero() {
-		result.CompletedAt = time.Now()
-	}
-	if result.DurationMS == 0 {
-		result.DurationMS = result.CompletedAt.Sub(result.StartedAt).Milliseconds()
-	}
-	if ctx.Err() != nil {
-		result.State = "cancelled"
-		result.Detail = "NAT detection cancelled"
-	}
-	cancel()
-
-	s.mu.Lock()
-	s.natCancel = nil
-	s.natRunning = false
-	s.natLatest = result
-	s.bumpLocked()
-	s.mu.Unlock()
-	reserved = false
-	s.logs.RecordEvent("nat_detection", result.State, map[string]any{
-		"adapter": selected.Name, "source_ip": selected.Address,
-		"nat_type": result.NATType, "mapping": result.MappingBehavior,
-		"filtering": result.FilteringBehavior, "public_endpoint": result.PublicEndpoint,
-		"server": result.Server, "duration_ms": result.DurationMS, "detail": result.Detail,
-	})
-	return result, nil
-}
-
-func (s *DiagnosticsService) CancelNAT() NATDetectionResult {
-	s.mu.Lock()
-	cancel := s.natCancel
-	s.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	return s.NATLatest()
 }
 
 func (s *DiagnosticsService) Run(adapterIDs []string) (DiagnosticSnapshot, error) {
@@ -453,13 +290,9 @@ func (s *DiagnosticsService) OpenLogDirectory() error {
 func (s *DiagnosticsService) Shutdown() {
 	s.mu.Lock()
 	cancel := s.cancel
-	natCancel := s.natCancel
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
-	}
-	if natCancel != nil {
-		natCancel()
 	}
 }
 

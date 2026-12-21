@@ -79,7 +79,7 @@ targeted fixes:
 - Overview / blocked domains
 - Diagnostics and health checks (TUN preflight, WFP repair flow)
 - MTU detection
-- NAT / aggregation
+- Aggregation
 - Settings and outbound editors
 - Appearance
 - About / update

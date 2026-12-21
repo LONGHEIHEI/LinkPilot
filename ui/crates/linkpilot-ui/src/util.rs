@@ -52,7 +52,6 @@ pub enum Page {
     Diagnostics,
     Health,
     Mtu,
-    Nat,
     Mcp,
     Settings,
     Appearance,
@@ -60,7 +59,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 13] = [
+    pub const ALL: [Page; 12] = [
         Page::Overview,
         Page::Connections,
         Page::Blocked,
@@ -69,7 +68,6 @@ impl Page {
         Page::Diagnostics,
         Page::Health,
         Page::Mtu,
-        Page::Nat,
         Page::Mcp,
         Page::Settings,
         Page::Appearance,
@@ -87,7 +85,6 @@ impl Page {
             Page::Diagnostics => "diagnostics",
             Page::Health => "health",
             Page::Mtu => "mtu",
-            Page::Nat => "nat",
             Page::Mcp => "mcp",
             Page::Settings => "settings",
             Page::Appearance => "appearance",
@@ -105,7 +102,6 @@ impl Page {
             "diagnostics" => Some(Page::Diagnostics),
             "health" | "tun" | "wfp" => Some(Page::Health),
             "mtu" => Some(Page::Mtu),
-            "nat" => Some(Page::Nat),
             "mcp" | "ai" | "assistant" => Some(Page::Mcp),
             "settings" => Some(Page::Settings),
             "appearance" => Some(Page::Appearance),
@@ -124,7 +120,6 @@ impl Page {
             Page::Diagnostics => IconName::Wrench,
             Page::Health => IconName::ShieldCheck,
             Page::Mtu => IconName::Contrast,
-            Page::Nat => IconName::Share,
             Page::Mcp => IconName::Server,
             Page::Settings => IconName::Settings,
             Page::Appearance => IconName::Palette,
@@ -142,7 +137,6 @@ impl Page {
             Page::Diagnostics => tr(lang, "诊断", "Diagnostics"),
             Page::Health => tr(lang, "健康检查", "Health"),
             Page::Mtu => tr(lang, "MTU", "MTU"),
-            Page::Nat => tr(lang, "NAT 检测", "NAT Detection"),
             Page::Mcp => tr(lang, "MCP 服务", "MCP server"),
             Page::Settings => tr(lang, "设置", "Settings"),
             Page::Appearance => tr(lang, "外观", "Appearance"),
@@ -238,30 +232,6 @@ pub fn truncate_chars(text: &str, max: usize) -> String {
 pub fn has_timestamp(value: &str) -> bool {
     let trimmed = value.trim();
     !trimmed.is_empty() && !trimmed.starts_with("0001-01-01")
-}
-
-/// Whether a NAT snapshot carries a meaningful result (or an active/failed
-/// state) worth rendering below the detector controls. An idle all-empty
-/// snapshot keeps the result area and separator hidden.
-pub fn nat_has_result(nat: &crate::models::NATDetectionResult) -> bool {
-    let state = nat.state.trim();
-    if !state.is_empty() && state != "idle" {
-        return true;
-    }
-    !nat.adapter_id.trim().is_empty()
-        || !nat.name.trim().is_empty()
-        || !nat.address.trim().is_empty()
-        || !nat.nat_type.trim().is_empty()
-        || !nat.mapping_behavior.trim().is_empty()
-        || !nat.filtering_behavior.trim().is_empty()
-        || !nat.public_endpoint.trim().is_empty()
-        || !nat.server.trim().is_empty()
-        || !nat.detail.trim().is_empty()
-        || nat.host_firewall_limited
-        || !nat.attempts.is_empty()
-        || nat.duration_ms > 0
-        || has_timestamp(&nat.started_at)
-        || has_timestamp(&nat.completed_at)
 }
 
 pub fn summarize_json(value: &Value, max: usize) -> String {
@@ -912,23 +882,5 @@ mod tests {
         assert_eq!(rgba[3], 0);
         let center = (32 * 64 + 32) * 4;
         assert_eq!(rgba[center + 3], 255);
-    }
-
-    #[test]
-    fn nat_result_visibility_ignores_idle_empty_snapshot() {
-        let mut nat = crate::models::NATDetectionResult::default();
-        assert!(!nat_has_result(&nat));
-        nat.state = "idle".into();
-        assert!(!nat_has_result(&nat));
-        nat.state = "completed".into();
-        assert!(nat_has_result(&nat));
-        nat.state = "idle".into();
-        nat.nat_type = "full_cone".into();
-        assert!(nat_has_result(&nat));
-        nat.nat_type.clear();
-        nat.started_at = "0001-01-01T00:00:00Z".into();
-        assert!(!nat_has_result(&nat));
-        nat.completed_at = "2026-12-20T10:00:00Z".into();
-        assert!(nat_has_result(&nat));
     }
 }

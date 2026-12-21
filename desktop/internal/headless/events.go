@@ -141,7 +141,6 @@ func (s *Server) seedEventBaselines() {
 		latest := svc.Diagnostics.Latest()
 		add("diagnostics.progress", diagnosticProgressKey(latest))
 		add("diagnostics.result", diagnosticResultKey(latest))
-		add("nat.changed", hashJSON(svc.Diagnostics.NATLatest()))
 		add("logs.changed", statLogFile(svc.Diagnostics.LogDirectory()).key)
 	}
 	if svc.Updater != nil {
@@ -336,9 +335,6 @@ func (s *Server) pollEventState() {
 			if resultKey != "none" {
 				s.trackEvent("diagnostics.result", resultKey, func() any { return latest })
 			}
-			nat := svc.Diagnostics.NATLatest()
-			natKey := hashJSON(nat)
-			s.trackEvent("nat.changed", natKey, func() any { return nat })
 		}
 		logState := statLogFile(svc.Diagnostics.LogDirectory())
 		s.trackEvent("logs.changed", logState.key, func() any { return logState.payload() })

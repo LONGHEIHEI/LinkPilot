@@ -16,8 +16,4 @@ func TestConnectivityFakeIPDetectionDoesNotMisclassifyRealIPs(t *testing.T) {
 			t.Fatalf("FakeIP %s was not recognized", address)
 		}
 	}
-	got := firstUsableSTUNIP([]net.IP{net.ParseIP("198.18.0.7"), net.ParseIP("203.0.113.7")})
-	if got == nil || got.String() != "203.0.113.7" {
-		t.Fatalf("real STUN IP after FakeIP = %v", got)
-	}
 }

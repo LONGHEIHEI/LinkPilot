@@ -59,7 +59,6 @@ enum LoadKind {
     Routing,
     RuleSets,
     Diagnostics,
-    Nat,
     Tun,
     Logs,
     About,
@@ -91,7 +90,6 @@ impl LoadKind {
             LoadKind::Routing => "routing",
             LoadKind::RuleSets => "rulesets",
             LoadKind::Diagnostics => "diagnostics",
-            LoadKind::Nat => "nat",
             LoadKind::Tun => "tun",
             LoadKind::Logs => "logs",
             LoadKind::About => "about",
@@ -550,25 +548,6 @@ enum OpTag {
         path: String,
     },
     DiagnosticsOpenLogDir,
-    NatRun {
-        adapter_id: String,
-        server_id: Option<String>,
-    },
-    NatCancel,
-    NatServers,
-    NatSelectServer {
-        id: String,
-    },
-    NatAddServer {
-        name: String,
-        address: String,
-    },
-    NatRemoveServer {
-        id: String,
-    },
-    NatResetServers,
-    NatFirewallState,
-    NatAllowFirewall,
     MtuCurrent {
         adapter_id: String,
     },
@@ -656,15 +635,6 @@ impl OpTag {
             OpTag::DiagnosticsCancel => "diagnostics.cancel",
             OpTag::DiagnosticsExportLogs { .. } => "diagnostics.exportLogs",
             OpTag::DiagnosticsOpenLogDir => "diagnostics.openLogDirectory",
-            OpTag::NatRun { .. } => "diagnostics.nat.run",
-            OpTag::NatCancel => "diagnostics.nat.cancel",
-            OpTag::NatServers => "diagnostics.nat.servers",
-            OpTag::NatSelectServer { .. } => "diagnostics.nat.selectServer",
-            OpTag::NatAddServer { .. } => "diagnostics.nat.addServer",
-            OpTag::NatRemoveServer { .. } => "diagnostics.nat.removeServer",
-            OpTag::NatResetServers => "diagnostics.nat.resetServers",
-            OpTag::NatFirewallState => "diagnostics.nat.firewallState",
-            OpTag::NatAllowFirewall => "diagnostics.nat.allowFirewall",
             OpTag::MtuCurrent { .. } => "mtu.current",
             OpTag::MtuDetect { .. } => "mtu.detect",
             OpTag::MtuCancel => "mtu.cancel",
@@ -750,7 +720,6 @@ fn fetch(client: &BackendClient, kind: LoadKind) -> Result<Value, IpcError> {
         LoadKind::Routing => enc("routing.snapshot", client.routing_snapshot()),
         LoadKind::RuleSets => enc("ruleSets.list", client.rulesets_list()),
         LoadKind::Diagnostics => client.diagnostics_latest(),
-        LoadKind::Nat => client.nat_latest(),
         LoadKind::Tun => client.tun_latest(),
         LoadKind::Logs => client.diagnostics_logs(),
         LoadKind::About => enc("system.about", client.system_about()),
@@ -995,18 +964,6 @@ fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcError> {
             "diagnostics.openLogDirectory",
             client.diagnostics_open_log_directory(),
         ),
-        OpTag::NatRun {
-            adapter_id,
-            server_id,
-        } => client.nat_run(adapter_id, server_id.as_deref()),
-        OpTag::NatCancel => client.nat_cancel(),
-        OpTag::NatServers => client.nat_servers(),
-        OpTag::NatSelectServer { id } => client.nat_select_server(id),
-        OpTag::NatAddServer { name, address } => client.nat_add_server(name, address),
-        OpTag::NatRemoveServer { id } => client.nat_remove_server(id),
-        OpTag::NatResetServers => client.nat_reset_servers(),
-        OpTag::NatFirewallState => client.nat_firewall_state(),
-        OpTag::NatAllowFirewall => client.nat_allow_firewall(),
         OpTag::MtuCurrent { adapter_id } => client.mtu_current(adapter_id),
         OpTag::MtuDetect { adapter_id, target } => client.mtu_detect(adapter_id, target),
         OpTag::MtuCancel => client.mtu_cancel(),
@@ -1281,15 +1238,6 @@ pub(crate) struct UiApp {
     logs_err: Option<String>,
     logs_export_path: String,
     logs_open_err: Option<String>,
-    nat: Option<NATDetectionResult>,
-    nat_err: Option<String>,
-    nat_servers: Option<NATServerSnapshot>,
-    nat_servers_err: Option<String>,
-    nat_firewall: Option<NATFirewallState>,
-    nat_firewall_err: Option<String>,
-    nat_adapter_id: String,
-    nat_new_name: String,
-    nat_new_address: String,
     mtu_current: Option<MTUInfo>,
     mtu_result: Option<MTUResult>,
     mtu_err: Option<String>,
@@ -1491,15 +1439,6 @@ impl UiApp {
             logs_err: None,
             logs_export_path: String::new(),
             logs_open_err: None,
-            nat: None,
-            nat_err: None,
-            nat_servers: None,
-            nat_servers_err: None,
-            nat_firewall: None,
-            nat_firewall_err: None,
-            nat_adapter_id: String::new(),
-            nat_new_name: String::new(),
-            nat_new_address: String::new(),
             mtu_current: None,
             mtu_result: None,
             mtu_err: None,
@@ -1610,12 +1549,6 @@ impl UiApp {
         self.diagnostics_err = None;
         self.logs = None;
         self.logs_err = None;
-        self.nat = None;
-        self.nat_err = None;
-        self.nat_servers = None;
-        self.nat_servers_err = None;
-        self.nat_firewall = None;
-        self.nat_firewall_err = None;
         self.mtu_current = None;
         self.mtu_result = None;
         self.mtu_err = None;
@@ -1766,11 +1699,6 @@ impl UiApp {
                 self.start_load(LoadKind::Tun);
             }
             Page::Mtu => self.start_load(LoadKind::Adapters),
-            Page::Nat => {
-                self.start_load(LoadKind::Nat);
-                self.start_op(OpTag::NatServers);
-                self.start_op(OpTag::NatFirewallState);
-            }
             Page::Mcp => {
                 self.start_op(OpTag::McpStatus);
                 self.start_op(OpTag::McpPending);
@@ -4272,15 +4200,6 @@ impl UiApp {
                             self.diag_selected.insert(adapter.id.clone());
                         }
                     }
-                    if self.nat_adapter_id.is_empty() {
-                        if let Some(first) = adapters
-                            .iter()
-                            .find(|item| item.selected)
-                            .or_else(|| adapters.first())
-                        {
-                            self.nat_adapter_id = first.id.clone();
-                        }
-                    }
                     if self.mtu_adapter_id.is_empty() {
                         if let Some(first) = adapters
                             .iter()
@@ -4375,17 +4294,6 @@ impl UiApp {
                 }
                 Err(error) => {
                     self.diagnostics_err = Some(error);
-                }
-            },
-            LoadKind::Nat => match decode_reply::<NATDetectionResult>(result) {
-                Ok(nat) => {
-                    if !nat.state.is_empty() {
-                        self.nat = Some(nat);
-                    }
-                    self.nat_err = None;
-                }
-                Err(error) => {
-                    self.nat_err = Some(error);
                 }
             },
             LoadKind::Tun => match decode_reply::<Option<TunPreflightSnapshot>>(result) {
@@ -4504,14 +4412,6 @@ impl UiApp {
                 if let Ok(snapshot) = serde_json::from_value::<DiagnosticSnapshot>(data) {
                     self.diagnostics = Some(snapshot);
                     self.diagnostics_err = None;
-                }
-            }
-            "nat.changed" => {
-                if let Ok(nat) = serde_json::from_value::<NATDetectionResult>(data) {
-                    if !nat.state.is_empty() {
-                        self.nat = Some(nat);
-                    }
-                    self.nat_err = None;
                 }
             }
             "logs.changed" => self.start_load(LoadKind::Logs),
@@ -4803,88 +4703,6 @@ impl UiApp {
             OpTag::DiagnosticsOpenLogDir => match result {
                 Ok(_) => self.ok_toast("已打开日志目录", "Log directory opened"),
                 Err(error) => self.toast_error(describe_error(&error)),
-            },
-            OpTag::NatRun { .. } => match decode_reply::<NATDetectionResult>(result) {
-                Ok(nat) => {
-                    self.nat = Some(nat);
-                    self.nat_err = None;
-                    self.ok_toast("NAT 检测已完成", "NAT detection completed");
-                }
-                Err(error) => {
-                    self.nat_err = Some(error.clone());
-                    self.toast_error(error);
-                    self.start_load(LoadKind::Nat);
-                }
-            },
-            OpTag::NatCancel => match result {
-                Ok(_) => {
-                    self.ok_toast("NAT 检测已取消", "NAT detection cancelled");
-                    self.start_load(LoadKind::Nat);
-                }
-                Err(error) => self.toast_error(describe_error(&error)),
-            },
-            OpTag::NatServers => match decode_reply::<NATServerSnapshot>(result) {
-                Ok(snapshot) => {
-                    self.nat_servers = Some(snapshot);
-                    self.nat_servers_err = None;
-                }
-                Err(error) => {
-                    self.nat_servers = None;
-                    self.nat_servers_err = Some(error);
-                }
-            },
-            OpTag::NatSelectServer { id } => match decode_reply::<NATServerSnapshot>(result) {
-                Ok(snapshot) => {
-                    self.nat_servers = Some(snapshot);
-                    self.nat_servers_err = None;
-                    self.ok_toast("已选择 NAT 服务器", "NAT server selected");
-                    self.push_toast(id, ToastKind::Success);
-                }
-                Err(error) => self.toast_error(error),
-            },
-            OpTag::NatAddServer { .. } => match decode_reply::<NATServerSnapshot>(result) {
-                Ok(snapshot) => {
-                    self.nat_servers = Some(snapshot);
-                    self.nat_servers_err = None;
-                    self.nat_new_name.clear();
-                    self.nat_new_address.clear();
-                    self.ok_toast("NAT 服务器已添加", "NAT server added");
-                }
-                Err(error) => self.toast_error(error),
-            },
-            OpTag::NatRemoveServer { .. } => match decode_reply::<NATServerSnapshot>(result) {
-                Ok(snapshot) => {
-                    self.nat_servers = Some(snapshot);
-                    self.nat_servers_err = None;
-                    self.ok_toast("NAT 服务器已移除", "NAT server removed");
-                }
-                Err(error) => self.toast_error(error),
-            },
-            OpTag::NatResetServers => match decode_reply::<NATServerSnapshot>(result) {
-                Ok(snapshot) => {
-                    self.nat_servers = Some(snapshot);
-                    self.nat_servers_err = None;
-                    self.ok_toast("NAT 服务器已重置", "NAT servers reset");
-                }
-                Err(error) => self.toast_error(error),
-            },
-            OpTag::NatFirewallState => match decode_reply::<NATFirewallState>(result) {
-                Ok(state) => {
-                    self.nat_firewall = Some(state);
-                    self.nat_firewall_err = None;
-                }
-                Err(error) => {
-                    self.nat_firewall = None;
-                    self.nat_firewall_err = Some(error);
-                }
-            },
-            OpTag::NatAllowFirewall => match decode_reply::<NATFirewallState>(result) {
-                Ok(state) => {
-                    self.nat_firewall = Some(state);
-                    self.nat_firewall_err = None;
-                    self.ok_toast("已放行防火墙", "Firewall rule allowed");
-                }
-                Err(error) => self.toast_error(error),
             },
             OpTag::MtuCurrent { .. } => match decode_reply::<MTUInfo>(result) {
                 Ok(info) => {
@@ -5375,13 +5193,7 @@ impl UiApp {
                             }
                         }
                         ui.sidebar_label(tr(lang, "网络与工具", "Network & Tools"));
-                        for page in [
-                            Page::Diagnostics,
-                            Page::Health,
-                            Page::Mtu,
-                            Page::Nat,
-                            Page::Mcp,
-                        ] {
+                        for page in [Page::Diagnostics, Page::Health, Page::Mtu, Page::Mcp] {
                             ui.sidebar_item(&mut target, page, page.nav_label(lang))
                                 .icon(page.icon());
                         }
@@ -6251,7 +6063,6 @@ mod tests {
             LoadKind::Routing,
             LoadKind::RuleSets,
             LoadKind::Diagnostics,
-            LoadKind::Nat,
             LoadKind::Logs,
             LoadKind::Updater,
         ] {

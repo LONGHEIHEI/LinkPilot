@@ -58,18 +58,6 @@ func NewServicesWithEdition(edition services.Edition) *Services {
 	host := headlessDesktopHost{}
 	diagnostics := services.NewDiagnosticsService(
 		settings, adapters, host, supportLogs,
-		func() error {
-			snapshot, err := engine.Snapshot()
-			if err != nil {
-				return nil
-			}
-			switch snapshot.Phase {
-			case "starting", "running", "degraded", "stopping":
-				return fmt.Errorf("请先停止聚合再进行 NAT 类型检测；聚合运行时无法保证检测流量直连所选物理网卡")
-			default:
-				return nil
-			}
-		},
 	)
 	routing := services.NewRoutingRuleService(settings, adapters, host)
 	ruleSets := services.NewRuleSetService(settings, adapters)

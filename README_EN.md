@@ -163,7 +163,6 @@ LinkPilot is built on these excellent open-source projects:
 | [Wintun](https://www.wintun.net/) | Windows virtual adapter driver |
 | [gVisor](https://github.com/google/gvisor) | User-space network stack used by sing-box |
 | [React](https://github.com/facebook/react) · [Fluent UI](https://github.com/microsoft/fluentui) | Desktop interface |
-| [pion/stun](https://github.com/pion/stun) | STUN and NAT detection |
 | [go-winio](https://github.com/microsoft/go-winio) | Windows named-pipe communication |
 | [NSIS](https://nsis.sourceforge.io/) | Windows installer |
 

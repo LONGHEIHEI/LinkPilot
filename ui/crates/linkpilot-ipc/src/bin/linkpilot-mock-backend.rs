@@ -317,32 +317,6 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
             Ok(json!({"path": params.get("path").and_then(Value::as_str).unwrap_or("")}))
         }
         "diagnostics.openLogDirectory" => Ok(json!({"ok": true})),
-        "diagnostics.nat.latest" => Ok(json!({"state": "idle", "servers": []})),
-        "diagnostics.nat.run" => {
-            if !field_ok(params, "adapter_id") {
-                return Err(bad);
-            }
-            Ok(json!({"state": "completed", "public_ip": "203.0.113.1", "nat_type": "cone"}))
-        }
-        "diagnostics.nat.cancel" => Ok(json!({"ok": true})),
-        "diagnostics.nat.servers" => Ok(json!({"servers": [], "selected_id": ""})),
-        "diagnostics.nat.selectServer" | "diagnostics.nat.removeServer" => {
-            if !field_ok(params, "id") {
-                return Err(bad);
-            }
-            Ok(
-                json!({"servers": [], "selected_id": params.get("id").cloned().unwrap_or(Value::Null)}),
-            )
-        }
-        "diagnostics.nat.addServer" => {
-            if !field_ok(params, "name") || !field_ok(params, "address") {
-                return Err(bad);
-            }
-            Ok(json!({"servers": [], "selected_id": ""}))
-        }
-        "diagnostics.nat.resetServers" => Ok(json!({"servers": [], "selected_id": ""})),
-        "diagnostics.nat.firewallState" => Ok(json!({"allowed": false, "rule_present": false})),
-        "diagnostics.nat.allowFirewall" => Ok(json!({"allowed": true, "rule_present": true})),
         "mtu.current" | "mtu.apply" | "mtu.restore" => {
             if !field_ok(params, "adapter_id") {
                 return Err(bad);
@@ -570,11 +544,6 @@ fn handle(
                         "ruleSets.list", "ruleSets.entries", "ruleSets.save", "ruleSets.update",
                         "diagnostics.latest", "diagnostics.run", "diagnostics.cancel",
                         "diagnostics.logs", "diagnostics.exportLogs", "diagnostics.openLogDirectory",
-                        "diagnostics.nat.latest", "diagnostics.nat.run", "diagnostics.nat.cancel",
-                        "diagnostics.nat.servers", "diagnostics.nat.selectServer",
-                        "diagnostics.nat.addServer", "diagnostics.nat.removeServer",
-                        "diagnostics.nat.resetServers", "diagnostics.nat.firewallState",
-                        "diagnostics.nat.allowFirewall",
                         "mtu.current", "mtu.detect", "mtu.cancel", "mtu.apply", "mtu.restore",
                         "tun.preflight", "tun.latest", "dns.clearCache", "wfp.repair",
                         "appearance.load", "appearance.snapshot", "appearance.update",
@@ -586,7 +555,7 @@ fn handle(
                     "events": [
                         "engine.status", "blockedDomains.changed", "logs.changed", "ruleSets.changed",
                         "diagnostics.progress", "diagnostics.result", "updater.progress",
-                        "settings.changed", "appearance.changed", "routing.changed", "nat.changed",
+                        "settings.changed", "appearance.changed", "routing.changed",
                         "test.event"
                     ],
                     "config_path": "/mock/settings.json"
