@@ -52,7 +52,7 @@ func (s *AdapterService) List() ([]AdapterView, error) {
 	}
 	result := make([]AdapterView, 0, len(interfaces))
 	for _, item := range interfaces {
-		if item.Flags&net.FlagUp == 0 || item.Flags&net.FlagLoopback != 0 || isHypoMuxManagedAdapter(item.Name) {
+		if item.Flags&net.FlagUp == 0 || item.Flags&net.FlagLoopback != 0 || isLinkPilotManagedAdapter(item.Name) {
 			continue
 		}
 		addresses, addressErr := item.Addrs()
@@ -141,8 +141,8 @@ func (s *AdapterService) List() ([]AdapterView, error) {
 	return result, nil
 }
 
-func isHypoMuxManagedAdapter(name string) bool {
-	return strings.EqualFold(strings.TrimSpace(name), "HypoMux-Tun")
+func isLinkPilotManagedAdapter(name string) bool {
+	return strings.EqualFold(strings.TrimSpace(name), "LinkPilot-Tun")
 }
 
 // Use driver descriptions as well as aliases: Windows users can rename a

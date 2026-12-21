@@ -5,7 +5,7 @@ export async function saveCompanionFile(name: string, bytes: Uint8Array): Promis
   if (isDesktopRuntime()) {
     let binary = "";
     for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
-    const saved = await Call.ByName("github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform/wails.DesktopHost.ExportCompanionFile", name, btoa(binary)) as boolean;
+    const saved = await Call.ByName("github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform/wails.DesktopHost.ExportCompanionFile", name, btoa(binary)) as boolean;
     return saved ? "saved" : "cancelled";
   }
   const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: name.endsWith(".md") ? "text/markdown;charset=utf-8" : "application/zip" }));

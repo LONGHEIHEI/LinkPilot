@@ -28,7 +28,7 @@ vi.mock("../platform/services", () => ({
     settings: {
       get: mocks.get,
       update: mocks.update,
-      configPath: async () => "C:\\HypoMux\\settings.json",
+      configPath: async () => "C:\\LinkPilot\\settings.json",
       migrationStatus: async () => ({ legacy_found: false, applied: false, message: "" }),
     },
   },
@@ -61,7 +61,7 @@ beforeEach(() => {
     return saved;
   });
   mocks.steamCDNStatus.mockResolvedValue({available: true, enabled: false, probing: 0, replacements: 0, fallbacks: 0, entries: []});
-  mocks.hotspotPreferences.mockResolvedValue({ ssid: "HypoMux", password: "", band: "auto" });
+  mocks.hotspotPreferences.mockResolvedValue({ ssid: "LinkPilot", password: "", band: "auto" });
   mocks.hotspotAdapters.mockResolvedValue([]);
   mocks.hotspotStatus.mockResolvedValue({state: "stopped", ready: false, ssid: "", clients: 0, band: "auto", sharing_verified: false});
   mocks.update.mockImplementation(async (settings) => settings);
@@ -542,7 +542,7 @@ it("refreshes AI changes without discarding the manual network draft", async () 
   await screen.findByText("Settings synced");
   fireEvent.change(screen.getByRole("spinbutton", { name: "HTTP" }), { target: { value: "12345" } });
   mocks.get.mockResolvedValue({ ...initial, hide_virtual_adapters: false });
-  act(() => { window.dispatchEvent(new CustomEvent("hypomux:ai-changed")); });
+  act(() => { window.dispatchEvent(new CustomEvent("linkpilot:ai-changed")); });
   await openCategory("General");
   await waitFor(() => expect((screen.getByRole("switch", { name: "Hide virtual adapters on Home" }) as HTMLInputElement).checked).toBe(false));
   await openCategory("Network & DNS");
@@ -560,7 +560,7 @@ it("refreshes Steam preferences when returning from AI and while already visible
   view.rerender(show(true));
   await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(true));
   mocks.get.mockResolvedValue({ ...initial, steam_cdn_enabled: false });
-  act(() => { window.dispatchEvent(new CustomEvent("hypomux:ai-changed")); });
+  act(() => { window.dispatchEvent(new CustomEvent("linkpilot:ai-changed")); });
   await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(false));
 });
 
@@ -570,10 +570,10 @@ it("ignores an old Steam preference response after a newer AI change", async () 
   await waitFor(() => expect(toggle.hasAttribute("disabled")).toBe(false));
   let finish!: (value: unknown) => void;
   mocks.get.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-  act(() => { window.dispatchEvent(new CustomEvent("hypomux:ai-changed")); });
+  act(() => { window.dispatchEvent(new CustomEvent("linkpilot:ai-changed")); });
   await waitFor(() => expect(finish).toBeTypeOf("function"));
   mocks.get.mockResolvedValue({ ...initial, steam_cdn_enabled: true });
-  act(() => { window.dispatchEvent(new CustomEvent("hypomux:ai-changed")); });
+  act(() => { window.dispatchEvent(new CustomEvent("linkpilot:ai-changed")); });
   await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(true));
   await act(async () => { finish({ ...initial, steam_cdn_enabled: false }); });
   expect((toggle as HTMLInputElement).checked).toBe(true);

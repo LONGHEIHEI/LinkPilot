@@ -15,8 +15,14 @@ import (
 const (
 	autostartRegistryKey       = `Software\Microsoft\Windows\CurrentVersion\Run`
 	startupApprovedRegistryKey = `Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`
-	autostartValueName         = "HypoMux"
+	autostartValueName         = "LinkPilot"
+	legacyAutostartValueName   = "HypoMux"
 )
+
+// autostartValueNames covers the canonical value plus the legacy HypoMux value
+// that older installations may still leave behind. Only the canonical value is
+// ever written or reported as enabled.
+var autostartValueNames = []string{autostartValueName, legacyAutostartValueName}
 
 func autostartCommand(executable string) string {
 	return fmt.Sprintf(`"%s" --silent`, executable)
@@ -35,15 +41,10 @@ func startupApprovalAllows(data []byte) bool {
 
 func SetAutostart(enabled bool) error {
 	if !enabled {
-		key, err := registry.OpenKey(registry.CURRENT_USER, autostartRegistryKey, registry.SET_VALUE)
-		if errors.Is(err, syscall.ERROR_FILE_NOT_FOUND) {
-			return nil
-		}
-		if err != nil {
+		if err := deleteAutostartValues(autostartRegistryKey); err != nil {
 			return fmt.Errorf("关闭开机自启失败：%w", err)
 		}
-		defer key.Close()
-		if err := key.DeleteValue(autostartValueName); err != nil && !errors.Is(err, syscall.ERROR_FILE_NOT_FOUND) {
+		if err := clearStartupApproval(); err != nil {
 			return fmt.Errorf("关闭开机自启失败：%w", err)
 		}
 		return nil
@@ -51,9 +52,9 @@ func SetAutostart(enabled bool) error {
 
 	executable, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("无法定位 HypoMux 程序：%w", err)
+		return fmt.Errorf("无法定位 LinkPilot 程序：%w", err)
 	}
-	// Re-enabling in HypoMux is an explicit user action. Remove a stale Task
+	// Re-enabling in LinkPilot is an explicit user action. Remove a stale Task
 	// Manager approval record first; otherwise a previously disabled entry can
 	// exist in Run while Windows silently refuses to launch it.
 	if err := clearStartupApproval(); err != nil {
@@ -64,14 +65,19 @@ func SetAutostart(enabled bool) error {
 		return fmt.Errorf("开启开机自启失败：%w", err)
 	}
 	defer key.Close()
+	// Drop any legacy Run value so the old entry cannot launch alongside the
+	// canonical LinkPilot entry.
+	if err := key.DeleteValue(legacyAutostartValueName); err != nil && !errors.Is(err, syscall.ERROR_FILE_NOT_FOUND) {
+		return fmt.Errorf("开启开机自启失败：%w", err)
+	}
 	if err := key.SetStringValue(autostartValueName, autostartCommand(executable)); err != nil {
 		return fmt.Errorf("开启开机自启失败：%w", err)
 	}
 	return nil
 }
 
-func clearStartupApproval() error {
-	key, err := registry.OpenKey(registry.CURRENT_USER, startupApprovedRegistryKey, registry.SET_VALUE)
+func deleteAutostartValues(registryKey string) error {
+	key, err := registry.OpenKey(registry.CURRENT_USER, registryKey, registry.SET_VALUE)
 	if errors.Is(err, syscall.ERROR_FILE_NOT_FOUND) {
 		return nil
 	}
@@ -79,10 +85,16 @@ func clearStartupApproval() error {
 		return err
 	}
 	defer key.Close()
-	if err := key.DeleteValue(autostartValueName); err != nil && !errors.Is(err, syscall.ERROR_FILE_NOT_FOUND) {
-		return err
+	for _, name := range autostartValueNames {
+		if err := key.DeleteValue(name); err != nil && !errors.Is(err, syscall.ERROR_FILE_NOT_FOUND) {
+			return err
+		}
 	}
 	return nil
+}
+
+func clearStartupApproval() error {
+	return deleteAutostartValues(startupApprovedRegistryKey)
 }
 
 func AutostartEnabled() (bool, error) {
@@ -103,7 +115,7 @@ func AutostartEnabled() (bool, error) {
 	}
 	executable, err := os.Executable()
 	if err != nil {
-		return false, fmt.Errorf("无法定位 HypoMux 程序：%w", err)
+		return false, fmt.Errorf("无法定位 LinkPilot 程序：%w", err)
 	}
 	if !autostartCommandMatches(value, executable) {
 		return false, nil

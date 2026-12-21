@@ -11,7 +11,7 @@ import (
 
 // HotspotPreferences is separate from status/telemetry because it contains a secret.
 func (s *EngineService) HotspotPreferences() (HotspotConfig, error) {
-	config := HotspotConfig{SSID: "HypoMux", Band: "auto"}
+	config := HotspotConfig{SSID: "LinkPilot", Band: "auto"}
 	data, err := os.ReadFile(filepath.Join(settingsDirectory(), "hotspot.dat"))
 	if errors.Is(err, os.ErrNotExist) {
 		return config, nil
@@ -24,7 +24,7 @@ func (s *EngineService) HotspotPreferences() (HotspotConfig, error) {
 		return config, errors.New("无法解密热点配置，请重新填写")
 	}
 	if json.Unmarshal(plain, &config) != nil || validateHotspotConfig(config) != nil {
-		return HotspotConfig{SSID: "HypoMux", Band: "auto"}, errors.New("已保存的热点配置无效，请重新填写")
+		return HotspotConfig{SSID: "LinkPilot", Band: "auto"}, errors.New("已保存的热点配置无效，请重新填写")
 	}
 	return config, nil
 }
@@ -45,7 +45,7 @@ func (s *EngineService) SaveHotspotPreferences(config HotspotConfig) error {
 	closing := s.closing
 	s.mu.Unlock()
 	if closing {
-		return errors.New("HypoMux 正在退出")
+		return errors.New("LinkPilot 正在退出")
 	}
 	return saveHotspotPreferences(config)
 }

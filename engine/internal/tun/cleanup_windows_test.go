@@ -8,15 +8,15 @@ import (
 	"testing"
 )
 
-func TestCleanupPowerShellIsScopedToHypoMuxTun(t *testing.T) {
+func TestCleanupPowerShellIsScopedToLinkPilotTun(t *testing.T) {
 	required := []string{
-		"InterfaceAlias -eq 'HypoMux-Tun'",
+		"InterfaceAlias -eq 'LinkPilot-Tun'",
 		"DestinationPrefix -eq '0.0.0.0/0'",
 		"DestinationPrefix -eq '::/0'",
-		"FriendlyName -eq 'HypoMux-Tun'",
+		"FriendlyName -eq 'LinkPilot-Tun'",
 		"InstanceId -like '*WINTUN*'",
 		"Get-NetAdapter -IncludeHidden",
-		"stale HypoMux-Tun device still exists",
+		"stale LinkPilot-Tun device still exists",
 	}
 	for _, fragment := range required {
 		if !strings.Contains(cleanupPowerShell, fragment) {

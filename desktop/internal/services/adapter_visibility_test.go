@@ -39,7 +39,7 @@ func TestVirtualAdapterClassification(t *testing.T) {
 }
 
 func TestHideVirtualAdaptersDefaultsAndPersistence(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	if !DefaultSettings().HideVirtualAdapters {
 		t.Fatal("fresh default should hide virtual adapters")
 	}

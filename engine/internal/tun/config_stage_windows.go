@@ -11,7 +11,7 @@ import (
 	"sync"
 	"unsafe"
 
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/fileintegrity"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/fileintegrity"
 	"golang.org/x/sys/windows"
 )
 
@@ -98,7 +98,7 @@ func trustedConfigDirectory() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve ProgramData for trusted TUN config: %w", err)
 	}
-	return filepath.Join(programData, "HypoMuxCoreRuntime"), nil
+	return filepath.Join(programData, "LinkPilotCoreRuntime"), nil
 }
 
 func currentProcessElevated() bool {

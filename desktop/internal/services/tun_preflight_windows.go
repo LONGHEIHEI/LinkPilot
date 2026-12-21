@@ -14,7 +14,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/engineclient"
 	"golang.org/x/sys/windows"
 )
 
@@ -91,7 +91,7 @@ try {
   $adapterPattern = '(?i)(tun|tap|wintun|wireguard|tailscale|vpn|virtual|vgate)'
   $adapters = @(Get-NetAdapter -ErrorAction Stop)
   foreach ($adapter in $adapters) {
-    if ($adapter.Status -eq 'Up' -and $adapter.Name -ne 'HypoMux-Tun' -and
+    if ($adapter.Status -eq 'Up' -and $adapter.Name -ne 'LinkPilot-Tun' -and
         ($adapter.Name -match $adapterPattern -or $adapter.InterfaceDescription -match $adapterPattern)) {
       $risks += ('active foreign virtual adapter: ' + $adapter.Name + ' [' + $adapter.InterfaceDescription + ']')
     }
@@ -102,7 +102,7 @@ try {
 Write-InspectionSnapshot
 try {
   $forwarding = @(Get-NetIPInterface -AddressFamily IPv4 -ErrorAction Stop |
-    Where-Object { $_.Forwarding -eq 'Enabled' -and $_.InterfaceAlias -ne 'HypoMux-Tun' })
+    Where-Object { $_.Forwarding -eq 'Enabled' -and $_.InterfaceAlias -ne 'LinkPilot-Tun' })
   foreach ($item in $forwarding) {
     $risks += ('IPv4 forwarding enabled: ' + $item.InterfaceAlias)
   }

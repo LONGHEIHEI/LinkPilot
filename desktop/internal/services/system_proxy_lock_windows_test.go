@@ -28,7 +28,7 @@ func lockProbeFromSecondHandle(t *testing.T) error {
 }
 
 func TestProxySettingsLockExcludesSecondHolder(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 
 	release := acquireProxySettingsLock()
 	if err := lockProbeFromSecondHandle(t); !errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
@@ -43,7 +43,7 @@ func TestProxySettingsLockExcludesSecondHolder(t *testing.T) {
 }
 
 func TestProxySettingsLockFailsOpenWhenContended(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 
 	release := acquireProxySettingsLock()
 	defer release()

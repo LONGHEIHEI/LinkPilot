@@ -32,7 +32,7 @@ function Get-Sha256Hex {
     return ($hashBytes | ForEach-Object { $_.ToString("x2") }) -join ""
 }
 
-$names = @("hypomux-engine.exe", "sing-box.exe", "wintun.dll")
+$names = @("linkpilot-engine.exe", "sing-box.exe", "wintun.dll")
 $digests = @()
 foreach ($name in $names) {
     $path = Join-Path $BinDir $name
@@ -43,4 +43,4 @@ foreach ($name in $names) {
     $digests += "$name=$(Get-Sha256Hex -Path $path)"
 }
 
-Set-Content -LiteralPath $OutFile -Value ('!define HYPOMUX_PAYLOAD_SHA256 "' + ($digests -join " ") + '"') -Encoding ASCII
+Set-Content -LiteralPath $OutFile -Value ('!define LINKPILOT_PAYLOAD_SHA256 "' + ($digests -join " ") + '"') -Encoding ASCII

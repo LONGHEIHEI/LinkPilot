@@ -21,7 +21,7 @@ func TestSystemProxyTakeoverPolicy(t *testing.T) {
 }
 
 func TestElevatedDifferentUserBlocksSystemProxyBeforeAdapterDiscovery(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	service := NewEngineServiceWithDomainsAndHostPrivilege(
 		settings,
@@ -42,7 +42,7 @@ func TestElevatedDifferentUserBlocksSystemProxyBeforeAdapterDiscovery(t *testing
 }
 
 func TestElevatedSameUserCanProceedPastPrivilegeGate(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	service := NewEngineServiceWithDomainsAndHostPrivilege(
 		settings,
@@ -59,7 +59,7 @@ func TestElevatedSameUserCanProceedPastPrivilegeGate(t *testing.T) {
 }
 
 func TestElevatedDifferentUserCanUseLocalProxyPortsWithoutTakeover(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	next := settings.Get()
 	next.SystemProxyTakeover = false

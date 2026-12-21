@@ -8,7 +8,7 @@ since Phase 12
 ## Scope
 
 Phase 8 originally connected the Phase 6/7 Go TUN pool to the existing Qt TUN
-startup transaction behind `HYPOMUX_GO_TUN_DEV=1`. Phase 11 subsequently
+startup transaction behind `LINKPILOT_GO_TUN_DEV=1`. Phase 11 subsequently
 moved sing-box/TUN/WFP lifecycle ownership, and Phase 12 made the complete
 managed path the default. The development-gate details below are retained as
 historical migration context.
@@ -28,7 +28,7 @@ coordinator.
 
 ## Development selection
 
-`HYPOMUX_GO_TUN_DEV=1` is an environment-only switch. It is never written to
+`LINKPILOT_GO_TUN_DEV=1` is an environment-only switch. It is never written to
 user configuration.
 
 The Go TUN path is selected only when the persistent engine bridge is

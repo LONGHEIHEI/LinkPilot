@@ -67,7 +67,7 @@ func resolveTUNDNSEgress(
 		adapter, ok := selectedAdapterByID(selected, systemDefaultID)
 		if !ok {
 			return tunDNSEgressDecision{}, fmt.Errorf(
-				"Windows 默认路由网卡 %q 未在 HypoMux 中启用，请启用该网卡或改用自动 DNS 出口",
+				"Windows 默认路由网卡 %q 未在 LinkPilot 中启用，请启用该网卡或改用自动 DNS 出口",
 				systemDefaultID,
 			)
 		}

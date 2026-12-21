@@ -50,7 +50,7 @@ func probeICMPv6WithAPI(ctx context.Context, source, target string,
 		Status        uint32
 		RoundTripTime uint32
 	}
-	payload := []byte("HypoMux-IPv6-Diagnostic")
+	payload := []byte("LinkPilot-IPv6-Diagnostic")
 	reply := make([]byte, int(unsafe.Sizeof(echoReply{}))+len(payload)+64)
 	sent, received, total, minimum, maximum := 0, 0, 0, 0, 0
 	note := ""

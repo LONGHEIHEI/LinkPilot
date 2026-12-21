@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/engineclient"
 )
 
 func TestConnectionsCoreUnavailableIsNotReportedAsStopped(t *testing.T) {
@@ -70,8 +70,8 @@ func TestConnectionProcessLabelShowsChainedSingBoxOnly(t *testing.T) {
 	cases := []struct {
 		process, channel, want string
 	}{
-		{`C:\Program Files\HypoMux\sing-box.exe`, "aggregation", ""},
-		{`C:\Program Files\HypoMux\hypomux-engine.exe`, "nic_wifi", ""},
+		{`C:\Program Files\LinkPilot\sing-box.exe`, "aggregation", ""},
+		{`C:\Program Files\LinkPilot\linkpilot-engine.exe`, "nic_wifi", ""},
 		{`C:\Tools\GUI.for.SingBox\sing-box.exe`, "", "sing-box.exe"},
 		{`C:\Program Files\Clash Verge\verge-mihomo.exe`, "", "verge-mihomo.exe"},
 		{"", "", ""},

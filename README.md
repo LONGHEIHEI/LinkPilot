@@ -1,7 +1,7 @@
-# HypoMux
+# LinkPilot
 
 <p align="center">
-  <img src="support/icon.ico" alt="HypoMux 图标" width="128" height="128"><br><br>
+  <img src="support/icon.ico" alt="LinkPilot 图标" width="128" height="128"><br><br>
   <a href="README.md">简体中文</a> | <a href="README_EN.md">English</a>
 </p>
 
@@ -13,26 +13,28 @@
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square&logo=windows" alt="Windows 10 and 11">
 </p>
 
-HypoMux 是一款面向 Windows 的开源多网卡聚合与分流工具。它把多连接下载任务分配到多张活动网卡，让有线网络、Wi-Fi、手机热点或 USB 网络共享能够同时承担流量。
+LinkPilot 是一款面向 Windows 的开源多网卡聚合与分流工具。它把多连接下载任务分配到多张活动网卡，让有线网络、Wi-Fi、手机热点或 USB 网络共享能够同时承担流量。
 
-HypoMux 聚合的是多个独立连接，而不是把单条 TCP 连接拆成多路。因此，它尤其适合 Steam、IDM、游戏平台更新器、浏览器大文件下载等高并发场景；单连接任务的速度仍受该连接本身限制。
+LinkPilot 聚合的是多个独立连接，而不是把单条 TCP 连接拆成多路。因此，它尤其适合 Steam、IDM、游戏平台更新器、浏览器大文件下载等高并发场景；单连接任务的速度仍受该连接本身限制。
 
-官方网站与使用文档：[https://hypomux.com](https://hypomux.com)
+官方网站与使用文档：[https://linkpilot.com](https://linkpilot.com)
 
 ## 下载
 
-> **Windows 安装包：**[GitHub Releases](https://github.com/Hypostasis-Cat/HypoMux/releases/latest) · [腾讯 CNB Release](https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/latest)
+> **Windows 安装包：**[GitHub Releases](https://github.com/LONGHEIHEI/LinkPilot/releases/latest) · [腾讯 CNB Release](https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/latest)
 >
-> 下载最新版 `HypoMux_Setup_*.exe`。签名与发布方式见[代码签名政策（Code signing policy）](#赞助方)。
+> 下载最新版 `LinkPilot_Setup_*.exe`。签名与发布方式见[代码签名政策（Code signing policy）](#赞助方)。
+>
+> 从重命名前的旧版本升级时，请直接下载并运行新版安装包；旧客户端不会收到新更新渠道的推送。数据备份、旧安装/服务清理与更新渠道边界见[重命名与迁移说明](docs/rename-linkpilot.md)。
 
 ## 界面预览
 
 <p align="center">
-  <img src="assets/ui_idle_2.5.png" alt="HypoMux 默认桌面界面" width="850" style="border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.15);">
+  <img src="assets/ui_idle_2.5.png" alt="LinkPilot 默认桌面界面" width="850" style="border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.15);">
 </p>
 
 <p align="center">
-  <img src="assets/paper_dark.png" alt="HypoMux 深色自定义主题" width="850" style="border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.15);">
+  <img src="assets/paper_dark.png" alt="LinkPilot 深色自定义主题" width="850" style="border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.15);">
 </p>
 
 ## 核心功能
@@ -56,36 +58,36 @@ HypoMux 聚合的是多个独立连接，而不是把单条 TCP 连接拆成多�
 ## 快速开始
 
 1. 让电脑同时连接至少两条可用网络，例如有线宽带 + Wi-Fi，或宽带 + 手机 USB/热点共享。
-2. 启动 HypoMux，在首页刷新并勾选要加入聚合池的活动网卡。
+2. 启动 LinkPilot，在首页刷新并勾选要加入聚合池的活动网卡。
 3. 先运行“网络体检”，确认各链路具有有效 IPv4、网关、DNS 和源地址绑定能力。
 4. 选择系统代理或虚拟网卡模式。低延迟游戏、语音和会议程序可先加入直连规则。
 5. 开启聚合引擎，再启动下载任务。若 Steam 已经运行，按界面提示重启 Steam 以完整应用代理设置。
-6. 使用完毕后停止聚合或正常退出，HypoMux 会恢复其接管的系统网络设置。
+6. 使用完毕后停止聚合或正常退出，LinkPilot 会恢复其接管的系统网络设置。
 
 ## 与 Clash 等代理软件联动
 
-想同时使用 Clash/Mihomo 和多网卡聚合时，推荐联动模式：Clash 继续负责系统代理、TUN、节点和分流规则，它连接节点的每条连接再交给 HypoMux 分配到不同网卡，两者不会争抢系统代理或默认路由，也不会互相回环。
+想同时使用 Clash/Mihomo 和多网卡聚合时，推荐联动模式：Clash 继续负责系统代理、TUN、节点和分流规则，它连接节点的每条连接再交给 LinkPilot 分配到不同网卡，两者不会争抢系统代理或默认路由，也不会互相回环。
 
 1. 在“设置 → 网络 → 本地代理”中点击“配置联动”，按提示关闭“管理 Windows 系统代理”，然后以系统代理模式启动聚合。
 2. 复制生成的扩展脚本：Clash Verge Rev 放入“全局扩展脚本”，Mihomo Party / Clash Nyanpasu 新建 JavaScript 覆写；手写配置可改用生成的 Mihomo YAML。
-3. 脚本为每个节点和订阅加上 `dialer-proxy`，指向隐藏的回退组：HypoMux 运行时走其 SOCKS5 端口（支持 TCP 与 UDP，Hysteria2、TUIC 等节点同样适用），停止后约 30 秒内自动回落为直连节点。
+3. 脚本为每个节点和订阅加上 `dialer-proxy`，指向隐藏的回退组：LinkPilot 运行时走其 SOCKS5 端口（支持 TCP 与 UDP，Hysteria2、TUIC 等节点同样适用），停止后约 30 秒内自动回落为直连节点。
 4. 规则里的 `DIRECT` 默认也一起聚合，不需要时可在对话框中取消勾选。局域网、私有地址，以及按进程、来源、入站指定的直连保持真正直连。
 
 其他客户端（只有节点流量参与聚合，规则里的直连流量不参与）：
 
-- **sing-box**（含 GUI.for.SingBox 等）：在同一对话框复制 sing-box 出站，给每个节点出站加 `"detour": "hypomux"`。没有自动回落，HypoMux 停止时需先去掉 detour。
+- **sing-box**（含 GUI.for.SingBox 等）：在同一对话框复制 sing-box 出站，给每个节点出站加 `"detour": "linkpilot"`。没有自动回落，LinkPilot 停止时需先去掉 detour。
 - **v2rayN、Hiddify、NekoBox 等**：支持“前置代理 / 链式代理”时，把 SOCKS5 `127.0.0.1:10800` 设为前置；否则使用下面的 TUN 方案。
 
-**HypoMux 使用 TUN 模式时**：两个 TUN 不能同时接管默认路由，请关闭代理软件的 TUN，只保留它的系统代理，再在联动对话框中点击“让代理内核参与聚合”。HypoMux 会为正在运行的 Mihomo、FlClash、Xray/V2Ray、Hiddify、NekoBox 内核添加“多卡聚合”进程规则，已有指向其他出口的同名规则不会被覆盖。sing-box 内核与 HypoMux 自带内核同名，无法这样区分，请改用 detour 方案。
+**LinkPilot 使用 TUN 模式时**：两个 TUN 不能同时接管默认路由，请关闭代理软件的 TUN，只保留它的系统代理，再在联动对话框中点击“让代理内核参与聚合”。LinkPilot 会为正在运行的 Mihomo、FlClash、Xray/V2Ray、Hiddify、NekoBox 内核添加“多卡聚合”进程规则，已有指向其他出口的同名规则不会被覆盖。sing-box 内核与 LinkPilot 自带内核同名，无法这样区分，请改用 detour 方案。
 
 ## 第三方代理与游戏加速器兼容
 
-HypoMux 会识别 UU、迅游、雷神、奇游，以及 Clash/Mihomo、v2rayN、Hiddify、Shadowsocks、Proxifier 等常见进程，并建立直连旁路以避免回环。仍需注意：
+LinkPilot 会识别 UU、迅游、雷神、奇游，以及 Clash/Mihomo、v2rayN、Hiddify、Shadowsocks、Proxifier 等常见进程，并建立直连旁路以避免回环。仍需注意：
 
-- 两个程序不应同时争用 Windows“系统代理”开关。使用 HypoMux 系统代理模式时，请关闭另一个程序的系统代理接管。
-- 如果第三方程序创建了 TUN/VPN 虚拟网卡并接管默认路由，请先关闭它，再启动 HypoMux 虚拟网卡模式。HypoMux 会在修改系统网络前检测并阻止此类冲突。
+- 两个程序不应同时争用 Windows“系统代理”开关。使用 LinkPilot 系统代理模式时，请关闭另一个程序的系统代理接管。
+- 如果第三方程序创建了 TUN/VPN 虚拟网卡并接管默认路由，请先关闭它，再启动 LinkPilot 虚拟网卡模式。LinkPilot 会在修改系统网络前检测并阻止此类冲突。
 
-更多说明见[分流规则文档](https://hypomux.com/docs/routing#第三方代理与加速器)。
+更多说明见[分流规则文档](https://linkpilot.com/docs/routing#第三方代理与加速器)。
 
 ## 工作原理
 
@@ -95,7 +97,7 @@ HypoMux 会识别 UU、迅游、雷神、奇游，以及 Clash/Mihomo、v2rayN�
    ├─ 系统代理：HTTP/HTTPS 10801 · SOCKS5 10800
    └─ 虚拟网卡：Wintun + sing-box + WFP/DNS/路由规则
                          │
-                  hypomux-engine.exe
+                  linkpilot-engine.exe
                          │
               按连接选择聚合/直连/指定网卡
                ┌─────────┼─────────┐
@@ -106,12 +108,12 @@ HypoMux 会识别 UU、迅游、雷神、奇游，以及 Clash/Mihomo、v2rayN�
 
 ## 使用须知
 
-HypoMux 仅可在本人拥有或已获授权的设备与网络上使用，不得用于绕过未经授权的访问控制、安全措施或平台限制。
+LinkPilot 仅可在本人拥有或已获授权的设备与网络上使用，不得用于绕过未经授权的访问控制、安全措施或平台限制。
 
 - **系统设置**：运行时可能调整 Windows 系统代理和路由相关设置，需要加速的流量会经过本机核心进行分流与代理。停止或卸载时会自动恢复。
 - **适用范围**：多网卡聚合是**连接级负载分配**，不会让单条 TCP 连接突破其原有链路速度，也不会把多条线路变成具有单一公网 IP 的链路。
 - **延迟**：聚合侧重吞吐量，不保证降低延迟。竞技游戏、语音和视频会议建议使用直连规则或暂时停止聚合。
-- **游戏与反作弊**：HypoMux 不读取游戏内存、不注入 DLL，也不修改游戏私有协议数据包；但第三方平台和反作弊规则各不相同，用户仍应遵守相应服务条款。
+- **游戏与反作弊**：LinkPilot 不读取游戏内存、不注入 DLL，也不修改游戏私有协议数据包；但第三方平台和反作弊规则各不相同，用户仍应遵守相应服务条款。
 
 ## 实测效果
 
@@ -152,23 +154,22 @@ wails3 task windows:package
 
 ## 致谢
 
-HypoMux 建立在这些优秀的开源项目之上：
+LinkPilot 建立在这些优秀的开源项目之上：
 
-| 项目 | 在 HypoMux 中的用途 |
+| 项目 | 在 LinkPilot 中的用途 |
 | --- | --- |
 | [Wails](https://github.com/wailsapp/wails) | 桌面应用框架 |
 | [sing-box](https://github.com/SagerNet/sing-box) | 虚拟网卡模式的 TUN 核心 |
 | [Wintun](https://www.wintun.net/) | Windows 虚拟网卡驱动 |
 | [gVisor](https://github.com/google/gvisor) | sing-box 使用的用户态网络栈 |
 | [React](https://github.com/facebook/react) · [Fluent UI](https://github.com/microsoft/fluentui) | 桌面界面 |
-| [pion/stun](https://github.com/pion/stun) | STUN 与 NAT 检测 |
 | [go-winio](https://github.com/microsoft/go-winio) | Windows 命名管道通信 |
 | [NSIS](https://nsis.sourceforge.io/) | Windows 安装程序 |
 
 感谢所有为本项目贡献代码的开发者，欢迎提交 Pull Request：
 
-<a href="https://github.com/Hypostasis-Cat/HypoMux/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=Hypostasis-Cat/HypoMux" alt="HypoMux 贡献者" />
+<a href="https://github.com/LONGHEIHEI/LinkPilot/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=LONGHEIHEI/LinkPilot" alt="LinkPilot 贡献者" />
 </a>
 
 ## 赞助方
@@ -184,11 +185,11 @@ Windows 代码签名服务由 [SignPath.io](https://signpath.io/) 免费提供�
 - **发布**：官方安装包由本仓库的 GitHub Actions 构建并经 SignPath 签名，发布者应显示为 **SignPath Foundation**。GitHub Releases 是权威发布页，腾讯 CNB Release 是中国大陆官方镜像，两处分发同一安装包。自动更新通过独立的 signed update channel 分发，并校验 Ed25519 清单、安装包大小、SHA-256 与 Authenticode 签名。
 - **提交者与审阅者**：[Hypostasis-Cat](https://github.com/Hypostasis-Cat)。非提交者发起的 Pull Request 须经其审阅后方可合并。
 - **签名审批者**：[Hypostasis-Cat](https://github.com/Hypostasis-Cat)。每次生产环境签名请求都在 SignPath 中人工批准。
-- **隐私政策**：HypoMux 不出售个人数据，也不默认上传遥测。程序只在用户或软件操作者请求相应功能时与其他网络系统通信：转发所选流量、检查更新、下载安装包和验证连通性。使用可选的内置 AI 助手时，对话及必要的工具结果会发送到用户配置的模型 API；启用外部 MCP 时，所开放的数据会返回连接的 AI 客户端。诊断默认脱敏，但应用名称、网卡标识、规则匹配值和手动输入内容仍可能包含个人信息。详见 [AI 助手与外部 MCP](docs/AI_ASSISTANT.md)。
+- **隐私政策**：LinkPilot 不出售个人数据，也不默认上传遥测。程序只在用户或软件操作者请求相应功能时与其他网络系统通信：转发所选流量、检查更新、下载安装包和验证连通性。使用可选的内置 AI 助手时，对话及必要的工具结果会发送到用户配置的模型 API；启用外部 MCP 时，所开放的数据会返回连接的 AI 客户端。诊断默认脱敏，但应用名称、网卡标识、规则匹配值和手动输入内容仍可能包含个人信息。详见 [AI 助手与外部 MCP](docs/AI_ASSISTANT.md)。
 
 ## 支持项目
 
-HypoMux 由在校学生在业余时间独立开发和维护，核心功能永久免费。如果它帮到了你，欢迎扫码赞赏，感谢[赞助墙](https://hypomux.com/sponsor/wall/)上的每一位支持者。赞赏属于无偿赠予，不等同于商业定制，也不影响项目的开发方向。
+LinkPilot 由在校学生在业余时间独立开发和维护，核心功能永久免费。如果它帮到了你，欢迎扫码赞赏，感谢[赞助墙](https://linkpilot.com/sponsor/wall/)上的每一位支持者。赞赏属于无偿赠予，不等同于商业定制，也不影响项目的开发方向。
 
 <div align="center">
   <table>
@@ -209,11 +210,11 @@ HypoMux 由在校学生在业余时间独立开发和维护，核心功能永久
 
 ## Star 历史
 
-<a href="https://www.star-history.com/?repos=Hypostasis-Cat%2FHypoMux&type=date&legend=top-left">
+<a href="https://www.star-history.com/?repos=LONGHEIHEI%2FLinkPilot&type=date&legend=top-left">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=Hypostasis-Cat/HypoMux&type=date&theme=dark&legend=top-left&sealed_token=TqDZoh8oANl5EOyQEV_OiCtR6pkXcRlH3EJEWuYR_VZq2Kuenl7rWWNzwKjvQjVFjahCDAL-e5Qcr0PqhEKIXMv1kyYwrH0xIWcn6A724P7r5jNz3Hqqg7XNtaPU3Rf2h4olUGuG0rLh54fUCS2zB_m5GSgH5uEP7jnJJQi7yxaGmGgC6JlI4M-hQiIC" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=Hypostasis-Cat/HypoMux&type=date&legend=top-left&sealed_token=TqDZoh8oANl5EOyQEV_OiCtR6pkXcRlH3EJEWuYR_VZq2Kuenl7rWWNzwKjvQjVFjahCDAL-e5Qcr0PqhEKIXMv1kyYwrH0xIWcn6A724P7r5jNz3Hqqg7XNtaPU3Rf2h4olUGuG0rLh54fUCS2zB_m5GSgH5uEP7jnJJQi7yxaGmGgC6JlI4M-hQiIC" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=Hypostasis-Cat/HypoMux&type=date&legend=top-left&sealed_token=TqDZoh8oANl5EOyQEV_OiCtR6pkXcRlH3EJEWuYR_VZq2Kuenl7rWWNzwKjvQjVFjahCDAL-e5Qcr0PqhEKIXMv1kyYwrH0xIWcn6A724P7r5jNz3Hqqg7XNtaPU3Rf2h4olUGuG0rLh54fUCS2zB_m5GSgH5uEP7jnJJQi7yxaGmGgC6JlI4M-hQiIC" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=LONGHEIHEI/LinkPilot&type=date&theme=dark&legend=top-left&sealed_token=TqDZoh8oANl5EOyQEV_OiCtR6pkXcRlH3EJEWuYR_VZq2Kuenl7rWWNzwKjvQjVFjahCDAL-e5Qcr0PqhEKIXMv1kyYwrH0xIWcn6A724P7r5jNz3Hqqg7XNtaPU3Rf2h4olUGuG0rLh54fUCS2zB_m5GSgH5uEP7jnJJQi7yxaGmGgC6JlI4M-hQiIC" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=LONGHEIHEI/LinkPilot&type=date&legend=top-left&sealed_token=TqDZoh8oANl5EOyQEV_OiCtR6pkXcRlH3EJEWuYR_VZq2Kuenl7rWWNzwKjvQjVFjahCDAL-e5Qcr0PqhEKIXMv1kyYwrH0xIWcn6A724P7r5jNz3Hqqg7XNtaPU3Rf2h4olUGuG0rLh54fUCS2zB_m5GSgH5uEP7jnJJQi7yxaGmGgC6JlI4M-hQiIC" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=LONGHEIHEI/LinkPilot&type=date&legend=top-left&sealed_token=TqDZoh8oANl5EOyQEV_OiCtR6pkXcRlH3EJEWuYR_VZq2Kuenl7rWWNzwKjvQjVFjahCDAL-e5Qcr0PqhEKIXMv1kyYwrH0xIWcn6A724P7r5jNz3Hqqg7XNtaPU3Rf2h4olUGuG0rLh54fUCS2zB_m5GSgH5uEP7jnJJQi7yxaGmGgC6JlI4M-hQiIC" />
  </picture>
 </a>
 

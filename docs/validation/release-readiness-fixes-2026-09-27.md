@@ -78,7 +78,7 @@ DNS 兜底读取正在运行的 Core 的规范化配置，避免在桌面重复�
 
 ### 当前产物
 
-产物：`desktop/bin/hypomux-amd64-installer.exe`，43,978,592 字节。
+产物：`desktop/bin/linkpilot-amd64-installer.exe`，43,978,592 字节。
 
 SHA-256：`ECE8A17E500485FE93B433B4E4447C7672CD61AFD4361325B44A6FF715338C17`。
 

@@ -1,4 +1,4 @@
-# HypoMux engine protocol v1
+# LinkPilot engine protocol v1
 
 ## Experimental adaptive scheduling
 

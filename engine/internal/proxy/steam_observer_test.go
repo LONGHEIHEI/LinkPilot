@@ -6,7 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/dns"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/dns"
 	"io"
 	"net"
 	"net/http"

@@ -28,7 +28,7 @@ From a source checkout:
 
 ```powershell
 python -m engine_client.qualification `
-  --engine .\hypomux-engine.exe `
+  --engine .\linkpilot-engine.exe `
   --output .\qualification\preflight.json
 ```
 
@@ -37,7 +37,7 @@ installed binary:
 
 ```powershell
 python -m engine_client.qualification `
-  --engine "C:\Program Files\HypoMux\bin\hypomux-engine.exe" `
+  --engine "C:\Program Files\LinkPilot\bin\linkpilot-engine.exe" `
   --require-elevated `
   --require-signed `
   --output .\qualification\installed-preflight.json
@@ -49,7 +49,7 @@ certificate thumbprint:
 
 ```powershell
 python -m engine_client.qualification `
-  --engine "C:\Program Files\HypoMux\bin\hypomux-engine.exe" `
+  --engine "C:\Program Files\LinkPilot\bin\linkpilot-engine.exe" `
   --require-elevated `
   --require-signed `
   --allow-test-signer-thumbprint "<exact certificate SHA-1 thumbprint>" `
@@ -69,9 +69,9 @@ The command exits nonzero when a required check fails. Its report contains:
 - exact engine path and Authenticode status;
 - protocol hello, health, engine status, and TUN status;
 - complete ordinary-proxy and managed-TUN missing-capability sets;
-- before/after `HypoMux-Tun` IPv4/IPv6 default routes;
+- before/after `LinkPilot-Tun` IPv4/IPv6 default routes;
 - before/after matching Wintun devices;
-- `hypomux-engine.exe` and `sing-box.exe` process snapshots;
+- `linkpilot-engine.exe` and `sing-box.exe` process snapshots;
 - proof that the qualification host PID was reaped.
 
 The report intentionally does not collect adapter addresses, user
@@ -85,7 +85,7 @@ a session requires both elevation and a valid Authenticode signature:
 
 ```powershell
 python -m engine_client.qualification_session prepare `
-  --engine "C:\Program Files\HypoMux\bin\hypomux-engine.exe" `
+  --engine "C:\Program Files\LinkPilot\bin\linkpilot-engine.exe" `
   --allow-test-signer-thumbprint "<exact certificate SHA-1 thumbprint>" `
   --output-dir ".\qualification\phase14"
 ```
@@ -94,7 +94,7 @@ For a local unsigned build, `--development` may be used to rehearse the
 matrix. A development session is permanently ineligible to authorize Python
 removal, even if every row is marked passed.
 
-After completing and closing HypoMux for one row, capture the clean postflight
+After completing and closing LinkPilot for one row, capture the clean postflight
 and record its evidence in one command:
 
 ```powershell
@@ -103,7 +103,7 @@ python -m engine_client.qualification_session capture `
   --scenario proxy `
   --result passed `
   --evidence "SOCKS5 and HTTP CONNECT succeeded on Ethernet and Wi-Fi" `
-  --evidence "application log: C:\Users\me\.hypomux\logs\app.log"
+  --evidence "application log: C:\Users\me\.linkpilot\logs\app.log"
 ```
 
 Valid scenario IDs are `package`, `proxy`, `dns`, `scheduling`, `ipv6`,
@@ -127,7 +127,7 @@ It exits successfully only when the formal signed/elevated preflight and all
 Run the installed application with:
 
 ```powershell
-$env:HYPOMUX_NETWORK_BACKEND = "go"
+$env:LINKPILOT_NETWORK_BACKEND = "go"
 ```
 
 Each row must record pass/fail, timestamp, application log reference, adapter
@@ -150,7 +150,7 @@ types, and the postflight report path.
 | Upgrade | Upgrade over the previous production version | Signed binaries replaced without locked-file or stale-process failure |
 | Uninstall | Uninstall after normal stop and after simulated crash recovery | No service, task, process, route, Wintun device, or install directory residue |
 
-After closing HypoMux for each disruptive group, rerun the read-only command
+After closing LinkPilot for each disruptive group, rerun the read-only command
 and attach the JSON as the postflight artifact.
 
 ## Interruption and rollback
@@ -159,8 +159,8 @@ If a scenario disrupts connectivity:
 
 1. request normal stop from the application when possible;
 2. close the application so the Go host closes its Job object;
-3. rerun the read-only report to identify exact HypoMux residue;
-4. restart once with `HYPOMUX_NETWORK_BACKEND=python` only when the Go path
+3. rerun the read-only report to identify exact LinkPilot residue;
+4. restart once with `LINKPILOT_NETWORK_BACKEND=python` only when the Go path
    itself cannot be used to recover;
 5. preserve both application logs and qualification reports.
 
@@ -174,10 +174,10 @@ Python `ProxyWorker`, `MultiPortProxyWorker`, `TunManager`, and their
 image-wide process cleanup may be deleted only when every matrix row passes
 and all attached postflight reports contain:
 
-- zero `HypoMux-Tun` IPv4/IPv6 default routes;
+- zero `LinkPilot-Tun` IPv4/IPv6 default routes;
 - zero matching Wintun devices;
 - no qualification-owned engine PID;
-- no HypoMux-owned sing-box process;
+- no LinkPilot-owned sing-box process;
 - complete proxy and TUN capability contracts.
 
 The remaining DNS preflight facade intentionally continues to reuse the

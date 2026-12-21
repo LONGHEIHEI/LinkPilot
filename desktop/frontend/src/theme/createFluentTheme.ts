@@ -41,7 +41,7 @@ export const createBrandRamp = (accent: string): BrandVariants => ({
   160: mix(accent, "#FFFFFF", 0.84),
 });
 
-export const createHypoMuxTheme = (mode: ResolvedAppearance, accent: string): Theme => {
+export const createLinkPilotTheme = (mode: ResolvedAppearance, accent: string): Theme => {
   const theme = mode === "dark" ? createDarkTheme(createBrandRamp(accent)) : createLightTheme(createBrandRamp(accent));
 
   if (mode === "dark") {

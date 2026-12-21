@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/proxy"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/proxy"
 )
 
 func TestSteamCDNRuntimeToggleProtocol(t *testing.T) {

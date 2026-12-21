@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/dns"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/dns"
 )
 
 func (s *Server) discoverObservedSteam(session *connection, adapter Adapter, uri string, baseline []byte, total int64, validUntil time.Time) {

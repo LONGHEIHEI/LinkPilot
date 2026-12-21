@@ -1,5 +1,5 @@
 import { Browser, Call, Window } from "@wailsio/runtime";
-import * as DesktopHost from "../../bindings/github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform/wails/desktophost";
+import * as DesktopHost from "../../bindings/github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform/wails/desktophost";
 import type { NativeAppearanceResult, ResolvedAppearance, WindowMaterial } from "../theme/appearance.types";
 import { isDesktopRuntime } from "./runtime";
 
@@ -62,25 +62,25 @@ export const desktopPlatform = {
   // Multiplying by devicePixelRatio would make touch drag overshoot at 125/150%.
   moveWindow: (x: number, y: number) => Window.SetPosition(Math.round(x), Math.round(y)),
   resizeTray: (height: number) =>
-    (Call.ByName("github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform/wails.DesktopHost.ResizeTray", height) as Promise<void>).catch(ignoreOutsideWails),
+    (Call.ByName("github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform/wails.DesktopHost.ResizeTray", height) as Promise<void>).catch(ignoreOutsideWails),
   trayAction: (action: "show" | "hide" | "dismiss" | "quit") =>
-    Call.ByName("github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform/wails.DesktopHost.TrayAction", action) as Promise<void>,
+    Call.ByName("github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform/wails.DesktopHost.TrayAction", action) as Promise<void>,
   minimise: () => Window.Minimise().catch(ignoreOutsideWails),
   toggleMaximise: () => Window.ToggleMaximise().catch(ignoreOutsideWails),
   isMaximised: () => Window.IsMaximised().catch(() => false),
   close: closeWithAnimation,
   hideToTray: () => Window.Hide().catch(ignoreOutsideWails),
-  show: () => (Call.ByName("github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform/wails.DesktopHost.Show") as Promise<void>).catch(ignoreOutsideWails),
+  show: () => (Call.ByName("github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform/wails.DesktopHost.Show") as Promise<void>).catch(ignoreOutsideWails),
   showStartup: () =>
     (Call.ByName(
-      "github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform/wails.DesktopHost.ShowStartup",
+      "github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform/wails.DesktopHost.ShowStartup",
     ) as Promise<void>).catch(ignoreOutsideWails),
   quit: () => DesktopHost.Quit().catch(ignoreOutsideWails),
   openDirectory: (path: string) => DesktopHost.OpenDirectory(path).catch(ignoreOutsideWails),
   openURL: (url: string) => Browser.OpenURL(url).catch(ignoreOutsideWails),
   setEngineTrayStatus: (phase: string, mode: string) =>
     Call.ByName(
-      "github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform/wails.DesktopHost.SetEngineTrayStatus",
+      "github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform/wails.DesktopHost.SetEngineTrayStatus",
       phase,
       mode,
     ).catch(ignoreOutsideWails),

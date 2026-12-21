@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/dns"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/dns"
 )
 
 func TestSharedHealthBackoffAndHalfOpenRecovery(t *testing.T) {

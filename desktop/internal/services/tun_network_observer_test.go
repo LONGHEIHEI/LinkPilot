@@ -14,7 +14,7 @@ func TestNetworkObservationChangesAndIncompleteScans(t *testing.T) {
 	service := &EngineService{logs: store}
 	physical := routeFixture("0.0.0.0/0", "Ethernet", 25)
 	physical.Hardware = true
-	own := routeFixture("0.0.0.0/1", "HypoMux-Tun", 1)
+	own := routeFixture("0.0.0.0/1", "LinkPilot-Tun", 1)
 	routes := []networkRoute{physical, own}
 	service.observeTUNNetworkEnvironment(routes, nil, true)
 	baseline := service.tunNetworkFingerprint
@@ -47,7 +47,7 @@ func TestNetworkObservationChangesAndIncompleteScans(t *testing.T) {
 		strings.Count(text, `"event":"inspection_incomplete"`) != 1 {
 		t.Fatalf("unexpected observation log: %s", text)
 	}
-	if strings.Contains(text, `"foreign_route_interfaces":["HypoMux-Tun"`) || !strings.Contains(text, "New VPN") {
+	if strings.Contains(text, `"foreign_route_interfaces":["LinkPilot-Tun"`) || !strings.Contains(text, "New VPN") {
 		t.Fatalf("incorrect competing interface attribution: %s", text)
 	}
 	if strings.Contains(text, "192.0.2.1") {

@@ -1,26 +1,26 @@
 {
 	"fixed": {
-		"file_version": "2.9.0.1",
-		"product_version": "2.9.0.1"
+		"file_version": "0.1.0.65535",
+		"product_version": "0.1.0.65535"
 	},
 	"info": {
 		"0000": {
-			"FileVersion": "2.9.0-beta.1",
-			"ProductVersion": "2.9.0-beta.1",
-			"CompanyName": "HypoMux",
-			"FileDescription": "HypoMux",
-			"LegalCopyright": "Copyright 2026 HypoMux contributors",
-			"ProductName": "HypoMux",
-			"Comments": "HypoMux Wails v3 desktop client"
+			"FileVersion": "0.1.0",
+			"ProductVersion": "0.1.0",
+			"CompanyName": "LinkPilot",
+			"FileDescription": "LinkPilot",
+			"LegalCopyright": "Copyright 2026 LinkPilot contributors",
+			"ProductName": "LinkPilot",
+			"Comments": "LinkPilot Wails v3 desktop client"
 		},
 		"0409": {
-			"FileVersion": "2.9.0-beta.1",
-			"ProductVersion": "2.9.0-beta.1",
-			"CompanyName": "HypoMux",
-			"FileDescription": "HypoMux",
-			"LegalCopyright": "Copyright 2026 HypoMux contributors",
-			"ProductName": "HypoMux",
-			"Comments": "HypoMux Wails v3 desktop client"
+			"FileVersion": "0.1.0",
+			"ProductVersion": "0.1.0",
+			"CompanyName": "LinkPilot",
+			"FileDescription": "LinkPilot",
+			"LegalCopyright": "Copyright 2026 LinkPilot contributors",
+			"ProductName": "LinkPilot",
+			"Comments": "LinkPilot Wails v3 desktop client"
 		}
 	}
 }

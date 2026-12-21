@@ -6,7 +6,7 @@ import { isDesktopRuntime } from "../src/platform/runtime";
 if (!import.meta.env.DEV || isDesktopRuntime()) throw new Error("DNS acceptance fixture requires the development browser preview");
 
 const fixture = new URLSearchParams(location.search).get("fixture");
-const storageKey = `hypomux.qa.dns-settings${fixture ? `.${fixture}` : ""}`;
+const storageKey = `linkpilot.qa.dns-settings${fixture ? `.${fixture}` : ""}`;
 const defaults = {
   ai_enabled: false, mode: "tun", language: "zh", socks_port: 10800, http_port: 10801,
   tun_stack: "system", system_proxy_takeover: true, strict_route: true, update_channel: "stable",

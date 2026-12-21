@@ -60,7 +60,7 @@ func (s *EngineService) observeTUNNetworkEnvironment(routes []networkRoute, err 
 	aliases, risks := assessNetworkRoutes(routes)
 	foreign := make([]string, 0, len(aliases))
 	for _, alias := range aliases {
-		if !strings.EqualFold(alias, "HypoMux-Tun") {
+		if !strings.EqualFold(alias, "LinkPilot-Tun") {
 			foreign = append(foreign, alias)
 		}
 	}

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/dns"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/dns"
 )
 
 func dualStackTestResolver(t *testing.T, server *Server, v4, v6 []string, delayA time.Duration) {

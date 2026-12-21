@@ -35,7 +35,7 @@ WebView2 引导程序退出码和安装后的可用性都必须通过；机器�
 仍须在隔离 Windows 10/11 环境验收：干净机器、v2.7.0 覆盖、旧 Python/Inno 与重复目录迁移、
 自定义目录、运行/停止/禁用服务、UAC 取消、WebView2 缺失、重启后恢复及已签名正式包的端到端自动更新。
 
-`.cache/setup-validation/HypoMux-transaction-validation.exe` 仅为本地编译验证产物，
+`.cache/setup-validation/LinkPilot-transaction-validation.exe` 仅为本地编译验证产物，
 不是正式签名发布包；其 Core 载荷来自本机现有 bin，不能直接发给用户作为正式版本。
 用户报告中的 v2.7.0 故障没有记录安装器内部失败码，仍不能把某一已修复缺陷认定为该机器的唯一根因。
 

@@ -11,7 +11,7 @@ import (
 )
 
 func TestMultipleTUNDNSUpstreamsPassBundledCheck(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	pool := []dnsResolveResult{
 		{Transport: "doh", Server: "dns.example@192.0.2.53:8443", DoHPath: "/custom/query?profile=test", RelayAddress: "127.0.0.1:19153"},
 		{Transport: "doh", Server: "dns.google@8.8.8.8:443"},

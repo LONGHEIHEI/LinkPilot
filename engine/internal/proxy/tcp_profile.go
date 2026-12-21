@@ -3,9 +3,10 @@ package proxy
 import (
 	"io"
 	"net"
-	"os"
 	"strings"
 	"sync"
+
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/envcompat"
 )
 
 const (
@@ -29,7 +30,7 @@ var tcpRelayBufferPool = sync.Pool{
 }
 
 func tcpTuningModeFromEnvironment() tcpTuningMode {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("HYPOMUX_TCP_TUNING"))) {
+	switch strings.ToLower(strings.TrimSpace(envcompat.Getenv("TCP_TUNING"))) {
 	case "off":
 		return tcpTuningOff
 	case "force":

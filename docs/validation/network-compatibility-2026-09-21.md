@@ -28,7 +28,7 @@
 验证命令（desktop 目录）：
 
 ```powershell
-$env:HYPOMUX_RUN_TUN_PREFLIGHT_TEST = '1'
+$env:LINKPILOT_RUN_TUN_PREFLIGHT_TEST = '1'
 go test ./...
 ```
 
@@ -48,7 +48,7 @@ go test ./...
 2. Radmin/WireGuard 的备用默认路由、专用网段和全局接管分别验证。
 3. Wi-Fi Direct、移动热点、睡眠恢复和切换 Wi-Fi 后的发现与传输。
 4. IPv4-only/双栈、严格路由开关、三种 DNS 策略下的互联网、DNS 和局域网单播。
-5. 停止 HypoMux 后检查其他软件网络正常，确认只回收本应用拥有的资源。
+5. 停止 LinkPilot 后检查其他软件网络正常，确认只回收本应用拥有的资源。
 
 ## Teredo 启动误拦修复
 

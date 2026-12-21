@@ -14,7 +14,7 @@ import (
 )
 
 func TestGeneratedTunConfigPassesBundledSingBoxCheck(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	endpoints := map[string]string{
 		"nic_ethernet": "127.0.0.1:19101",
 		"nic_wifi":     "127.0.0.1:19102",
@@ -60,7 +60,7 @@ func TestGeneratedTunConfigPassesBundledSingBoxCheck(t *testing.T) {
 }
 
 func TestGeneratedTunConfigWithHotRuleSetsPassesBundledAndFutureSingBoxCheck(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	endpoints := map[string]string{
 		"nic_ethernet": "127.0.0.1:19111",
 		"nic_wifi":     "127.0.0.1:19112",
@@ -88,7 +88,7 @@ func TestGeneratedTunConfigWithHotRuleSetsPassesBundledAndFutureSingBoxCheck(t *
 		t.Fatal(err)
 	}
 	checkSingBoxConfig(t, executable, configPath)
-	if future := strings.TrimSpace(os.Getenv("HYPOMUX_FUTURE_SING_BOX")); future != "" {
+	if future := strings.TrimSpace(os.Getenv("LINKPILOT_FUTURE_SING_BOX")); future != "" {
 		_, futureConfigPath, _, futureErr := writeSingBoxConfigWithOptions(
 			endpoints,
 			AdapterView{Name: "Ethernet", Address: "192.0.2.10"},
@@ -143,7 +143,7 @@ func checkSingBoxConfig(t *testing.T, executable, configPath string) {
 func TestDefaultOutboundGeneratedTunConfig(t *testing.T) {
 	for _, outbound := range []string{"", "aggregation", "direct", "nic_test-adapter", OutboundReject} {
 		t.Run("outbound="+outbound, func(t *testing.T) {
-			t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+			t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 			endpoints := map[string]string{
 				"nic_ethernet": "127.0.0.1:19101", "nic_wifi": "127.0.0.1:19102",
 				"aggregation": "127.0.0.1:19103", "nic_test-adapter": "127.0.0.1:19104",
@@ -194,7 +194,7 @@ func TestDefaultOutboundGeneratedTunConfig(t *testing.T) {
 }
 
 func TestTunRouteResolvesFakeIPBeforeUserCIDRRules(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	endpoints := map[string]string{
 		"nic_ethernet": "127.0.0.1:19201",
 		"nic_wifi":     "127.0.0.1:19202",
@@ -230,7 +230,7 @@ func TestTunRouteResolvesFakeIPBeforeUserCIDRRules(t *testing.T) {
 		}
 		if tags, ok := rule["rule_set"].([]any); ok {
 			for _, tag := range tags {
-				if strings.HasPrefix(tag.(string), "hypomux-ip-") {
+				if strings.HasPrefix(tag.(string), "linkpilot-ip-") {
 					userIPAt = index
 				}
 			}
@@ -249,7 +249,7 @@ func TestTunRouteResolvesFakeIPBeforeUserCIDRRules(t *testing.T) {
 }
 
 func TestExplicitAdapterIPRuleOverridesProxyCompatibilityFallback(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	endpoints := map[string]string{
 		"nic_ethernet": "127.0.0.1:19211",
 		"nic_wifi":     "127.0.0.1:19212",
@@ -291,9 +291,9 @@ func TestExplicitAdapterIPRuleOverridesProxyCompatibilityFallback(t *testing.T) 
 			for _, value := range nestedRouteValues(rule, "rule_set") {
 				tag, _ := value.(string)
 				switch {
-				case strings.HasPrefix(tag, "hypomux-early-ip-"):
+				case strings.HasPrefix(tag, "linkpilot-early-ip-"):
 					earlyAdapterAt = index
-				case strings.HasPrefix(tag, "hypomux-ip-"):
+				case strings.HasPrefix(tag, "linkpilot-ip-"):
 					userAdapterAt = index
 				}
 			}
@@ -322,7 +322,7 @@ func TestExplicitAdapterIPRuleOverridesProxyCompatibilityFallback(t *testing.T) 
 }
 
 func TestGeneratedTunConfigProtectsLiteralDNSBootstrapAndOmitsIPv6WhenUnavailable(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	endpoints := map[string]string{
 		"nic_ethernet": "127.0.0.1:19301",
 		"nic_wifi":     "127.0.0.1:19302",
@@ -383,7 +383,7 @@ func TestGeneratedTunConfigProtectsLiteralDNSBootstrapAndOmitsIPv6WhenUnavailabl
 }
 
 func TestIPv4FallbackConfigReusesClashAPIIdentity(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	endpoints := map[string]string{
 		"nic_ethernet": "127.0.0.1:19311",
 		"nic_wifi":     "127.0.0.1:19312",
@@ -437,7 +437,7 @@ func TestIPv4FallbackConfigReusesClashAPIIdentity(t *testing.T) {
 }
 
 func TestGeneratedTunConfigOffPolicyUsesNativeDNSWithoutUnconditionalFakeIP(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	endpoints := map[string]string{
 		"nic_ethernet": "127.0.0.1:19401",
 		"nic_wifi":     "127.0.0.1:19402",
@@ -489,7 +489,7 @@ func TestDNSBootstrapRouteExclusionsNormalizeAllLiteralIPFamilies(t *testing.T) 
 }
 
 func TestGeneratedTunConfigSystemPolicyDoesNotInstallDNSHijack(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	endpoints := map[string]string{
 		"nic_ethernet": "127.0.0.1:19501",
 		"nic_wifi":     "127.0.0.1:19502",

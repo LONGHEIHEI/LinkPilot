@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/dns"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/dns"
 )
 
 type Server struct {
@@ -351,6 +351,17 @@ func (s *Server) DNSStatus() (dns.Status, bool) {
 		return dns.Status{}, false
 	}
 	return resolver.Status(), true
+}
+
+func (s *Server) ClearDNSCache() (int, bool) {
+	s.mu.RLock()
+	resolver := s.resolver
+	running := s.running
+	s.mu.RUnlock()
+	if resolver == nil || !running {
+		return 0, false
+	}
+	return resolver.ClearCache(), true
 }
 
 func (s *Server) ResolveDNS(

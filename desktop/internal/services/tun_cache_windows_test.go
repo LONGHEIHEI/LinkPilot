@@ -16,7 +16,7 @@ import (
 )
 
 func TestTUNStacksAndPersistentCacheConfig(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	endpoints := map[string]string{
 		"nic_ethernet": "127.0.0.1:19101",
 		"nic_wifi":     "127.0.0.1:19102",
@@ -75,7 +75,7 @@ func TestTUNStacksAndPersistentCacheConfig(t *testing.T) {
 // host's DNS/routes. This covers recovery from forced termination after a
 // checkpoint; engine/internal/tun tests normal graceful and repeated restarts.
 func TestBundledSingBoxRestoresFakeIPCheckpointAfterForcedTermination(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	executable, path, _, err := writeSingBoxConfigWithOptions(
 		map[string]string{"nic_ethernet": "127.0.0.1:19101", "nic_wifi": "127.0.0.1:19102", "aggregation": "127.0.0.1:19103"},
 		AdapterView{}, dnsResolveResult{Transport: "udp", Server: "1.1.1.1"}, nil, compatibilityPlan{}, false,
@@ -104,7 +104,10 @@ func TestBundledSingBoxRestoresFakeIPCheckpointAfterForcedTermination(t *testing
 		"type": "direct", "listen": "127.0.0.1", "listen_port": port, "network": "udp",
 	}}
 	config["outbounds"] = []any{map[string]any{"type": "direct", "tag": "direct"}}
-	config["route"] = map[string]any{"rules": []any{map[string]any{"action": "hijack-dns"}}, "final": "direct", "default_domain_resolver": "dns-local"}
+	config["route"] = map[string]any{"rules": []any{
+		map[string]any{"action": "sniff", "timeout": "100ms"},
+		map[string]any{"action": "hijack-dns"},
+	}, "final": "direct", "default_domain_resolver": "dns-local"}
 	delete(config["experimental"].(map[string]any), "clash_api")
 	data, err = json.Marshal(config)
 	if err != nil {

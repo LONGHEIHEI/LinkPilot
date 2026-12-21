@@ -169,7 +169,7 @@ func TestTUNRoutingPriorityAndHotReload(t *testing.T) {
 				name = policy + "/compatibility"
 			}
 			t.Run(name, func(t *testing.T) {
-				t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+				t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 				plan := compatibilityPlan{}
 				if compat {
 					plan = compatibilityPlan{ProcessNames: []string{"mihomo.exe"}, ProcessPaths: []string{`C:\Proxy\renamed.exe`}}
@@ -297,7 +297,7 @@ func TestTUNRoutingPriorityAndHotReload(t *testing.T) {
 }
 
 func TestCustomRoutingPriorityAndDisabledRulesHotReload(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	rules := []RoutingRule{
 		{MatchType: MatchProcess, Value: "app.exe", Outbound: "nic_wifi"},
 		{MatchType: MatchDomain, Value: "example.com", Outbound: "direct", Priority: 20},
@@ -346,7 +346,7 @@ func TestCustomRoutingPriorityAndDisabledRulesHotReload(t *testing.T) {
 }
 
 func TestAllTypeOrdersHotReload(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	rules := []RoutingRule{{MatchType: MatchProcess, Value: "app.exe", Outbound: "nic_wifi"}, {MatchType: MatchDomain, Value: "example.com", Outbound: "direct"}, {MatchType: MatchIP, Value: "203.0.113.0/24", Outbound: "aggregation"}}
 	exe, path, _, err := writeSingBoxConfigWithOptions(map[string]string{"nic_ethernet": "127.0.0.1:19101", "nic_wifi": "127.0.0.1:19102", "aggregation": "127.0.0.1:19103"}, AdapterView{}, dnsResolveResult{Transport: "udp", Server: "1.1.1.1"}, rules, compatibilityPlan{}, true, tunConfigOptions{DNSPolicy: "auto"})
 	if err != nil {

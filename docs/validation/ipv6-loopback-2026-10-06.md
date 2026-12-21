@@ -6,7 +6,7 @@
 
 - `ping -6 ::1 -n 1` 返回 General failure；沙箱外结果相同。
 - 桌面 ICMP 探测返回 `Icmp6SendEcho2 failed: winapi error #11050`。
-- 从 `::1` 直接连接本机 TCP6 监听器，被 Windows 以 socket access permissions 拒绝；连接完全绕过 HypoMux Core。
+- 从 `::1` 直接连接本机 TCP6 监听器，被 Windows 以 socket access permissions 拒绝；连接完全绕过 LinkPilot Core。
 - 本机有活动的 Mihomo TUN，配置为 `ipv6: false`、`strict-route: true`；以太网 IPv6 绑定关闭。它们是环境线索，尚不能据此确认具体拦截组件。
 - 用户需要保留当前 TUN 才能使用 ChatGPT，本轮没有改动系统网络或代理配置。
 

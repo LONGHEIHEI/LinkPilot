@@ -2,7 +2,7 @@ package v1
 
 import (
 	"encoding/json"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/proxy"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/proxy"
 	"slices"
 	"testing"
 	"time"

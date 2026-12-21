@@ -2,7 +2,7 @@ import type { AccentPreset, AppearancePreset, AppearanceSettings } from "./appea
 
 export const accentColours: Record<Exclude<AccentPreset, "custom">, string> = {
   system: "#0F6CBD",
-  hypomux: "#1677D2",
+  linkpilot: "#1677D2",
   cyan: "#087E8B",
   purple: "#7455C3",
   orange: "#B95C18",
@@ -15,7 +15,7 @@ const baseSettings: AppearanceSettings = {
   mode: "system",
   material: "mica",
   panelMaterial: "blur",
-  accentPreset: "hypomux",
+  accentPreset: "linkpilot",
   customAccent: "#1677D2",
   backgroundSource: "system",
   builtinBackground: "soft-dots",

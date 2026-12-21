@@ -396,7 +396,7 @@ if ((Wait-TunProfile $tunID) -ne $tunProfile -or $script:reads -ne 3) { throw 'd
 function Read-ConnectionProfiles { @() }
 $message = ''
 try { Wait-TunProfile $tunID 0 } catch { $message = $_.Exception.Message }
-if ($message -notlike '*HypoMux-Tun*' -or $message -notlike '*共享诊断*') { throw 'persistent absence lacks actionable error' }
+if ($message -notlike '*LinkPilot-Tun*' -or $message -notlike '*共享诊断*') { throw 'persistent absence lacks actionable error' }
 $script:stopSignal.IsCompleted = $true
 $message = ''
 try { Wait-TunProfile $tunID } catch { $message = $_.Exception.Message }
@@ -490,14 +490,14 @@ if ($script:starts -ne 0) { throw 'started after shutdown request' }
 }
 
 // Only exercise the real worker's preflight rejection. Never start a hotspot
-// from an automated test, even on a machine with an active HypoMux TUN.
+// from an automated test, even on a machine with an active LinkPilot TUN.
 func TestHotspotWindowsRejectsMissingTUNWithoutMutation(t *testing.T) {
 	interfaces, err := net.Interfaces()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, adapter := range interfaces {
-		if adapter.Name == "HypoMux-Tun" {
+		if adapter.Name == "LinkPilot-Tun" {
 			t.Skip("active TUN; do not mutate live networking")
 		}
 	}
@@ -507,12 +507,12 @@ func TestHotspotWindowsRejectsMissingTUNWithoutMutation(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	h, err := launchHotspot(ctx, command, HotspotConfig{SSID: "HypoMux-test", Password: "test-password", Band: "auto"})
+	h, err := launchHotspot(ctx, command, HotspotConfig{SSID: "LinkPilot-test", Password: "test-password", Band: "auto"})
 	if err == nil {
 		_ = h.stop(ctx)
 		t.Fatal("worker unexpectedly accepted missing TUN")
 	}
-	if !strings.Contains(err.Error(), "TUN profile discovery") || !strings.Contains(err.Error(), "HypoMux-Tun") {
+	if !strings.Contains(err.Error(), "TUN profile discovery") || !strings.Contains(err.Error(), "LinkPilot-Tun") {
 		t.Fatal(err)
 	}
 	if !h.snapshot().CleanupComplete {

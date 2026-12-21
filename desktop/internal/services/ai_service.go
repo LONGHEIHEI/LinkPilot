@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -37,7 +38,21 @@ type AISnapshot struct {
 	EntriesVersion   uint64 `json:"entries_version"`
 	EntriesUnchanged bool   `json:"entries_unchanged,omitempty"`
 }
-type aiApproval struct{ reply chan bool }
+type MCPPendingApproval struct {
+	ID          string    `json:"id"`
+	Tool        string    `json:"tool"`
+	Arguments   string    `json:"arguments"`
+	Description string    `json:"description"`
+	At          time.Time `json:"at"`
+}
+type aiApproval struct {
+	reply       chan bool
+	source      string
+	tool        string
+	arguments   string
+	description string
+	at          time.Time
+}
 type AIService struct {
 	mu          sync.Mutex
 	operation   sync.Mutex
@@ -327,7 +342,7 @@ func (s *AIService) summarizeAtLimit(ctx context.Context, c aiStoredConfig, mess
 	return nil
 }
 
-const aiRoundLimitPrompt = "HypoMux: the tool-call budget for this turn is exhausted. Do not call tools. Using only the tool results above, summarize what was completed, the current verified state, and what remains unfinished or unverified, then tell the user they can continue in a new message."
+const aiRoundLimitPrompt = "LinkPilot: the tool-call budget for this turn is exhausted. Do not call tools. Using only the tool results above, summarize what was completed, the current verified state, and what remains unfinished or unverified, then tell the user they can continue in a new message."
 
 func (s *AIService) Cancel() {
 	s.mu.Lock()
@@ -336,24 +351,60 @@ func (s *AIService) Cancel() {
 		s.cancel()
 	}
 }
+func (s *AIService) MCPPending() []MCPPendingApproval {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]MCPPendingApproval, 0, len(s.approvals))
+	for id, approval := range s.approvals {
+		if approval.source != "mcp" {
+			continue
+		}
+		out = append(out, MCPPendingApproval{
+			ID:          id,
+			Tool:        approval.tool,
+			Arguments:   approval.arguments,
+			Description: approval.description,
+			At:          approval.at,
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if !out[i].At.Equal(out[j].At) {
+			return out[i].At.Before(out[j].At)
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
 func (s *AIService) Decide(id string, allow bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.availableLocked(); err != nil {
-		return err
-	}
 	p, ok := s.approvals[id]
 	if !ok {
 		return errors.New("该操作已过期或已处理")
+	}
+	// MCP approvals stay decidable while the legacy assistant switch is off;
+	// the assistant remains gated by its own setting.
+	if p.source != "mcp" {
+		if err := s.availableLocked(); err != nil {
+			return err
+		}
 	}
 	delete(s.approvals, id)
 	p.reply <- allow
 	return nil
 }
-func (s *AIService) approve(ctx context.Context, id string) error {
+func (s *AIService) approve(ctx context.Context, id, source, tool, arguments, description string) error {
 	p := aiApproval{reply: make(chan bool, 1)}
+	if source == "mcp" {
+		p.source = source
+		p.tool = tool
+		p.arguments = arguments
+		p.description = description
+		p.at = time.Now().UTC()
+	}
 	s.mu.Lock()
-	if err := s.availableLocked(); err != nil {
+	if err := s.availableForLocked(source); err != nil {
 		s.mu.Unlock()
 		return err
 	}
@@ -417,7 +468,7 @@ func (s *AIService) Shutdown() {
 
 func (s *AIService) invoke(ctx context.Context, source, name string, args json.RawMessage) (any, error) {
 	s.mu.Lock()
-	ctx, finish, err := s.requestLocked(ctx, 3*time.Minute)
+	ctx, finish, err := s.requestForLocked(ctx, 3*time.Minute, source)
 	s.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -432,7 +483,7 @@ func (s *AIService) invoke(ctx context.Context, source, name string, args json.R
 		return nil, err
 	}
 	s.mu.Lock()
-	availabilityErr := s.availableLocked()
+	availabilityErr := s.availableForLocked(source)
 	if availabilityErr == nil {
 		s.activeTools++
 	}
@@ -448,7 +499,7 @@ func (s *AIService) invoke(ctx context.Context, source, name string, args json.R
 		parsed.approvalRevision = revision
 		if aiRequiresApproval(source, name) {
 			s.updateEntry(id, "waiting", tool.Description+"\n确认后将修改本机网络或分流配置。")
-			if err = s.approve(ctx, id); err != nil {
+			if err = s.approve(ctx, id, source, name, string(args), tool.Description); err != nil {
 				s.updateEntry(id, "cancelled", safeAIError(err))
 				return nil, err
 			}

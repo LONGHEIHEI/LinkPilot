@@ -12,15 +12,15 @@ import (
 )
 
 func TestInstalledDesktopExercisesTrustedServiceClientPath(t *testing.T) {
-	if os.Getenv("HYPOMUX_RUN_SERVICE_TEST") != "1" {
-		t.Skip("set HYPOMUX_RUN_SERVICE_TEST=1 after installing the current build")
+	if os.Getenv("LINKPILOT_RUN_SERVICE_TEST") != "1" {
+		t.Skip("set LINKPILOT_RUN_SERVICE_TEST=1 after installing the current build")
 	}
-	desktopPath := os.Getenv("HYPOMUX_INSTALLED_DESKTOP")
+	desktopPath := os.Getenv("LINKPILOT_INSTALLED_DESKTOP")
 	if desktopPath == "" {
-		desktopPath = filepath.Join(os.Getenv("ProgramFiles"), "HypoMux", "hypomux.exe")
+		desktopPath = filepath.Join(os.Getenv("ProgramFiles"), "LinkPilot", "linkpilot.exe")
 	}
 	if info, err := os.Stat(desktopPath); err != nil || !info.Mode().IsRegular() {
-		t.Fatalf("installed HypoMux desktop is unavailable at %q: %v", desktopPath, err)
+		t.Fatalf("installed LinkPilot desktop is unavailable at %q: %v", desktopPath, err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()

@@ -20,7 +20,7 @@ beforeEach(() => {
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => window.setTimeout(() => callback(performance.now()), 16));
   vi.stubGlobal("cancelAnimationFrame", (id: number) => clearTimeout(id));
   element = document.createElement("header");
-  element.innerHTML = '<div class="titlebar-identity"><strong>HypoMux</strong></div><div class="titlebar-drag"></div><div class="titlebar-actions"><button><span>Close</span></button></div>';
+  element.innerHTML = '<div class="titlebar-identity"><strong>LinkPilot</strong></div><div class="titlebar-drag"></div><div class="titlebar-actions"><button><span>Close</span></button></div>';
   document.body.append(element);
   captured = new Set();
   element.setPointerCapture = vi.fn(id => { captured.add(id); });

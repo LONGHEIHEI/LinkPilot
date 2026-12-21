@@ -135,7 +135,7 @@ func saveProxySnapshot(snapshot proxySnapshot) error {
 	return atomicWriteFile(proxyMarkerPath(), data, 0o600)
 }
 
-var hypoMuxProxyServerPattern = regexp.MustCompile(`^http=127\.0\.0\.1:[0-9]{1,5};https=127\.0\.0\.1:[0-9]{1,5};socks=127\.0\.0\.1:[0-9]{1,5}$`)
+var linkpilotProxyServerPattern = regexp.MustCompile(`^http=127\.0\.0\.1:[0-9]{1,5};https=127\.0\.0\.1:[0-9]{1,5};socks=127\.0\.0\.1:[0-9]{1,5}$`)
 
 func recoverCorruptProxyMarker(parseErr error) (string, error) {
 	corruptPath := fmt.Sprintf("%s.corrupt-%d", proxyMarkerPath(), time.Now().Unix())
@@ -148,19 +148,19 @@ func recoverCorruptProxyMarker(parseErr error) (string, error) {
 	}
 	defer key.Close()
 	server, _, serverErr := key.GetStringValue("ProxyServer")
-	if serverErr != nil || !hypoMuxProxyServerPattern.MatchString(server) {
-		return "代理恢复点损坏，已保留诊断副本；当前代理不属于可确认的 HypoMux 本地端口，因此未覆盖用户设置", nil
+	if serverErr != nil || !linkpilotProxyServerPattern.MatchString(server) {
+		return "代理恢复点损坏，已保留诊断副本；当前代理不属于可确认的 LinkPilot 本地端口，因此未覆盖用户设置", nil
 	}
 	if err := key.SetDWordValue("ProxyEnable", 0); err != nil {
-		return "", fmt.Errorf("代理恢复点损坏，关闭遗留 HypoMux 代理失败：%w", err)
+		return "", fmt.Errorf("代理恢复点损坏，关闭遗留 LinkPilot 代理失败：%w", err)
 	}
 	if err := key.SetStringValue("ProxyServer", ""); err != nil {
-		return "", fmt.Errorf("代理恢复点损坏，清理遗留 HypoMux 代理地址失败：%w", err)
+		return "", fmt.Errorf("代理恢复点损坏，清理遗留 LinkPilot 代理地址失败：%w", err)
 	}
 	if err := notifyProxyChanged(); err != nil {
 		return "", err
 	}
-	return "代理恢复点损坏，已安全关闭确认属于 HypoMux 的本地系统代理，并保留诊断副本", nil
+	return "代理恢复点损坏，已安全关闭确认属于 LinkPilot 的本地系统代理，并保留诊断副本", nil
 }
 
 func notifyProxyChanged() error {

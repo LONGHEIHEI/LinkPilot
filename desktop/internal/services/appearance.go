@@ -21,7 +21,7 @@ import (
 const (
 	maxBackgroundBytes       = 20 << 20
 	maxAppearancePayload     = 28 << 20
-	AppearanceBackgroundPath = "/hypomux/appearance/background"
+	AppearanceBackgroundPath = "/linkpilot/appearance/background"
 )
 
 type appearanceDocument struct {
@@ -32,9 +32,14 @@ type appearanceDocument struct {
 }
 
 type AppearanceService struct {
-	mu        sync.Mutex
-	path      string
-	writeFile func(string, []byte, os.FileMode) error
+	mu             sync.Mutex
+	path           string
+	writeFile      func(string, []byte, os.FileMode) error
+	revision       uint64
+	backgroundPath string
+	cachedKey      string
+	cachedPayload  string
+	cachedValid    bool
 }
 
 func (s *AppearanceService) write(path string, content []byte) error {
@@ -52,6 +57,31 @@ func (s *AppearanceService) Load() (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.loadLocked()
+}
+
+// StateKey cheaply identifies the current appearance inputs. Pollers compare
+// it before calling Load, which otherwise re-reads and hashes appearance.json
+// and the persisted wallpaper on every tick.
+func (s *AppearanceService) StateKey() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stateKeyLocked()
+}
+
+func fileStateKey(path string) string {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "absent"
+	}
+	return fmt.Sprintf("%d|%d", info.Size(), info.ModTime().UnixNano())
+}
+
+func (s *AppearanceService) stateKeyLocked() string {
+	key := fmt.Sprintf("%d|%s", s.revision, fileStateKey(s.path))
+	if s.backgroundPath != "" {
+		key += "|" + fileStateKey(s.backgroundPath)
+	}
+	return key
 }
 
 func (s *AppearanceService) Save(payload string) (string, error) {
@@ -78,7 +108,9 @@ func (s *AppearanceService) Save(payload string) (string, error) {
 	}()
 	backgroundSource, _ := settings["backgroundSource"].(string)
 	backgroundURL, _ := settings["localBackgroundUrl"].(string)
+	// Derived read-only fields exposed by Load must never be persisted.
 	delete(settings, "localBackgroundUrl")
+	delete(settings, "localBackgroundPath")
 
 	if backgroundSource == "local" {
 		if strings.HasPrefix(backgroundURL, "data:") {
@@ -120,45 +152,128 @@ func (s *AppearanceService) Save(payload string) (string, error) {
 	if current.BackgroundFile != "" && current.BackgroundFile != document.BackgroundFile {
 		_ = os.Remove(filepath.Join(settingsDirectory(), "appearance", filepath.Base(current.BackgroundFile)))
 	}
+	s.revision++
+	s.cachedValid = false
 	return s.loadLocked()
 }
 
-func (s *AppearanceService) loadLocked() (string, error) {
-	document, err := s.readDocumentLocked()
-	if os.IsNotExist(err) {
-		return "", nil
+// ImportBackground reads a validated local image at path and stores it as the
+// appearance wallpaper. It is the explicit-path counterpart to the WebView's
+// Data URL Save flow for hosts that own the native file picker.
+func (s *AppearanceService) ImportBackground(path string, payload string) (string, error) {
+	path = strings.TrimSpace(path)
+	if path == "" || strings.ContainsRune(path, 0) {
+		return "", fmt.Errorf("背景图片路径无效")
 	}
+	info, err := os.Stat(path)
 	if err != nil {
+		return "", fmt.Errorf("读取背景图片失败：%w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("背景图片必须是普通文件")
+	}
+	if info.Size() <= 0 || info.Size() > maxBackgroundBytes {
+		return "", fmt.Errorf("背景图片为空或超过 %d MiB", maxBackgroundBytes>>20)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("读取背景图片失败：%w", err)
+	}
+	if len(content) == 0 || len(content) > maxBackgroundBytes {
+		return "", fmt.Errorf("背景图片为空或超过 %d MiB", maxBackgroundBytes>>20)
+	}
+	mimeType, _, valid := detectBackgroundType(content)
+	if !valid {
+		return "", fmt.Errorf("背景图片格式不支持")
+	}
+	if mimeType == "image/png" || mimeType == "image/jpeg" {
+		config, _, err := image.DecodeConfig(bytes.NewReader(content))
+		if err != nil || config.Width < 1 || config.Height < 1 || config.Width > 16384 || config.Height > 16384 {
+			return "", fmt.Errorf("背景图片内容损坏或尺寸超过 16384×16384")
+		}
+	}
+	var settings map[string]any
+	if strings.TrimSpace(payload) != "" {
+		if err := json.Unmarshal([]byte(payload), &settings); err != nil {
+			return "", fmt.Errorf("外观设置格式无效：%w", err)
+		}
+	}
+	if settings == nil {
+		settings = map[string]any{}
+	}
+	delete(settings, "localBackgroundPath")
+	settings["backgroundSource"] = "local"
+	settings["localBackgroundUrl"] = "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(content)
+	data, err := json.Marshal(settings)
+	if err != nil {
+		return "", fmt.Errorf("序列化外观设置失败：%w", err)
+	}
+	return s.Save(string(data))
+}
+
+func (s *AppearanceService) loadLocked() (string, error) {
+	stateKey := s.stateKeyLocked()
+	if s.cachedValid && s.cachedKey == stateKey {
+		return s.cachedPayload, nil
+	}
+	payload, backgroundPath, err := s.loadUncachedLocked()
+	if err != nil {
+		s.cachedValid = false
 		return "", err
 	}
+	s.backgroundPath = backgroundPath
+	s.cachedKey = s.stateKeyLocked()
+	s.cachedPayload = payload
+	s.cachedValid = true
+	return payload, nil
+}
+
+func (s *AppearanceService) loadUncachedLocked() (string, string, error) {
+	document, err := s.readDocumentLocked()
+	if os.IsNotExist(err) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
 	settings := cloneAnyMap(document.Settings)
+	backgroundPath := ""
 	if document.BackgroundFile != "" {
 		path := filepath.Join(settingsDirectory(), "appearance", filepath.Base(document.BackgroundFile))
+		if absolute, absErr := filepath.Abs(path); absErr == nil {
+			path = absolute
+		}
+		backgroundPath = path
 		content, readErr := os.ReadFile(path)
 		if os.IsNotExist(readErr) {
 			settings["backgroundSource"] = "system"
 			delete(settings, "localBackgroundUrl")
+			delete(settings, "localBackgroundPath")
 			payload, marshalErr := json.Marshal(settings)
 			if marshalErr != nil {
-				return "", fmt.Errorf("读取外观设置失败：%w", marshalErr)
+				return "", "", fmt.Errorf("读取外观设置失败：%w", marshalErr)
 			}
-			return string(payload), nil
+			return string(payload), backgroundPath, nil
 		}
 		if readErr != nil {
-			return "", fmt.Errorf("读取背景图片失败：%w", readErr)
+			return "", "", fmt.Errorf("读取背景图片失败：%w", readErr)
 		}
 		mimeType, _, valid := detectBackgroundType(content)
 		if !valid {
-			return "", fmt.Errorf("保存的背景图片格式无效")
+			return "", "", fmt.Errorf("保存的背景图片格式无效")
 		}
 		settings["localBackgroundMime"] = mimeType
 		settings["localBackgroundUrl"] = AppearanceBackgroundPath + "?v=" + document.BackgroundSHA256
+		// Native shells (the Rust CPUI client) read the persisted image directly
+		// instead of pushing a multi-megabyte data URL through JSONL. This field
+		// is derived at load time and stripped by Save/ImportBackground.
+		settings["localBackgroundPath"] = path
 	}
 	payload, err := json.Marshal(settings)
 	if err != nil {
-		return "", fmt.Errorf("读取外观设置失败：%w", err)
+		return "", "", fmt.Errorf("读取外观设置失败：%w", err)
 	}
-	return string(payload), nil
+	return string(payload), backgroundPath, nil
 }
 
 // NewAppearanceBackgroundHandler keeps the persisted image out of Wails

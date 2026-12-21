@@ -17,7 +17,7 @@ func TestUDPTuningPolicyAndTelemetry(t *testing.T) {
 		{"force", ChannelDirect, "forced-1m-256k", true},
 	} {
 		t.Run(test.mode+"/"+test.channel, func(t *testing.T) {
-			t.Setenv("HYPOMUX_UDP_TUNING", test.mode)
+			t.Setenv("LINKPILOT_UDP_TUNING", test.mode)
 			s, err := New(twoAdapterChannelConfig())
 			if err != nil {
 				t.Fatal(err)
@@ -27,7 +27,7 @@ func TestUDPTuningPolicyAndTelemetry(t *testing.T) {
 			}
 		})
 	}
-	t.Setenv("HYPOMUX_UDP_TUNING", "auto")
+	t.Setenv("LINKPILOT_UDP_TUNING", "auto")
 	s, err := New(Config{Adapters: []Adapter{{Name: "single", SourceIP: "127.0.0.1"}}})
 	if err != nil || s.shouldTuneUDP("") || s.udpProfileName() != "baseline" {
 		t.Fatal("tuned single NIC", err)

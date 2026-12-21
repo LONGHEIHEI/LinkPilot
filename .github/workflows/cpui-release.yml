@@ -1,0 +1,622 @@
+name: Release CPUI Desktop
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing v* release tag to build and publish
+        required: true
+        type: string
+      signing_mode:
+        description: Build/signing mode (publish also creates the CPUI release and update channel)
+        required: true
+        type: choice
+        options: [none, publish]
+        default: none
+
+concurrency:
+  group: cpui-release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  # Keep these values aligned with the CPUI packaging script and the portable
+  # NSIS compiler used for local verification.
+  NSIS_VERSION: '3.10'
+  NSIS_SHA256: 'FCDCE3229717A2A148E7CDA0AB5BDB667F39D8FB33EDE1DA8DABC336BD5AD110'
+
+jobs:
+  build:
+    name: Build and package CPUI desktop
+    runs-on: windows-2025
+    outputs:
+      artifact_name: ${{ steps.artifact_name.outputs.name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Resolve release tag
+        id: release
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          if ($env:RELEASE_TAG -notmatch '^v[0-9]') {
+            throw "CPUI releases must use a v* tag, got '$env:RELEASE_TAG'."
+          }
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "tag=$env:RELEASE_TAG" -Encoding utf8
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: |
+            engine/go.sum
+            desktop/go.sum
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore Cargo cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ui/target
+          key: cargo-cpui-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ui/Cargo.lock', 'ui/Cargo.toml') }}
+
+      - name: Prepare release version
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          go -C desktop run ./cmd/release-version -tag $env:RELEASE_TAG -write -notes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install pinned portable NSIS in runner temp
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'nsis-portable'
+          $zip = Join-Path $root "nsis-$env:NSIS_VERSION.zip"
+          $extract = Join-Path $root "nsis-$env:NSIS_VERSION"
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          $url = "https://sourceforge.net/projects/nsis/files/NSIS%203/$env:NSIS_VERSION/nsis-$env:NSIS_VERSION.zip/download"
+          Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+          $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToUpperInvariant()
+          if ($actual -ne $env:NSIS_SHA256.ToUpperInvariant()) {
+            throw "Portable NSIS SHA-256 mismatch: expected $env:NSIS_SHA256, got $actual."
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $extract -Force
+          $makensis = Join-Path $extract 'makensis.exe'
+          if (-not (Test-Path -LiteralPath $makensis -PathType Leaf)) {
+            throw "Portable NSIS compiler was not found at $makensis."
+          }
+          & $makensis /VERSION
+          if ($LASTEXITCODE -ne 0) {
+            throw "Portable makensis version check failed with exit code $LASTEXITCODE."
+          }
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "MAKENSIS=$makensis" -Encoding utf8
+
+      - name: Build, stage and package CPUI installer
+        shell: pwsh
+        env:
+          # Existing packaging signing hooks. Empty secrets leave signing
+          # disabled; no certificate is embedded or created by this workflow.
+          LINKPILOT_CPUI_SIGN_COMMAND: ${{ secrets.LINKPILOT_CPUI_SIGN_COMMAND || secrets.HYPOMUX_CPUI_SIGN_COMMAND }}
+          LINKPILOT_CPUI_SIGN_INSTALLER_COMMAND: ${{ secrets.LINKPILOT_CPUI_SIGN_INSTALLER_COMMAND || secrets.HYPOMUX_CPUI_SIGN_INSTALLER_COMMAND }}
+          LINKPILOT_CPUI_SIGN_CERTIFICATE: ${{ secrets.LINKPILOT_CPUI_SIGN_CERTIFICATE || secrets.HYPOMUX_CPUI_SIGN_CERTIFICATE }}
+          LINKPILOT_CPUI_SIGN_THUMBPRINT: ${{ secrets.LINKPILOT_CPUI_SIGN_THUMBPRINT || secrets.HYPOMUX_CPUI_SIGN_THUMBPRINT }}
+          LINKPILOT_CPUI_TIMESTAMP_SERVER: ${{ secrets.LINKPILOT_CPUI_TIMESTAMP_SERVER || secrets.HYPOMUX_CPUI_TIMESTAMP_SERVER }}
+        run: |
+          & ./desktop/build/cpui/package.ps1 -OutputRoot "$env:RUNNER_TEMP\cpui-release" -Makensis $env:MAKENSIS
+          if (-not $?) { exit 1 }
+
+      - name: Verify packaged CPUI installer and metadata
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'cpui-release'
+          $installers = @(Get-ChildItem -LiteralPath $root -Filter 'LinkPilot-CPUI-Setup-*.exe' -File)
+          if ($installers.Count -ne 1) {
+            throw "Expected exactly one CPUI installer, found $($installers.Count)."
+          }
+          $installer = $installers[0]
+          if ($installer.Length -le 0) { throw "CPUI installer is empty: $($installer.FullName)" }
+          $hash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $checksumPath = "$($installer.FullName).sha256"
+          if (-not (Test-Path -LiteralPath $checksumPath -PathType Leaf)) {
+            throw "CPUI installer checksum is missing: $checksumPath"
+          }
+          $expectedLine = "$hash  $($installer.Name)"
+          $actualLine = (Get-Content -LiteralPath $checksumPath -Raw).Trim()
+          if ($actualLine -ne $expectedLine) {
+            throw "CPUI installer checksum does not match: $actualLine"
+          }
+          $manifestPath = Join-Path $root 'cpui-package-manifest.json'
+          $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+          if (-not $manifest.installer.built -or
+              $manifest.installer.file -ne $installer.Name -or
+              $manifest.installer.sha256 -ne $hash) {
+            throw "CPUI package manifest does not match the compiled installer."
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $root 'SHA256SUMS.txt') -PathType Leaf)) {
+            throw "CPUI SHA256SUMS.txt is missing."
+          }
+
+      - name: Resolve build artifact name
+        id: artifact_name
+        shell: pwsh
+        run: |
+          $name = "LinkPilot-CPUI-Release-${{ github.sha }}-${{ github.run_attempt }}"
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "name=$name" -Encoding utf8
+
+      - name: Upload CPUI release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.artifact_name.outputs.name }}
+          path: |
+            ${{ runner.temp }}/cpui-release/LinkPilot-CPUI-Setup-*.exe
+            ${{ runner.temp }}/cpui-release/LinkPilot-CPUI-Setup-*.exe.sha256
+            ${{ runner.temp }}/cpui-release/cpui-package-manifest.json
+            ${{ runner.temp }}/cpui-release/SHA256SUMS.txt
+          if-no-files-found: error
+
+  publish:
+    name: Publish CPUI release and update channel
+    needs: build
+    if: |
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.signing_mode == 'publish' && startsWith(inputs.tag, 'v'))
+    runs-on: ubuntu-latest
+    concurrency:
+      group: linkpilot-cpui-release-publish
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: desktop/go.mod
+          cache: false
+
+      - name: Download CPUI release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build.outputs.artifact_name }}
+          path: artifacts
+
+      - name: Resolve release tag
+        id: release
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "${RELEASE_TAG}" != v* ]]; then
+            echo "CPUI releases must use a v* tag: ${RELEASE_TAG}"
+            exit 1
+          fi
+          echo "tag=${RELEASE_TAG}" >> "${GITHUB_OUTPUT}"
+
+      - name: Resolve version and CPUI update channel
+        id: version
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          go -C desktop run ./cmd/release-version -tag "${RELEASE_TAG}" -notes -github-output "${GITHUB_OUTPUT}"
+          if [[ "${RELEASE_TAG}" != v* ]]; then
+            echo "CPUI releases must use a v* tag: ${RELEASE_TAG}"
+            exit 1
+          fi
+          if [[ "$(awk -F= '$1 == "prerelease" {print $2}' "${GITHUB_OUTPUT}" | tail -n 1)" == "true" ]]; then
+            echo "cpui_channel=linkpilot-cpui-update-channel-preview" >> "${GITHUB_OUTPUT}"
+          else
+            echo "cpui_channel=linkpilot-cpui-update-channel" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Validate versioned release notes
+        id: release_notes
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          release_notes_path=".github/release-notes/${RELEASE_TAG}.md"
+          if [[ ! -s "${release_notes_path}" ]]; then
+            echo "Missing or empty release notes for ${RELEASE_TAG}: ${release_notes_path}"
+            exit 1
+          fi
+          printf 'path=%s\n' "${release_notes_path}" >> "${GITHUB_OUTPUT}"
+
+      - name: Validate staged CPUI assets
+        id: stage_release
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          installer_name="LinkPilot-CPUI-Setup-${VERSION}.exe"
+          installer_path="artifacts/${installer_name}"
+          test -f "${installer_path}"
+          test -f "${installer_path}.sha256"
+          test -f artifacts/cpui-package-manifest.json
+          test -f artifacts/SHA256SUMS.txt
+          (cd artifacts && sha256sum -c "${installer_name}.sha256")
+          installer_size="$(stat -c%s "${installer_path}")"
+          installer_sha256="$(sha256sum "${installer_path}" | awk '{print $1}')"
+          jq -e \
+            --arg name "${installer_name}" \
+            --arg sha "${installer_sha256}" \
+            --argjson size "${installer_size}" \
+            '.installer.built == true and .installer.file == $name and .installer.sha256 == $sha and .installer.built == true' \
+            artifacts/cpui-package-manifest.json >/dev/null
+          echo "installer_name=${installer_name}" >> "${GITHUB_OUTPUT}"
+
+      - name: Generate CPUI update manifest
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          INSTALLER_NAME: ${{ steps.stage_release.outputs.installer_name }}
+        run: |
+          set -euo pipefail
+          installer_path="artifacts/${INSTALLER_NAME}"
+          installer_size="$(stat -c%s "${installer_path}")"
+          installer_sha256="$(sha256sum "${installer_path}" | awk '{print $1}')"
+          release_notes_path="${{ steps.release_notes.outputs.path }}"
+          jq -n \
+            --rawfile notes "${release_notes_path}" \
+            --arg version "${VERSION}" \
+            --arg name "LinkPilot CPUI ${VERSION}" \
+            --arg installer_name "${INSTALLER_NAME}" \
+            --arg installer_sha256 "${installer_sha256}" \
+            --arg github_url "https://github.com/LONGHEIHEI/LinkPilot/releases/download/${RELEASE_TAG}/${INSTALLER_NAME}" \
+            --arg cnb_url "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/${RELEASE_TAG}/${INSTALLER_NAME}" \
+            --argjson installer_size "${installer_size}" \
+            '{
+              schema_version: 1,
+              version: $version,
+              name: $name,
+              notes: $notes,
+              installer: {
+                name: $installer_name,
+                size: $installer_size,
+                sha256: $installer_sha256,
+                urls: [$cnb_url, $github_url]
+              }
+            }' > artifacts/latest.json
+          jq empty artifacts/latest.json
+          jq -j '.notes' artifacts/latest.json > artifacts/manifest-notes.md
+          cmp --silent "${release_notes_path}" artifacts/manifest-notes.md
+
+      - name: Sign CPUI update manifest
+        shell: bash
+        env:
+          UPDATE_MANIFEST_ED25519_PRIVATE_KEY: ${{ secrets.LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.HYPOMUX_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.UPDATE_MANIFEST_ED25519_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          go -C desktop run ./cmd/update-manifest-sign \
+            -input ../artifacts/latest.json \
+            -output ../artifacts/latest.json.sig \
+            -verify-public-key "$(tr -d '\r\n' < desktop/internal/services/update_manifest_ed25519_public_key.txt)"
+          test "$(stat -c%s artifacts/latest.json.sig)" -eq 64
+
+      - name: Preflight synchronized GitHub and CNB tags
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          tag="${RELEASE_TAG}"
+          expected_commit="$(git rev-parse HEAD^{commit})"
+          resolve_remote_tag_commit() {
+            local repository="$1"
+            local refs
+            local direct
+            local peeled
+            refs="$(git ls-remote "${repository}" "refs/tags/${tag}" "refs/tags/${tag}^{}" || true)"
+            direct="$(awk -v ref="refs/tags/${tag}" '$2 == ref {print $1; exit}' <<<"${refs}")"
+            peeled="$(awk -v ref="refs/tags/${tag}^{}" '$2 == ref {print $1; exit}' <<<"${refs}")"
+            if [[ -n "${peeled}" ]]; then printf '%s' "${peeled}"; else printf '%s' "${direct}"; fi
+          }
+          github_commit="$(resolve_remote_tag_commit origin)"
+          cnb_commit="$(resolve_remote_tag_commit https://cnb.cool/LONGHEIHEI/LinkPilot)"
+          if [[ -z "${github_commit}" || -z "${cnb_commit}" ||
+                "${github_commit}" != "${cnb_commit}" ||
+                "${github_commit}" != "${expected_commit}" ]]; then
+            echo "CPUI release tag preflight failed: expected=${expected_commit} GitHub=${github_commit:-missing} CNB=${cnb_commit:-missing}."
+            exit 1
+          fi
+          echo "CPUI release tag ${tag} is synchronized at ${expected_commit}."
+
+      - name: Ensure CNB Release and upload CPUI assets
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          INSTALLER_NAME: ${{ steps.stage_release.outputs.installer_name }}
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          CNB_IMAGE: docker.cnb.cool/looc/git-cnb@sha256:c254172bb9d6025733a0e2991b4a99af8c46aeedcadcb468788ef5a0dc00275c
+        run: |
+          set -euo pipefail
+          tag="${RELEASE_TAG}"
+          release_notes_path="${{ steps.release_notes.outputs.path }}"
+          release_body="$(cat "${release_notes_path}"; printf '\036')"
+          release_body="${release_body%$'\036'}"
+          cnb() {
+            docker run --rm -e CNB_TOKEN "${CNB_IMAGE}" \
+              git-cnb --repo=LONGHEIHEI/LinkPilot "$@"
+          }
+          if ! cnb release get -t "${tag}" >/dev/null 2>&1; then
+            cnb release create -t "${tag}" -n "LinkPilot ${VERSION}" \
+              --body "${release_body}" --make-latest "${{ steps.version.outputs.make_latest }}" \
+              --prerelease=${{ steps.version.outputs.prerelease }}
+          fi
+          cnb release get -t "${tag}" >/dev/null
+          cnb --json release get -t "${tag}" | jq -e \
+            --argjson expected '${{ steps.version.outputs.prerelease }}' \
+            '(.prerelease // false) == $expected' >/dev/null
+          cnb --json release get -t "${tag}" | jq -j '.body' > artifacts/cnb-release-notes.md
+          if ! cmp --silent "${release_notes_path}" artifacts/cnb-release-notes.md; then
+            echo "CNB Release body differs from ${release_notes_path}."
+            exit 1
+          fi
+          mkdir -p artifacts/cnb-existing
+          for name in "${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "cpui-package-manifest.json"; do
+            file="artifacts/${name}"
+            asset_url="https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/${tag}/${name}"
+            existing="artifacts/cnb-existing/${name}"
+            status="$(curl --silent --show-error --location --output "${existing}" --write-out '%{http_code}' "${asset_url}" || true)"
+            case "${status}" in
+              200)
+                if ! cmp --silent "${file}" "${existing}"; then
+                  echo "CNB Release already contains a different asset named ${name}."
+                  exit 1
+                fi
+                echo "CNB asset ${name} already exists and is byte-identical; skipping upload."
+                ;;
+              404)
+                docker run --rm -e CNB_TOKEN \
+                  -v "${PWD}:/workspace:ro" -w /workspace "${CNB_IMAGE}" \
+                  git-cnb --repo=LONGHEIHEI/LinkPilot release asset-upload -t "${tag}" -f "${file}"
+                ;;
+              *)
+                echo "Unable to inspect CNB asset ${name} before upload (HTTP ${status:-unknown})."
+                exit 1
+                ;;
+            esac
+          done
+
+      - name: Check existing GitHub Release
+        id: github_release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          release_json=""
+          for attempt in 1 2 3 4 5; do
+            if release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" 2>api-error.txt)"; then
+              break
+            fi
+            if grep -q 'HTTP 404' api-error.txt; then
+              release_json=""
+              break
+            fi
+            if [[ "${attempt}" == 5 ]]; then
+              echo "Unable to inspect the GitHub Release before upload:"
+              cat api-error.txt
+              exit 1
+            fi
+            sleep $((attempt * 15))
+          done
+          if [[ -z "${release_json}" ]]; then
+            echo "exists=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "exists=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Create GitHub Release with CPUI assets
+        if: steps.github_release.outputs.exists == 'false'
+        uses: softprops/action-gh-release@v3
+        with:
+          name: LinkPilot ${{ steps.release.outputs.tag }}
+          body_path: ${{ steps.release_notes.outputs.path }}
+          prerelease: ${{ steps.version.outputs.prerelease == 'true' }}
+          make_latest: ${{ steps.version.outputs.make_latest }}
+          files: |
+            artifacts/${{ steps.stage_release.outputs.installer_name }}
+            artifacts/${{ steps.stage_release.outputs.installer_name }}.sha256
+            artifacts/cpui-package-manifest.json
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload CPUI assets to existing GitHub Release
+        if: steps.github_release.outputs.exists == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          INSTALLER_NAME: ${{ steps.stage_release.outputs.installer_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/github-existing
+          for name in "${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "cpui-package-manifest.json"; do
+            file="artifacts/${name}"
+            release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}")"
+            if jq -e --arg name "${name}" 'any(.assets[]; .name == $name)' <<< "${release_json}" >/dev/null; then
+              destination="artifacts/github-existing/${name}"
+              rm -f "${destination}"
+              gh release download "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" \
+                --pattern "${name}" --dir artifacts/github-existing
+              if ! cmp --silent "${file}" "${destination}"; then
+                echo "GitHub Release already contains a different asset named ${name}."
+                exit 1
+              fi
+              echo "GitHub asset ${name} already exists and is byte-identical; skipping upload."
+            else
+              gh release upload "${RELEASE_TAG}" "${file}" --repo "${GITHUB_REPOSITORY}"
+            fi
+          done
+
+      - name: Verify both Release asset mirrors are byte-identical
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          INSTALLER_NAME: ${{ steps.stage_release.outputs.installer_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/verify-github artifacts/verify-cnb
+          verify_download() {
+            local label="$1"
+            local url="$2"
+            local expected="$3"
+            local destination="$4"
+            for attempt in $(seq 1 12); do
+              if curl --fail --silent --show-error --location --output "${destination}" "${url}" &&
+                 cmp --silent "${expected}" "${destination}"; then
+                echo "${label} matches the published CPUI build."
+                return 0
+              fi
+              rm -f "${destination}"
+              sleep 5
+            done
+            echo "${label} did not become available or was not byte-identical."
+            return 1
+          }
+          for name in "${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "cpui-package-manifest.json"; do
+            verify_download "GitHub ${name}" \
+              "https://github.com/LONGHEIHEI/LinkPilot/releases/download/${RELEASE_TAG}/${name}" \
+              "artifacts/${name}" "artifacts/verify-github/${name}"
+            verify_download "CNB ${name}" \
+              "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/${RELEASE_TAG}/${name}" \
+              "artifacts/${name}" "artifacts/verify-cnb/${name}"
+          done
+          sha256sum "artifacts/${INSTALLER_NAME}" "artifacts/verify-github/${INSTALLER_NAME}" "artifacts/verify-cnb/${INSTALLER_NAME}"
+
+      - name: Publish CPUI update channel to GitHub and CNB
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          CPUI_CHANNEL: ${{ steps.version.outputs.cpui_channel }}
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+        run: |
+          set -euo pipefail
+          channel_ref="refs/heads/${CPUI_CHANNEL}"
+          credential_file="$(mktemp)"
+          cleanup() {
+            git config --local --unset-all credential.helper >/dev/null 2>&1 || true
+            rm -f "${credential_file}"
+          }
+          trap cleanup EXIT
+          chmod 600 "${credential_file}"
+          git config --local credential.helper "store --file=${credential_file}"
+          printf 'protocol=https\nhost=cnb.cool\nusername=cnb\npassword=%s\n\n' "${CNB_TOKEN}" |
+            git credential approve
+          if git remote get-url cnb >/dev/null 2>&1; then
+            git remote set-url cnb https://cnb.cool/LONGHEIHEI/LinkPilot
+          else
+            git remote add cnb https://cnb.cool/LONGHEIHEI/LinkPilot
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          parent="$(git ls-remote origin "${channel_ref}" | awk 'NR == 1 {print $1}')"
+          if [[ -n "${parent}" ]]; then
+            git fetch --no-tags origin "${channel_ref}:refs/remotes/origin/${CPUI_CHANNEL}"
+          fi
+          manifest_blob="$(git hash-object -w artifacts/latest.json)"
+          signature_blob="$(git hash-object -w artifacts/latest.json.sig)"
+          channel_tree="$(printf '100644 blob %s\tlatest.json\n100644 blob %s\tlatest.json.sig\n' \
+            "${manifest_blob}" "${signature_blob}" | git mktree)"
+          if [[ -n "${parent}" && "$(git rev-parse "${parent}^{tree}")" == "${channel_tree}" ]]; then
+            channel_commit="${parent}"
+          elif [[ -n "${parent}" ]]; then
+            channel_commit="$(printf 'Update CPUI update channel for %s\n' "${RELEASE_TAG}" |
+              git commit-tree "${channel_tree}" -p "${parent}")"
+          else
+            channel_commit="$(printf 'Initialize CPUI update channel for %s\n' "${RELEASE_TAG}" |
+              git commit-tree "${channel_tree}")"
+          fi
+          git push origin "${channel_commit}:${channel_ref}"
+          git push cnb "${channel_commit}:${channel_ref}"
+          github_channel="$(git ls-remote origin "${channel_ref}" | awk 'NR == 1 {print $1}')"
+          cnb_channel="$(git ls-remote cnb "${channel_ref}" | awk 'NR == 1 {print $1}')"
+          if [[ "${github_channel}" != "${channel_commit}" || "${cnb_channel}" != "${channel_commit}" ]]; then
+            echo "CPUI update channel synchronization failed: expected=${channel_commit} GitHub=${github_channel:-missing} CNB=${cnb_channel:-missing}."
+            exit 1
+          fi
+          echo "CPUI update channel ${CPUI_CHANNEL} synchronized at ${channel_commit}."
+
+      - name: Verify both raw CPUI update channels and Ed25519 signature
+        shell: bash
+        env:
+          CPUI_CHANNEL: ${{ steps.version.outputs.cpui_channel }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p channel-verify
+          fetch_exact() {
+            local label="$1"
+            local url="$2"
+            local expected="$3"
+            local destination="$4"
+            for attempt in $(seq 1 12); do
+              if curl --fail --silent --show-error --location --output "${destination}" "${url}" &&
+                 cmp --silent "${expected}" "${destination}"; then
+                echo "${label} is byte-identical."
+                return 0
+              fi
+              rm -f "${destination}"
+              sleep 5
+            done
+            echo "${label} did not match the published CPUI update channel."
+            return 1
+          }
+          fetch_exact "GitHub CPUI latest.json" \
+            "https://raw.githubusercontent.com/LONGHEIHEI/LinkPilot/${CPUI_CHANNEL}/latest.json" \
+            artifacts/latest.json channel-verify/github-latest.json
+          fetch_exact "GitHub CPUI latest.json.sig" \
+            "https://raw.githubusercontent.com/LONGHEIHEI/LinkPilot/${CPUI_CHANNEL}/latest.json.sig" \
+            artifacts/latest.json.sig channel-verify/github-latest.json.sig
+          fetch_exact "CNB CPUI latest.json" \
+            "https://cnb.cool/LONGHEIHEI/LinkPilot/-/git/raw/${CPUI_CHANNEL}/latest.json" \
+            artifacts/latest.json channel-verify/cnb-latest.json
+          fetch_exact "CNB CPUI latest.json.sig" \
+            "https://cnb.cool/LONGHEIHEI/LinkPilot/-/git/raw/${CPUI_CHANNEL}/latest.json.sig" \
+            artifacts/latest.json.sig channel-verify/cnb-latest.json.sig
+          jq -e --arg version "${VERSION}" --arg name "LinkPilot-CPUI-Setup-${VERSION}.exe" \
+            '.schema_version == 1 and .version == $version and .installer.name == $name' \
+            channel-verify/github-latest.json >/dev/null
+          public_key="$(tr -d '\r\n' < desktop/internal/services/update_manifest_ed25519_public_key.txt)"
+          go -C desktop run ./cmd/update-manifest-sign \
+            -verify-only \
+            -input ../channel-verify/github-latest.json \
+            -output ../channel-verify/github-latest.json.sig \
+            -verify-public-key "${public_key}"
+          go -C desktop run ./cmd/update-manifest-sign \
+            -verify-only \
+            -input ../channel-verify/cnb-latest.json \
+            -output ../channel-verify/cnb-latest.json.sig \
+            -verify-public-key "${public_key}"

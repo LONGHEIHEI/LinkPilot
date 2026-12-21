@@ -1,0 +1,23 @@
+[package]
+name = "linkpilot-poc"
+description = "CPUI Phase 0 proof-of-concept lab (DWM backdrop, Markdown/GFM, QR, tray)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "linkpilot-poc"
+path = "src/main.rs"
+
+[dependencies]
+cpui.workspace = true
+cpui-icons.workspace = true
+cpui-desktop.workspace = true
+linkpilot-ipc = { path = "../linkpilot-ipc" }
+pulldown-cmark.workspace = true
+qrcode.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

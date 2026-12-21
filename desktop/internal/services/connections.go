@@ -110,16 +110,16 @@ func (s *EngineService) Connections() (ConnectionListSnapshot, error) {
 	return result, nil
 }
 
-// TUN channels are dialed by HypoMux's own sing-box, which hides the real app,
+// TUN channels are dialed by LinkPilot's own sing-box, which hides the real app,
 // so that relay is not shown as the process. The ordinary SOCKS5/HTTP ports
 // have no channel; a sing-box.exe there is a third-party client chained into
-// HypoMux and is worth showing.
+// LinkPilot and is worth showing.
 func connectionProcessLabel(process, channel string) string {
 	if process == "" {
 		return ""
 	}
 	process = filepath.Base(process)
-	if channel != "" && (strings.EqualFold(process, "sing-box.exe") || strings.EqualFold(process, "hypomux-engine.exe")) {
+	if channel != "" && (strings.EqualFold(process, "sing-box.exe") || strings.EqualFold(process, "linkpilot-engine.exe")) {
 		return ""
 	}
 	return process

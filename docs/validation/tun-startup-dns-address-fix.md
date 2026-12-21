@@ -3,7 +3,7 @@
 ## 证据与修复范围
 
 - 2026-09-09 20:22:12 的支持日志进入 TUN 启动；预检通过，已连接提权服务核心。20:22:17 在 `dns_validating` 失败，DoH 与传统 DNS 回退均报 deadline exceeded。此时尚未启动 sing-box，不是原截图中设备未就绪故障的直接复现。
-- GitHub issue #75（https://github.com/Hypostasis-Cat/HypoMux/issues/75）报告 Hyper-V 接口使用 172.19.0.1/20，和固定 TUN 地址 172.19.0.1/30 冲突，sing-box 报 `set ipv4 address: The object already exists`。
+- GitHub issue #75（https://github.com/LONGHEIHEI/LinkPilot/issues/75）报告 Hyper-V 接口使用 172.19.0.1/20，和固定 TUN 地址 172.19.0.1/30 冲突，sing-box 报 `set ipv4 address: The object already exists`。
 - 两个故障处于不同阶段；不能据此断言原来的 `The device is not ready for use` 已经解决。
 
 ## 实施方案

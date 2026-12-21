@@ -313,7 +313,7 @@ export function NATDetectionPage({ adapters, enginePhase, loading, preview, text
       if (!preview) await appServices.diagnostics.allowNATFirewallTraffic();
       notify(
         text("已允许 STUN 检测回包", "STUN probe replies allowed"),
-        text("仅为 HypoMux 放行入站 UDP；现在重新检测。", "Inbound UDP was allowed only for HypoMux. Retesting now."),
+        text("仅为 LinkPilot 放行入站 UDP；现在重新检测。", "Inbound UDP was allowed only for LinkPilot. Retesting now."),
         "success",
       );
       await run();
@@ -360,7 +360,7 @@ export function NATDetectionPage({ adapters, enginePhase, loading, preview, text
     inconclusive: {
       label: result.host_firewall_limited ? text("待校准", "Needs calibration") : text("无法判定", "Inconclusive"), tone: "warning" as const,
       summary: result.host_firewall_limited
-        ? text("本机防火墙可能影响备用端点回包，放行 HypoMux 后重测即可得到可靠分类。", "The host firewall may affect alternate-endpoint replies. Allow HypoMux and retest for a reliable classification.")
+        ? text("本机防火墙可能影响备用端点回包，放行 LinkPilot 后重测即可得到可靠分类。", "The host firewall may affect alternate-endpoint replies. Allow LinkPilot and retest for a reliable classification.")
         : text("当前证据不足，可能是 UDP 被阻断、超时，或 STUN 服务器不支持 RFC 5780。", "Evidence is insufficient. UDP may be blocked or timed out, or the STUN server may not support RFC 5780."),
     },
   }[result.nat_type ?? "inconclusive"];
@@ -370,7 +370,7 @@ export function NATDetectionPage({ adapters, enginePhase, loading, preview, text
     if (result.detail?.includes("OTHER-ADDRESS")) return text("STUN 服务器未提供 RFC 5780 所需的 OTHER-ADDRESS。", "The STUN server did not provide the RFC 5780 OTHER-ADDRESS attribute.");
     if (result.detail?.toLowerCase().includes("timeout")) return text("UDP 探测超时；请检查防火墙、公司网络或上游是否限制 STUN。", "UDP probes timed out; check firewall, corporate-network, or upstream STUN restrictions.");
     if (result.detail?.includes("fake-IP")) return text("域名被解析到 Fake-IP；请关闭 DNS 劫持，或改用 IP 地址形式的 STUN 服务器。", "The hostname resolved to a fake-IP; disable DNS interception or use an IP-based STUN endpoint.");
-    if (result.host_firewall_limited) return text("Windows 防火墙可能拦截了 STUN 备用地址回包。重测前系统会请求管理员权限，放行规则仅作用于 HypoMux。", "Windows Firewall may have blocked alternate STUN replies. Windows will request administrator approval; the allow rule applies only to HypoMux.");
+    if (result.host_firewall_limited) return text("Windows 防火墙可能拦截了 STUN 备用地址回包。重测前系统会请求管理员权限，放行规则仅作用于 LinkPilot。", "Windows Firewall may have blocked alternate STUN replies. Windows will request administrator approval; the allow rule applies only to LinkPilot.");
     if (result.detail?.includes("All configured")) return text("所有已配置 STUN 服务器均未完成检测，请查看下方逐项记录。", "No configured STUN server completed the test; review the attempt history below.");
     return result.detail || text("未返回更多细节。", "No additional detail was returned.");
   })();

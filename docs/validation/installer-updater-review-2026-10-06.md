@@ -10,7 +10,7 @@
 
 `desktop/build/windows/nsis/project.nsi` 的 `StopCoreServiceForUpgrade` 先将已有服务设为 disabled。
 `PrepareProtectedCoreDirectory` 随后运行 `protect-core-directory.ps1 -Phase Prepare`；
-该脚本先删除旧的 hypomux-engine.exe、sing-box.exe、wintun.dll 和 libcronet.dll，安装器之后才写入新文件。
+该脚本先删除旧的 linkpilot-engine.exe、sing-box.exe、wintun.dll 和 libcronet.dll，安装器之后才写入新文件。
 `RollbackFreshMachineInstall` 在不是首次安装时直接返回，也没有 `.onInstFailed` 恢复已有安装的服务配置和文件。
 
 因此，停止服务后取消安装可能留下 disabled 服务；删除旧文件后发生写入失败、磁盘空间不足、

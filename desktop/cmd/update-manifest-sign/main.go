@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/envcompat"
 )
 
-const privateKeyEnvironment = "UPDATE_MANIFEST_ED25519_PRIVATE_KEY"
+const privateKeyEnvironment = "LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY"
 
 func main() {
 	inputPath := flag.String("input", "", "path to the exact manifest bytes to sign")
@@ -29,7 +31,7 @@ func main() {
 		}
 		return
 	}
-	if err := signManifest(*inputPath, *outputPath, os.Getenv(privateKeyEnvironment)); err != nil {
+	if err := signManifest(*inputPath, *outputPath, envcompat.Getenv("UPDATE_MANIFEST_ED25519_PRIVATE_KEY")); err != nil {
 		fmt.Fprintln(os.Stderr, "sign update manifest:", err)
 		os.Exit(1)
 	}

@@ -18,7 +18,7 @@ const cleanupPowerShell = `
 $ErrorActionPreference = 'Stop'
 $routes = @(Get-NetRoute -ErrorAction SilentlyContinue |
   Where-Object {
-    $_.InterfaceAlias -eq 'HypoMux-Tun' -and
+    $_.InterfaceAlias -eq 'LinkPilot-Tun' -and
     ($_.DestinationPrefix -eq '0.0.0.0/0' -or $_.DestinationPrefix -eq '::/0')
   })
 foreach ($route in $routes) {
@@ -26,7 +26,7 @@ foreach ($route in $routes) {
 }
 $targets = @(Get-PnpDevice -Class Net -ErrorAction SilentlyContinue |
   Where-Object {
-    $_.FriendlyName -eq 'HypoMux-Tun' -and $_.InstanceId -like '*WINTUN*'
+    $_.FriendlyName -eq 'LinkPilot-Tun' -and $_.InstanceId -like '*WINTUN*'
   })
 if ($targets.Count -gt 0) {
   $targets | Disable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue
@@ -40,10 +40,10 @@ $deadline = [DateTime]::UtcNow.AddSeconds(8)
 do {
   $remainingDevices = @(Get-PnpDevice -Class Net -ErrorAction SilentlyContinue |
     Where-Object {
-      $_.FriendlyName -eq 'HypoMux-Tun' -and $_.InstanceId -like '*WINTUN*'
+      $_.FriendlyName -eq 'LinkPilot-Tun' -and $_.InstanceId -like '*WINTUN*'
     })
   $remainingAdapters = @(Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -eq 'HypoMux-Tun' })
+    Where-Object { $_.Name -eq 'LinkPilot-Tun' })
   if ($remainingDevices.Count -eq 0 -and $remainingAdapters.Count -eq 0) {
     break
   }
@@ -51,7 +51,7 @@ do {
 } while ([DateTime]::UtcNow -lt $deadline)
 if ($remainingDevices.Count -gt 0 -or $remainingAdapters.Count -gt 0) {
   $deviceIds = @($remainingDevices | Select-Object -ExpandProperty InstanceId)
-  throw ('stale HypoMux-Tun device still exists: ' + ($deviceIds -join ', '))
+  throw ('stale LinkPilot-Tun device still exists: ' + ($deviceIds -join ', '))
 }
 if ($targets.Count -gt 0) {
   Start-Sleep -Milliseconds 300

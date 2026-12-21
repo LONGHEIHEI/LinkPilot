@@ -4,7 +4,7 @@ Status: production cutover implemented.
 
 The staged Qt/Python/WPF-to-Go-and-Wails migration is complete:
 
-- `hypomux-engine.exe` is the only network backend.
+- `linkpilot-engine.exe` is the only network backend.
 - The desktop application uses Wails v3, Go, React, TypeScript, Vite, and
   Fluent UI React v9.
 - Protocol v1 over stdio JSONL is the only UI/engine boundary.

@@ -14,11 +14,24 @@ import (
 )
 
 // payloadDigestNames lists the Core binaries the installer stages and the
-// setup helper copies into place. The helper process itself (hypomux.exe)
+// setup helper copies into place. The helper process itself (linkpilot.exe)
 // cannot appear here — it is the party doing the verification; its integrity
 // rests on the hardened staging directory instead (see the
-// HypoMuxHardenStagingDirectory macro in project.nsi).
-var payloadDigestNames = []string{"hypomux-engine.exe", "sing-box.exe", "wintun.dll"}
+// LinkPilotHardenStagingDirectory macro in project.nsi).
+var payloadDigestNames = []string{"linkpilot-engine.exe", "sing-box.exe", "wintun.dll"}
+
+// cpuiPayloadDigestNames covers the CPUI desktop and backend as well. Unlike
+// Wails (where the helper is the desktop executable itself), CPUI stages a
+// separate linkpilot-cpui-setup.exe helper, so the elevated helper can verify
+// every installed executable before the transaction begins.
+var cpuiPayloadDigestNames = []string{"linkpilot-ui.exe", "linkpilot-backend.exe", "linkpilot-engine.exe", "sing-box.exe", "wintun.dll"}
+
+func payloadDigestNamesForLayout(layout string) []string {
+	if layout == LayoutCPUI {
+		return cpuiPayloadDigestNames
+	}
+	return payloadDigestNames
+}
 
 // verifyPayloadIntegrity proves the staged payload still contains exactly the
 // bytes the installer embedded at compile time. The digests travel on the
@@ -26,6 +39,11 @@ var payloadDigestNames = []string{"hypomux-engine.exe", "sing-box.exe", "wintun.
 // rewrite on an elevated process, so they are an independent reference even
 // though the staging directory is user-writable before hardening.
 func verifyPayloadIntegrity(payloadDir, expected string, machine bool) error {
+	return verifyPayloadIntegrityLayout(payloadDir, expected, machine, LayoutWails)
+}
+
+func verifyPayloadIntegrityLayout(payloadDir, expected string, machine bool, layout string) error {
+	digestNames := payloadDigestNamesForLayout(layout)
 	if machine {
 		// The installer hardens the staging directory before extracting; if
 		// that protection is absent the digests below would describe bytes an
@@ -37,13 +55,13 @@ func verifyPayloadIntegrity(payloadDir, expected string, machine bool) error {
 	if expected == "" {
 		return errors.New("payload digest list is required")
 	}
-	seen := make(map[string]bool, len(payloadDigestNames))
+	seen := make(map[string]bool, len(digestNames))
 	for _, entry := range strings.Fields(expected) {
 		name, digest, ok := strings.Cut(entry, "=")
 		if !ok {
 			return fmt.Errorf("malformed payload digest entry %q", entry)
 		}
-		if !isPayloadDigestName(name) {
+		if !isPayloadDigestNameForLayout(name, layout) {
 			return fmt.Errorf("unexpected payload name %q", name)
 		}
 		if seen[name] {
@@ -65,7 +83,7 @@ func verifyPayloadIntegrity(payloadDir, expected string, machine bool) error {
 			return fmt.Errorf("payload %q does not match the digests embedded in the installer", name)
 		}
 	}
-	for _, name := range payloadDigestNames {
+	for _, name := range digestNames {
 		if !seen[name] {
 			return fmt.Errorf("payload digest missing for %q", name)
 		}
@@ -74,7 +92,11 @@ func verifyPayloadIntegrity(payloadDir, expected string, machine bool) error {
 }
 
 func isPayloadDigestName(name string) bool {
-	for _, allowed := range payloadDigestNames {
+	return isPayloadDigestNameForLayout(name, LayoutWails)
+}
+
+func isPayloadDigestNameForLayout(name, layout string) bool {
+	for _, allowed := range payloadDigestNamesForLayout(layout) {
 		if name == allowed {
 			return true
 		}

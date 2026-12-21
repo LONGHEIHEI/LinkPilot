@@ -123,7 +123,7 @@ export function SteamCDNPanel({ enabled, saving }: { enabled: boolean; saving: b
       <Select aria-label={en ? "Filter adapter" : "筛选网卡"} value={adapter} onChange={event => setAdapter(event.target.value)}><option value="">{en ? "All adapters" : "全部网卡"}</option>{[...new Set([...adapters, ...(adapter ? [adapter] : [])])].map(value => <option key={value} value={value}>{value}</option>)}</Select>
       <span>{visibleEntries.length} / {entries.length}</span>
     </div>}
-    {entries.length === 0 && <div className="steam-empty"><strong>{en ? "No download nodes yet" : "暂无下载节点"}</strong><p>{guidance.body}</p><ol><li>{en ? "Enable optimization" : "开启下载优选"}</li><li>{en ? "Start aggregation on Home" : "在首页启动聚合"}</li><li>{en ? "Start a Steam download through HypoMux" : "让 Steam 下载流量经过 HypoMux"}</li></ol></div>}
+    {entries.length === 0 && <div className="steam-empty"><strong>{en ? "No download nodes yet" : "暂无下载节点"}</strong><p>{guidance.body}</p><ol><li>{en ? "Enable optimization" : "开启下载优选"}</li><li>{en ? "Start aggregation on Home" : "在首页启动聚合"}</li><li>{en ? "Start a Steam download through LinkPilot" : "让 Steam 下载流量经过 LinkPilot"}</li></ol></div>}
     {entries.length > 0 && visibleEntries.length === 0 && <div className="steam-empty"><strong>{en ? "No matching nodes" : "没有匹配的节点"}</strong><Button onClick={() => { setQuery(""); setFilter("all"); setAdapter(""); }}>{en ? "Clear filters" : "清除筛选"}</Button></div>}
     {visibleEntries.length > 0 && <div className="tool-node-table" tabIndex={0} role="region" aria-label={en ? "Download nodes" : "下载节点"}>
       <table>

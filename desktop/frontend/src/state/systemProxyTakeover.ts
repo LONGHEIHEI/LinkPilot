@@ -1,1 +1,1 @@
-export const SYSTEM_PROXY_TAKEOVER_EVENT = "hypomux:system-proxy-takeover-changed";
+export const SYSTEM_PROXY_TAKEOVER_EVENT = "linkpilot:system-proxy-takeover-changed";

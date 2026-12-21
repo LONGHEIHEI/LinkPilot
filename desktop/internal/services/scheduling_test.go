@@ -9,7 +9,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/engineclient"
 )
 
 func TestSchedulingCommitRollsBackOnlyFailedPersistence(t *testing.T) {
@@ -63,7 +63,7 @@ func TestSchedulingCommitRollsBackOnlyFailedPersistence(t *testing.T) {
 func TestDiagnosticSelectionPreservesModeStrategyWeightsAndRules(t *testing.T) {
 	for _, strategy := range []string{"round-robin", "weighted", "adaptive-throughput", "latency-first"} {
 		t.Run(strategy, func(t *testing.T) {
-			t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+			t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 			settings := NewSettingsService()
 			next := settings.Get()
 			next.Mode = "proxy"
@@ -112,7 +112,7 @@ func TestSchedulingAdaptersUsesCurrentOSBinding(t *testing.T) {
 
 func TestSchedulingStoppedPersistenceAndFailure(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("HYPOMUX_DATA_DIR", dir)
+	t.Setenv("LINKPILOT_DATA_DIR", dir)
 	settings := NewSettingsService()
 	adapters := NewAdapterService(settings)
 	s := &EngineService{settings: settings, adapters: adapters, client: engineclient.New(), lifecycleGate: make(chan struct{}, 1)}

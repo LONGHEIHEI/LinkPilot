@@ -118,9 +118,9 @@ func externalRuleSetBinding(set RuleSet) (string, string) {
 }
 
 func externalRuleSetBindingIn(directory string, set RuleSet) (string, string) {
-	digest := sha256.Sum256([]byte("hypomux-ext\x00" + strings.TrimSpace(set.ID)))
+	digest := sha256.Sum256([]byte("linkpilot-ext\x00" + strings.TrimSpace(set.ID)))
 	suffix := hex.EncodeToString(digest[:8])
-	return "hypomux-ext-" + suffix, filepath.Join(directory, "ext-"+suffix+".json")
+	return "linkpilot-ext-" + suffix, filepath.Join(directory, "ext-"+suffix+".json")
 }
 
 // externalRuleSetSourcePath is the normalized subscription payload an update

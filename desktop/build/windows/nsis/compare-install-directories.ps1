@@ -14,7 +14,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-public static class HypoMuxDirectoryIdentity
+public static class LinkPilotDirectoryIdentity
 {
     private const uint ShareReadWriteDelete = 0x00000007;
     private const uint OpenExisting = 3;
@@ -111,7 +111,7 @@ try {
         -not (Test-Path -LiteralPath $requestedFull -PathType Container)) {
         exit 1
     }
-    if ([HypoMuxDirectoryIdentity]::Same($previousFull, $requestedFull)) {
+    if ([LinkPilotDirectoryIdentity]::Same($previousFull, $requestedFull)) {
         exit 0
     }
     exit 1

@@ -21,7 +21,7 @@ import (
 )
 
 func TestTunSystemDirectBindingIsIndependentOfDNSAndAggregation(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	physical := AdapterView{Name: "Ethernet", Address: "192.0.2.10", SourceIPv6: "2001:db8::10"}
 	for _, policy := range []string{"auto", "system"} {
 		t.Run(policy, func(t *testing.T) {
@@ -134,7 +134,7 @@ func TestSystemDirectUsesPinnedInterfaceInsteadOfDefault(t *testing.T) {
 			config := map[string]any{
 				"inbounds":  []any{map[string]any{"type": "socks", "listen": "127.0.0.1", "listen_port": port}},
 				"outbounds": []any{outbound},
-				"route":     map[string]any{"default_interface": "HypoMux-nonexistent-uplink", "final": "system-direct"},
+				"route":     map[string]any{"default_interface": "LinkPilot-nonexistent-uplink", "final": "system-direct"},
 			}
 			data, err := json.Marshal(config)
 			if err != nil {

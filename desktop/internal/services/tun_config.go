@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/engineclient"
 )
 
 type clashAPIConfig struct {
@@ -40,6 +40,8 @@ type tunConfigOptions struct {
 	IPv4Address     string
 	Stack           string
 	DNSPolicy       string
+	DNSMode         string
+	DNSDomainRules  []DNSDomainRule
 	IPv6Available   bool
 	IPv4Unavailable bool
 	ConfigName      string
@@ -97,6 +99,10 @@ func writeSingBoxConfigWithOptions(
 		}
 	}
 	stack, err := normalizeTunStack(options.Stack)
+	if err != nil {
+		return "", "", clashAPIConfig{}, err
+	}
+	proxyDNSMode, err := normalizeDNSMode(options.DNSMode)
 	if err != nil {
 		return "", "", clashAPIConfig{}, err
 	}
@@ -161,8 +167,21 @@ func writeSingBoxConfigWithOptions(
 			ruleSetOutbounds = append(ruleSetOutbounds, name)
 		}
 	}
-	usesFakeIP := tunDNSNeedsFakeIP(dnsPolicy, rules, options.RuleSets)
-	ruleSetPlan, err := writeSingBoxRuleSetPlan(rules, options.RuleSets, ruleSetOutbounds, usesFakeIP)
+	domainAdapter := dnsAdapter
+	if !options.IPv6Available {
+		domainAdapter.SourceIPv6 = ""
+	}
+	if options.IPv4Unavailable {
+		domainAdapter.Address = ""
+	}
+	domainRouting, err := buildDNSDomainRouting(domainAdapter, options.DNSDomainRules)
+	if err != nil {
+		return "", "", clashAPIConfig{}, err
+	}
+	usesFakeIP := proxyDNSMode == DNSModeFakeIP && tunDNSNeedsFakeIP(dnsPolicy, rules, options.RuleSets)
+	ruleSetPlan, err := writeSingBoxRuleSetPlanWithDNSDomainRules(
+		rules, options.RuleSets, ruleSetOutbounds, usesFakeIP, proxyDNSMode, options.DNSDomainRules,
+	)
 	if err != nil {
 		return "", "", clashAPIConfig{}, err
 	}
@@ -170,7 +189,7 @@ func writeSingBoxConfigWithOptions(
 		map[string]any{"action": "sniff", "timeout": "300ms"},
 		map[string]any{"process_path": processPaths, "outbound": "system-direct"},
 		map[string]any{
-			"process_name": []string{"HypoMux.exe", "hypomux-engine.exe", "sing-box.exe"},
+			"process_name": []string{"LinkPilot.exe", "linkpilot-engine.exe", "sing-box.exe"},
 			"outbound":     "system-direct",
 		},
 	}
@@ -180,16 +199,19 @@ func writeSingBoxConfigWithOptions(
 			map[string]any{"protocol": []string{"dns"}, "action": "hijack-dns"},
 		)
 	}
-	if dnsPolicy != "system" {
+	if dnsPolicy != "system" && proxyDNSMode == DNSModeFakeIP {
 		// Resolve FakeIP/domain destinations before compatibility IP overrides
 		// decide whether to bypass user routing. DNS and self-process bypasses
-		// above must remain ahead of resolution to avoid routing loops.
+		// above must remain ahead of resolution to avoid routing loops. In
+		// redir-host mode destinations already carry real IPs, so resolving again
+		// would only add redundant/recursive lookups.
 		strategy := "prefer_ipv4"
 		if options.IPv6Available && options.IPv4Unavailable {
 			strategy = "prefer_ipv6"
 		}
 		resolveRule := map[string]any{"action": "resolve", "server": "dns-local", "strategy": strategy}
-		if len(options.DNSUpstreams) > 0 {
+		if len(options.DNSUpstreams) > 0 || len(domainRouting.Rules) > 0 {
+			// Let the DNS router select the pool or a per-domain server.
 			delete(resolveRule, "server")
 		}
 		routeRules = append(routeRules, resolveRule)
@@ -246,22 +268,31 @@ func writeSingBoxConfigWithOptions(
 		}
 		dnsServers = dnsConfig["servers"].([]any)
 	}
+	if len(domainRouting.Servers) > 0 {
+		dnsServers = append(dnsServers, domainRouting.Servers...)
+		dnsConfig["servers"] = dnsServers
+	}
+	var dnsRules []any
 	if usesFakeIP {
-		dnsConfig["servers"] = append(dnsServers,
-			map[string]any{
-				"type": "fakeip", "tag": "dns-fakeip",
-				"inet4_range": "198.18.0.0/15", "inet6_range": "fc00::/18",
-			},
-		)
-		fakeRule := map[string]any{"query_type": []string{"A", "AAAA"}, "server": "dns-fakeip"}
-		if len(options.DNSUpstreams) > 0 {
-			// Intercepted DNS may use FakeIP. Route resolve must get real IPs
-			// through the pool, so its non-DNS metadata skips this rule.
-			fakeRule["protocol"] = []string{"dns"}
+		dnsServers = append(dnsServers, map[string]any{
+			"type": "fakeip", "tag": "dns-fakeip",
+			"inet4_range": "198.18.0.0/15", "inet6_range": "fc00::/18",
+		})
+		dnsConfig["servers"] = dnsServers
+		// Intercepted DNS queries use FakeIP, while route resolve gets real
+		// addresses from the DNS rules below because its metadata is not a DNS
+		// protocol query. This holds with or without an explicit DNS pool.
+		fakeRule := map[string]any{
+			"query_type": []string{"A", "AAAA"}, "protocol": []string{"dns"}, "server": "dns-fakeip",
 		}
-		poolRules, _ := dnsConfig["rules"].([]any)
-		dnsConfig["rules"] = append([]any{fakeRule}, poolRules...)
+		dnsRules = append(dnsRules, fakeRule)
 		dnsConfig["reverse_mapping"] = true
+	}
+	dnsRules = append(dnsRules, domainRouting.Rules...)
+	poolRules, _ := dnsConfig["rules"].([]any)
+	dnsRules = append(dnsRules, poolRules...)
+	if len(dnsRules) > 0 {
+		dnsConfig["rules"] = dnsRules
 	}
 	ipv4Address := options.IPv4Address
 	if ipv4Address == "" {
@@ -279,23 +310,29 @@ func writeSingBoxConfigWithOptions(
 		address = append(address, ipv6Address)
 	}
 	tunInbound := map[string]any{
-		"type": "tun", "tag": "tun-in", "interface_name": "HypoMux-Tun",
+		"type": "tun", "tag": "tun-in", "interface_name": "LinkPilot-Tun",
 		"address": address,
 		"mtu":     1492, "auto_route": true, "strict_route": strictRoute, "stack": stack,
 	}
 	if dnsMode != "" {
 		tunInbound["dns_mode"] = dnsMode
 	}
-	tunInbound["route_exclude_address"] = tunRouteExclusions(dnsResult, dnsPolicy, options.IPv6Available)
+	exclusions := tunRouteExclusions(dnsResult, dnsPolicy, options.IPv6Available)
 	if len(options.DNSUpstreams) > 0 {
-		exclusions := tunInbound["route_exclude_address"].([]string)
 		for _, result := range options.DNSUpstreams {
 			exclusions = append(exclusions, dnsBootstrapRouteExclusions(result)...)
 		}
-		tunInbound["route_exclude_address"] = uniqueNonEmpty(exclusions)
 	}
+	if len(domainRouting.Exclusions) > 0 {
+		exclusions = append(exclusions, domainRouting.Exclusions...)
+	}
+	if len(options.DNSUpstreams) > 0 || len(domainRouting.Exclusions) > 0 {
+		exclusions = uniqueNonEmpty(exclusions)
+	}
+	tunInbound["route_exclude_address"] = exclusions
 	// Keep the database outside runtime: config staging, IPv4 fallback and
-	// sidecar restarts must all reuse the same persistent FakeIP/rule-set store.
+	// sidecar restarts must all reuse the same persistent rule-set store (and
+	// FakeIP mappings when fakeip mode is active).
 	cacheDirectory := filepath.Join(settingsDirectory(), "cache")
 	if err := os.MkdirAll(cacheDirectory, 0o700); err != nil {
 		return "", "", clashAPIConfig{}, fmt.Errorf("创建 sing-box 缓存目录失败：%w", err)
@@ -546,7 +583,16 @@ func buildDNSUpstream(adapter AdapterView, result dnsResolveResult) (map[string]
 	return upstream, nil
 }
 
-func tunDNSNeedsFakeIP(policy string, rules []RoutingRule, sets []RuleSet) bool {
+func tunDNSNeedsFakeIP(policy string, rules []RoutingRule, sets []RuleSet, dnsMode ...string) bool {
+	mode := DNSModeFakeIP
+	if len(dnsMode) > 0 {
+		if normalized, err := normalizeDNSMode(dnsMode[0]); err == nil {
+			mode = normalized
+		}
+	}
+	if mode != DNSModeFakeIP {
+		return false
+	}
 	if policy != "off" && policy != "system" {
 		return true
 	}

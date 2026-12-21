@@ -26,7 +26,7 @@ type networkRoute struct {
 
 var tunnelNamePattern = regexp.MustCompile(`(?i)(\b(tun|tap|vpn)\b|meta tunnel|wintun|wireguard|tailscale|mihomo|clash|famatech radmin)`)
 
-func (r networkRoute) ownTUN() bool { return strings.EqualFold(r.Alias, "HypoMux-Tun") }
+func (r networkRoute) ownTUN() bool { return strings.EqualFold(r.Alias, "LinkPilot-Tun") }
 
 func (r networkRoute) tunnel() bool {
 	// PPP can be a normal broadband uplink, and Hyper-V can be the host's only

@@ -1,4 +1,4 @@
-/* HypoMux motion language: three springs instead of fixed durations.
+/* LinkPilot motion language: three springs instead of fixed durations.
  * The same springs drive Motion in JS (src/theme/motion.ts); CSS gets them as
  * linear() samples of the identical physics (Motion's visualDuration/bounce
  * mapping, mass 1), so CSS transitions and JS animations share one feel.

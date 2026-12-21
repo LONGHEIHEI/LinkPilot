@@ -1,0 +1,868 @@
+use std::path::PathBuf;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use linkpilot_ipc::{
+    discover_backend, BackendClient, BackendConfig, BackendEvent, EventNotification, IpcError,
+    EVENT_TOPICS, PHASE1_METHODS, PROTOCOL_VERSION,
+};
+use serde_json::{json, Value};
+
+fn mock_config() -> BackendConfig {
+    BackendConfig::new(env!("CARGO_BIN_EXE_linkpilot-mock-backend"))
+}
+
+fn next_event(
+    events: &std::sync::mpsc::Receiver<BackendEvent>,
+    context: &str,
+) -> EventNotification {
+    match events.recv_timeout(Duration::from_secs(5)) {
+        Ok(BackendEvent::Event(event)) => event,
+        Ok(BackendEvent::Closed { .. }) => panic!("{context}: backend closed early"),
+        Err(error) => panic!("{context}: {error}"),
+    }
+}
+
+#[test]
+fn handshake_echo_and_rpc_error() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    let handshake = client.handshake();
+    assert_eq!(handshake.protocol_version, PROTOCOL_VERSION);
+    assert_eq!(handshake.backend_version, "mock-0.2.0");
+    assert!(handshake.supports("settings.snapshot") || handshake.supports("test.echo"));
+
+    let echoed = client
+        .request("test.echo", json!({"text": "你好，LinkPilot 🚀"}), None)
+        .expect("echo");
+    assert_eq!(echoed["text"], "你好，LinkPilot 🚀");
+
+    let ping = client.ping().expect("ping");
+    assert!(ping.pong);
+
+    let error = client
+        .request("test.fail", Value::Null, None)
+        .expect_err("test.fail must fail");
+    assert!(matches!(error, IpcError::Rpc(_)));
+    assert_eq!(error.code(), Some(-32011));
+    assert_eq!(error.kind(), Some("service_error"));
+
+    let unknown = client
+        .request("no.such.method", Value::Null, None)
+        .expect_err("unknown method");
+    assert_eq!(unknown.code(), Some(-32601));
+
+    let before = Instant::now();
+    client.shutdown();
+    assert!(before.elapsed() < Duration::from_secs(5));
+    // Requests after shutdown fail cleanly.
+    assert!(client.request("test.echo", Value::Null, None).is_err());
+}
+
+#[test]
+fn request_timeout_cancels_and_keeps_protocol_alive() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    let started = Instant::now();
+    let error = client
+        .request(
+            "test.sleep",
+            json!({"ms": 5000}),
+            Some(Duration::from_millis(120)),
+        )
+        .expect_err("must time out");
+    assert!(error.is_timeout(), "unexpected error: {error}");
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= Duration::from_millis(100),
+        "returned too early: {elapsed:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "timeout took too long: {elapsed:?}"
+    );
+
+    // The client sent $/cancel; the backend stays usable for later requests.
+    let echoed = client
+        .request("test.echo", json!({"ok": true}), None)
+        .expect("echo after timeout");
+    assert_eq!(echoed["ok"], true);
+
+    // A request that finishes within its deadline succeeds.
+    let slept = client
+        .request(
+            "test.sleep",
+            json!({"ms": 40}),
+            Some(Duration::from_millis(2000)),
+        )
+        .expect("short sleep");
+    assert_eq!(slept["slept_ms"], 40);
+    client.shutdown();
+}
+
+#[test]
+fn events_are_delivered_in_order_with_sequence() {
+    let (client, events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    for n in 1..=2 {
+        let result = client
+            .request(
+                "test.emit",
+                json!({"topic": "test.event", "data": {"n": n}}),
+                None,
+            )
+            .expect("emit");
+        assert_eq!(result["emitted"], true);
+    }
+    for n in 1..=2 {
+        let event = events
+            .recv_timeout(Duration::from_secs(3))
+            .expect("event notification");
+        match event {
+            BackendEvent::Event(event) => {
+                assert_eq!(event.topic, "test.event");
+                assert_eq!(event.seq, n);
+                assert_eq!(event.data["n"], n);
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+    client.shutdown();
+}
+
+#[test]
+fn backend_crash_surfaces_exit_code_and_stderr_tail() {
+    let (client, events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    let error = client
+        .request("test.crash", Value::Null, None)
+        .expect_err("crash must fail the request");
+    match &error {
+        IpcError::BackendExited { code, stderr_tail } => {
+            assert_eq!(*code, Some(7), "stderr: {stderr_tail}");
+        }
+        other => panic!("expected BackendExited, got {other:?}"),
+    }
+    assert!(error.is_connection_lost());
+    match events
+        .recv_timeout(Duration::from_secs(3))
+        .expect("closed event")
+    {
+        BackendEvent::Closed { code, .. } => assert_eq!(code, Some(7)),
+        other => panic!("unexpected event: {other:?}"),
+    }
+}
+
+#[test]
+fn shutdown_sends_protocol_notice_and_terminates_backend() {
+    let (client, events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    let pid = client.pid();
+    client.shutdown();
+    // The mock exits on system.shutdown, so the reader thread observes EOF.
+    match events.recv_timeout(Duration::from_secs(3)) {
+        Ok(BackendEvent::Closed { .. }) | Err(_) => {}
+        Ok(other) => panic!("unexpected event: {other:?}"),
+    }
+    // If the process still existed, kill would be needed; shutdown already
+    // waited for or killed it. On Windows a dead pid no longer opens.
+    let _ = pid;
+}
+
+// ---- real Go backend smoke test (skipped when backend is not built) ------
+
+fn unique_temp_dir(tag: &str) -> PathBuf {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    std::env::temp_dir().join(format!(
+        "linkpilot-ipc-{tag}-{}-{stamp}",
+        std::process::id()
+    ))
+}
+
+fn expiry_seconds() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+        + 1800
+}
+
+// Real backend vertical slice: runs with a temporary LINKPILOT_DATA_DIR and only
+// read-only Phase 1 probes, temporary fixture writes, and validation errors.
+// Cloud-host RDP safety: never add calls that start/stop the engine or TUN,
+// change WFP/firewall/system proxy/adapters/DNS/autostart, open real host
+// windows/URLs, or otherwise risk disconnecting an RDP session. Use mocks or
+// an isolated test machine for those paths.
+#[test]
+fn real_backend_vertical_slice() {
+    let program = match discover_backend() {
+        Ok(program) => program,
+        Err(error) => {
+            eprintln!("SKIP real_backend_vertical_slice: {error}");
+            return;
+        }
+    };
+    let dir = unique_temp_dir("real");
+    std::fs::create_dir_all(&dir).expect("create data dir");
+    let settings = json!({
+        "ai_enabled": true,
+        "default_outbound": "aggregation",
+        "steam_cdn_enabled": false,
+        "mode": "proxy",
+        "language": "en",
+        "update_channel": "stable",
+        "socks_port": 12345,
+        "http_port": 12346,
+        "system_proxy_takeover": true,
+        "weighted": false,
+        "strict_route": true,
+        "tun_stack": "system",
+        "dns_mode": "fakeip",
+        "wfp_compatibility_state": {},
+        "force_tun_connectivity_bypass": false,
+        "blocked_domain_bypass": true,
+        "blocked_domain_expiry": true,
+        "close_to_tray": false,
+        "hide_virtual_adapters": true,
+        "autostart": false,
+        "auto_start_engine": false,
+        "dns_server": "223.5.5.5",
+        "dns_policy": "auto",
+        "dns_egress_mode": "auto",
+        "selected_adapter_ids": [],
+        "adapter_weights": {},
+        "routing_rules": []
+    });
+    std::fs::write(
+        dir.join("settings.json"),
+        serde_json::to_vec_pretty(&settings).unwrap(),
+    )
+    .unwrap();
+    let blocked = json!({
+        "Ethernet": {
+            "ads.example.com": expiry_seconds() as f64,
+            "tracker.example.net": expiry_seconds() as f64
+        }
+    });
+    std::fs::write(
+        dir.join("blocked_domains.json"),
+        serde_json::to_vec(&blocked).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("appearance.json"),
+        br#"{"version":1,"settings":{"preset":"fluent-solid"}}"#,
+    )
+    .unwrap();
+
+    let config = BackendConfig::new(&program)
+        .data_dir(&dir)
+        .timeout(Duration::from_secs(15));
+    let (client, events) = BackendClient::spawn(config)
+        .unwrap_or_else(|error| panic!("spawn real backend at {}: {error}", program.display()));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let handshake = client.handshake();
+        assert_eq!(handshake.protocol_version, PROTOCOL_VERSION);
+        assert!(handshake.supports("settings.snapshot"));
+        assert!(handshake.supports("engine.snapshot"));
+        assert!(handshake.supports("adapter.list"));
+        assert!(handshake.supports("blockedDomains.list"));
+        assert!(handshake.supports("blockedDomains.remove"));
+        assert!(handshake.supports("blockedDomains.clear"));
+        assert!(handshake.supports("routing.snapshot"));
+        assert!(handshake.supports("appearance.load"));
+        assert!(handshake.supports("system.ping"));
+        assert!(handshake.supports("system.shutdown"));
+        for method in PHASE1_METHODS {
+            assert!(
+                handshake.supports(method),
+                "real backend handshake missing Phase 1 method {method}"
+            );
+        }
+        for topic in EVENT_TOPICS {
+            assert!(
+                handshake.supports_event(topic),
+                "real backend handshake missing Phase 1 event topic {topic}"
+            );
+        }
+        assert!(!handshake.go_version.is_empty(), "go_version missing");
+        assert!(handshake.pid > 0);
+        assert!(
+            handshake
+                .config_path
+                .starts_with(&dir.to_string_lossy().to_string()),
+            "config path {} not under {}",
+            handshake.config_path,
+            dir.display()
+        );
+
+        let snapshot = client.settings_snapshot().expect("settings.snapshot");
+        assert_eq!(snapshot.settings.language, "en");
+        assert_eq!(snapshot.settings.mode, "proxy");
+        assert_eq!(snapshot.settings.socks_port, 12345);
+        assert_eq!(snapshot.settings.dns_mode, "fakeip");
+        assert!(snapshot
+            .config_path
+            .starts_with(&dir.to_string_lossy().to_string()));
+        assert!(
+            snapshot.startup_error.is_none(),
+            "unexpected startup error: {:?} ({:?})",
+            snapshot.startup_error,
+            snapshot.startup_error_path
+        );
+
+        let domains = client.blocked_domains_list().expect("blockedDomains.list");
+        assert_eq!(domains.entries.len(), 2, "entries: {:?}", domains.entries);
+        assert!(domains
+            .entries
+            .iter()
+            .any(|e| e.domain == "ads.example.com"));
+
+        let adapters = client.adapter_list().expect("adapter.list");
+        let _ = adapters.len();
+
+        let routing = client.routing_snapshot().expect("routing.snapshot");
+        assert!(!routing.revision.is_empty());
+        assert!(!routing.outbounds.is_empty());
+
+        let appearance = client.appearance_load().expect("appearance.load");
+        assert_eq!(appearance.version, 1);
+        assert_eq!(appearance.settings["preset"], "fluent-solid");
+
+        // Engine snapshot depends on the LinkPilotCore service. Both a real
+        // snapshot and the structured engine_unavailable error are valid here.
+        match client.engine_snapshot_timeout(Duration::from_secs(15)) {
+            Ok(engine) => {
+                assert_eq!(engine.mode, "proxy");
+            }
+            Err(error) => {
+                assert!(
+                    error.is_engine_unavailable(),
+                    "unexpected engine.snapshot error: {error:?}"
+                );
+                assert_eq!(error.code(), Some(-32010));
+            }
+        }
+
+        // Real mutation + event push.
+        client
+            .blocked_domains_remove("Ethernet", "ADS.example.com.")
+            .expect("blockedDomains.remove");
+        let event = next_event(&events, "no blockedDomains.changed event");
+        assert_eq!(event.topic, "blockedDomains.changed");
+        assert_eq!(event.seq, 1);
+        let after: Vec<String> = event.data["entries"]
+            .as_array()
+            .expect("entries array")
+            .iter()
+            .filter_map(|entry| entry["domain"].as_str().map(str::to_string))
+            .collect();
+        assert_eq!(after, vec!["tracker.example.net".to_string()]);
+
+        let invalid = client
+            .blocked_domains_remove("Ethernet", "")
+            .expect_err("missing domain must fail");
+        assert_eq!(invalid.code(), Some(-32602));
+
+        client
+            .blocked_domains_clear()
+            .expect("blockedDomains.clear");
+        let cleared = next_event(&events, "no clear event");
+        assert_eq!(cleared.topic, "blockedDomains.changed");
+        assert_eq!(cleared.seq, 2);
+        assert_eq!(cleared.data["entries"].as_array().map(Vec::len), Some(0));
+
+        // Phase 1 read-only surface against the real Go service graph.
+        let about = client.system_about().expect("system.about");
+        assert_eq!(about.name, "LinkPilot");
+        assert_eq!(about.protocol_version, PROTOCOL_VERSION);
+        assert_eq!(about.license, "GPL-3.0");
+        let appearance_payload = client.appearance_snapshot().expect("appearance.snapshot");
+        assert!(
+            !appearance_payload.trim().is_empty(),
+            "appearance snapshot payload empty"
+        );
+        client.rulesets_list().expect("ruleSets.list");
+        client.rulesets_entries("missing-set", "", 0, 10).ok();
+        client.diagnostics_latest().expect("diagnostics.latest");
+        client.diagnostics_logs().expect("diagnostics.logs");
+        client.tun_latest().expect("tun.latest");
+        client.mcp_status().expect("mcp.status");
+        client.mcp_pending().expect("mcp.pending");
+        client.updater_progress().expect("updater.progress");
+
+        // Phase 1 real write + settings.changed event.
+        let updated = client
+            .settings_update(&snapshot.settings, &["language"])
+            .expect("settings.update");
+        assert_eq!(updated.settings.language, "en");
+        let changed = next_event(&events, "no settings.changed event");
+        assert_eq!(changed.topic, "settings.changed");
+        assert_eq!(changed.data["settings"]["language"], "en");
+
+        // Phase 1 blockedDomains.add + event after clearing.
+        client
+            .blocked_domains_add("Ethernet", "added.example.com")
+            .expect("blockedDomains.add");
+        let added = next_event(&events, "no blockedDomains.changed event after add");
+        assert_eq!(added.topic, "blockedDomains.changed");
+        assert_eq!(added.data["entries"][0]["domain"], "added.example.com");
+
+        // Validation errors are structured and never leak local paths.
+        let bad = client
+            .routing_import("")
+            .expect_err("empty import path must be rejected");
+        assert_eq!(bad.kind_label(), "validation_error");
+        let rpc_bad = client
+            .request(
+                "routing.export",
+                json!({"rules": [], "order": [], "path": ""}),
+                None,
+            )
+            .expect_err("missing export path must fail");
+        assert_eq!(rpc_bad.code(), Some(-32602));
+        assert_eq!(rpc_bad.kind(), Some("invalid_params"));
+
+        let ping = client.ping().expect("system.ping");
+        assert!(ping.pong);
+    }));
+
+    client.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+    if let Err(payload) = result {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+// ---- Phase 1 protocol: typed helpers, validation, events ----------------
+
+#[test]
+fn mock_handshake_advertises_phase1_surface() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    let handshake = client.handshake();
+    for method in PHASE1_METHODS {
+        assert!(
+            handshake.supports(method),
+            "mock handshake missing Phase 1 method {method}"
+        );
+    }
+    for topic in EVENT_TOPICS {
+        assert!(
+            handshake.supports_event(topic),
+            "mock handshake missing Phase 1 event topic {topic}"
+        );
+    }
+    client.shutdown();
+}
+
+#[test]
+fn app_settings_defaults_dns_mode_and_domain_rules_for_old_snapshots() {
+    let legacy: linkpilot_ipc::AppSettings =
+        serde_json::from_value(json!({"language": "en"})).expect("deserialize old settings");
+    assert_eq!(legacy.dns_mode, "fakeip");
+    assert!(legacy.dns_domain_rules.is_empty());
+    assert_eq!(linkpilot_ipc::AppSettings::default().dns_mode, "fakeip");
+    assert!(linkpilot_ipc::AppSettings::default()
+        .dns_domain_rules
+        .is_empty());
+
+    let null_rules: linkpilot_ipc::AppSettings =
+        serde_json::from_value(json!({"dns_domain_rules": null})).expect("deserialize null rules");
+    assert!(null_rules.dns_domain_rules.is_empty());
+
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    let snapshot = client.settings_snapshot().expect("settings.snapshot");
+    assert_eq!(snapshot.settings.dns_mode, "fakeip");
+    assert!(snapshot.settings.dns_domain_rules.is_empty());
+    client.shutdown();
+}
+
+#[test]
+fn dns_domain_rules_round_trip_against_mock() {
+    let mut settings = linkpilot_ipc::AppSettings::default();
+    let rules = vec![
+        linkpilot_ipc::DnsDomainRule {
+            domain: "example.com".into(),
+            server: "1.1.1.1".into(),
+        },
+        linkpilot_ipc::DnsDomainRule {
+            domain: "*.example.net".into(),
+            server: "tls://1.1.1.1".into(),
+        },
+    ];
+    settings.dns_domain_rules = rules.clone();
+    let encoded = serde_json::to_value(&settings).expect("serialize settings");
+    assert_eq!(
+        encoded["dns_domain_rules"].as_array().map(Vec::len),
+        Some(2)
+    );
+
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    let updated = client
+        .settings_update(&settings, &["dns_domain_rules"])
+        .expect("settings.update");
+    assert_eq!(updated.settings.dns_domain_rules, rules);
+    client.shutdown();
+}
+
+#[test]
+fn dns_clear_cache_returns_mock_result() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    let result = client.dns_clear_cache().expect("dns.clearCache");
+    assert_eq!(result["memory_cleared"], 3);
+    assert_eq!(result["persistent_cleared"], false);
+    assert_eq!(result["persistent_pending"], false);
+    assert_eq!(result["tun_running"], false);
+    client.shutdown();
+}
+
+#[test]
+fn phase1_typed_helpers_round_trip_against_mock() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+
+    // Settings / autostart.
+    let settings = client
+        .settings_update(&linkpilot_ipc::AppSettings::default(), &["language"])
+        .expect("settings.update");
+    assert_eq!(settings.settings.language, "en");
+    assert_eq!(settings.config_path, "/mock/settings.json");
+    assert!(!client
+        .settings_set_autostart(true)
+        .expect("autostart")
+        .settings
+        .language
+        .is_empty());
+    assert!(client
+        .settings_set_auto_start_engine(false)
+        .expect("auto start engine")
+        .config_path
+        .contains("settings.json"));
+    assert!(client.settings_migrate_legacy().is_ok());
+    assert!(client.settings_rollback_legacy().is_ok());
+    let autostart = client.autostart_get().expect("autostart.get");
+    assert!(autostart.enabled);
+    assert!(autostart.configured);
+    assert!(client.autostart_set(false).is_ok());
+
+    // Engine / adapters.
+    assert_eq!(
+        client
+            .engine_start(Some("rule"))
+            .expect("engine.start")
+            .phase,
+        "stopped"
+    );
+    assert_eq!(client.engine_stop().expect("engine.stop").mode, "rule");
+    let connections = client.engine_connections().expect("engine.connections");
+    assert_eq!(connections["phase"], "running");
+    assert_eq!(connections["connections"][0]["process"], "mock.exe");
+    assert!(client.engine_tray_status().is_ok());
+    assert!(client.engine_save_scheduling("rule", None, &[]).is_ok());
+    assert!(client.engine_start(None).is_ok());
+    assert!(client.adapter_refresh().is_ok());
+    assert!(client
+        .adapter_save_selection("rule", false, None, &[])
+        .expect("adapter.saveSelection")
+        .is_empty());
+
+    // Blocked domains additions.
+    client
+        .blocked_domains_add("Ethernet", "ads.example.com")
+        .expect("blockedDomains.add");
+    client
+        .blocked_domains_replace_runtime(&[json!({
+            "adapter": "Ethernet",
+            "domain": "runtime.example.com",
+            "expires_at": "2026-12-20T00:00:00Z"
+        })])
+        .expect("blockedDomains.replaceRuntime");
+
+    // Routing / rule sets.
+    let rules = vec![linkpilot_ipc::RoutingRule {
+        disabled: false,
+        priority: 10,
+        match_type: "domain".into(),
+        value: "example.com".into(),
+        outbound: "proxy".into(),
+    }];
+    let order = vec!["process".to_string(), "domain".to_string()];
+    let saved = client
+        .routing_save(&rules, &order, Some("mock-rev-1"))
+        .expect("routing.save");
+    assert_eq!(saved.revision, "mock-rev-1");
+    assert_eq!(saved.rules.len(), 1);
+    assert_eq!(saved.rules[0].value, "example.com");
+    assert!(client
+        .routing_validate(&rules[0], &[])
+        .expect("routing.validate")["valid"]
+        .as_bool()
+        .unwrap_or(false));
+    assert_eq!(
+        client
+            .routing_list_processes()
+            .expect("routing.listProcesses"),
+        vec!["mock.exe".to_string()]
+    );
+    assert!(client.routing_import("C:\\data\\rules.json").is_ok());
+    assert_eq!(
+        client
+            .routing_export(&rules, &order, "C:\\data\\rules-out.json")
+            .expect("routing.export"),
+        "C:\\data\\rules-out.json"
+    );
+    assert!(client.rulesets_list().expect("ruleSets.list").is_empty());
+    assert!(client
+        .rulesets_entries("set-1", "example", 0, 50)
+        .expect("ruleSets.entries")
+        .get("entries")
+        .is_some());
+    assert!(client.rulesets_save(&[json!({"id": "set-1"})]).is_ok());
+    assert!(client.rulesets_update("set-1").is_ok());
+
+    // Diagnostics / MTU / TUN / WFP.
+    assert_eq!(
+        client.diagnostics_latest().expect("diagnostics.latest")["state"],
+        "idle"
+    );
+    assert_eq!(
+        client
+            .diagnostics_run(&["Ethernet".to_string()])
+            .expect("diagnostics.run")["state"],
+        "completed"
+    );
+    assert!(client.diagnostics_cancel().is_ok());
+    assert!(client.diagnostics_logs().is_ok());
+    assert_eq!(
+        client
+            .diagnostics_export_logs("C:\\data\\logs.txt")
+            .expect("diagnostics.exportLogs"),
+        "C:\\data\\logs.txt"
+    );
+    assert!(client.diagnostics_open_log_directory().is_ok());
+    assert_eq!(
+        client.mtu_current("Ethernet").expect("mtu.current")["mtu"],
+        1500
+    );
+    assert_eq!(
+        client
+            .mtu_detect("Ethernet", "1.1.1.1")
+            .expect("mtu.detect")["mtu"],
+        1480
+    );
+    assert!(client.mtu_cancel().is_ok());
+    assert!(client.mtu_apply("Ethernet").is_ok());
+    assert!(client.mtu_restore("Ethernet").is_ok());
+    assert!(client.tun_preflight(&[]).expect("tun.preflight")["ready"]
+        .as_bool()
+        .unwrap_or(false));
+    assert!(client
+        .tun_latest()
+        .expect("tun.latest")
+        .get("issues")
+        .is_some());
+    assert!(client.wfp_repair().expect("wfp.repair")["repaired"]
+        .as_bool()
+        .unwrap_or(false));
+    let cleared = client.dns_clear_cache().expect("dns.clearCache");
+    assert_eq!(cleared["memory_cleared"], 3);
+    assert_eq!(cleared["persistent_cleared"], false);
+    assert_eq!(cleared["persistent_pending"], false);
+    assert_eq!(cleared["tun_running"], false);
+
+    // Appearance / updater / host / about.
+    assert!(client
+        .appearance_snapshot()
+        .expect("appearance.snapshot")
+        .contains("preset"));
+    assert_eq!(
+        client
+            .appearance_update("{\"preset\":\"glass\"}")
+            .expect("appearance.update"),
+        "{\"preset\":\"glass\"}"
+    );
+    assert_eq!(
+        client
+            .appearance_import_wallpaper("C:\\data\\bg.png", Some("{\"preset\":\"custom\"}"))
+            .expect("appearance.importWallpaper"),
+        "{\"preset\":\"custom\"}"
+    );
+    let update = client.updater_check().expect("updater.check");
+    assert_eq!(update["current_version"], "0.1.0");
+    assert_eq!(
+        client
+            .updater_download(&json!({"tag_name": "v2.9.0"}))
+            .expect("updater.download"),
+        "/mock/LinkPilot-v2.9.0-Setup.exe"
+    );
+    assert!(client
+        .updater_launch_installer("C:\\data\\setup.exe")
+        .is_ok());
+    assert!(client.updater_progress().is_ok());
+    client
+        .host_open_directory("C:\\data")
+        .expect("host.openDirectory");
+    client
+        .host_open_url("https://linkpilot.com")
+        .expect("host.openURL");
+    let about = client.system_about().expect("system.about");
+    assert_eq!(about.name, "LinkPilot");
+    assert_eq!(about.protocol_version, PROTOCOL_VERSION);
+    assert_eq!(about.license, "GPL-3.0");
+
+    // MCP server and pending approvals.
+    let status = client.mcp_status().expect("mcp.status");
+    assert!(status.enabled);
+    assert_eq!(status.url, "http://127.0.0.1:17863/mcp");
+    assert!(status.read_only);
+    let connection = client.mcp_enable(0, true).expect("mcp.enable");
+    assert!(connection.status.enabled);
+    assert_eq!(connection.token, "mock-token");
+    let pending = client.mcp_pending().expect("mcp.pending");
+    assert_eq!(pending.pending.len(), 1);
+    assert_eq!(pending.pending[0].tool, "set_rule");
+    assert!(client.mcp_decide("pending-1", true).is_ok());
+    assert!(client.mcp_disable().is_ok());
+
+    // Routing batch preview and process choices.
+    let preview = client
+        .routing_preview_batch("process", &["mock.exe".to_string()], "direct", &[])
+        .expect("routing.previewBatch");
+    assert_eq!(preview["add_count"], 1);
+    assert_eq!(preview["items"][0]["status"], "add");
+    let choices = client
+        .routing_list_process_choices()
+        .expect("routing.listProcessChoices");
+    assert_eq!(choices[0]["name"], "mock.exe");
+}
+
+#[test]
+fn mcp_pending_snapshot_accepts_array_or_object() {
+    let list: linkpilot_ipc::MCPPendingSnapshot =
+        serde_json::from_value(json!([{"id": "a", "tool": "t", "at": "2026-01-01T00:00:00Z"}]))
+            .unwrap();
+    assert_eq!(list.pending.len(), 1);
+    let wrapped: linkpilot_ipc::MCPPendingSnapshot =
+        serde_json::from_value(json!({"pending": [{"id": "b"}]})).unwrap();
+    assert_eq!(wrapped.pending[0].id, "b");
+    let empty: linkpilot_ipc::MCPPendingSnapshot = serde_json::from_value(json!(null)).unwrap();
+    assert!(empty.pending.is_empty());
+}
+
+#[test]
+fn validation_rejects_bad_inputs_on_client_and_backend() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+
+    // Client-side validation (IpcError::Validation).
+    for (label, result) in [
+        (
+            "empty routing import path",
+            client.routing_import("  ").map(|_| ()),
+        ),
+        (
+            "NUL diagnostics path",
+            client.diagnostics_export_logs("bad\0path").map(|_| ()),
+        ),
+        (
+            "relative openDirectory",
+            client.host_open_directory("relative\\dir").map(|_| ()),
+        ),
+        (
+            "ftp openURL",
+            client.host_open_url("ftp://example.com").map(|_| ()),
+        ),
+        (
+            "credentials openURL",
+            client
+                .host_open_url("https://user:pw@example.com")
+                .map(|_| ()),
+        ),
+        (
+            "empty wallpaper path",
+            client.appearance_import_wallpaper("", None).map(|_| ()),
+        ),
+        (
+            "empty installer path",
+            client.updater_launch_installer("").map(|_| ()),
+        ),
+    ] {
+        match result {
+            Err(error @ IpcError::Validation(_)) => {
+                assert_eq!(error.kind_label(), "validation_error", "{label}");
+                assert!(!error.is_connection_lost(), "{label}");
+            }
+            other => panic!("{label}: expected client validation error, got {other:?}"),
+        }
+    }
+
+    // Backend-side validation (JSON-RPC -32602 invalid_params).
+    for (method, params) in [
+        (
+            "routing.export",
+            json!({"rules": [], "order": [], "path": ""}),
+        ),
+        ("updater.launchInstaller", json!({"path": ""})),
+        ("host.openDirectory", json!({"path": "relative"})),
+        ("host.openURL", json!({"url": "javascript:alert(1)"})),
+        (
+            "blockedDomains.add",
+            json!({"adapter": "Ethernet", "domain": ""}),
+        ),
+        ("mcp.decide", json!({"id": ""})),
+        ("test.invalid", json!({})),
+    ] {
+        let error = client
+            .request(method, params, None)
+            .expect_err("request must be rejected");
+        assert_eq!(error.code(), Some(-32602), "{method}: {error:?}");
+        assert_eq!(error.kind(), Some("invalid_params"), "{method}");
+    }
+
+    // Client-side validation must not have written anything or closed the
+    // connection: a regular request still works.
+    assert!(client.ping().expect("ping after rejections").pong);
+}
+
+#[test]
+fn phase1_event_topics_are_delivered_in_order() {
+    let (client, events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    let mut expected = EVENT_TOPICS.to_vec();
+    expected.push("test.event");
+    for (index, topic) in expected.iter().enumerate() {
+        let emitted = client
+            .request(
+                "test.emit",
+                json!({"topic": topic, "data": {"index": index, "topic": topic}}),
+                None,
+            )
+            .expect("test.emit");
+        assert_eq!(emitted["emitted"], true);
+    }
+    for (index, topic) in expected.iter().enumerate() {
+        let event = next_event(&events, &format!("missing event {topic}"));
+        assert_eq!(event.topic, *topic);
+        assert_eq!(event.seq, index as u64 + 1);
+        assert_eq!(event.data["index"], index);
+    }
+
+    // The blockedDomains.changed shape decodes into the typed snapshot.
+    client
+        .request(
+            "test.emit",
+            json!({"topic": "blockedDomains.changed", "data": {
+                "enabled": true, "use_expiry": false,
+                "entries": [{"adapter": "Ethernet", "domain": "ads.example.com", "permanent": true}]
+            }}),
+            None,
+        )
+        .expect("emit blockedDomains.changed");
+    let snapshot: linkpilot_ipc::BlockedDomainSnapshot = loop {
+        match events.recv_timeout(Duration::from_secs(5)) {
+            Ok(BackendEvent::Event(event)) if event.topic == "blockedDomains.changed" => {
+                break serde_json::from_value(event.data).expect("decode snapshot")
+            }
+            Ok(_) => continue,
+            Err(error) => panic!("no blockedDomains.changed: {error}"),
+        }
+    };
+    assert_eq!(snapshot.entries.len(), 1);
+    assert_eq!(snapshot.entries[0].domain, "ads.example.com");
+    assert!(snapshot.entries[0].permanent);
+    client.shutdown();
+}

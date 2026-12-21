@@ -8,8 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
-	desktopplatform "github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/envcompat"
+	desktopplatform "github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform"
 )
 
 const (
@@ -17,6 +20,17 @@ const (
 	AdapterWeightMax     = 100
 	AdapterWeightStep    = 1
 	AdapterWeightDefault = 1
+
+	// autostartCacheTTL bounds how often hot settings readers touch the
+	// Windows Run registry key. Mutations through SettingsService refresh the
+	// cache immediately; external registry edits become visible within this
+	// window and bump the settings revision when observed.
+	autostartCacheTTL = 5 * time.Second
+)
+
+const (
+	DNSModeFakeIP    = "fakeip"
+	DNSModeRedirHost = "redir-host"
 )
 
 type AppSettings struct {
@@ -34,6 +48,8 @@ type AppSettings struct {
 	Weighted            bool                  `json:"weighted"`
 	StrictRoute         bool                  `json:"strict_route"`
 	TUNStack            string                `json:"tun_stack"`
+	DNSMode             string                `json:"dns_mode,omitempty"`
+	DNSDomainRules      []DNSDomainRule       `json:"dns_domain_rules,omitempty"`
 	WFPCompatibility    WFPCompatibilityState `json:"wfp_compatibility_state,omitempty"`
 	ForceTUNBypass      bool                  `json:"force_tun_connectivity_bypass"`
 	BlockedDomainBypass bool                  `json:"blocked_domain_bypass"`
@@ -74,6 +90,8 @@ func DefaultSettings() AppSettings {
 		SystemProxyTakeover: true,
 		StrictRoute:         true,
 		TUNStack:            "system",
+		DNSMode:             DNSModeFakeIP,
+		DNSDomainRules:      []DNSDomainRule{},
 		BlockedDomainExpiry: true,
 		CloseToTray:         false,
 		HideVirtualAdapters: true,
@@ -98,6 +116,13 @@ type SettingsService struct {
 	loadErrorPath    string
 	setAutostart     func(bool) error
 	autostartEnabled func() (bool, error)
+	autostartMu      sync.Mutex
+	autostartKnown   bool
+	autostartCached  bool
+	autostartChecked time.Time
+	// revision advances whenever the effective settings snapshot can change.
+	// Pollers compare it before cloning or hashing the full settings graph.
+	revision uint64
 	// Called under mu after a successful commit; must not call settings methods.
 	aiEnabledChanged func(bool)
 }
@@ -145,7 +170,7 @@ func (s *SettingsService) StartupErrorPath() string {
 }
 
 func settingsDirectory() string {
-	if configured := os.Getenv("HYPOMUX_DATA_DIR"); configured != "" {
+	if configured := envcompat.Getenv("DATA_DIR"); configured != "" {
 		if expanded, err := filepath.Abs(os.ExpandEnv(configured)); err == nil {
 			return expanded
 		}
@@ -153,25 +178,81 @@ func settingsDirectory() string {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		if root, configErr := os.UserConfigDir(); configErr == nil && root != "" {
-			return filepath.Join(root, "HypoMux")
+			return filepath.Join(root, "LinkPilot")
 		}
-		return filepath.Join(os.TempDir(), "HypoMux")
+		return filepath.Join(os.TempDir(), "LinkPilot")
 	}
-	return filepath.Join(home, ".hypomux")
+	return filepath.Join(home, ".linkpilot")
 }
 
 func (s *SettingsService) Get() AppSettings {
 	s.mu.RLock()
 	result := cloneSettings(s.settings)
 	s.mu.RUnlock()
-	// 注册表查询可能因系统负载或安全软件变慢，放到锁外避免阻塞写入。
-	if enabled, err := s.autostartEnabled(); err == nil {
+	// The OS registration is authoritative for whether launch-at-startup is
+	// currently active. Keep the hot path off the registry with a short cache.
+	if enabled, err := s.autostartState(); err == nil {
 		result.Autostart = enabled
 		if !enabled {
 			result.AutoStartEngine = false
 		}
 	}
 	return result
+}
+
+// Revision returns a monotonically increasing counter for the effective
+// settings snapshot (persisted fields plus observed autostart registration).
+func (s *SettingsService) Revision() uint64 {
+	_, _ = s.autostartState()
+	return atomic.LoadUint64(&s.revision)
+}
+
+// Mode returns only the configured engine mode without cloning settings or
+// querying the autostart registry. Tray polling uses it on every tick.
+func (s *SettingsService) Mode() string {
+	s.mu.RLock()
+	mode := s.settings.Mode
+	s.mu.RUnlock()
+	return mode
+}
+
+func (s *SettingsService) bumpRevision() {
+	atomic.AddUint64(&s.revision, 1)
+}
+
+func (s *SettingsService) rememberAutostart(enabled bool) {
+	s.autostartMu.Lock()
+	changed := s.autostartKnown && s.autostartCached != enabled
+	s.autostartKnown = true
+	s.autostartCached = enabled
+	s.autostartChecked = time.Now()
+	s.autostartMu.Unlock()
+	if changed {
+		s.bumpRevision()
+	}
+}
+
+func (s *SettingsService) autostartState() (bool, error) {
+	s.autostartMu.Lock()
+	if s.autostartKnown && time.Since(s.autostartChecked) < autostartCacheTTL {
+		enabled := s.autostartCached
+		s.autostartMu.Unlock()
+		return enabled, nil
+	}
+	enabled, err := s.autostartEnabled()
+	if err != nil {
+		s.autostartMu.Unlock()
+		return false, err
+	}
+	changed := s.autostartKnown && s.autostartCached != enabled
+	s.autostartKnown = true
+	s.autostartCached = enabled
+	s.autostartChecked = time.Now()
+	s.autostartMu.Unlock()
+	if changed {
+		s.bumpRevision()
+	}
+	return enabled, nil
 }
 
 func (s *SettingsService) ConfigPath() string {
@@ -258,6 +339,14 @@ func (s *SettingsService) RollbackLegacyMigration() (AppSettings, error) {
 		if restored.DNSEgressMode == "" {
 			restored.DNSEgressMode = DNSEgressAuto
 		}
+		if mode, modeErr := normalizeDNSMode(restored.DNSMode); modeErr == nil {
+			restored.DNSMode = mode
+		} else {
+			restored.DNSMode = DefaultSettings().DNSMode
+		}
+		if _, exists := storedFields["dns_domain_rules"]; !exists {
+			restored.DNSDomainRules = []DNSDomainRule{}
+		}
 	} else {
 		restored = DefaultSettings()
 	}
@@ -313,6 +402,10 @@ func (s *SettingsService) UpdateFields(values AppSettings, fields []string) (App
 			next.StrictRoute = values.StrictRoute
 		case "tun_stack":
 			next.TUNStack = values.TUNStack
+		case "dns_mode":
+			next.DNSMode = values.DNSMode
+		case "dns_domain_rules":
+			next.DNSDomainRules = append([]DNSDomainRule{}, values.DNSDomainRules...)
 		case "force_tun_connectivity_bypass":
 			next.ForceTUNBypass = values.ForceTUNBypass
 		case "blocked_domain_bypass":
@@ -352,6 +445,21 @@ func (s *SettingsService) UpdateFields(values AppSettings, fields []string) (App
 func (s *SettingsService) updateLocked(next AppSettings) (AppSettings, error) {
 	var err error
 	next, err = normalizeDNSSettings(next)
+	if err != nil {
+		return AppSettings{}, err
+	}
+	if strings.TrimSpace(next.DNSMode) == "" {
+		next.DNSMode = s.settings.DNSMode
+		if strings.TrimSpace(next.DNSMode) == "" {
+			next.DNSMode = DNSModeFakeIP
+		}
+	}
+	if next.DNSDomainRules == nil {
+		// Older full-replacement clients omit the field entirely; keep the
+		// persisted rules instead of clearing them. An explicit [] still clears.
+		next.DNSDomainRules = append([]DNSDomainRule{}, s.settings.DNSDomainRules...)
+	}
+	next.DNSDomainRules, err = normalizeDNSDomainRules(next.DNSDomainRules)
 	if err != nil {
 		return AppSettings{}, err
 	}
@@ -426,6 +534,7 @@ func (s *SettingsService) SetAutostart(enabled bool) (AppSettings, error) {
 		}
 		return AppSettings{}, err
 	}
+	s.rememberAutostart(enabled)
 	return cloneSettings(s.settings), nil
 }
 
@@ -448,6 +557,9 @@ func (s *SettingsService) SetAutoStartEngine(enabled bool) (AppSettings, error) 
 	next.AutoStartEngine = enabled
 	if err := s.commitLocked(next); err != nil {
 		return AppSettings{}, err
+	}
+	if enabled {
+		s.rememberAutostart(true)
 	}
 	return cloneSettings(s.settings), nil
 }
@@ -584,6 +696,11 @@ func (s *SettingsService) reload() error {
 	} else {
 		loaded.TUNStack = defaults.TUNStack
 	}
+	if mode, err := normalizeDNSMode(loaded.DNSMode); err == nil {
+		loaded.DNSMode = mode
+	} else {
+		loaded.DNSMode = defaults.DNSMode
+	}
 	loaded.DNSAdapterID = strings.TrimSpace(loaded.DNSAdapterID)
 	if loaded.Language != "zh" && loaded.Language != "en" {
 		loaded.Language = defaults.Language
@@ -599,6 +716,13 @@ func (s *SettingsService) reload() error {
 	}
 	if loaded.RuleSets == nil {
 		loaded.RuleSets = []RuleSet{}
+	}
+	if loaded.DNSDomainRules == nil {
+		loaded.DNSDomainRules = []DNSDomainRule{}
+	}
+	loaded.DNSDomainRules, err = normalizeDNSDomainRules(loaded.DNSDomainRules)
+	if err != nil {
+		return fmt.Errorf("DNS 域名规则无效：%w", err)
 	}
 	if loaded.WFPCompatibility.Status != "failed" &&
 		loaded.WFPCompatibility.Status != "healthy" {
@@ -623,6 +747,7 @@ func (s *SettingsService) reload() error {
 		return fmt.Errorf("DNS 设置无效：%w", err)
 	}
 	s.settings = loaded
+	s.bumpRevision()
 	return nil
 }
 
@@ -673,6 +798,18 @@ func migrateLegacySettings(data []byte) (AppSettings, error) {
 	decode("blocked_domain_expiry", &result.BlockedDomainExpiry)
 	decode("dns_server", &result.DNSServer)
 	decode("doh_provider", &result.DNSPolicy)
+	decode("dns_mode", &result.DNSMode)
+	decode("dns_domain_rules", &result.DNSDomainRules)
+	if mode, modeErr := normalizeDNSMode(result.DNSMode); modeErr == nil {
+		result.DNSMode = mode
+	} else {
+		result.DNSMode = DefaultSettings().DNSMode
+	}
+	normalizedDNSRules, normalizeErr := normalizeDNSDomainRules(result.DNSDomainRules)
+	if normalizeErr != nil {
+		return AppSettings{}, fmt.Errorf("旧版配置校验失败：%w", normalizeErr)
+	}
+	result.DNSDomainRules = normalizedDNSRules
 	decode("nic_bandwidth_limits", &result.AdapterWeights)
 	if payload := raw["routing_rules"]; payload != nil {
 		rules, err := parseRoutingRulesJSON(payload)
@@ -734,6 +871,9 @@ func validateSettings(value AppSettings) error {
 	if _, err := normalizeTunStack(value.TUNStack); err != nil {
 		return err
 	}
+	if _, err := normalizeDNSMode(value.DNSMode); err != nil {
+		return err
+	}
 	if value.Mode != "proxy" && value.Mode != "tun" {
 		return fmt.Errorf("不支持的运行模式：%s", value.Mode)
 	}
@@ -753,6 +893,9 @@ func validateSettings(value AppSettings) error {
 		return fmt.Errorf("SOCKS5 与 HTTP 端口不能相同（socks_port=%d，http_port=%d）；请将两个端口设为不同值，例如 10800 和 10801", value.SOCKSPort, value.HTTPPort)
 	}
 	if _, err := normalizeDNSSettings(value); err != nil {
+		return err
+	}
+	if _, err := normalizeDNSDomainRules(value.DNSDomainRules); err != nil {
 		return err
 	}
 	if err := validateRuleSets(value.RuleSets); err != nil {
@@ -783,6 +926,18 @@ func validateSettings(value AppSettings) error {
 	return nil
 }
 
+func normalizeDNSMode(value string) (string, error) {
+	value = strings.ToLower(strings.TrimSpace(value))
+	switch value {
+	case "":
+		return DNSModeFakeIP, nil
+	case DNSModeFakeIP, DNSModeRedirHost:
+		return value, nil
+	default:
+		return "", fmt.Errorf("不支持的代理 DNS 模式：%s（可选 fakeip、redir-host）", value)
+	}
+}
+
 func limitSettingText(value string, limit int) string {
 	if limit <= 0 || len(value) <= limit {
 		return value
@@ -811,6 +966,14 @@ func (s *SettingsService) commitLocked(next AppSettings) error {
 		return err
 	}
 	next.TUNStack = stack
+	next.DNSMode, err = normalizeDNSMode(next.DNSMode)
+	if err != nil {
+		return err
+	}
+	next.DNSDomainRules, err = normalizeDNSDomainRules(next.DNSDomainRules)
+	if err != nil {
+		return err
+	}
 	next.DefaultOutbound, err = normalizeDefaultOutbound(next.DefaultOutbound)
 	if err != nil {
 		return err
@@ -820,6 +983,7 @@ func (s *SettingsService) commitLocked(next AppSettings) error {
 	}
 	aiChanged := s.settings.AIEnabled != next.AIEnabled
 	s.settings = next
+	s.bumpRevision()
 	if aiChanged && s.aiEnabledChanged != nil {
 		s.aiEnabledChanged(next.AIEnabled)
 	}
@@ -879,6 +1043,9 @@ func cloneSettings(value AppSettings) AppSettings {
 	result.SelectedAdapterIDs = append([]string(nil), value.SelectedAdapterIDs...)
 	result.AdapterWeights = cloneWeights(value.AdapterWeights)
 	result.RoutingRules = append([]RoutingRule(nil), value.RoutingRules...)
+	if value.DNSDomainRules != nil {
+		result.DNSDomainRules = append([]DNSDomainRule{}, value.DNSDomainRules...)
+	}
 	result.RuleSets = cloneRuleSets(value.RuleSets)
 	return result
 }

@@ -30,7 +30,7 @@ export function HotspotPanel() {
   const pageActive = usePageActiveRef();
   const { locale } = useI18n();
   const text = (zh: string, en: string) => locale === "en" ? en : zh;
-  const [config, updateConfig] = useState<HotspotConfig>(() => hotspotDraft.current ?? { ssid: "HypoMux", password: "", band: "auto" });
+  const [config, updateConfig] = useState<HotspotConfig>(() => hotspotDraft.current ?? { ssid: "LinkPilot", password: "", band: "auto" });
   const [loadingConfig, setLoadingConfig] = useState(!hotspotDraft.current);
   const [adapters, setAdapters] = useState<HotspotAdapter[]>([]);
   const [loadingAdapters, setLoadingAdapters] = useState(true);
@@ -283,7 +283,7 @@ export function HotspotPanel() {
     </details>
     <details className="hotspot-help"><summary>{text("使用说明与共享规则", "Usage and sharing details")}</summary><div>
       {active && status?.gateway_address && <p>{text("热点网关", "Hotspot gateway")}: {status.gateway_address}</p>}
-      <p>{text("手机连接上面的 Wi-Fi 即可，无需安装客户端或设置代理。停止聚合或退出 HypoMux 时，热点会自动关闭。", "Connect your phone to this Wi-Fi network. No client or proxy settings are needed. The hotspot closes when aggregation stops or HypoMux exits.")}</p>
+      <p>{text("手机连接上面的 Wi-Fi 即可，无需安装客户端或设置代理。停止聚合或退出 LinkPilot 时，热点会自动关闭。", "Connect your phone to this Wi-Fi network. No client or proxy settings are needed. The hotspot closes when aggregation stops or LinkPilot exits.")}</p>
       <p>{text("沿用当前聚合线路和分流规则，多连接可利用多条线路，单连接速度不保证叠加。首次使用请在手机上验证网页、视频和下载。", "Uses your current aggregation links and routing rules. Multiple connections can use multiple links; single-connection bonding is not guaranteed. Verify browsing, video and downloads on your phone on first use.")}</p>
       <p>{text("无线网卡同时接收上游 Wi-Fi 和发送热点时会共享无线资源。对比速度时，请在电脑和手机使用相同下载源及多连接方式，并避免同时测速。", "A Wi-Fi adapter shares radio resources between its upstream connection and hotspot. Compare PC and phone speeds using the same source and multiple connections, one test at a time.")}</p>
       {status?.sharing_verified && !pollError && <p>{text("共享出口已校验", "Shared egress verified")}: {status.shared_adapter}</p>}

@@ -1,6 +1,6 @@
-﻿# HypoMux UI 迁移矩阵
+﻿# LinkPilot UI 迁移矩阵
 
-> 功能基线：归档的 WPF 项目快照（只读）
+> 功能基线：归档的 WPF 项目快照（只读）。表中的 `ui/*.py` 等路径为归档旧版源码引用，仅用于记录功能来源；当前产品命名、旧数据/安装/服务/自启动清理、环境变量回退与更新渠道边界见[重命名与兼容迁移](../rename-linkpilot.md)。
 >
 > 状态枚举：
 >
@@ -16,7 +16,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 应用入口 | 1120×800、最小 960×680 | `ui/main_window.py:967-971` | App Shell | CSS Grid、Wails Window | `Platform.Window.Configure` | Implemented | 初始/最小尺寸已配置；100/125/150% DPI 无裁切留到里程碑 |
 | 应用壳层 | 自定义标题栏与窗口拖动 | `FluentWindow` 基类 | App Shell | Fluent Button、Fluent Icons、CSS drag region | `Platform.Window.*` | Wired | 同时声明 Wails v3 `--wails-draggable: drag` 与 Windows caption 区域，交互按钮显式 no-drag；暂存生产构建通过，运行中旧实例退出后做实窗拖动复验 |
-| 应用壳层 | 产品图标与窗口标识 | `support/icon.ico` | App Shell / EXE / 任务栏 / 托盘 | 原始 HypoMux 图标资源 | Wails Windows Resources | Implemented | 标题栏、关于页、托盘、EXE 与任务栏统一使用旧版原始 256px 图标；生产 EXE 资源提取复核通过 |
+| 应用壳层 | 产品图标与窗口标识 | `support/icon.ico` | App Shell / EXE / 任务栏 / 托盘 | 原始 LinkPilot 图标资源 | Wails Windows Resources | Implemented | 标题栏、关于页、托盘、EXE 与任务栏统一使用旧版原始 256px 图标；生产 EXE 资源提取复核通过 |
 | 应用壳层 | 紧凑侧边导航 | `ui/main_window.py:984-1037` | App Shell | Tooltip、Button、CSS Grid | 无 | Implemented | 首页/分流/体检/日志/设置/关于均可达；键盘与焦点态完整验收待里程碑 |
 | 应用入口 | 单实例与唤醒 | `main.py:133-159,235-258` | 平台层 | 无前端组件 | `Platform.Lifecycle.SingleInstance` | Wired | Wails SingleInstance 已接入；二次普通启动唤醒窗口，`--silent` 不抢焦点；待实机重复启动验收 |
 | 托盘 | 显示主界面 | `ui/main_window.py:1097-1133` | 系统托盘 | Wails v3 SystemTray | `Platform.Tray.ShowWindow` | Wired | 菜单/单击均调用真实窗口 Show/Focus；待本轮里程碑复验 |
@@ -127,16 +127,16 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 安装程序 | 普通权限 UI 清单 | `setup.iss` / 应用 manifest | Windows 构建 | asInvoker manifest | `Platform.Packaging` | Implemented | UI manifest 保持 asInvoker；签名安装包令牌级别待里程碑复验 |
 | 安装程序 | WebView2 Runtime 安装 | `setup.iss` | NSIS | Wails WebView2 bootstrapper | `Platform.Packaging.WebView2` | Implemented | NSIS 已生成/调用官方 bootstrapper；离线、取消与失败矩阵待验 |
-| 安装程序 | Core 与 TUN 运行资源 | `setup.iss:60-73` | Windows 构建 | 无 | `Platform.Packaging.RuntimeAssets` | Wired | 构建任务暂存 engine、sing-box、wintun、libcronet；NSIS 真实创建、更新、自动启动 `HypoMuxCore` Service，安装包实机待验 |
+| 安装程序 | Core 与 TUN 运行资源 | `setup.iss:60-73` | Windows 构建 | 无 | `Platform.Packaging.RuntimeAssets` | Wired | 构建任务暂存 engine、sing-box、wintun、libcronet；NSIS 真实创建、更新、自动启动 `LinkPilotCore` Service，安装包实机待验 |
 | 升级 | 清理后覆盖安装与配置保留 | `update_checker.py:178-222`、`setup.iss` | 更新 Dialog / NSIS | Dialog | `UpdaterService.LaunchInstaller` / `Core.Recover` | Wired | 覆盖前停止 UI/Service，并调用旧版 Core TUN 恢复与当前用户代理恢复入口；用户配置明确保留，覆盖安装与降级实机矩阵待验 |
 | 卸载 | 停止核心与恢复网络 | `setup.iss`、`main.py:83-111` | NSIS 卸载 | 无 | `Core.Recover` / `SystemProxy.Recover` | Wired | 卸载脚本停止 UI/Service 后显式执行窄范围 TUN/路由/Wintun 与当前用户代理恢复，再删除 Service；代理/TUN/WFP/DNS/路由实机残留矩阵待验 |
-| 卸载 | 清理程序、托盘与启动项 | `setup.iss`、`autostart.py` | NSIS 卸载 | 无 | `Platform.Autostart` / `Platform.Packaging` | Implemented | 删除 HKCU 启动项、快捷方式、关联、WebView 数据、Service 与安装目录；`%AppData%\HypoMux` 用户配置按重装/回滚策略保留，安装包实机待验 |
+| 卸载 | 清理程序、托盘与启动项 | `setup.iss`、`autostart.py` | NSIS 卸载 | 无 | `Platform.Autostart` / `Platform.Packaging` | Implemented | 删除 HKCU 启动项、快捷方式、关联、WebView 数据、Service 与安装目录；`%AppData%\LinkPilot` 用户配置按重装/回滚策略保留，安装包实机待验 |
 
 ## 网络恢复、权限与异常
 
 | 旧版页面 | 旧版功能 | 对应源码位置 | 新版目标页面 | 新版组件 | 后端接口 | 当前迁移状态 | 验收方式 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 启动 | 管理员权限提示/UAC | `main.py:203-229` | 首页 Toast / 原生 UAC | Toast | `CoreLauncher.EnsureElevated` | Wired | 已删除重复权限 Dialog；优先连接带 ACL、客户端 PID/会话/令牌校验的 `HypoMuxCore` Service，开发版未安装时回退原生 `runas`；取消 Toast 已接入，签名包真实 UAC 矩阵待验 |
+| 启动 | 管理员权限提示/UAC | `main.py:203-229` | 首页 Toast / 原生 UAC | Toast | `CoreLauncher.EnsureElevated` | Wired | 已删除重复权限 Dialog；优先连接带 ACL、客户端 PID/会话/令牌校验的 `LinkPilotCore` Service，开发版未安装时回退原生 `runas`；取消 Toast 已接入，签名包真实 UAC 矩阵待验 |
 | TUN | 第三方 TUN 检测 | `main_window.py:72-99,1918-1949` | 首页启动反馈 | Dialog | `TunService.Preflight` | Implemented | 默认路由只读扫描、第三方隧道阻断及无网络修改测试通过；待有第三方 TUN 的实机矩阵 |
 | TUN | 同子网/同网关警告 | `main_window.py:1950-1964` | 首页启动反馈 | Dialog | `TunService.Preflight` | Verified | 仅检测到真实风险时展示；提供继续、返回修改、查看详情，CIDR + 默认网关双条件单测与截图通过 |
 | TUN | DoH 兼容重启 | `main_window.py:2083-2230` | 启动反馈 | Toast、状态文本 | `dns.fallback_required` / `EngineService` | Wired | Core 主动事件已真实送达；旧会话先停止、本次改用传统 DNS、只重启一次且不覆盖用户偏好；真实 DoH 故障设备待验 |
@@ -154,3 +154,148 @@
 - `Wired`：已经连接真实 Go/平台服务；本表验收栏明确记录仍需补做的设备和异常验证。
 - `Verified`：沿用已有真实实机或异常路径证据，不因本轮快速迁移自动升级。
 - 本阶段不使用 Mock 冒充 `Wired`，Vite Chunk 警告与完整安装/DPI/网络矩阵留到里程碑统一验证。
+
+## CPUI 重构 Phase 1 页面映射
+
+> Phase 1 在 `LONGHEIHEI/cpui-refactor` 的 `ui/` workspace 中实现 CPUI 0.4.0 Rust 桌面壳，复用真实 `desktop/internal/services` 与无头 Go 后端。下表记录 CPUI 页面与既有功能矩阵的对应关系；不改变上方 Wails 条目的迁移状态，也不把未完成的人工设备/异常矩阵升级为 `Verified`。
+
+| CPUI 页面 | 对应旧版/矩阵功能 | 主要后端接口 | 当前状态 | 验收方式 |
+| --- | --- | --- | --- | --- |
+| App Shell（标题栏/侧边栏/托盘） | 应用壳层、紧凑导航、窗口/托盘/单实例 | `engine.trayStatus`、`settings.snapshot`、托盘原生菜单 | Wired | 无边框窗口、浅/深、中/英、侧边栏折叠、单实例、`--silent`、关闭到托盘代码路径已实现；真实 RDP 指针/托盘点击与多 DPI 人工验收待做 |
+| 概览 Overview | 首页引擎启停、调度模式与网卡选择 | `engine.snapshot/start/stop/saveScheduling`、`adapter.list/refresh/saveSelection`、`settings.snapshot` | Wired | UI 校验/展示与真实 Go 后端读写已接；停止确认、启停/调度真实引擎设备矩阵待实机复验 |
+| 连接 Connections | 连接列表与过滤 | `engine.connections` | Wired | 分页/过滤/空错误态 UI 测试；真实引擎连接快照待有引擎环境验证 |
+| 拦截域名 BlockedDomains | 拦截域名查询、添加、删除、清空 | `blockedDomains.list/add/remove/clear` | Wired | Go 真实服务测试与 Rust 真实后端垂直切片覆盖增删清与事件；UI 域名校验/分页/清空确认已实现 |
+| 路由 Routing | 分流规则编辑、校验、进程选择、导入/导出 | `routing.snapshot/save/validate/listProcesses/import/export` | Wired | UI 草稿/校验/确认/分页与真实路径参数测试；导出/导入文件交互与异常矩阵待人工复验 |
+| 规则集 RuleSets | 规则集启停、条目查看、更新 | `ruleSets.list/entries/save/update` | Wired | UI 条目分页/过滤/保存/更新；真实订阅下载、规则集服务依赖与网络矩阵待实机复验 |
+| 诊断 Diagnostics | 网络诊断、支持日志、事件记录 | `diagnostics.latest/run/cancel/logs/exportLogs/openLogDirectory` | Wired | 真实 Go 服务读取/导出路径测试、UI 进度/错误态；真实网络探测/导出对话框与主机交互待实机复验 |
+| 健康 Health | TUN 预检、WFP 修复 | `tun.latest/preflight`、`wfp.repair` | Wired | `tun.latest` 快照读取与 `tun.preflight`/WFP 错误路径测试；真实第三方 TUN/网关风险/WFP 故障设备矩阵待实机复验 |
+| MTU | 当前 MTU、探测、取消、应用、恢复 | `mtu.current/detect/cancel/apply/restore` | Wired | UI 目标/网卡校验、确认与错误路径；真实探测/修改/恢复仅避免于本机破坏性实测，设备矩阵待实机复验 |
+| NAT | NAT 检测、STUN 服务器管理、防火墙放行 | `diagnostics.nat.*` | Wired | Go 服务/协议测试、UI 输入校验/服务器增删选/防火墙状态；真实 STUN/NAT 网络与防火墙提权矩阵待实机复验 |
+| AI | AI 配置、模型发现、会话、工具决定、MCP | `ai.config/saveConfig/models/snapshot/send/cancel/decide/clearHistory/testConnection/mcpStatus/enableMcp/disableMcp` | Wired | Go 服务/协议测试与 UI 配置/端口校验；真实模型提供方、AI 流式网络与 MCP 外部会话测试待实机复验 |
+| 设置 Settings | 设置常规/启动/网络/DNS/引擎/托盘、旧版迁移 | `settings.snapshot/update/setAutostart/setAutoStartEngine/migrateLegacy/rollbackLegacy`、`autostart.get`、`host.openDirectory` | Wired | 脏字段保存、校验器多组单测、真实 `settings.update` + `settings.changed` 已测；真实自启动写注册表/旧版迁移文件矩阵待实机复验 |
+| 外观 Appearance | 外观预设、材质、强调色、本地壁纸 | `appearance.snapshot/update/importWallpaper` | Wired | 保留未知键、颜色/枚举/Data URL 校验与壁纸导入后端测试；CPUI 0.4.0 未实现原生 DWM Mica/全窗口壁纸合成，PNG 页内预览，JPEG/BMP/WebP 仅校验保存 |
+| 关于/更新 About | 版本信息、链接、更新检查/下载/安装、Live2D | `system.about`、`updater.check/download/launchInstaller/progress`、`host.openURL/openDirectory` | Wired | GFM 更新说明渲染、QR、产品元数据、更新进度/确认已实现；真实更新下载/安装器退出与 Live2D Option A 未验证，当前仅 Option C 明确标注回退 |
+
+补充说明：
+
+- 协议额外暴露但 CPUI 无独立页面的功能：`engine.hotspot.*`、`engine.steamCdn.status/setEnabled`、`routing.previewBatch`、`routing.listProcessChoices`；`autostart.set`、`blockedDomains.replaceRuntime`、`host.quit` 已由协议/客户端/后端测试覆盖，UI 不直接调用。
+- 详细方法/事件覆盖、托盘 vs CPUI 弹出层取舍、Live2D 决策、验证命令与差距见 [`docs/cpui-phase1.md`](../cpui-phase1.md)。
+- 安全约束：本机是云主机 RDP 会话，禁止在真实环境执行断网/断远程桌面风险操作（真实启停引擎/TUN、WFP/防火墙/路由/网卡/DNS/系统代理/网络服务/RDP 配置改动、关机注销等）；自动化测试仅使用临时数据目录、mock/fake、只读快照与参数校验错误路径，真实主机破坏性验证需另找隔离测试机，详见 [`docs/cpui-phase1.md`](../cpui-phase1.md) 第 7 节。
+
+## CPUI 重构 Phase 2 补充映射
+
+> Phase 2 在 `LONGHEIHEI/cpui-refactor` 上补充原生 DWM 材质/全窗口壁纸、后端发现、CPUI 独立安装布局/NSIS 安装器/打包脚本、无头更新/网络恢复 helper 与 Windows CI。下表为 Phase 2 增量记录，不修改上方 Wails 条目及 Phase 1 表格的状态，也不把缺少实机/本地桌面验证的项目升级为 `Verified`。
+
+| CPUI Phase 2 功能 | 对应旧版/矩阵功能 | 主要实现/接口 | 当前状态 | 验收方式 |
+| --- | --- | --- | --- | --- |
+| 原生 DWM 材质 | 旧版 Mica/窗口材质 | `dwm.rs`：自身 HWND 的 `DwmSetWindowAttribute` 20/33/34/38 + `DwmExtendFrameIntoClientArea` | Wired（待本地桌面目视验收） | 材质解析/映射/降级/HRESULT 纯函数单测通过；RDP 可能不合成 backdrop，真实 Mica/Acrylic/Mica Alt 观感与多 DPI 需本地桌面人工验收 |
+| 全窗口壁纸 | 旧版背景图、内容不透明度与磨砂 | `appearance.snapshot` 派生 `localBackgroundPath`；`appearance.rs` CPU 解码/合成 | Wired（PNG/BMP） | Go 测试路径暴露与保存剥离；Rust 测试 PNG/BMP 解码、cover/contain/fill、磨砂/不透明度与回退；JPEG/WebP 仅校验保存并提示，目视待本地桌面 |
+| 后端发现与缺失提示 | 旧版安装目录定位后端 | `linkpilot-ipc` `backend_candidates/resolve_backend/discover_backend`、`util.rs` 提示 | Wired | 显式覆盖、安装器同目录/`backend` 子目录、仓库/Cargo/工作目录候选与错误路径单测通过；真实安装目录启动待实机验证 |
+| CPUI 安装布局与事务 | 旧版安装/升级/卸载 | `setup --layout cpui`、`linkpilot-cpui-setup.exe`、共享目录/版本/停 Core/旧网络恢复脚本 | Wired（未实机安装） | Go 测试 CPUI/Wails 计划、五文件 digest、旧布局清理与白名单；安装器静态安全/顺序检查；真实安装/卸载/覆盖迁移矩阵待隔离 Windows 机器验证 |
+| CPUI 安装器与打包 | WebView2 安装包/运行时资源 | `desktop/build/cpui/{installer.nsi,package.ps1,compute-payload-hashes.ps1}` | Implemented（未编译） | 临时目录暂存/manifest/SHA-256/digest/WhatIf/缺失 `makensis` 测试通过；主机无 `makensis`，未编译安装器、未执行安装/签名 |
+| 更新/卸载原生 helper 兼容 | 更新清理后安装、卸载网络恢复 | `linkpilot-backend.exe --run-update/--recover-network` | Wired（未改更新通道） | Go 参数/非法输入测试通过；CPUI 安装包另名并生成校验和，尚未接入现有 Wails 签名更新渠道，真实更新/卸载待实机验证 |
+| CPUI Windows CI | 旧版 Wails CI 之外的 CPUI 流水线 | `.github/workflows/cpui.yml` | Implemented（未实际运行） | 静态 YAML/安全约束测试通过；真实 GitHub Actions 运行与可选 NSIS 编译待推送后验证 |
+
+- CPUI Phase 2 详细实现、测试结果、安全边界与已知差距见 [`docs/cpui-phase2.md`](../cpui-phase2.md)。
+- 已知限制（Phase 2 时点，部分已由下方 Phase 2b 解决）：DWM/壁纸目视效果待本地桌面验收；Phase 2 时点 CPUI 安装器未编译、安装包未接入独立更新通道、`engine/` 服务策略硬编码 `linkpilot.exe` 且 CPUI 布局不注册 `LinkPilotCore`。Phase 2b 已用便携 NSIS 编译安装器、接入 CPUI 独立更新通道与资产选择、扩展服务策略并注册/自检服务；正式签名/真实安装与服务矩阵/本地桌面目视仍待验证。
+
+## CPUI 重构 Phase 2b 补充映射
+
+> Phase 2b 在 `LONGHEIHEI/cpui-refactor` 上完成 CPUI 便携 NSIS 真实编译、CPUI 独立更新通道/资产选择、`LinkPilotCore` 服务策略最小扩展与安装器服务注册/自检、CPUI 标签发布工作流及静态契约。不修改上方 Wails/Phase 1/Phase 2 表格的历史状态，也不将缺少真实运行/实机验证的项目升级为 `Verified`。
+
+| CPUI Phase 2b 功能 | 对应功能/接口 | 主要实现 | 当前状态 | 验收方式 |
+| --- | --- | --- | --- | --- |
+| CPUI 便携 NSIS 编译 | CPUI 安装器构建 | `package.ps1 -SkipBuild` + SourceForge NSIS 3.10 便携 zip 哈希校验 | Implemented（已编译，未执行） | 临时目录编译出 `LinkPilot-CPUI-Setup-2.9.0-beta.1.exe`（42,708,046 bytes，SHA-256 `b217aa35…`）；`/V4` 复编译字节一致、无警告/错误；未运行安装器 |
+| CPUI 独立更新通道与资产 | 更新检查/下载/确认/进度 | `services.EditionEnv/EditionFromEnvironment`、`NewUpdaterServiceForEdition`、`updater_windows.go` 强制 helper `LINKPILOT_EDITION`；Rust 注入 `LINKPILOT_EDITION=cpui` 并更新关于/更新文案 | Wired（离线验证） | Go fake HTTP 测试覆盖 CPUI 通道/资产选择、SHA-256 校验/失败、缺失 CPUI 资产、跨 edition/通道拒绝、helper 环境变量强制；Rust 静态文案契约；真实下载/安装未执行 |
+| `LinkPilotCore` 服务策略与自检 | 服务策略/pipe 客户端/安装器 | `engine/` `service_policy_windows.go`/`pipe_host_windows.go` 客户端钉住与旧策略兼容；`installer.nsi` 机器级 `install-service --desktop linkpilot-ui.exe` + `linkpilot-backend --core-service-self-test` + 回滚；卸载移除服务 | Wired（未实机服务操作） | Engine Go 单测（CPUI/Wails 策略、旧策略兼容、成对布局拒绝、主机/客户端镜像校验）与 desktop CPUIPackaging 安装器静态顺序/回滚断言；真实服务注册/启动/停止/删除/升级/卸载受云 RDP 约束未执行 |
+| CPUI 发布工作流 | 标签发布/签名/渠道更新 | `.github/workflows/cpui-release.yml`（`windows-2025` 构建 + `ubuntu-latest` 发布，便携 NSIS 固定哈希，复用 `UPDATE_MANIFEST_ED25519_PRIVATE_KEY`/`CNB_TOKEN`/`GITHUB_TOKEN`/现有签名钩子） | Implemented（未实际运行） | 静态契约测试覆盖标签/runner/NSIS 哈希/发布脚本/CPUI 通道与资产/无硬编码证书/无 Wails 改名；Wails `build.yml` 保留断言；Actions 未实际运行，CPUI 安装器当前未签名 |
+
+补充说明：
+
+- 详细实现、编译日志/artifact 数据、Go/Rust 测试结果、安全审计与剩余差距见 [`docs/cpui-phase2b.md`](../cpui-phase2b.md)。
+- 安全约束：本轮未执行真实安装器/卸载器、真实 `LinkPilotCore` 服务注册/启停/删除、真实引擎/TUN/网络/路由/DNS/代理/WFP/RDP 变更或真实更新下载/安装；仅使用便携 `makensis.exe` 编译、临时目录/fake HTTP/静态契约验证，详见 [`docs/cpui-phase2b.md`](../cpui-phase2b.md) 第 1、6 节。
+- 已知差距：CPUI 安装器需通过现有 `LINKPILOT_CPUI_SIGN_*` 签名钩子/Secrets 配置受信任 Authenticode 签名后，真实更新下载后的“运行安装程序”才不会被现有签名发布者校验拒绝；真实安装/升级/卸载/服务矩阵、GitHub Actions 实际运行与 DWM/壁纸本地桌面目视验收仍待完成。
+
+## CPUI 重构 Phase 3 补充映射
+
+> Phase 3 在 `LONGHEIHEI/cpui-refactor` 上完成运行时资源优化与统一 Fluent 界面打磨，新增安全隔离测量脚本与前后对比报告。不修改上方 Wails/Phase 1/Phase 2/Phase 2b 表格的历史状态，也不将缺少真实引擎/本地桌面/实机验证的项目升级为 `Verified`。
+
+| CPUI Phase 3 功能 | 对应功能/接口 | 主要实现 | 当前状态 | 验收方式 |
+| --- | --- | --- | --- | --- |
+| 后端轮询与快照资源优化 | 事件推送、设置/外观/诊断/托盘快照 | `desktop/internal/headless/events.go` 单 1 s ticker（引擎 2 s）、revision/状态游标、懒日志负载、锁外构造发送；`services` 自启动 5 s 缓存/revision/`Mode()`、外观状态键缓存、诊断 revision | Implemented（离线测试+隔离测量） | 新增 `events_test.go`/`phase3_test.go` 通过；全量相关 Go 包 `gofmt`/`go vet`/`go test` 通过；release 隔离测量 backend Private 默认 48.55→47.89 MiB、壁纸 53.66→49.95 MiB，线程/句柄下降，壁纸空闲 CPU 增量 0.047→0 s |
+| Rust UI 启动/渲染优化 | 外观视觉缓存、启动加载、壁纸/托盘/概览 | `main.rs` `Rc<AppearanceVisual>` 缓存、`STARTUP_LOADS` 页面懒加载、壁纸移动渲染、根背景 alpha、托盘 `u8` 签名且隐藏跳过、`engine_phase()`；`pages.rs` 概览未加载显示 `—` | Implemented（单元测试+隔离测量） | Rust 58 UI 单元测试通过；渲染/缓存/启动/托盘新增测试通过；UI 稳态内存与空闲 CPU 无回退（默认 8.62→8.63 MiB，壁纸 15.00→14.93 MiB，空闲 CPU 均 0） |
+| 统一 Fluent 设计系统与 13 页打磨 | 标题栏/侧边栏/页面/卡片/表格/空加载错误态/设置/外观/关于/QR/Live2D | `design.rs` 令牌与 `page_header`/`section_header`/`stat_tile`/`alert_error`/`loading_row`/`field_label`/`empty_state`/`appearance_preview_card`；13 页接入主题语义色、细分隔、表单/表格列宽与外观草稿预览卡片 | Implemented（布局检查） | 13 页 × 浅/深 × 中/英 1280×820，13 页 940×620 浅色中文/深色英文隔离普通窗口截图检查通过；修复 NAT STUN 表格窄窗列裁切；保留 IPC/写队列/键盘/焦点/无障碍与 `LINKPILOT_UI_PAGE` |
+| 安全隔离资源测量脚本 | release UI/backend 空闲资源测量 | `ui/scripts/measure-resources.ps1`：临时无引擎目录、临时 `LINKPILOT_DATA_DIR` fixture、普通窗口、正常 `WM_CLOSE`、残留检查、默认/壁纸模式与 JSON 输出 | Implemented（实测） | 默认与壁纸各 3 次运行退出码 0、无残留；脚本已提交；详细前后表见 [`docs/cpui-phase3.md`](../cpui-phase3.md) |
+
+补充说明：
+
+- 详细优化热点、前后对比表、逐页改动、验证命令与剩余差距见 [`docs/cpui-phase3.md`](../cpui-phase3.md)。
+- 安全约束：本轮未执行真实引擎/TUN/WFP/防火墙/路由/网卡/DNS/系统代理/网络服务/RDP 变更，未运行安装器/卸载器/真实服务注册或真实更新下载安装；测量与视觉检查仅用隔离临时目录、无引擎副本、只读快照和普通窗口 `WM_CLOSE`。
+- 已知差距：DWM Mica/Acrylic/Mica Alt 与真实壁纸合成最终观感、多 DPI/输入法/托盘交互、真实引擎数据填充的表格页面与长时运行剖面仍待本地桌面/隔离实机人工验收；未在 GitHub Actions 实际运行。
+
+## CPUI 重构 Phase 4 补充映射
+
+> Phase 4 在 `LONGHEIHEI/cpui-refactor` 上按 Apple/macOS HIG 重做分组内嵌界面，移除页面内嵌套卡片与阴影。不修改上方 Wails/Phase 1/Phase 2/Phase 2b/Phase 3 表格的历史状态，也不将缺少真实引擎/本地桌面/实机验证的项目升级为 `Verified`。
+
+| CPUI Phase 4 功能 | 对应功能/接口 | 主要实现 | 当前状态 | 验收方式 |
+| --- | --- | --- | --- | --- |
+| Apple/macOS HIG 调色板与主题 | 浅/深色、系统强调色、材质/透明度/壁纸回退 | `appearance.rs` `apple_palette`（浅 `#F2F2F7`/`#FFFFFF`/`#E5E5EA`，深 `#1C1C1E`/`#2C2C2E`/`#3A3A3C`）、AA 语义色、Blur/半透明 DWM 路径保留调色板、`theme_base_rgb` | Implemented（单元测试 + 隔离截图） | 新增调色板/对比度/Blur 保留测试通过；13 页浅/深色隔离截图检查通过 |
+| 分组内嵌表面与胶囊侧边栏 | 标题栏/侧边栏/页头/分区/列表/表格/空/加载/错误/设置/外观/关于 | `design.rs` `group_radius` 10–12 px、`group_surface` 单层细边框无阴影、`sidebar_theme` 半透明 + 胶囊选中；`main.rs` 紧凑半透明标题栏（移除 CPUI 徽标块）与扁平底部状态；13 页去掉 `ui.card()`/`.shadow_*()`，列表用分隔线 | Implemented（单元测试 + 104 张截图） | 62 UI 单元含 Apple 令牌/胶囊/嵌套卡片源码扫描测试；13 页 × 4 主题语言 × 1280×820/940×620（104 张）`PrintWindow` 隔离窗口截图，全部正常关闭、退出码 0、无残留；修复概览长配置路径导致运行环境换行 |
+| 安全隔离资源测量与基线对比 | release UI/backend 空闲 CPU/内存/线程/句柄 | 复用 `ui/scripts/measure-resources.ps1`；同会话构建 `8651320` HEAD 基线 UI 对比，默认与壁纸+frost 各 3 次运行 | Implemented（实测） | 空闲 CPU 中位数均 0 s；UI 稳态内存较同会话 HEAD 约 +0.10–0.17 MiB（≤1.1%），backend 在噪声内；全部退出码 0、无残留；详见 [`docs/cpui-phase4.md`](../cpui-phase4.md) |
+| 兼容性与安全边界 | 13 页/写队列/托盘/主题/语言/无障碍/安全约束 | 仅改 `appearance.rs`/`design.rs`/`main.rs`/`pages*.rs`；CPUI `=0.4.0` 与 `ui/Cargo.lock` 未变；未改 Go/engine/安装器/旧前端 | Implemented（回归测试） | `cargo fmt --all -- --check`、`clippy --workspace --all-targets --locked -- -D warnings`、测试（12 IPC 单元 + 10 集成 + 62 UI）与 release 构建通过；未执行真实引擎/网络/安装/服务/更新操作 |
+
+补充说明：
+
+- 详细设计、逐页改动、资源对照表、同会话 HEAD 基线、截图位置与剩余差距见 [`docs/cpui-phase4.md`](../cpui-phase4.md)。
+- 安全约束：本轮仅使用隔离临时目录、无引擎副本、只读快照、普通窗口 `WM_CLOSE` 与 `PrintWindow` 截图；未执行真实引擎/TUN/WFP/防火墙/路由/网卡/DNS/系统代理/网络服务/RDP 变更，未运行安装器/卸载器/真实服务注册或真实更新下载安装。
+- 已知差距：DWM Mica/Acrylic/Mica Alt 与真实壁纸合成最终观感、多 DPI/中文输入法/托盘/高对比度读屏交互、真实引擎数据填充页面与长时运行剖面仍待本地桌面/隔离实机人工验收；未在 GitHub Actions 实际运行；本轮未改 Go 源码，未重跑 Go 全量测试。
+
+## CPUI 重构 Phase 5 补充映射
+
+> Phase 5 在 `LONGHEIHEI/cpui-refactor` 上对 Phase 4 的 Apple/macOS HIG 界面做视觉与交互细节打磨，不重写既有架构、不改 Go/engine 逻辑、不改 IPC/写队列/文案键。不修改上方 Wails/Phase 1/Phase 2/Phase 2b/Phase 3/Phase 4 表格的历史状态，也不将缺少真实引擎/本地桌面/实机验证的项目升级为 `Verified`。
+
+| CPUI Phase 5 功能 | 对应功能/接口 | 主要实现 | 当前状态 | 验收方式 |
+| --- | --- | --- | --- | --- |
+| 标题栏/侧边栏外壳收敛 | 品牌/连接状态/写入指示/窗口与页面工具/侧栏导航/底部状态 | `main.rs` 移除标题栏重复页面名/图标，改为 `L` 品牌标记 + `LinkPilot` + 状态胶囊 + 30 px 图标按钮（`TITLE_BAR_BUTTON=30`）与 1×18 px 竖向 `chrome_hairline`；紧凑侧栏 214/58 px、胶囊选中、折叠态 `L`、底部圆点状态 | Implemented（单元测试 + 隔离截图） | `shell_and_pages_use_phase5_layout_helpers` 源码扫描与 104 张隔离窗口截图检查标题栏无重复页面名、工具/窗口控制对齐、侧栏折叠与底部状态正常 |
+| 统一页头与信息层级辅助 | 13 页页头/副标题/操作区/状态/元信息/通知/空态/指标 | `design.rs` `page_header_with`（28 px semibold 标题、13 px 副标题、30 px 右侧操作）、`status_dot`/`status_text`/`meta_pair`、扁平 `notice`/`alert_error`、纯图标 `empty_state`、轻量 `stat_tile`（24 px 数值、无信息图标）、`chrome_hairline`/`surface_stroke`、单层 `appearance_preview_card` | Implemented（单元测试 + 隔离截图） | 对比度测试（主文字 ≥7.0、次级 ≥4.5、克制危险 ≥4.5、禁用 ≥3.0）、分组圆角/无阴影/深色 hairline/无嵌套卡片源码扫描全部通过；13 页浅/深 × 中/英截图目视确认 |
+| 克制危险与中性禁用状态 | 工具栏危险操作、最终确认对话框、禁用按钮 | `design.rs` `danger_button_theme`（浅/暗色低饱和红底 + 可读红字）用于非最终确认危险操作，确认对话框保留 CPUI 实心危险；`disabled_button_theme` 统一中性半透明底 + `muted_foreground`（含 ghost/outline `foreground`） | Implemented（单元测试 + 隔离截图） | `toolbar_danger_is_restrained_and_confirmation_theme_stays_solid`、`disabled_buttons_use_uniform_neutral_fill_and_secondary_text` 通过；截图中“放弃更改”“取消探测”等禁用操作清晰为中性灰 |
+| 13 页层级与对齐细节 | 概览/连接/拦截/路由/规则集/诊断/健康/MTU/NAT/AI/设置/外观/关于 | 逐页统一页头操作、44/40 px 表格行/悬停、右侧分页、状态文本/元信息、健康预检状态网格与行内 WFP 修复、STUN 文本状态、防火墙状态行、AI 分组/编辑器、设置分组行、外观单层预览条 + 圆形色板、关于/更新/QR/Live2D 收敛 | Implemented（104 张截图） | 13 页 × 浅色中文/浅色英文/深色中文/深色英文 × 1280×820/940×620 共 104 张 `PrintWindow` 隔离截图，全部正常 `WM_CLOSE`、退出码 0、无残留；目视检查 940 窄窗换行/对齐无裁切 |
+| 测试、资源对比与文档 | 回归测试、release 构建、安全资源测量、报告/索引/矩阵 | `design.rs` 新增 WCAG 对比度、Phase 5 布局辅助扫描、紧凑操作令牌/详情辅助、默认按钮高度/无障碍、单层外观预览与概览断点源码扫描测试；`ui/scripts/measure-resources.ps1` 默认/壁纸各 3 次；`docs/cpui-phase5.md`、`docs/README.md`、`ui/README.md`、本矩阵 | Implemented（实测） | `cargo fmt --all -- --check`、`clippy --workspace --all-targets --locked --offline -- -D warnings`、测试（12 IPC 单元 + 10 集成 + 72 UI）与 release 构建通过；空闲 CPU 中位数均 0，UI WorkingSet 较 Phase 4 −0.11/−0.07 MiB、Private −0.13 MiB，无实质回退且无残留 |
+| 紧凑按钮组与长文本收纳 | 页头/表单/表格操作按钮、错误与长说明提示 | `design.rs` 移除 `.small()` 统一 32 px 按钮高度，`action_row`/`action_row_end` 8 px 间距横向组；`excerpt`/`info_tip`/`notice_with_detail`/`notice_auto`、短摘要 `alert_error` + selectable `详情` 弹出层；各页长解释/诊断/原始错误移入 tooltip/折叠面板/弹出层，图标按钮补 `aria_label`；`util::has_timestamp` 隐藏零时间戳，MTU 移除重复刷新按钮 | Implemented（单元测试 + 104 张隔离截图） | `compact_action_tokens_and_detail_helpers`、`ui_buttons_stay_default_height_with_accessible_icon_labels` 通过；1280×820 与 940×620 全矩阵目视确认按钮横向分组不退化单按钮逐行、页面无长段原始错误/环境变量提示；危险确认对话框文案保持完整 |
+| 第三轮核对打磨 | 概览/健康/外观/13 页文案精简、WFP 行内合并与无嵌套预览 | `pages.rs` 引擎仅一句短状态 + `详情`、状态说明折叠、调度草稿说明 `info_tip`；`pages_tools.rs` WFP 修复并入 TUN 预检分组底部行（短标签 + 管理员提示 + `info_tip` + 克制危险按钮），NAT 防火墙短提示 + `info_tip`；`design.rs` `appearance_preview_card` 改为单层控件/状态/色板样本条并删嵌套画布/常量，长预览说明/字体/圆角参数收进 `info_tip`/`预览详情`；`pages_prefs.rs` 移除长分组副标题，壁纸占位长句/`SHA-256`/路径与 DWM 原始诊断折叠或 tooltip 化 | Implemented（单元测试 + 104 张隔离截图 + 资源测量） | 新增 `appearance_preview_is_single_layer_with_collapsed_details`（UI 测试 71 通过），确认无 `Engine & connections` 嵌套卡片/嵌套背景画布/旧预览常量；104 张截图原位重跑 `DONE total=104 failed=0` 并抽查概览/健康/外观在 1280×820 与 940×620 生效；默认/壁纸资源测量各 3 次退出码 0、无残留、空闲 CPU 中位数 0 s，最终 UI 10,061,312 bytes / SHA-256 `79090d68…` |
+| 兼容性与安全边界 | 13 页/写队列/托盘/主题/语言/无障碍/安全约束 | 仅改 `appearance.rs`/`design.rs`/`main.rs`/`pages.rs`/`pages_tools.rs`/`pages_prefs.rs`/`util.rs` 及文档；CPUI `=0.4.0` 与 `ui/Cargo.lock` 未变；无新依赖、无 Go/engine/安装器/旧前端改动；未使用 CPUI 字体族 API | Implemented（回归测试） | 保留 13 页全部功能、94 IPC 方法/11 事件主题、写队列、事件刷新、托盘/单实例/`--silent`、键盘焦点/无障碍标签与 `LINKPILOT_UI_PAGE`/`DARK`/`LANG`；未执行真实引擎/网络/安装/服务/更新/RDP 变更 |
+| 第四轮概览等宽两列布局 | 概览 2×2/单列响应式布局与半宽精简 | `design.rs` 新增纯布局辅助 `overview_columns`（900 px 内容宽断点）、`overview_adapter_slider_width`、测试用 `overview_page_content_width` 及令牌；`pages.rs` `page_overview` 用 `ui.available_width()` + `ui.grid_cols(columns).w_fill().gap(12).items_stretch()` 与四个 `h_fill` 子分组实现 `引擎`/`调度与网卡` 一行、`托盘与关闭行为`/`运行环境` 一行的严格等宽等高 2×2（1280×820），940×620 按同序单列堆叠；引擎短警告 `引擎暂不可用。` + `详情`、核心状态移标题右侧、启动模式 160 px + 启停紧凑横向组、调度下拉 200 px、网卡滑块 112/180 px 自适应、权重值 28 px；`util.rs` 新增 `kv_compact`（96 px 标签）用于托盘/运行环境，既有 `kv` 不变 | Implemented（单元测试 + 104 张隔离截图 + 资源测量） | 新增 `overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940`（UI 测试 72 通过）验证 1280/940 内容宽 1021/681 px 的 2/1 列决策、滑块宽度、无固定宽+右侧填充与四面板源码顺序；104 张截图原位重跑 `DONE total=104 failed=0`，目视及像素测量确认 1280×820 两列严格 50/50、上下行等高（白底区域 y=240–471 与 486–719），940×620 单列同序无横向挤压；默认/壁纸资源测量各 3 次退出码 0、无残留、空闲 CPU 中位数 0 s，最终 UI 10,078,720 bytes / SHA-256 `99f1b8ab…` |
+
+补充说明：
+
+- 详细设计、逐页改动、资源对照表、截图位置、追加打磨（含第三轮核对：精简文案、无嵌套预览条、WFP 行内合并；第四轮：概览等宽 2×2/单列响应式布局）与剩余差距见 [`docs/cpui-phase5.md`](../cpui-phase5.md)。
+- 安全约束：本轮仅使用隔离临时目录、无引擎副本、只读快照、普通窗口 `WM_CLOSE` 与 `PrintWindow` 截图；未执行真实引擎/TUN/WFP/防火墙/路由/网卡/DNS/系统代理/网络服务/RDP 变更，未运行安装器/卸载器/真实服务注册或真实更新下载安装。
+- 已知差距：DWM Mica/Acrylic/Mica Alt 与真实壁纸合成最终观感、多 DPI/中文输入法/托盘/高对比度读屏交互、真实引擎数据填充页面与长时运行剖面仍待本地桌面/隔离实机人工验收；未在 GitHub Actions 实际运行；本轮未改 Go 源码，未重跑 Go 全量测试。
+
+## CPUI MCP-only 补充说明
+
+> 本节记录 CPUI 与 `desktop/internal/headless` 的 MCP-only 变更：移除内置 AI 助手/聊天/模型提供商/历史与 `ai.*` 方法，仅保留本机 MCP 服务与写入审批队列。不修改上方各阶段历史表格，实际迁移范围与验证结果以本节及 `docs/mcp-only.md` 为准。
+
+| 范围 | 变更 | 主要实现 | 当前状态 | 验收方式 |
+| --- | --- | --- | --- | --- |
+| CPUI 页面导航 | AI 助手页改为 MCP 服务页；仍为 13 页；侧边栏简写 `MCP 服务` / `MCP` | `ui/crates/linkpilot-ui/src/util.rs` `Page::Mcp`、`nav_label`、`LINKPILOT_UI_PAGE=mcp` 与旧别名 `ai`/`assistant`；`main.rs` 侧边栏/title bar 使用 `nav_label`；`design.rs` `page_group` 归类 | Implemented | `page_keys_round_trip`、源码扫描测试与隔离截图 |
+| MCP 页面 | 服务状态/只读徽标/URL/令牌/连接配置复制/端口+只读+启用停用紧凑表单；待审批写入列表、空态、加载/错误通知、详情折叠、允许/拒绝按钮 | `pages_tools.rs` `page_mcp`；`util.rs` `summarize_mcp_arguments`（≤96 字符）、`format_mcp_timestamp`；`main.rs` MCP 状态与操作分发 | Implemented | MCP 参数摘要/时间辅助测试、端口校验测试、MCP 状态表单测试、源码扫描禁止旧 AI 字符串；MCP 页面 1280×820/940×620 浅色中文与深色英文截图 |
+| 设置页与旧 AI 开关 | 移除 CPUI 设置页 AI 功能开关与 `ai_enabled` 草稿字段 | `pages_prefs.rs` 移除开关与提交字段；`main.rs` 草稿/差异/复制字段移除；`ui/README.md` 更新 | Implemented | 设置校验/差异/合并单测与设置页截图 |
+| 无头后端 MCP-only | 移除 `ai.*` 处理器与允许方法；新增 `mcp.status/enable/disable/pending/decide`；`AIService.MCPPending()` 与仅 MCP 来源审批元数据/稳定排序非空列表；旧 `ai_enabled=false` 不阻止 MCP；沿用现有 MCP 服务边界 | `desktop/internal/services/ai_service.go`、`ai_lifecycle.go`、`ai_mcp.go`；`desktop/internal/headless/handlers.go`、`server.go`；Go 单测更新 | Implemented | `gofmt`、`go vet ./internal/services ./internal/headless`、`go test ./internal/services ./internal/headless`；隔离临时目录/回环验证 |
+| Rust IPC / mock | 移除 `ai.*` 类型与方法；新增 MCP 类型与方法；`MCPPendingSnapshot` 兼容裸数组/包装对象/`null` | `linkpilot-ipc/src/{types.rs,client.rs,lib.rs}`、`bin/linkpilot-mock-backend.rs`、集成测试；`linkpilot-ui/src/models.rs` | Implemented | IPC 单测/集成测试与 UI 模型解码测试 |
+| 历史 Wails 范围 | 旧 Wails 前端、`desktop/main.go` 与遗留 `AIService` 聊天/提供方代码保持不变 | 仅 `docs/AI_ASSISTANT.md`、`docs/AI_FEATURE_SWITCH.md` 顶部加旧版说明链接至 `docs/mcp-only.md` | 未改动 | 文件对比与文档说明 |
+| 安全边界 | 不执行真实 TUN/路由/网卡/DNS/代理/WFP/RDP/服务/关机注销操作；仅临时目录、mock/fake、回环测试 | 测试与截图均使用隔离目录/无引擎路径 | Implemented | 本说明与 `docs/cpui-parity-audit.md` 记录 |
+
+## 指定域名走指定 DNS（后端与 IPC）补充说明
+
+> 本节记录“指定域名走指定 DNS”后端与 IPC 变更：`AppSettings.dns_domain_rules` 的模型/兼容性、TUN/DNS 配置生成、规则集 manifests 指纹与重启提示。不修改上方历史矩阵状态；CPUI 设置页 UI 编辑/校验/截图集成按边界排除，仍为待办。
+
+| 范围 | 变更 | 主要实现 | 当前状态 | 验收方式 |
+| --- | --- | --- | --- | --- |
+| 设置模型与兼容 | 新增 `dns_domain_rules`（`domain`/`server`，无 `enabled`）；默认空数组；旧配置缺字段为空；部分更新/旧全量写入保留/显式清空；迁移/回滚/归一化/校验；`cloneSettings` | `desktop/internal/services/settings.go`、`dns_domain_rules.go` | Implemented | Go 设置兼容/读写/非法规则拒绝/排序去重测试；headless snapshot/update 往返测试 |
+| 域名与服务器校验 | 小写/去空白与点/IDNA；普通域名匹配自身+子域、`*.`/`.` 仅子域、`.cn`/`cn` 后缀；同域后者覆盖保留首槽；标签数降序、普通优先后缀、稳定排序；IP/UDP/TCP/TLS/HTTPS-IP 服务器；拒绝域名上游/非法地址/端口等；64 条/253/63/512 限制 | `dns_domain_rules.go` | Implemented | `dns_domain_rules_test.go` 归一化/校验/去重/排序/指纹/绑定与排除测试 |
+| TUN/DNS 生成 | 每个唯一服务器稳定 `dns-rule-N`（复用 adapter 绑定/egress/路由排除）；规则顺序 FakeIP（始终 `protocol:["dns"]`）→ 域名规则 → pool；Redir-Host 返回真实指定解析且无 FakeIP；FakeIP 拦截仍 FakeIP、resolve 省略固定 server 按规则解析；pool/单 upstream 与 off/system 保持原行为 | `tun_config.go`、`dns_domain_rules.go` | Implemented | 48 组模式/策略/池/规则矩阵 bundled `sing-box check`；4 组回环 mock Redir-Host/FakeIP 行为测试 |
+| manifest 与重启提示 | manifest 记录规范化规则 SHA-256 指纹；规则变更报 `dns_domain_rules_changed`（优先于 `enable_fakeip`）；等价规则不误报；headless 路由变化键含 DNS 模式与域名规则 | `singbox_rules.go`、`routing.go`、`engine.go`、`desktop/internal/headless/events.go` | Implemented | `dns_domain_rules_restart_test.go`、路由快照重启测试、headless `routing.changed` 测试 |
+| Rust IPC / mock | 新增 `DnsDomainRule` 与 `AppSettings.dns_domain_rules`（缺失/`null` 默认空）；mock backend 默认/保留该字段；旧快照往返测试 | `ui/crates/linkpilot-ipc/src/{types.rs,lib.rs}`、`bin/linkpilot-mock-backend.rs`、`tests/client.rs` | Implemented（IPC 层） | `cargo fmt --all -- --check`、`cargo clippy -p linkpilot-ipc --all-targets --locked --offline -- -D warnings`、`cargo test -p linkpilot-ipc --locked --offline` |
+| CPUI 设置页 UI | 域名规则列表/输入校验/草稿/保存/截图矩阵 | `ui/crates/linkpilot-ui/**` 未修改 | Pending（任务边界排除） | 待 UI 集成后补 UI 单测与隔离截图/资源测量 |
+| 安全边界与文档 | 不执行真实 TUN/路由/网卡/DNS/WFP/服务/RDP 操作；仅临时目录、mock、回环与 bundled `sing-box check`；CPUI 仍 `=0.4.0`，无新依赖 | `docs/domain-specific-dns.md`、`docs/README.md`、`ui/README.md`、本矩阵 | Implemented（文档/离线验证） | 真实 TUN 下域名解析与分流待本地桌面/隔离实机人工验收 |

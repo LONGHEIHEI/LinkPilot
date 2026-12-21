@@ -9,7 +9,7 @@ import (
 
 func testTunService(t *testing.T, platform tunPlatformSnapshot) *TunService {
 	t.Helper()
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	adapters := []AdapterView{
 		{
@@ -25,7 +25,7 @@ func testTunService(t *testing.T, platform tunPlatformSnapshot) *TunService {
 		settings:        settings,
 		listAdapters:    func() ([]AdapterView, error) { return adapters, nil },
 		inspectPlatform: func(bool) tunPlatformSnapshot { return platform },
-		resolveEngine:   func() (string, error) { return filepath.Join(t.TempDir(), "hypomux-engine.exe"), nil },
+		resolveEngine:   func() (string, error) { return filepath.Join(t.TempDir(), "linkpilot-engine.exe"), nil },
 		resolveSingBox:  func() (string, error) { return filepath.Join(t.TempDir(), "sing-box.exe"), nil },
 		now:             func() time.Time { return time.Date(2026, 7, 31, 11, 0, 0, 0, time.UTC) },
 	}
@@ -268,17 +268,17 @@ func TestTunPreflightAllowsCoreToRecoverOwnedStaleTun(t *testing.T) {
 	service := testTunService(t, tunPlatformSnapshot{
 		PrivilegeBrokerAvailable: true,
 		WFPReady:                 true,
-		DefaultRouteAliases:      []string{"HypoMux-Tun"},
+		DefaultRouteAliases:      []string{"LinkPilot-Tun"},
 	})
 	snapshot, err := service.Preflight([]string{"ethernet"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !snapshot.Ready || !hasTunIssue(snapshot, "stale_hypomux_tun") {
+	if !snapshot.Ready || !hasTunIssue(snapshot, "stale_linkpilot_tun") {
 		t.Fatalf("owned stale TUN should be recoverable by Core: %+v", snapshot)
 	}
 	for _, issue := range snapshot.Issues {
-		if issue.Code == "stale_hypomux_tun" && issue.Level != "warning" {
+		if issue.Code == "stale_linkpilot_tun" && issue.Level != "warning" {
 			t.Fatalf("owned stale TUN must warn without blocking: %+v", issue)
 		}
 	}

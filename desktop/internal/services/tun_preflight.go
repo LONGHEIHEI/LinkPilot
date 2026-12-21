@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/engineclient"
 )
 
 type TunPreflightIssue struct {
@@ -123,7 +123,7 @@ func (s *TunService) evaluateSelected(selected []AdapterView, reusableForStartup
 	platform := s.inspectPlatform(settings.StrictRoute && !rememberedWFPFailure)
 	if settings.StrictRoute && rememberedWFPFailure {
 		platform.WFPReady = false
-		platform.WFPDetail = "此设备已有匹配当前 Windows 与 HypoMux 版本的 WFP 失败记录"
+		platform.WFPDetail = "此设备已有匹配当前 Windows 与 LinkPilot 版本的 WFP 失败记录"
 		if strings.TrimSpace(rememberedWFPDetail) != "" {
 			platform.WFPDetail += "：" + rememberedWFPDetail
 		}
@@ -161,7 +161,7 @@ func (s *TunService) evaluateSelected(selected []AdapterView, reusableForStartup
 	}
 	if !snapshot.EngineAvailable {
 		snapshot.Issues = append(snapshot.Issues, tunBlocker(
-			"engine_missing", "聚合核心不可用", errorDetail(engineErr, "未找到 hypomux-engine.exe"),
+			"engine_missing", "聚合核心不可用", errorDetail(engineErr, "未找到 linkpilot-engine.exe"),
 		))
 	}
 	if !snapshot.SingBoxAvailable {
@@ -191,16 +191,16 @@ func (s *TunService) evaluateSelected(selected []AdapterView, reusableForStartup
 		if clean == "" {
 			continue
 		}
-		if strings.EqualFold(clean, "HypoMux-Tun") {
+		if strings.EqualFold(clean, "LinkPilot-Tun") {
 			snapshot.Issues = append(snapshot.Issues, tunWarning(
-				"stale_hypomux_tun", "检测到 HypoMux TUN 残留",
-				"系统仍存在由 HypoMux-Tun 接管的默认路由；启动时将由高权限聚合核心精确清理并确认设备消失，清理失败则不会继续接管网络。",
+				"stale_linkpilot_tun", "检测到 LinkPilot TUN 残留",
+				"系统仍存在由 LinkPilot-Tun 接管的默认路由；启动时将由高权限聚合核心精确清理并确认设备消失，清理失败则不会继续接管网络。",
 			))
 		} else if snapshot.ForeignTUN == "" {
 			snapshot.ForeignTUN = clean
 			snapshot.Issues = append(snapshot.Issues, tunWarning(
 				"foreign_tun", "第三方虚拟隧道正在接管大范围网络路由",
-				fmt.Sprintf("检测到 %s。路由重叠不代表一定无法共存，仍可继续启动；若实际无法联网，可停止 HypoMux 或调整对应隧道的路由。", clean),
+				fmt.Sprintf("检测到 %s。路由重叠不代表一定无法共存，仍可继续启动；若实际无法联网，可停止 LinkPilot 或调整对应隧道的路由。", clean),
 			))
 		}
 	}
@@ -221,7 +221,7 @@ func (s *TunService) evaluateSelected(selected []AdapterView, reusableForStartup
 	if settings.StrictRoute && !platform.WFPReady {
 		detail := "WFP 只读预检未通过；用户偏好保持开启，但本次应仅使用兼容 TUN，不能把降级结果写回为用户偏好。"
 		if rememberedWFPFailure {
-			detail = platform.WFPDetail + "；本次直接使用兼容 TUN。点击“重新检测并修复”或升级 Windows/HypoMux 后会重新尝试。"
+			detail = platform.WFPDetail + "；本次直接使用兼容 TUN。点击“重新检测并修复”或升级 Windows/LinkPilot 后会重新尝试。"
 		}
 		snapshot.Issues = append(snapshot.Issues, tunWarning(
 			"wfp_compatibility",
@@ -375,10 +375,10 @@ func primaryGateway(value string) string {
 }
 
 func cloneTunPreflight(value TunPreflightSnapshot) TunPreflightSnapshot {
-	value.SelectedAdapterIDs = append([]string(nil), value.SelectedAdapterIDs...)
-	value.SharedGatewayRisks = append([]string(nil), value.SharedGatewayRisks...)
-	value.NetworkRisks = append([]string(nil), value.NetworkRisks...)
-	value.Issues = append([]TunPreflightIssue(nil), value.Issues...)
+	value.SelectedAdapterIDs = append(make([]string, 0, len(value.SelectedAdapterIDs)), value.SelectedAdapterIDs...)
+	value.SharedGatewayRisks = append(make([]string, 0, len(value.SharedGatewayRisks)), value.SharedGatewayRisks...)
+	value.NetworkRisks = append(make([]string, 0, len(value.NetworkRisks)), value.NetworkRisks...)
+	value.Issues = append(make([]TunPreflightIssue, 0, len(value.Issues)), value.Issues...)
 	return value
 }
 

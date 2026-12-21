@@ -52,7 +52,7 @@ func TestBundledSingBoxRoutingAndHotReload(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			directory := t.TempDir()
-			t.Setenv("HYPOMUX_DATA_DIR", directory)
+			t.Setenv("LINKPILOT_DATA_DIR", directory)
 			compat := compatibilityPlan{}
 			if tc.compat {
 				compat.ProcessNames = []string{filepath.Base(os.Args[0])}

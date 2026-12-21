@@ -177,14 +177,14 @@ export function AboutPage() {
     <main className="about-page">
       <PageHeader
         kicker={text("开源多链路加速器", "Open-source multi-link accelerator")}
-        title={text("关于 HypoMux", "About HypoMux")}
+        title={text("关于 LinkPilot", "About LinkPilot")}
         description={t("about_intro")}
       />
 
       <div className="about-layout">
         <GlassSurface className="about-product">
           <div className="about-brand">
-            <Image src="/support/icon.ico" alt={text("HypoMux 图标", "HypoMux icon")} className="about-app-icon" />
+            <Image src="/support/icon.ico" alt={text("LinkPilot 图标", "LinkPilot icon")} className="about-app-icon" />
             <div>
               <h2>{productInfo.name}</h2>
               <strong>{text("当前版本", "Current version")}: v{productInfo.version}</strong>
@@ -219,12 +219,12 @@ export function AboutPage() {
               <Link onClick={() => desktopPlatform.openURL("https://signpath.io/")}>SignPath.io</Link>
               {text(" 免费提供，证书由 ", "; the certificate is issued by ")}
               <Link onClick={() => desktopPlatform.openURL("https://signpath.org/")}>SignPath Foundation</Link>
-              {text(" 颁发。感谢他们对 HypoMux 与开源软件的支持。", ". Thank you for supporting HypoMux and open-source software.")}
+              {text(" 颁发。感谢他们对 LinkPilot 与开源软件的支持。", ". Thank you for supporting LinkPilot and open-source software.")}
             </p>
             <p>
               {text(
-                "HypoMux 的官方 Windows 发布版本均由此仓库的 GitHub Actions 构建，并提交至 SignPath 进行代码签名。请仅从官方 GitHub Releases 或 CNB Release 页面下载安装包，并确认已签名版本的发布者显示为 SignPath Foundation。",
-                "Official HypoMux Windows releases are built by this repository's GitHub Actions and submitted to SignPath for code signing. Download installers only from the official GitHub Releases or CNB Release page and verify that the signed publisher is SignPath Foundation.",
+                "LinkPilot 的官方 Windows 发布版本均由此仓库的 GitHub Actions 构建，并提交至 SignPath 进行代码签名。请仅从官方 GitHub Releases 或 CNB Release 页面下载安装包，并确认已签名版本的发布者显示为 SignPath Foundation。",
+                "Official LinkPilot Windows releases are built by this repository's GitHub Actions and submitted to SignPath for code signing. Download installers only from the official GitHub Releases or CNB Release page and verify that the signed publisher is SignPath Foundation.",
               )}
             </p>
           </div>

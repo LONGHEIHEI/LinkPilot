@@ -25,8 +25,14 @@ func TestReleaseVersionOrderingAndWindowsMapping(t *testing.T) {
 			t.Fatalf("wrong order at %s", input)
 		}
 		previous = key
-		if (v.Channel() == "update-channel-preview") != v.Prerelease() {
+		if (v.Channel() == "linkpilot-update-channel-preview") != v.Prerelease() {
 			t.Fatalf("channel: %s", input)
+		}
+		stable := v
+		stable.Stage = ""
+		stable.Sequence = 0
+		if stable.Channel() != "linkpilot-update-channel" {
+			t.Fatalf("stable channel: %s", stable.Channel())
 		}
 	}
 	for input, want := range map[string]string{"2.7.0-beta.1": "2.7.0.1", "2.7.0-beta.29999": "2.7.0.29999", "2.7.0-rc.1": "2.7.0.30001", "2.7.0-rc.29999": "2.7.0.59999", "2.7.0": "2.7.0.65535"} {

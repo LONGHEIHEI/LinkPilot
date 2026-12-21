@@ -5,19 +5,19 @@ package platform
 import "testing"
 
 func TestAutostartCommandQuotesCustomInstallPath(t *testing.T) {
-	executable := `D:\My Apps\HypoMux 测试\hypomux.exe`
-	want := `"D:\My Apps\HypoMux 测试\hypomux.exe" --silent`
+	executable := `D:\My Apps\LinkPilot 测试\linkpilot.exe`
+	want := `"D:\My Apps\LinkPilot 测试\linkpilot.exe" --silent`
 	if got := autostartCommand(executable); got != want {
 		t.Fatalf("autostart command = %q, want %q", got, want)
 	}
 }
 
 func TestAutostartCommandRejectsStaleInstallPath(t *testing.T) {
-	current := `D:\Current\hypomux.exe`
-	if autostartCommandMatches(`"C:\Old\hypomux.exe" --silent`, current) {
+	current := `D:\Current\linkpilot.exe`
+	if autostartCommandMatches(`"C:\Old\linkpilot.exe" --silent`, current) {
 		t.Fatal("a Run entry pointing at a removed installation was reported enabled")
 	}
-	if !autostartCommandMatches(`"d:\current\HYPOMUX.EXE" --silent`, current) {
+	if !autostartCommandMatches(`"d:\current\LINKPILOT.EXE" --silent`, current) {
 		t.Fatal("Windows path casing should not change autostart state")
 	}
 }
@@ -31,5 +31,23 @@ func TestStartupApprovalDisabledState(t *testing.T) {
 	}
 	if !startupApprovalAllows(nil) {
 		t.Fatal("missing Task Manager approval should default to enabled")
+	}
+}
+
+func TestAutostartValuesCoverCanonicalAndLegacy(t *testing.T) {
+	got := map[string]bool{}
+	for _, name := range autostartValueNames {
+		got[name] = true
+	}
+	for _, want := range []string{"LinkPilot", "HypoMux"} {
+		if !got[want] {
+			t.Fatalf("autostart cleanup values %q are missing %q", autostartValueNames, want)
+		}
+	}
+	if autostartValueName != "LinkPilot" {
+		t.Fatalf("canonical autostart value = %q, want LinkPilot", autostartValueName)
+	}
+	if len(autostartValueNames) != 2 {
+		t.Fatalf("unexpected autostart cleanup values: %q", autostartValueNames)
 	}
 }

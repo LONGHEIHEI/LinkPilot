@@ -57,7 +57,7 @@ func TestRoutingOutboundsRejectUnselectedAdapter(t *testing.T) {
 
 func TestParseRoutingBackupV1AndLegacyList(t *testing.T) {
 	for name, payload := range map[string]string{
-		"v1":     `{"format":"hypomux-routing-rules","version":1,"rules":[{"match_type":"domain","domain":["Example.COM"],"outbound":"direct"}]}`,
+		"v1":     `{"format":"linkpilot-routing-rules","version":1,"rules":[{"match_type":"domain","domain":["Example.COM"],"outbound":"direct"}]}`,
 		"legacy": `[{"process_name":["steam.exe"],"outbound":"aggregation"}]`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -86,7 +86,7 @@ func TestRejectInvalidRulesWithoutPartialSave(t *testing.T) {
 }
 
 func TestPreviewRoutingBatchClassifiesNormalizedValues(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	service := NewRoutingRuleService(settings, NewAdapterService(settings), nil)
 	preview, err := service.PreviewBatch(
@@ -128,7 +128,7 @@ func TestPreviewRoutingBatchClassifiesNormalizedValues(t *testing.T) {
 }
 
 func TestPreviewRoutingBatchRejectsOversizedInput(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	service := NewRoutingRuleService(settings, NewAdapterService(settings), nil)
 	values := make([]string, RoutingBatchMaxValues+1)
@@ -138,7 +138,7 @@ func TestPreviewRoutingBatchRejectsOversizedInput(t *testing.T) {
 }
 
 func TestRoutingPreferencesRoundTripAndDisabledOutbound(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	service := NewRoutingRuleService(settings, NewAdapterService(settings), nil)
 	rules, err := parseRoutingRulesJSON([]byte(`[{"match_type":"process","value":"old.exe","outbound":"nic_missing","disabled":true,"priority":80},{"match_type":"ip","value":"192.0.2.1","outbound":"direct","priority":90}]`))
@@ -183,7 +183,7 @@ func TestRoutingPreferenceValidation(t *testing.T) {
 }
 
 func TestSaveRoutingOrderPersistsWithEmptyListAndAppliesToNewRules(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	service := NewRoutingRuleService(settings, NewAdapterService(settings), nil)
 	order := []string{MatchIP, MatchDomain, MatchProcess}

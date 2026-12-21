@@ -33,18 +33,18 @@ func systemRuleSetProxy() *url.URL {
 	})
 }
 
-// resolveSystemRuleSetProxy looks through HypoMux's own takeover: its local
+// resolveSystemRuleSetProxy looks through LinkPilot's own takeover: its local
 // proxy egresses on the same blocked network, so the proxy the user had before
 // the takeover, still running beside us, is the one that can reach the source.
 func resolveSystemRuleSetProxy(current proxyRegistryValues, original func() (proxyRegistryValues, bool)) *url.URL {
 	if !current.HasEnable || current.Enable == 0 || !current.HasServer {
 		return nil
 	}
-	if !hypoMuxProxyServerPattern.MatchString(current.Server) {
+	if !linkpilotProxyServerPattern.MatchString(current.Server) {
 		return parseSystemProxyServer(current.Server)
 	}
 	previous, ok := original()
-	if !ok || !previous.HasEnable || previous.Enable == 0 || !previous.HasServer || hypoMuxProxyServerPattern.MatchString(previous.Server) {
+	if !ok || !previous.HasEnable || previous.Enable == 0 || !previous.HasServer || linkpilotProxyServerPattern.MatchString(previous.Server) {
 		return nil
 	}
 	return parseSystemProxyServer(previous.Server)

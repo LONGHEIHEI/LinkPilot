@@ -1,18 +1,18 @@
 // Chain mode lets a Clash/Mihomo client keep the Windows system proxy, its TUN
-// and its rules while HypoMux only carries the client's node connections. Each
+// and its rules while LinkPilot only carries the client's node connections. Each
 // node gets `dialer-proxy` pointing at a hidden fallback group whose first
-// member is HypoMux's local SOCKS5 port, so per-connection NIC aggregation
+// member is LinkPilot's local SOCKS5 port, so per-connection NIC aggregation
 // applies to proxy traffic and neither app competes for system settings. The
-// group falls back to DIRECT while HypoMux is stopped, so the client keeps
+// group falls back to DIRECT while LinkPilot is stopped, so the client keeps
 // working without editing its configuration again.
 
-export const CHAIN_PROXY_NAME = "HypoMux";
-export const CHAIN_GROUP_NAME = "HypoMux-Egress";
+export const CHAIN_PROXY_NAME = "LinkPilot";
+export const CHAIN_GROUP_NAME = "LinkPilot-Egress";
 // Microsoft NCSI is reachable in every region and answers 200 with a tiny body.
 export const CHAIN_HEALTH_URL = "http://www.msftconnecttest.com/connecttest.txt";
-// HypoMux's own sockets are already bound to physical NICs; these rules only
+// LinkPilot's own sockets are already bound to physical NICs; these rules only
 // keep a third-party TUN from looping them back into the chain.
-export const CHAIN_BYPASS_PROCESSES = ["hypomux-engine.exe", "HypoMux.exe"];
+export const CHAIN_BYPASS_PROCESSES = ["linkpilot-engine.exe", "LinkPilot.exe"];
 // When direct traffic is aggregated too, local destinations must stay truly
 // direct: the engine dials through a scheduled NIC, which cannot reach a LAN
 // that sits behind a different adapter.
@@ -23,13 +23,13 @@ export const CHAIN_LOCAL_RULES = [
 ].map((rule) => `${rule},DIRECT,no-resolve`).concat("DOMAIN-SUFFIX,local,DIRECT");
 
 export function buildMihomoChainScript(socksPort: number, aggregateDirect = true): string {
-  return `// HypoMux 多网卡链式出口 · HypoMux multi-NIC chain egress
+  return `// LinkPilot 多网卡链式出口 · LinkPilot multi-NIC chain egress
 // 适用于 Clash Verge Rev / Clash Nyanpasu / Mihomo Party 等 Mihomo 内核客户端的全局扩展脚本。
-// HypoMux 停止时自动回落直连，无需改回配置。
-const HYPOMUX_PROXY = ${JSON.stringify(CHAIN_PROXY_NAME)};
-const HYPOMUX_GROUP = ${JSON.stringify(CHAIN_GROUP_NAME)};
-const HYPOMUX_PORT = ${socksPort};
-// 为 true 时，规则里的直连流量也经 HypoMux 分到多张网卡；局域网地址与按进程、来源、入站指定的直连保持不变。
+// LinkPilot 停止时自动回落直连，无需改回配置。
+const LINKPILOT_PROXY = ${JSON.stringify(CHAIN_PROXY_NAME)};
+const LINKPILOT_GROUP = ${JSON.stringify(CHAIN_GROUP_NAME)};
+const LINKPILOT_PORT = ${socksPort};
+// 为 true 时，规则里的直连流量也经 LinkPilot 分到多张网卡；局域网地址与按进程、来源、入站指定的直连保持不变。
 const AGGREGATE_DIRECT = ${aggregateDirect};
 const SKIP_TYPES = ["direct", "reject", "reject-drop", "pass", "dns", "compatible"];
 // 这些规则是用户对某个程序、设备或入站的明确指定，命中 DIRECT 时保持真正直连。
@@ -65,20 +65,20 @@ function rewriteDirect(rule) {
   const target = type === "MATCH" ? 1 : 2;
   if (parts.length <= target || parts[target].trim().toUpperCase() !== "DIRECT") return rule;
   if (KEEP_DIRECT_TYPES.includes(type) || (type !== "MATCH" && LOCAL_PAYLOADS.includes(parts[1].trim().toUpperCase()))) return rule;
-  parts[target] = HYPOMUX_GROUP;
+  parts[target] = LINKPILOT_GROUP;
   return parts.join(",");
 }
 
 function main(config) {
-  const reserved = [HYPOMUX_PROXY, HYPOMUX_GROUP];
+  const reserved = [LINKPILOT_PROXY, LINKPILOT_GROUP];
   const proxies = (Array.isArray(config.proxies) ? config.proxies : [])
     .filter((proxy) => proxy && !reserved.includes(proxy.name));
   for (const proxy of proxies) {
     // 已有 dialer-proxy 的节点是用户自建链路的后一跳，只给第一跳加前置。
     if (SKIP_TYPES.includes(String(proxy.type || "").toLowerCase()) || proxy["dialer-proxy"]) continue;
-    proxy["dialer-proxy"] = HYPOMUX_GROUP;
+    proxy["dialer-proxy"] = LINKPILOT_GROUP;
   }
-  proxies.push({ name: HYPOMUX_PROXY, type: "socks5", server: "127.0.0.1", port: HYPOMUX_PORT, udp: true });
+  proxies.push({ name: LINKPILOT_PROXY, type: "socks5", server: "127.0.0.1", port: LINKPILOT_PORT, udp: true });
   config.proxies = proxies;
 
   const providers = config["proxy-providers"];
@@ -86,7 +86,7 @@ function main(config) {
     for (const provider of Object.values(providers)) {
       if (!provider || typeof provider !== "object") continue;
       const override = provider.override && typeof provider.override === "object" ? provider.override : {};
-      if (!override["dialer-proxy"]) override["dialer-proxy"] = HYPOMUX_GROUP;
+      if (!override["dialer-proxy"]) override["dialer-proxy"] = LINKPILOT_GROUP;
       provider.override = override;
     }
   }
@@ -97,14 +97,14 @@ function main(config) {
     for (const group of groups) {
       const members = Array.isArray(group.proxies) ? group.proxies : [];
       const direct = members.indexOf("DIRECT");
-      if (direct < 0 || members.includes(HYPOMUX_GROUP)) continue;
+      if (direct < 0 || members.includes(LINKPILOT_GROUP)) continue;
       // 手选分组只新增选项，不改用户已选中的 DIRECT；自动测速/回退类分组直接替换。
-      if (String(group.type || "").toLowerCase() === "select") members.splice(direct, 0, HYPOMUX_GROUP);
-      else members[direct] = HYPOMUX_GROUP;
+      if (String(group.type || "").toLowerCase() === "select") members.splice(direct, 0, LINKPILOT_GROUP);
+      else members[direct] = LINKPILOT_GROUP;
     }
   }
   groups.push({
-    name: HYPOMUX_GROUP, type: "fallback", proxies: [HYPOMUX_PROXY, "DIRECT"],
+    name: LINKPILOT_GROUP, type: "fallback", proxies: [LINKPILOT_PROXY, "DIRECT"],
     url: ${JSON.stringify(CHAIN_HEALTH_URL)}, "expected-status": 200,
     interval: 30, timeout: 3000, lazy: false, hidden: true,
   });
@@ -126,7 +126,7 @@ function main(config) {
 }
 
 // sing-box has no priority-fallback group, so its nodes detour straight to the
-// SOCKS5 port and need HypoMux running. The snippet is plain JSON because
+// SOCKS5 port and need LinkPilot running. The snippet is plain JSON because
 // sing-box rejects comments and unknown fields; the dialog carries the steps.
 export function buildSingBoxChainJSON(socksPort: number): string {
   return `${JSON.stringify({
@@ -135,7 +135,7 @@ export function buildSingBoxChainJSON(socksPort: number): string {
 }
 
 export function buildMihomoChainYAML(socksPort: number): string {
-  return `# HypoMux 多网卡链式出口 · 合并到 Mihomo / Clash Meta 配置
+  return `# LinkPilot 多网卡链式出口 · 合并到 Mihomo / Clash Meta 配置
 proxies:
   - name: ${CHAIN_PROXY_NAME}
     type: socks5

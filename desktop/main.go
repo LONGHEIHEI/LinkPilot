@@ -13,11 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
-	desktopplatform "github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform/wails"
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/startup"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/engineclient"
+	desktopplatform "github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform/wails"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/services"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/startup"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -43,7 +43,7 @@ func main() {
 	}
 	if hasArgument(os.Args[1:], "--recover-network") {
 		if err := services.RecoverSystemProxy(); err != nil {
-			log.Printf("recover HypoMux system proxy: %v", err)
+			log.Printf("recover LinkPilot system proxy: %v", err)
 			os.Exit(1)
 		}
 		return
@@ -63,6 +63,9 @@ func main() {
 		desktopplatform.ShowWebView2MissingMessage()
 		return
 	}
+	// First-run copy of legacy HypoMux user data into missing LinkPilot
+	// directories. Errors are logged only and never block startup.
+	services.PrepareLegacyUserData(log.Printf)
 	var mainWindow application.Window
 	var desktopHost *wails.DesktopHost
 	startSilent := hasArgument(os.Args[1:], "--silent")
@@ -70,8 +73,8 @@ func main() {
 	appearanceBackground := services.NewAppearanceBackgroundHandler(appearanceService)
 	frontendAssets := application.AssetFileServerFS(assets)
 	app := application.New(application.Options{
-		Name:        "HypoMux",
-		Description: "HypoMux",
+		Name:        "LinkPilot",
+		Description: "LinkPilot",
 		Icon:        trayIcon,
 		Assets: application.AssetOptions{
 			Handler: http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
@@ -86,7 +89,7 @@ func main() {
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
 		SingleInstance: &application.SingleInstanceOptions{
-			UniqueID: "io.hypomux.desktop",
+			UniqueID: "io.linkpilot.desktop",
 			OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
 				for _, argument := range data.Args {
 					if argument == "--silent" {
@@ -106,7 +109,7 @@ func main() {
 
 	mainWindow = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:            "main",
-		Title:           "HypoMux",
+		Title:           "LinkPilot",
 		Width:           wails.MainWindowWidth,
 		Height:          wails.MainWindowHeight,
 		MinWidth:        wails.MainWindowMinWidth,
@@ -131,9 +134,9 @@ func main() {
 	settingsService := services.NewSettingsService()
 	if err := settingsService.StartupError(); err != nil {
 		desktopplatform.ShowErrorMessage(
-			"HypoMux - 配置加载失败",
+			"LinkPilot - 配置加载失败",
 			fmt.Sprintf(
-				"无法安全加载设置文件：\n%s\n\n%v\n\n为避免覆盖现有配置，HypoMux 已停止启动。请备份并修复或重命名该文件后重试。",
+				"无法安全加载设置文件：\n%s\n\n%v\n\n为避免覆盖现有配置，LinkPilot 已停止启动。请备份并修复或重命名该文件后重试。",
 				settingsService.StartupErrorPath(),
 				err,
 			),
@@ -172,18 +175,6 @@ func main() {
 	updaterService := services.NewUpdaterServiceWithSettings(settingsService, desktop.Quit)
 	diagnosticsService = services.NewDiagnosticsService(
 		settingsService, adapterService, desktop, supportLogs,
-		func() error {
-			snapshot, err := engineService.Snapshot()
-			if err != nil {
-				return nil
-			}
-			switch snapshot.Phase {
-			case "starting", "running", "degraded", "stopping":
-				return fmt.Errorf("请先停止聚合再进行 NAT 类型检测；聚合运行时无法保证检测流量直连所选物理网卡")
-			default:
-				return nil
-			}
-		},
 	)
 	routingService := services.NewRoutingRuleService(settingsService, adapterService, desktop)
 	ruleSetService := services.NewRuleSetService(settingsService, adapterService)
@@ -232,7 +223,7 @@ func main() {
 						desktop.SetEngineTrayStatus,
 					); err != nil {
 						if !errors.Is(err, context.Canceled) {
-							log.Printf("auto-start HypoMux acceleration: %v", err)
+							log.Printf("auto-start LinkPilot acceleration: %v", err)
 							supportLogs.RecordEvent("auto_start", "failed", map[string]any{"reason": err.Error()})
 						}
 					}

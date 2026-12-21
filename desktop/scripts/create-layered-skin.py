@@ -48,7 +48,7 @@ assets={'body.png':png(256,256,body),'eyes.png':png(70,24,eyes),'mouth.png':png(
 # Composite the same vector primitives for the static library thumbnail.
 def shifted(shapes,ox,oy): return [(lambda x,y,f=f: f(x-ox,y-oy),color) for f,color in shapes]
 assets['preview.png']=png(256,256,body+shifted(eyes,93,129)+shifted(mouth,112,156)+shifted(node,118,74))
-manifest={'schemaVersion':3,'id':'org.hypomux.layered','name':'小 Mux · 分层动态','author':'HypoMux','version':'1.0.0',
+manifest={'schemaVersion':3,'id':'org.linkpilot.layered','name':'小 Mux · 分层动态','author':'LinkPilot','version':'1.0.0',
  'canvas':{'width':256,'height':256},'anchor':{'x':.5,'y':.84},'preview':'preview.png','states':{'idle':{'type':'image','src':'preview.png'}},
  'layered':{'layers':[
   {'id':'body','src':'body.png','role':'body'},

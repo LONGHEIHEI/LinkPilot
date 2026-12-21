@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/engineclient"
 )
 
 func startTestRuntimeBindingMonitor(t *testing.T, service *EngineService) (tick, stop func()) {

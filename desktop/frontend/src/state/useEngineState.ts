@@ -111,7 +111,7 @@ const previewTunPreflight = (selected: AdapterView[]): TunPreflightSnapshot => {
       code: "foreign_tun",
       level: "warning",
       title: "第三方虚拟隧道正在接管默认路由",
-      detail: "检测到 Clash。路由重叠不代表一定无法共存，仍可继续启动；若实际无法联网，请停止 HypoMux 或调整隧道路由。",
+      detail: "检测到 Clash。路由重叠不代表一定无法共存，仍可继续启动；若实际无法联网，请停止 LinkPilot 或调整隧道路由。",
     }] : []),
     ...(selected.length > 1 ? [{
       code: "shared_lan_gateway",
@@ -369,8 +369,8 @@ export function useEngineState(
     const changed = () => {
       if (!operationActive.current && !adapterSaveQueue.isPending()) void load();
     };
-    window.addEventListener("hypomux:ai-changed", changed);
-    return () => window.removeEventListener("hypomux:ai-changed", changed);
+    window.addEventListener("linkpilot:ai-changed", changed);
+    return () => window.removeEventListener("linkpilot:ai-changed", changed);
   }, [load]);
 
   useEffect(() => {

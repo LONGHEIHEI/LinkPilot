@@ -55,7 +55,7 @@ describe("ProxyChainDialog", () => {
     expect(props.onEnableChainMode).toHaveBeenCalledTimes(1);
 
     const code = screen.getByLabelText("联动配置") as HTMLTextAreaElement;
-    expect(code.value).toContain("const HYPOMUX_PORT = 12800;");
+    expect(code.value).toContain("const LINKPILOT_PORT = 12800;");
     fireEvent.click(screen.getByRole("button", { name: "复制配置" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(code.value));
     expect(await screen.findByText("已复制到剪贴板。")).toBeTruthy();
@@ -71,7 +71,7 @@ describe("ProxyChainDialog", () => {
     expect((screen.getByLabelText("联动配置") as HTMLTextAreaElement).value).toContain("\"server_port\": 12800");
   });
 
-  it("shows when a proxy client is leaving through HypoMux", async () => {
+  it("shows when a proxy client is leaving through LinkPilot", async () => {
     vi.mocked(appServices.engine.connections).mockResolvedValueOnce({
       phase: "running", mode: "proxy", sampled_at: "", connections: [
         { id: 1, process: "verge-mihomo.exe", protocol: "socks5", adapter: "WLAN", outbound: "aggregation", started_at: "", bytes_up: 0, bytes_down: 0 },
@@ -80,7 +80,7 @@ describe("ProxyChainDialog", () => {
     } as any);
     renderDialog();
 
-    expect(await screen.findByText("联动已生效：verge-mihomo.exe 有 2 条连接正经 HypoMux 出站，分布在 WLAN、以太网。")).toBeTruthy();
+    expect(await screen.findByText("联动已生效：verge-mihomo.exe 有 2 条连接正经 LinkPilot 出站，分布在 WLAN、以太网。")).toBeTruthy();
   });
 
   it("can generate the script without aggregating direct traffic", () => {

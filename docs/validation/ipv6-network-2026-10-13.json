@@ -342,7 +342,7 @@
     },
     "go_vet_internal_services": "passed",
     "desktop_build": "passed",
-    "local_build": ".go-cache-local/ipv6-20261013-followup/HypoMux-fixed.exe",
+    "local_build": ".go-cache-local/ipv6-20261013-followup/LinkPilot-fixed.exe",
     "local_build_sha256": "dbb0a35728d01cb7ac9ea085243152ac7cce0bfcf46456634fe5072d2de26687",
     "deployment": "Built locally; installed application has not been replaced."
   },
@@ -366,7 +366,7 @@
         "errors": []
       },
       "final_state_evidence": ".go-cache-local/ipv6-20261013-followup/dns-window-final-policy.json",
-      "condition": "Keeping Mihomo strict-route=true intentionally restores its port-53 block. HypoMux does not delete or override the other application's policy."
+      "condition": "Keeping Mihomo strict-route=true intentionally restores its port-53 block. LinkPilot does not delete or override the other application's policy."
     },
     "native_network_dns64": {
       "status": "no_advertised_prefix_in_current_network",

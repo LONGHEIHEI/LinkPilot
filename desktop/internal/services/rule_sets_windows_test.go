@@ -13,7 +13,7 @@ import (
 // never nests a rule_set predicate (sing-box rejects rule-set recursion), and
 // that a subscribed list and a manual exception resolve in the intended order.
 func TestTunConfigWithExternalRuleSetPassesBundledSingBoxCheck(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	endpoints := map[string]string{
 		"nic_ethernet": "127.0.0.1:19101",
 		"nic_wifi":     "127.0.0.1:19102",
@@ -63,7 +63,7 @@ func TestTunConfigWithExternalRuleSetPassesBundledSingBoxCheck(t *testing.T) {
 // of the invariant: a configured list that has never been fetched must leave no
 // reference behind, so the engine can still start.
 func TestTunConfigWithoutPublishedRuleSetFileStillPassesCheck(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	endpoints := map[string]string{
 		"nic_ethernet": "127.0.0.1:19111",
 		"nic_wifi":     "127.0.0.1:19112",
@@ -92,7 +92,7 @@ func TestTunConfigWithoutPublishedRuleSetFileStillPassesCheck(t *testing.T) {
 }
 
 func TestExternalRulesKeepPinnedRoutingCorrectAcrossEdits(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	high := RuleSet{ID: "high", Name: "High", URL: "https://example.com/high", Outbound: "direct", Priority: 80}
 	low := RuleSet{ID: "low", Name: "Low", URL: "https://example.com/low", Outbound: "aggregation", Priority: 20}
 	for _, set := range []RuleSet{high, low} {
@@ -145,7 +145,7 @@ func TestExternalRulesKeepPinnedRoutingCorrectAcrossEdits(t *testing.T) {
 }
 
 func TestExternalRejectUsesRejectAction(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	set := RuleSet{ID: "block", Name: "Block", URL: "https://example.com/block", Outbound: OutboundReject}
 	publishExternalRuleSetFixture(t, set, []string{".example.com"})
 	plan, err := writeSingBoxRuleSetPlan(nil, []RuleSet{set}, []string{"direct", "aggregation"}, true)

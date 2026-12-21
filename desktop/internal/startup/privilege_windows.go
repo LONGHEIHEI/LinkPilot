@@ -14,7 +14,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const legacyAutostartTaskName = `\HypoMuxAutoStart`
+var legacyAutostartTaskNames = []string{`\LinkPilotAutoStart`, `\HypoMuxAutoStart`}
 
 var (
 	user32                          = windows.NewLazySystemDLL("user32.dll")
@@ -40,7 +40,7 @@ func PrepareDesktopLaunch(arguments []string) DesktopLaunchSecurity {
 
 	result := DesktopLaunchSecurity{Elevated: true}
 	if currentElevationErr != nil {
-		result.Detail = "could not verify the HypoMux token elevation state: " + currentElevationErr.Error()
+		result.Detail = "could not verify the LinkPilot token elevation state: " + currentElevationErr.Error()
 	}
 	if err := removeLegacyAutostartTask(); err != nil {
 		result.LegacyTaskRepairNote = "legacy autostart cleanup failed: " + err.Error()
@@ -64,7 +64,7 @@ func PrepareDesktopLaunch(arguments []string) DesktopLaunchSecurity {
 		executable, err = filepath.Abs(executable)
 	}
 	if err != nil {
-		result.Detail = combineLaunchDetails("could not resolve the HypoMux executable: "+err.Error(), result.LegacyTaskRepairNote)
+		result.Detail = combineLaunchDetails("could not resolve the LinkPilot executable: "+err.Error(), result.LegacyTaskRepairNote)
 		return result
 	}
 	relaunchArguments := standardUIRelaunchArguments(arguments)
@@ -154,14 +154,14 @@ func interactiveShellToken(currentToken windows.Token) (windows.Token, bool, uin
 	}
 	var currentSession uint32
 	if err := windows.ProcessIdToSessionId(uint32(os.Getpid()), &currentSession); err != nil {
-		return 0, false, 0, fmt.Errorf("read HypoMux session: %w", err)
+		return 0, false, 0, fmt.Errorf("read LinkPilot session: %w", err)
 	}
 	var shellSession uint32
 	if err := windows.ProcessIdToSessionId(shellPID, &shellSession); err != nil {
 		return 0, false, 0, fmt.Errorf("read Windows shell session: %w", err)
 	}
 	if currentSession != shellSession {
-		return 0, false, 0, fmt.Errorf("Windows shell is in session %d, HypoMux is in session %d", shellSession, currentSession)
+		return 0, false, 0, fmt.Errorf("Windows shell is in session %d, LinkPilot is in session %d", shellSession, currentSession)
 	}
 
 	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, shellPID)
@@ -431,20 +431,26 @@ func repairLegacyAutostartTask() error {
 		// leave it alone exactly like a failed query would.
 		return nil
 	}
-	query := exec.Command(schtasks, "/Query", "/TN", legacyAutostartTaskName)
-	hideWindow(query)
-	if err := query.Run(); err != nil {
-		return nil
-	}
-	remove := exec.Command(schtasks, "/Delete", "/TN", legacyAutostartTaskName, "/F")
-	hideWindow(remove)
-	output, err := remove.CombinedOutput()
-	if err != nil {
-		detail := strings.TrimSpace(string(output))
-		if detail == "" {
-			detail = err.Error()
+	var failures []string
+	for _, name := range legacyAutostartTaskNames {
+		query := exec.Command(schtasks, "/Query", "/TN", name)
+		hideWindow(query)
+		if err := query.Run(); err != nil {
+			continue
 		}
-		return errors.New(detail)
+		remove := exec.Command(schtasks, "/Delete", "/TN", name, "/F")
+		hideWindow(remove)
+		output, err := remove.CombinedOutput()
+		if err != nil {
+			detail := strings.TrimSpace(string(output))
+			if detail == "" {
+				detail = err.Error()
+			}
+			failures = append(failures, name+": "+detail)
+		}
+	}
+	if len(failures) > 0 {
+		return errors.New(strings.Join(failures, "; "))
 	}
 	return nil
 }

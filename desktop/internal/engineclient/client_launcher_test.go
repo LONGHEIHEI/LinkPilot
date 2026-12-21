@@ -92,7 +92,7 @@ func helloProtocolSessionWithProcess(source coreSessionSource, pid int, protocol
 			"protocol": ProtocolVersion,
 			"id":       request.ID,
 			"result": map[string]any{
-				"engine": "hypomux-engine", "engine_version": "test",
+				"engine": "linkpilot-engine", "engine_version": "test",
 				"protocol_version": protocol, "elevated": true, "pid": pid,
 			},
 		})
@@ -130,7 +130,7 @@ func TestEnsureElevatedReturnsCancellationWithoutStartingCore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HYPOMUX_ENGINE_PATH", executable)
+	t.Setenv("LINKPILOT_ENGINE_PATH", executable)
 	client := newClient(stdioLauncher{}, failingLauncher{err: ErrElevationCancelled})
 	_, err = client.EnsureElevated(context.Background())
 	if !errors.Is(err, ErrElevationCancelled) {
@@ -149,7 +149,7 @@ func TestCloseDuringInFlightEnsureTerminatesLaunchedCore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HYPOMUX_ENGINE_PATH", executable)
+	t.Setenv("LINKPILOT_ENGINE_PATH", executable)
 	session, process := helloProtocolSessionWithProcess(coreSourceStdio, 61, ProtocolVersion)
 	launcher := blockingLauncher{
 		started: make(chan struct{}, 1),
@@ -198,7 +198,7 @@ func TestEnsureAfterCloseNeverInvokesLauncher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HYPOMUX_ENGINE_PATH", executable)
+	t.Setenv("LINKPILOT_ENGINE_PATH", executable)
 	calls := 0
 	launcher := countingLauncher{calls: &calls}
 	client := newClient(launcher, launcher)
@@ -217,7 +217,7 @@ func TestEnsureWaitForConcurrentStartupHonoursContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HYPOMUX_ENGINE_PATH", executable)
+	t.Setenv("LINKPILOT_ENGINE_PATH", executable)
 	launcher := blockingLauncher{started: make(chan struct{}, 1), release: make(chan struct{})}
 	client := newClient(launcher, launcher)
 	firstDone := make(chan error, 1)
@@ -359,7 +359,7 @@ func TestEnsureElevatedRetriesOneTrustedFallbackAfterServiceHandshakeFailure(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HYPOMUX_ENGINE_PATH", executable)
+	t.Setenv("LINKPILOT_ENGINE_PATH", executable)
 	serviceCalls, fallbackCalls := 0, 0
 	launcher := serviceFirstLauncher{
 		service: countingLauncher{
@@ -396,7 +396,7 @@ func TestEnsureElevatedDoesNotFallbackAfterLiveServicePolicyRejection(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HYPOMUX_ENGINE_PATH", executable)
+	t.Setenv("LINKPILOT_ENGINE_PATH", executable)
 	serviceCalls, fallbackCalls := 0, 0
 	launcher := serviceFirstLauncher{
 		service: countingLauncher{

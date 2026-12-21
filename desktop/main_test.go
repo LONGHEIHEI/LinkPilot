@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/services"
 )
 
 func TestRecoveryCommandHelper(t *testing.T) {
-	if os.Getenv("HYPOMUX_RECOVERY_TEST_HELPER") == "1" {
+	if os.Getenv("LINKPILOT_RECOVERY_TEST_HELPER") == "1" {
 		main()
 	}
 }
@@ -34,10 +34,10 @@ func TestRecoveryCommandExitStatus(t *testing.T) {
 				}
 			}
 			command := exec.Command(os.Args[0], "-test.run=^TestRecoveryCommandHelper$", "--", "--recover-network")
-			command.Env = append(os.Environ(), "HYPOMUX_RECOVERY_TEST_HELPER=1", "HYPOMUX_DATA_DIR="+directory)
+			command.Env = append(os.Environ(), "LINKPILOT_RECOVERY_TEST_HELPER=1", "LINKPILOT_DATA_DIR="+directory)
 			output, err := command.CombinedOutput()
 			if failure {
-				if command.ProcessState == nil || command.ProcessState.ExitCode() != 1 || !strings.Contains(string(output), "recover HypoMux system proxy") {
+				if command.ProcessState == nil || command.ProcessState.ExitCode() != 1 || !strings.Contains(string(output), "recover LinkPilot system proxy") {
 					t.Fatalf("exit/log mismatch: %v %s", err, output)
 				}
 			} else if err != nil {

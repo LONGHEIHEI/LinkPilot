@@ -6,7 +6,7 @@ import (
 )
 
 func TestDoTSettingsPersistValidateAndRemainIsolated(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	service := NewSettingsService()
 	next := service.Get()
 	next.DNSPolicy = "dot"
@@ -63,7 +63,7 @@ func TestTUNDoTUsesVerifiedTLSAndCannotDowngrade(t *testing.T) {
 }
 
 func TestCustomDNSListsPersistAndRemainIsolated(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	service := NewSettingsService()
 	next := service.Get()
 	next.DNSServers = []string{" 1.1.1.1 ", "2001:4860:4860::8888", "1.1.1.1"}

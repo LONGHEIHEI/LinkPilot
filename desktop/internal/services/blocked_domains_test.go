@@ -13,7 +13,7 @@ import (
 
 func TestBlockedDomainServiceReadsLegacyListAndPersistsRemovals(t *testing.T) {
 	dataDir := t.TempDir()
-	t.Setenv("HYPOMUX_DATA_DIR", dataDir)
+	t.Setenv("LINKPILOT_DATA_DIR", dataDir)
 	settings := NewSettingsService()
 	current := settings.Get()
 	current.BlockedDomainBypass = true
@@ -52,7 +52,7 @@ func TestBlockedDomainServiceReadsLegacyListAndPersistsRemovals(t *testing.T) {
 
 func newBlockedDomainTestService(t *testing.T, useExpiry bool) *BlockedDomainService {
 	t.Helper()
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	if _, err := settings.UpdateFields(AppSettings{
 		BlockedDomainBypass: true, BlockedDomainExpiry: useExpiry,

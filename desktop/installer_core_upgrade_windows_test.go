@@ -84,7 +84,7 @@ func TestInstallerCoreWriteProbeWindows(t *testing.T) {
 	host := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 	for _, name := range []string{"absent", "writable", "readonly", "shared-reader", "write-locked", "write-locked-sidecar", "write-locked-wintun"} {
 		t.Run(name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "hypomux-engine.exe")
+			path := filepath.Join(t.TempDir(), "linkpilot-engine.exe")
 			const contents = "diagnostic fixture, not executable"
 			if name != "absent" {
 				if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
@@ -163,10 +163,10 @@ func TestInstallerCoreWriteProbeWindows(t *testing.T) {
 }
 
 func TestInstallerSidecarProcessFixture(t *testing.T) {
-	if os.Getenv("HYPOMUX_INSTALLER_SIDECAR_FIXTURE") != "1" {
+	if os.Getenv("LINKPILOT_INSTALLER_SIDECAR_FIXTURE") != "1" {
 		return
 	}
-	if err := os.WriteFile(os.Getenv("HYPOMUX_INSTALLER_FIXTURE_READY"), []byte("ready"), 0600); err != nil {
+	if err := os.WriteFile(os.Getenv("LINKPILOT_INSTALLER_FIXTURE_READY"), []byte("ready"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(time.Minute)
@@ -193,7 +193,7 @@ func TestInstallerStopsOnlyOwnedSingBoxWindows(t *testing.T) {
 		}
 		ready := filepath.Join(dir, "ready")
 		cmd := exec.Command(path, "-test.run=^TestInstallerSidecarProcessFixture$")
-		cmd.Env = append(os.Environ(), "HYPOMUX_INSTALLER_SIDECAR_FIXTURE=1", "HYPOMUX_INSTALLER_FIXTURE_READY="+ready)
+		cmd.Env = append(os.Environ(), "LINKPILOT_INSTALLER_SIDECAR_FIXTURE=1", "LINKPILOT_INSTALLER_FIXTURE_READY="+ready)
 		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
@@ -216,7 +216,7 @@ func TestInstallerStopsOnlyOwnedSingBoxWindows(t *testing.T) {
 	ownedDir := t.TempDir()
 	owned := start(ownedDir)
 	unrelated := start(t.TempDir())
-	enginePath := filepath.Join(ownedDir, "hypomux-engine.exe")
+	enginePath := filepath.Join(ownedDir, "linkpilot-engine.exe")
 	if err := os.WriteFile(enginePath, []byte("old Core fixture"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +313,7 @@ func TestInstallerCoreUpgradeNSIS(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			paths := []string{filepath.Join(dir, "previous", "bin", "hypomux-engine.exe"), filepath.Join(dir, "new 中文", "bin", "hypomux-engine.exe"), filepath.Join(dir, "protected", "hypomux-engine.exe")}
+			paths := []string{filepath.Join(dir, "previous", "bin", "linkpilot-engine.exe"), filepath.Join(dir, "new 中文", "bin", "linkpilot-engine.exe"), filepath.Join(dir, "protected", "linkpilot-engine.exe")}
 			var expected []string
 			for i, exists := range []bool{tc.previous, tc.current, tc.core} {
 				if !exists {
@@ -341,26 +341,26 @@ func TestInstallerCoreUpgradeNSIS(t *testing.T) {
 !define LANG_ENGLISH 1033
 !define INFO_PRODUCTVERSION "test"
 !define WAILS_INSTALL_SCOPE "machine"
-!define HYPOMUX_PROTECTED_CORE_BIN "%s"
-Name "HypoMux Core regression"
+!define LINKPILOT_PROTECTED_CORE_BIN "%s"
+Name "LinkPilot Core regression"
 OutFile "%s"
 RequestExecutionLevel user
 SilentInstall silent
-Var HypoMuxPreviousInstallDir
-Var HypoMuxInstallPathChanged
-Var HypoMuxCoreCheckTarget
-Var HypoMuxCoreCheckLog
+Var LinkPilotPreviousInstallDir
+Var LinkPilotInstallPathChanged
+Var LinkPilotCoreCheckTarget
+Var LinkPilotCoreCheckLog
 %s
 %s
 Function .onInit
     StrCpy $INSTDIR "%s"
-    StrCpy $HypoMuxPreviousInstallDir "%s"
-    StrCpy $HypoMuxInstallPathChanged "%s"
+    StrCpy $LinkPilotPreviousInstallDir "%s"
+    StrCpy $LinkPilotInstallPathChanged "%s"
     System::Call 'kernel32::SetEnvironmentVariable(t "PSModulePath", p 0)'
 FunctionEnd
 Function .onInstFailed
     FileOpen $2 "$EXEDIR\failure-report-path.txt" w
-    FileWriteUTF16LE $2 "$HypoMuxCoreCheckLog"
+    FileWriteUTF16LE $2 "$LinkPilotCoreCheckLog"
     FileClose $2
 FunctionEnd
 Section
@@ -440,7 +440,7 @@ func TestInstallerFreshUICheckNSIS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	function := installerFunction(t, strings.ReplaceAll(string(b), "\r\n", "\n"), "CloseRunningHypoMux")
+	function := installerFunction(t, strings.ReplaceAll(string(b), "\r\n", "\n"), "CloseRunningLinkPilot")
 	// Replace only the subprocess boundary, leaving production NSIS branching
 	// intact. Any attempt to close a UI fails, even with an empty error message.
 	lines := strings.Split(function, "\n")
@@ -454,18 +454,18 @@ func TestInstallerFreshUICheckNSIS(t *testing.T) {
 		t.Run(fmt.Sprintf("existing=%t", existing), func(t *testing.T) {
 			dir := t.TempDir()
 			if existing {
-				if err := os.WriteFile(filepath.Join(dir, "hypomux-regression-ui-fixture.exe"), []byte("fixture"), 0600); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, "linkpilot-regression-ui-fixture.exe"), []byte("fixture"), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
 			source := fmt.Sprintf(`Unicode true
 !include "LogicLib.nsh"
-!define PRODUCT_EXECUTABLE "hypomux-regression-ui-fixture.exe"
+!define PRODUCT_EXECUTABLE "linkpilot-regression-ui-fixture.exe"
 Name "Fresh UI check regression"
 OutFile "%s"
 RequestExecutionLevel user
 SilentInstall silent
-Var HypoMuxPreviousInstallDir
+Var LinkPilotPreviousInstallDir
 LangString RunningAppClosing 1033 "Checking old UI"
 LangString RunningAppCloseFailed 1033 "UI check failed"
 %s
@@ -473,7 +473,7 @@ Function .onInit
     StrCpy $INSTDIR "%s"
 FunctionEnd
 Section
-    Call CloseRunningHypoMux
+    Call CloseRunningLinkPilot
 SectionEnd
 `, filepath.Join(dir, "probe.exe"), function, dir)
 			nsi := filepath.Join(dir, "probe.nsi")
@@ -530,8 +530,8 @@ Name "WebView gate fixture"
 OutFile "%s"
 RequestExecutionLevel user
 SilentInstall silent
-Var HypoMuxSetupHelper
-Var HypoMuxSetupOperation
+Var LinkPilotSetupHelper
+Var LinkPilotSetupOperation
 LangString WailsWebViewInstall ${LANG_ENGLISH} "runtime"
 %s
 Section
@@ -566,9 +566,9 @@ SectionEnd
 }
 
 func TestInstallerNativeHelperEntrypoints(t *testing.T) {
-	helper := os.Getenv("HYPOMUX_DESKTOP_HELPER_TEST")
+	helper := os.Getenv("LINKPILOT_DESKTOP_HELPER_TEST")
 	if helper == "" {
-		t.Skip("set HYPOMUX_DESKTOP_HELPER_TEST to a freshly built desktop executable")
+		t.Skip("set LINKPILOT_DESKTOP_HELPER_TEST to a freshly built desktop executable")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -577,12 +577,12 @@ func TestInstallerNativeHelperEntrypoints(t *testing.T) {
 	if !ok || exit.ExitCode() != 2 || !strings.Contains(string(out), "invalid install scope") {
 		t.Fatalf("setup entry did not run headlessly: %v %s", err, out)
 	}
-	dir, err := os.MkdirTemp("", "HypoMuxUpdate-中文 % & ")
+	dir, err := os.MkdirTemp("", "LinkPilotUpdate-中文 % & ")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(dir)
-	installer := filepath.Join(dir, "HypoMux_Setup_2.7.1.exe")
+	installer := filepath.Join(dir, "LinkPilot_Setup_2.7.1.exe")
 	if err = os.WriteFile(installer, []byte("unsigned harmless fixture"), 0600); err != nil {
 		t.Fatal(err)
 	}

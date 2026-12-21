@@ -1,9 +1,9 @@
-import * as AdapterService from "../../bindings/github.com/Hypostasis-Cat/HypoMux/desktop/internal/services/adapterservice";
-import * as DiagnosticsService from "../../bindings/github.com/Hypostasis-Cat/HypoMux/desktop/internal/services/diagnosticsservice";
-import * as EngineService from "../../bindings/github.com/Hypostasis-Cat/HypoMux/desktop/internal/services/engineservice";
-import * as RoutingRuleService from "../../bindings/github.com/Hypostasis-Cat/HypoMux/desktop/internal/services/routingruleservice";
-import * as SettingsService from "../../bindings/github.com/Hypostasis-Cat/HypoMux/desktop/internal/services/settingsservice";
-import * as TunService from "../../bindings/github.com/Hypostasis-Cat/HypoMux/desktop/internal/services/tunservice";
+import * as AdapterService from "../../bindings/github.com/LONGHEIHEI/LinkPilot/desktop/internal/services/adapterservice";
+import * as DiagnosticsService from "../../bindings/github.com/LONGHEIHEI/LinkPilot/desktop/internal/services/diagnosticsservice";
+import * as EngineService from "../../bindings/github.com/LONGHEIHEI/LinkPilot/desktop/internal/services/engineservice";
+import * as RoutingRuleService from "../../bindings/github.com/LONGHEIHEI/LinkPilot/desktop/internal/services/routingruleservice";
+import * as SettingsService from "../../bindings/github.com/LONGHEIHEI/LinkPilot/desktop/internal/services/settingsservice";
+import * as TunService from "../../bindings/github.com/LONGHEIHEI/LinkPilot/desktop/internal/services/tunservice";
 import { Call } from "@wailsio/runtime";
 import type {
   AppSettings,
@@ -20,7 +20,7 @@ import type {
   SupportLogSnapshot,
   TunPreflightIssue,
   TunPreflightSnapshot,
-} from "../../bindings/github.com/Hypostasis-Cat/HypoMux/desktop/internal/services/models";
+} from "../../bindings/github.com/LONGHEIHEI/LinkPilot/desktop/internal/services/models";
 
 export type {
   DiagnosticResult,
@@ -240,19 +240,19 @@ export type NATServerSnapshot = {
 };
 
 const settingsMethod = (method: string) =>
-  `github.com/Hypostasis-Cat/HypoMux/desktop/internal/services.SettingsService.${method}`;
+  `github.com/LONGHEIHEI/LinkPilot/desktop/internal/services.SettingsService.${method}`;
 const blockedDomainMethod = (method: string) =>
-  `github.com/Hypostasis-Cat/HypoMux/desktop/internal/services.BlockedDomainService.${method}`;
+  `github.com/LONGHEIHEI/LinkPilot/desktop/internal/services.BlockedDomainService.${method}`;
 const updaterMethod = (method: string) =>
-  `github.com/Hypostasis-Cat/HypoMux/desktop/internal/services.UpdaterService.${method}`;
+  `github.com/LONGHEIHEI/LinkPilot/desktop/internal/services.UpdaterService.${method}`;
 const engineMethod = (method: string) =>
-  `github.com/Hypostasis-Cat/HypoMux/desktop/internal/services.EngineService.${method}`;
+  `github.com/LONGHEIHEI/LinkPilot/desktop/internal/services.EngineService.${method}`;
 const appearanceMethod = (method: string) =>
-  `github.com/Hypostasis-Cat/HypoMux/desktop/internal/services.AppearanceService.${method}`;
+  `github.com/LONGHEIHEI/LinkPilot/desktop/internal/services.AppearanceService.${method}`;
 const diagnosticsMethod = (method: string) =>
-  `github.com/Hypostasis-Cat/HypoMux/desktop/internal/services.DiagnosticsService.${method}`;
+  `github.com/LONGHEIHEI/LinkPilot/desktop/internal/services.DiagnosticsService.${method}`;
 const ruleSetMethod = (method: string) =>
-  `github.com/Hypostasis-Cat/HypoMux/desktop/internal/services.RuleSetService.${method}`;
+  `github.com/LONGHEIHEI/LinkPilot/desktop/internal/services.RuleSetService.${method}`;
 
 export async function withServiceTimeout<T>(
   request: Promise<T>,
@@ -301,7 +301,7 @@ export const appServices = {
     stop: () => EngineService.Stop(),
     repairWfp: () =>
       Call.ByName(
-        "github.com/Hypostasis-Cat/HypoMux/desktop/internal/services.EngineService.RepairWFP",
+        "github.com/LONGHEIHEI/LinkPilot/desktop/internal/services.EngineService.RepairWFP",
       ) as Promise<WFPRepairResult>,
   },
   routing: {
@@ -311,19 +311,19 @@ export const appServices = {
     previewBatch: (matchType: string, values: string[], outbound: string, existing: RoutingRule[]) =>
       RoutingRuleService.PreviewBatch(matchType, values, outbound, existing),
     save: (rules: RoutingRule[], order: string[] = ["process", "domain", "ip"], revision?: string) => (revision === undefined
-      ? Call.ByName("github.com/Hypostasis-Cat/HypoMux/desktop/internal/services.RoutingRuleService.SaveOrdered", rules, order)
-      : Call.ByName("github.com/Hypostasis-Cat/HypoMux/desktop/internal/services.RoutingRuleService.SaveOrderedChecked", rules, order, revision)) as Promise<RoutingSnapshot>,
+      ? Call.ByName("github.com/LONGHEIHEI/LinkPilot/desktop/internal/services.RoutingRuleService.SaveOrdered", rules, order)
+      : Call.ByName("github.com/LONGHEIHEI/LinkPilot/desktop/internal/services.RoutingRuleService.SaveOrderedChecked", rules, order, revision)) as Promise<RoutingSnapshot>,
     listProcesses: () => RoutingRuleService.ListProcesses(),
     listProcessChoices: () => RoutingRuleService.ListProcessChoices(),
     importRules: () => RoutingRuleService.Import(),
-    exportRules: (rules: RoutingRule[], order: string[] = ["process", "domain", "ip"]) => Call.ByName("github.com/Hypostasis-Cat/HypoMux/desktop/internal/services.RoutingRuleService.ExportOrdered", rules, order) as Promise<string>,
+    exportRules: (rules: RoutingRule[], order: string[] = ["process", "domain", "ip"]) => Call.ByName("github.com/LONGHEIHEI/LinkPilot/desktop/internal/services.RoutingRuleService.ExportOrdered", rules, order) as Promise<string>,
   },
   mtu: {
-    current: (id: string) => Call.ByName("github.com/Hypostasis-Cat/HypoMux/desktop/internal/services.MTUService.Current", id) as Promise<MTUInfo>,
-    detect: (id: string, target: string) => Call.ByName("github.com/Hypostasis-Cat/HypoMux/desktop/internal/services.MTUService.Detect", id, target) as Promise<MTUResult>,
-    cancel: () => Call.ByName("github.com/Hypostasis-Cat/HypoMux/desktop/internal/services.MTUService.Cancel") as Promise<void>,
-    apply: (id: string) => Call.ByName("github.com/Hypostasis-Cat/HypoMux/desktop/internal/services.MTUService.Apply", id) as Promise<MTUInfo>,
-    restore: (id: string) => Call.ByName("github.com/Hypostasis-Cat/HypoMux/desktop/internal/services.MTUService.Restore", id) as Promise<MTUInfo>,
+    current: (id: string) => Call.ByName("github.com/LONGHEIHEI/LinkPilot/desktop/internal/services.MTUService.Current", id) as Promise<MTUInfo>,
+    detect: (id: string, target: string) => Call.ByName("github.com/LONGHEIHEI/LinkPilot/desktop/internal/services.MTUService.Detect", id, target) as Promise<MTUResult>,
+    cancel: () => Call.ByName("github.com/LONGHEIHEI/LinkPilot/desktop/internal/services.MTUService.Cancel") as Promise<void>,
+    apply: (id: string) => Call.ByName("github.com/LONGHEIHEI/LinkPilot/desktop/internal/services.MTUService.Apply", id) as Promise<MTUInfo>,
+    restore: (id: string) => Call.ByName("github.com/LONGHEIHEI/LinkPilot/desktop/internal/services.MTUService.Restore", id) as Promise<MTUInfo>,
   },
   diagnostics: {
     latest: () => DiagnosticsService.Latest(),

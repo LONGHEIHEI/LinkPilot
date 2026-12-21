@@ -8,13 +8,13 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/diagnostic"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/dns"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/platform"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/protocol"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/proxy"
-	engineRuntime "github.com/Hypostasis-Cat/HypoMux/engine/internal/runtime"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/tun"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/diagnostic"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/dns"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/platform"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/protocol"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/proxy"
+	engineRuntime "github.com/LONGHEIHEI/LinkPilot/engine/internal/runtime"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/tun"
 )
 
 type contractManifest struct {
@@ -229,6 +229,7 @@ func decodeRequestParams(t *testing.T, request protocol.Request) {
 		MethodTunStatus,
 		MethodTunDeactivate,
 		MethodDNSStatus,
+		MethodDNSClearCache,
 		MethodHealthCheck,
 		MethodHotspotInspect,
 		MethodHostShutdown:
@@ -272,6 +273,8 @@ func decodeResult(t *testing.T, method string, payload json.RawMessage) {
 		target = &dns.Result{}
 	case MethodDNSStatus:
 		target = &dns.Status{}
+	case MethodDNSClearCache:
+		target = &DNSClearCacheResult{}
 	case MethodDNSDoHRelay:
 		target = &DNSDoHRelayResult{}
 	case MethodHealthCheck:

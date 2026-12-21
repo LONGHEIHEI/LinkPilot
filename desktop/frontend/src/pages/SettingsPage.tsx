@@ -392,8 +392,8 @@ export function SettingsPage({
 
   useEffect(() => {
     const changed = () => setLoadRevision(value => value + 1);
-    window.addEventListener("hypomux:ai-changed", changed);
-    return () => window.removeEventListener("hypomux:ai-changed", changed);
+    window.addEventListener("linkpilot:ai-changed", changed);
+    return () => window.removeEventListener("linkpilot:ai-changed", changed);
   }, []);
 
   const save = (next: CompleteAppSettings, success: string | undefined, fields: string[]): Promise<boolean> => {
@@ -604,8 +604,8 @@ export function SettingsPage({
         kicker={text("偏好、外观与网络配置", "Preferences, appearance and network")}
         title={t("settings_title")}
         description={text(
-          "调整应用偏好，让 HypoMux 更合你的习惯。",
-          "Make HypoMux work the way you like.",
+          "调整应用偏好，让 LinkPilot 更合你的习惯。",
+          "Make LinkPilot work the way you like.",
         )}
         actions={<div className="settings-save-feedback">
           <span key={loading ? "loading" : loadFailed ? "error" : saving ? "saving" : networkDirty ? "dirty" : "synced"} className="save-state motion-inline-swap" data-error={loadFailed || undefined} role="status" aria-live="polite">{loading
@@ -1033,8 +1033,8 @@ export function SettingsPage({
                   />
                 </SettingRow>
                 <SettingRow title={text("与 Clash 等代理软件联动", "Use with Clash and other proxy clients")} description={text(
-                  "Clash、sing-box、v2rayN 等保留系统代理与分流规则，节点连接经 HypoMux 分配到多张网卡，两者不再冲突。",
-                  "Clash, sing-box, v2rayN and others keep the system proxy and rules while their node connections go through HypoMux across your adapters, so the two no longer conflict.",
+                  "Clash、sing-box、v2rayN 等保留系统代理与分流规则，节点连接经 LinkPilot 分配到多张网卡，两者不再冲突。",
+                  "Clash, sing-box, v2rayN and others keep the system proxy and rules while their node connections go through LinkPilot across your adapters, so the two no longer conflict.",
                 )}>
                   <Button disabled={loading || loadFailed} onClick={() => setProxyChainOpen(true)}>{text("配置联动", "Set up")}</Button>
                 </SettingRow>
@@ -1067,7 +1067,7 @@ export function SettingsPage({
                 </SettingRow>}
                 {!loading && !loadFailed && settings.ai_enabled !== false && <SettingRow title={text("模型与连接", "Models and connections")}
                   description={text("管理 AI 服务、模型和连接方式。", "Manage AI providers, models and connections.")}>
-                  <Button onClick={() => window.dispatchEvent(new Event("hypomux:ai-settings"))}>{text("AI 助手设置", "AI assistant settings")}</Button>
+                  <Button onClick={() => window.dispatchEvent(new Event("linkpilot:ai-settings"))}>{text("AI 助手设置", "AI assistant settings")}</Button>
                 </SettingRow>}
               </SettingGroup>
             </>}
@@ -1156,7 +1156,7 @@ export function SettingsPage({
                 </SettingRow>
                 <SettingRow
                   title={text("旧版配置迁移与回滚", "Legacy configuration migration and rollback")}
-                  description={migration?.message || text("未检测到 HypoMux v2.x 配置", "No HypoMux v2.x configuration was found")}
+                  description={migration?.message || text("未检测到 LinkPilot v2.x 配置", "No LinkPilot v2.x configuration was found")}
                 >
                   <div className="migration-actions">
                     <Button
@@ -1191,7 +1191,7 @@ export function SettingsPage({
         <DialogSurface>
           <DialogBody>
             <DialogTitle>{migrationDialog === "migrate"
-              ? text("迁移 HypoMux v2.x 配置？", "Migrate HypoMux v2.x settings?")
+              ? text("迁移 LinkPilot v2.x 配置？", "Migrate LinkPilot v2.x settings?")
               : text("回滚旧配置迁移？", "Roll back the legacy migration?")}</DialogTitle>
             <DialogContent>
               {migrationDialog === "migrate"

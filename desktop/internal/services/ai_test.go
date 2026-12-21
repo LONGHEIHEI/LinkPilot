@@ -3,7 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/engineclient"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -447,7 +447,7 @@ func TestAICancelErrorIsHonest(t *testing.T) {
 
 func TestAIApprovedRulePatchPreservesOtherRules(t *testing.T) {
 	s := testAIService(t)
-	t.Setenv("HYPOMUX_DATA_DIR", s.directory)
+	t.Setenv("LINKPILOT_DATA_DIR", s.directory)
 	s.settings.path = filepath.Join(s.directory, "settings.json")
 	s.settings.settings.RoutingRules = []RoutingRule{{MatchType: "process", Value: "other.exe", Outbound: "aggregation"}}
 	s.adapters = NewAdapterService(s.settings)
@@ -458,6 +458,10 @@ func TestAIApprovedRulePatchPreservesOtherRules(t *testing.T) {
 		done <- err
 	}()
 	id := waitAIApproval(t, s)
+	pending := s.MCPPending()
+	if len(pending) != 1 || pending[0].ID != id || pending[0].Tool != "set_rule" || pending[0].Arguments == "" || pending[0].Description == "" || pending[0].At.IsZero() {
+		t.Fatalf("unexpected MCP pending metadata: %#v", pending)
+	}
 	if len(s.settings.Get().RoutingRules) != 1 {
 		t.Fatal("modified rules before approval")
 	}
@@ -488,10 +492,58 @@ func TestAIApprovedRulePatchPreservesOtherRules(t *testing.T) {
 	if err := s.Decide(id, true); err == nil {
 		t.Fatal("approval replayed")
 	}
+	if pending := s.MCPPending(); pending == nil || len(pending) != 0 {
+		t.Fatalf("pending must be a non-nil empty slice: %#v", pending)
+	}
+}
+
+func TestMCPPendingWorksWhileAssistantDisabled(t *testing.T) {
+	s := testAIService(t)
+	t.Setenv("LINKPILOT_DATA_DIR", s.directory)
+	s.settings.path = filepath.Join(s.directory, "settings.json")
+	s.settings.settings.RoutingRules = []RoutingRule{{MatchType: "process", Value: "other.exe", Outbound: "aggregation"}}
+	s.adapters = NewAdapterService(s.settings)
+	s.routing = NewRoutingRuleService(s.settings, s.adapters, nil)
+	s.mu.Lock()
+	s.disabled = true
+	s.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.invoke(ctx, "mcp", "set_rule", json.RawMessage(`{"match_type":"process","value":"cs2.exe","outbound":"direct"}`))
+		done <- err
+	}()
+	var id string
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && id == "" {
+		if pending := s.MCPPending(); len(pending) == 1 {
+			id = pending[0].ID
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if id == "" {
+		t.Fatal("MCP approval never appeared while disabled")
+	}
+	if err := s.Decide(id, true); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("approved MCP tool did not finish")
+	}
+	if len(s.settings.Get().RoutingRules) != 2 {
+		t.Fatal("approved MCP rule was not applied")
+	}
 }
 
 func TestAIRoutineApprovalPolicy(t *testing.T) {
-	for _, name := range []string{"set_rule", "remove_rule", "configure_network", "select_nat_server", "start"} {
+	for _, name := range []string{"set_rule", "remove_rule", "configure_network", "start"} {
 		if aiRequiresApproval("assistant", name) {
 			t.Fatalf("routine action prompts: %s", name)
 		}
@@ -499,13 +551,13 @@ func TestAIRoutineApprovalPolicy(t *testing.T) {
 			t.Fatalf("external write bypassed approval: %s", name)
 		}
 	}
-	for _, name := range []string{"stop", "allow_nat_firewall"} {
+	for _, name := range []string{"stop"} {
 		if !aiRequiresApproval("assistant", name) {
 			t.Fatalf("sensitive action unconfirmed: %s", name)
 		}
 	}
 	s := testAIService(t)
-	t.Setenv("HYPOMUX_DATA_DIR", s.directory)
+	t.Setenv("LINKPILOT_DATA_DIR", s.directory)
 	s.settings.path = filepath.Join(s.directory, "settings.json")
 	s.adapters = NewAdapterService(s.settings)
 	s.routing = NewRoutingRuleService(s.settings, s.adapters, nil)
@@ -519,32 +571,6 @@ func TestAIRoutineApprovalPolicy(t *testing.T) {
 	}
 }
 
-func TestAINATToolUsesExistingDetector(t *testing.T) {
-	s := testAIService(t)
-	s.diagnostics = newTestDiagnostics(t, &fakeDiagnosticProbe{})
-	s.diagnostics.detectNAT = func(_ context.Context, adapter AdapterView, _ []NATServer) NATDetectionResult {
-		return NATDetectionResult{State: "completed", AdapterID: adapter.ID, NATType: "full_cone", PublicEndpoint: "198.51.100.8:42000"}
-	}
-	result, err := s.invoke(context.Background(), "assistant", "run_nat_detection", json.RawMessage(`{"adapter_id":"ethernet"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, _ := json.Marshal(result)
-	if !strings.Contains(string(data), "full_cone") || strings.Contains(string(data), "198.51.100.8") {
-		t.Fatalf("incorrect or unredacted result: %s", data)
-	}
-	if s.diagnostics.NATLatest().AdapterID != "ethernet" || s.Snapshot().Pending != 0 {
-		t.Fatal("NAT detection not integrated")
-	}
-	if _, err := parseAIArguments("run_nat_detection", json.RawMessage(`{}`)); err == nil {
-		t.Fatal("missing adapter accepted")
-	}
-	s.diagnostics.natRunGuard = func() error { return context.Canceled }
-	if _, err := s.invoke(context.Background(), "assistant", "run_nat_detection", json.RawMessage(`{"adapter_id":"ethernet"}`)); err == nil {
-		t.Fatal("NAT guard bypassed")
-	}
-}
-
 func TestAISchedulingValidationAndPersistence(t *testing.T) {
 	for _, raw := range []string{`{}`, `{"strategy":"fastest"}`, `{"strategy":"weighted","adapter_weights":{"a":0}}`, `{"strategy":"weighted","adapter_weights":{"a":1.5}}`, `{"strategy":"round-robin","mode":"tun"}`} {
 		if _, err := parseAIArguments("set_scheduling", json.RawMessage(raw)); err == nil {
@@ -552,7 +578,7 @@ func TestAISchedulingValidationAndPersistence(t *testing.T) {
 		}
 	}
 	s := testAIService(t)
-	t.Setenv("HYPOMUX_DATA_DIR", s.directory)
+	t.Setenv("LINKPILOT_DATA_DIR", s.directory)
 	s.settings.path = filepath.Join(s.directory, "settings.json")
 	s.settings.settings.SelectedAdapterIDs = nil
 	s.adapters = NewAdapterService(s.settings)
@@ -593,12 +619,12 @@ func TestAISchedulingValidationAndPersistence(t *testing.T) {
 }
 
 func TestAICoverageTools(t *testing.T) {
-	for name, raw := range map[string]string{"set_steam_cdn": `{}`, "add_nat_server": `{"name":"test"}`, "remove_nat_server": `{}`, "run_diagnostics": `{"adapter_ids":[]}`, "start_saved_hotspot": `{"password":"secret"}`} {
+	for name, raw := range map[string]string{"set_steam_cdn": `{}`, "run_diagnostics": `{"adapter_ids":[]}`, "start_saved_hotspot": `{"password":"secret"}`} {
 		if _, err := parseAIArguments(name, json.RawMessage(raw)); err == nil {
 			t.Fatalf("invalid args: %s", name)
 		}
 	}
-	for _, name := range []string{"start_saved_hotspot", "stop_hotspot", "repair_wfp", "reset_nat_servers"} {
+	for _, name := range []string{"start_saved_hotspot", "stop_hotspot", "repair_wfp"} {
 		s := testAIService(t)
 		done := make(chan error, 1)
 		go func() {
@@ -617,7 +643,7 @@ func TestAICoverageTools(t *testing.T) {
 		t.Fatalf("unsafe summary: %s", encoded)
 	}
 	s := testAIService(t)
-	t.Setenv("HYPOMUX_DATA_DIR", s.directory)
+	t.Setenv("LINKPILOT_DATA_DIR", s.directory)
 	s.settings.path = filepath.Join(s.directory, "settings.json")
 	s.diagnostics = newTestDiagnostics(t, &fakeDiagnosticProbe{})
 	s.engine = &EngineService{settings: s.settings, client: engineclient.New(), lifecycleGate: make(chan struct{}, 1)}
@@ -640,23 +666,6 @@ func TestAICoverageTools(t *testing.T) {
 	if s.settings.Get().SteamCDNEnabled {
 		t.Fatal("toggle not persisted")
 	}
-	call("add_nat_server", `{"name":"AI test","address":"stun.example.com:3478"}`)
-	var id string
-	for _, server := range s.diagnostics.NATServers().Servers {
-		if server.Name == "AI test" {
-			id = server.ID
-		}
-	}
-	if id == "" {
-		t.Fatal("server not added")
-	}
-	args, _ := json.Marshal(map[string]string{"server_id": id})
-	call("remove_nat_server", string(args))
-	for _, server := range s.diagnostics.NATServers().Servers {
-		if server.ID == id {
-			t.Fatal("server not removed")
-		}
-	}
 	call("run_diagnostics", `{"adapter_ids":["ethernet"]}`)
 	if s.diagnostics.Latest().Total != 1 {
 		t.Fatal("wrong diagnostic selection")
@@ -672,7 +681,7 @@ func TestAICoverageTools(t *testing.T) {
 	if !strings.Contains(string(encoded), "manual_features") || !strings.Contains(string(encoded), "repair_wfp") {
 		t.Fatal("coverage incomplete")
 	}
-	for _, name := range []string{"set_steam_cdn", "add_nat_server", "remove_nat_server"} {
+	for _, name := range []string{"set_steam_cdn"} {
 		if aiRequiresApproval("assistant", name) || !aiRequiresApproval("mcp", name) {
 			t.Fatal("incorrect approval policy")
 		}

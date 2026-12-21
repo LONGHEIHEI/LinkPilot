@@ -31,7 +31,7 @@ func payloadDigestList(t *testing.T, dir string, contents map[string]string) str
 func TestVerifyPayloadIntegrityAcceptsMatchingDigests(t *testing.T) {
 	dir := t.TempDir()
 	expected := payloadDigestList(t, dir, map[string]string{
-		"hypomux-engine.exe": "engine-bytes",
+		"linkpilot-engine.exe": "engine-bytes",
 		"sing-box.exe":       "sidecar-bytes",
 		"wintun.dll":         "driver-bytes",
 	})
@@ -43,7 +43,7 @@ func TestVerifyPayloadIntegrityAcceptsMatchingDigests(t *testing.T) {
 func TestVerifyPayloadIntegrityRejectsTamperedPayload(t *testing.T) {
 	dir := t.TempDir()
 	expected := payloadDigestList(t, dir, map[string]string{
-		"hypomux-engine.exe": "engine-bytes",
+		"linkpilot-engine.exe": "engine-bytes",
 		"sing-box.exe":       "sidecar-bytes",
 		"wintun.dll":         "driver-bytes",
 	})
@@ -57,7 +57,7 @@ func TestVerifyPayloadIntegrityRejectsTamperedPayload(t *testing.T) {
 func TestVerifyPayloadIntegrityRejectsMissingDigest(t *testing.T) {
 	dir := t.TempDir()
 	expected := payloadDigestList(t, dir, map[string]string{
-		"hypomux-engine.exe": "engine-bytes",
+		"linkpilot-engine.exe": "engine-bytes",
 		"sing-box.exe":       "sidecar-bytes",
 	})
 	if err := verifyPayloadIntegrity(dir, expected, false); err == nil {
@@ -68,7 +68,7 @@ func TestVerifyPayloadIntegrityRejectsMissingDigest(t *testing.T) {
 func TestVerifyPayloadIntegrityRejectsUnknownAndMalformedEntries(t *testing.T) {
 	dir := t.TempDir()
 	expected := payloadDigestList(t, dir, map[string]string{
-		"hypomux-engine.exe": "engine-bytes",
+		"linkpilot-engine.exe": "engine-bytes",
 		"sing-box.exe":       "sidecar-bytes",
 		"wintun.dll":         "driver-bytes",
 	})
@@ -92,7 +92,7 @@ func TestVerifyPayloadIntegrityRejectsUntrustedMachineStaging(t *testing.T) {
 	// could still be replaced between verification and the copy.
 	dir := t.TempDir()
 	expected := payloadDigestList(t, dir, map[string]string{
-		"hypomux-engine.exe": "engine-bytes",
+		"linkpilot-engine.exe": "engine-bytes",
 		"sing-box.exe":       "sidecar-bytes",
 		"wintun.dll":         "driver-bytes",
 	})
@@ -105,7 +105,7 @@ func TestVerifyPayloadIntegrityRejectsUntrustedMachineStaging(t *testing.T) {
 func TestVerifyPayloadIntegrityRejectsLinkedPayload(t *testing.T) {
 	dir := t.TempDir()
 	expected := payloadDigestList(t, dir, map[string]string{
-		"hypomux-engine.exe": "engine-bytes",
+		"linkpilot-engine.exe": "engine-bytes",
 		"sing-box.exe":       "sidecar-bytes",
 		"wintun.dll":         "driver-bytes",
 	})

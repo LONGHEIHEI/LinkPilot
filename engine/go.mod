@@ -1,4 +1,4 @@
-module github.com/Hypostasis-Cat/HypoMux/engine
+module github.com/LONGHEIHEI/LinkPilot/engine
 
 go 1.26.0
 

@@ -24,12 +24,12 @@
 ## 2026-07-31 · Core Service / WFP / 窗口修复
 
 - 修复无边框窗口无法拖动：标题栏补齐 Wails v3 `--wails-draggable: drag`，身份区和空白拖动区继续声明 Windows caption，按钮区域保持 no-drag。
-- 新增正式 `HypoMuxCore` Windows Service 宿主；固定 Named Pipe 使用本机 ACL、拒绝远程客户端，并校验服务 PID、客户端 PID、活动控制台会话和客户端提升令牌。
+- 新增正式 `LinkPilotCore` Windows Service 宿主；固定 Named Pipe 使用本机 ACL、拒绝远程客户端，并校验服务 PID、客户端 PID、活动控制台会话和客户端提升令牌。
 - 安装器已接入 Core Service 的创建、更新、启动、停止和删除；Wails/WebView2 UI 清单继续保持 `asInvoker`。
 - WFP 设置操作改为“只读探测优先、异常时才提权修复”；高权限 Core 只尝试启动 BFE 并重新执行 `FwpmEngineOpen0`，不会重置防火墙规则。
 - 严格路由接入动态 WFP DNS 豁免：规则仅允许当前 Core、选中网卡 IPv4/接口索引、UDP/TCP 53；停止、异常退出、Service 停止和崩溃时均可回收。
 - 修复 Service 在 UI 空闲连接期间收到 SCM Stop 时可能阻塞的问题；现在主动关闭管道并进入统一 TUN/WFP/代理清理。
-- 更新辅助程序改用 `CREATE_NO_WINDOW`，避免安装交接时闪出 CMD；只接受 `HypoMuxUpdate-*` 临时目录中的正式命名安装包，失败及安装结束后清理本次目录。
+- 更新辅助程序改用 `CREATE_NO_WINDOW`，避免安装交接时闪出 CMD；只接受 `LinkPilotUpdate-*` 临时目录中的正式命名安装包，失败及安装结束后清理本次目录。
 
 ### 本轮快速验证
 
@@ -47,7 +47,7 @@
 ## 2026-07-31 · 壳层、首屏与控件一致性
 
 - 取消 DWM 强调色窗口描边，Mica/Acrylic 与主题强调色继续保留。
-- 标题栏、关于页、托盘、Windows EXE 和任务栏统一使用 v2.2.0 原始 HypoMux 图标；新增可复现的 Windows 资源生成辅助程序。
+- 标题栏、关于页、托盘、Windows EXE 和任务栏统一使用 v2.2.0 原始 LinkPilot 图标；新增可复现的 Windows 资源生成辅助程序。
 - 首页模式选择与轮询开关重排为同一紧凑控制组，减少按钮、标签和开关的视觉散乱。
 - 设置页原生 `Select` 全部替换为 Fluent UI v9 `Dropdown` / `Option`，统一圆角、背景、焦点和弹出层表现。
 - 首页关键内容不再等待 Core 诊断完成后才显示；分流页不再等待引擎快照才展示规则；网卡元数据从 PowerShell 改为 Windows IP Helper API 进程内读取。
@@ -58,7 +58,7 @@
 
 - `frontend: pnpm run build`：通过；仅有暂不阻塞迁移的 Vite chunk 体积警告。
 - `desktop: go test ./...`：通过。
-- 带正式 HypoMux Windows 图标资源的生产 EXE 已重新生成并覆盖 `desktop/bin/hypomux.exe`。
+- 带正式 LinkPilot Windows 图标资源的生产 EXE 已重新生成并覆盖 `desktop/bin/linkpilot.exe`。
 - 新构建启动后 UI 与 Core 进程均能结束，未留下本轮测试进程。
 
 ### 已知未验证项
@@ -83,7 +83,7 @@
 - `desktop: go test ./...`：通过，含连接出口分类、端点解析和 Windows TCP 端口解码测试。
 - `frontend: pnpm run build`：通过；仅保留 Vite chunk 体积警告。
 - 1120×800 浏览器视觉检查完成：首页、活动连接、设置和关于页均无横向溢出；检查结束后已关闭本地 9245 预览进程。
-- 最新 `hypomux.exe` 与 `hypomux-engine.exe` 已覆盖到 `desktop/bin`。
+- 最新 `linkpilot.exe` 与 `linkpilot-engine.exe` 已覆盖到 `desktop/bin`。
 
 ### 已知未验证项
 
@@ -95,12 +95,12 @@
 - TUN `direct` 出口改为 Core 独立 SOCKS TCP/UDP 通道：不绑定物理网卡，继续遵循 Windows 默认路由，同时进入统一活动连接与会话流量遥测；不再存在 sing-box 绕过 registry 的可见性缺口。
 - WFP 兼容失败记忆按 Windows 构建版本与 Core 可执行文件路径、大小、修改时间生成设备指纹；匹配失败状态时预检直接采用兼容模式，用户显式重试会清除记忆，系统或程序更新后旧记忆自动失效。
 - 更新说明支持安全渲染 Markdown 链接与裸 HTTPS 链接，点击统一通过桌面平台适配层打开，不注入远程 HTML。
-- Core 新增窄范围 `recover` 命令，仅清理 `HypoMux-Tun` 默认路由和 Wintun 设备；Wails Host 新增 `--recover-network` 无界面入口，用于恢复当前用户被 HypoMux 接管前的系统代理快照。
+- Core 新增窄范围 `recover` 命令，仅清理 `LinkPilot-Tun` 默认路由和 Wintun 设备；Wails Host 新增 `--recover-network` 无界面入口，用于恢复当前用户被 LinkPilot 接管前的系统代理快照。
 - NSIS 覆盖升级与卸载流程会先结束旧 UI、停止 Core Service，再调用上述两个恢复入口；卸载同时移除 Service、启动项、关联、快捷方式、WebView 数据和安装目录，用户配置按重装/回滚策略明确保留。
 
 ### 本轮快速验证
 
-- `engine: go test ./internal/proxy ./cmd/hypomux-engine`：通过。
+- `engine: go test ./internal/proxy ./cmd/linkpilot-engine`：通过。
 - `desktop: go test ./internal/services .`：通过。
 - `frontend: pnpm run build`：通过；仅保留不阻塞本阶段的 Vite chunk 体积警告。
 

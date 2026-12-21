@@ -6,7 +6,7 @@ This application uses Live2D Cubism SDK, a copyrighted work of Live2D Inc.
 https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js
 
 Copyright Live2D Inc. The file's original license header is preserved. It is
-proprietary Redistributable Code, not covered by HypoMux's project license.
+proprietary Redistributable Code, not covered by LinkPilot's project license.
 
 - Core license: https://www.live2d.com/eula/live2d-proprietary-software-license-agreement_en.html
 - SDK publication terms: https://www.live2d.com/en/sdk/license/
@@ -18,4 +18,4 @@ Before distributing a product containing this runtime, review the applicable
 Live2D publication terms for the distributor and product category. A model's
 artwork and animation rights are separate from the runtime licenses.
 
-The local Paimon evaluation pack is not bundled with HypoMux source or assets.
+The local Paimon evaluation pack is not bundled with LinkPilot source or assets.

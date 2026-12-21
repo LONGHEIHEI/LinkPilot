@@ -11,7 +11,7 @@ import (
 
 func auditRuleSetService(t *testing.T) (*RuleSetService, RuleSet) {
 	t.Helper()
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	service := NewRuleSetService(settings, NewAdapterService(settings))
 	set := RuleSet{ID: "one", Name: "One", URL: "https://example.com/rules", Outbound: "direct"}

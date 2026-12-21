@@ -25,7 +25,7 @@ permissions:
 env:
   WAILS_VERSION: v3.0.0
   PNPM_VERSION: 10.34.5
-  INSTALLER_PATH: desktop/bin/hypomux-amd64-installer.exe
+  INSTALLER_PATH: desktop/bin/linkpilot-amd64-installer.exe
 
 jobs:
   build:
@@ -87,7 +87,7 @@ jobs:
         id: pnpm-tool
         uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}/hypomux-pnpm
+          path: ${{ runner.temp }}/linkpilot-pnpm
           key: pnpm-tool-${{ runner.os }}-${{ runner.arch }}-${{ env.PNPM_VERSION }}-v1
 
       - name: Install pinned pnpm
@@ -95,14 +95,14 @@ jobs:
         shell: pwsh
         run: |
           # Install the requested version directly, without a v11 bootstrap/self-update.
-          npm install --global --prefix "$env:RUNNER_TEMP/hypomux-pnpm" "pnpm@${env:PNPM_VERSION}" --no-audit --no-fund
+          npm install --global --prefix "$env:RUNNER_TEMP/linkpilot-pnpm" "pnpm@${env:PNPM_VERSION}" --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Configure pnpm
         id: pnpm
         shell: pwsh
         run: |
-          $pnpmDirectory = Join-Path $env:RUNNER_TEMP 'hypomux-pnpm'
+          $pnpmDirectory = Join-Path $env:RUNNER_TEMP 'linkpilot-pnpm'
           $pnpmCommand = Join-Path $pnpmDirectory 'pnpm.cmd'
           $installedVersion = & $pnpmCommand --version
           if ($LASTEXITCODE -ne 0 -or $installedVersion -ne $env:PNPM_VERSION) {
@@ -218,7 +218,7 @@ jobs:
       - name: Validate native setup and updater entrypoints
         shell: pwsh
         run: |
-          $env:HYPOMUX_DESKTOP_HELPER_TEST = (Resolve-Path desktop\bin\hypomux.exe).Path
+          $env:LINKPILOT_DESKTOP_HELPER_TEST = (Resolve-Path desktop\bin\linkpilot.exe).Path
           go -C desktop test . -run '^TestInstallerNativeHelperEntrypoints$' -count=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -227,15 +227,15 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path signing-input | Out-Null
-          Copy-Item desktop\bin\hypomux.exe signing-input\hypomux-unsigned.exe -Force
-          Copy-Item desktop\bin\hypomux-engine.exe signing-input\hypomux-engine-unsigned.exe -Force
+          Copy-Item desktop\bin\linkpilot.exe signing-input\linkpilot-unsigned.exe -Force
+          Copy-Item desktop\bin\linkpilot-engine.exe signing-input\linkpilot-engine-unsigned.exe -Force
 
       - name: Upload desktop executable for SignPath
         if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
         id: upload-desktop
         uses: actions/upload-artifact@v7
         with:
-          path: signing-input/hypomux-unsigned.exe
+          path: signing-input/linkpilot-unsigned.exe
           archive: false
           if-no-files-found: error
 
@@ -245,7 +245,7 @@ jobs:
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: 4463263d-e740-4262-ae16-7eac788453ea
-          project-slug: HypoMux
+          project-slug: LinkPilot
           signing-policy-slug: ${{ inputs.signing_mode == 'test' && 'test-signing' || 'release-signing' }}
           github-artifact-id: ${{ steps.upload-desktop.outputs.artifact-id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -259,7 +259,7 @@ jobs:
         id: upload-core
         uses: actions/upload-artifact@v7
         with:
-          path: signing-input/hypomux-engine-unsigned.exe
+          path: signing-input/linkpilot-engine-unsigned.exe
           archive: false
           if-no-files-found: error
 
@@ -269,7 +269,7 @@ jobs:
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: 4463263d-e740-4262-ae16-7eac788453ea
-          project-slug: HypoMux
+          project-slug: LinkPilot
           signing-policy-slug: ${{ inputs.signing_mode == 'test' && 'test-signing' || 'release-signing' }}
           github-artifact-id: ${{ steps.upload-core.outputs.artifact-id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -282,10 +282,10 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
         shell: pwsh
         run: |
-          Copy-Item signed-desktop\hypomux-unsigned.exe desktop\bin\hypomux.exe -Force
-          Copy-Item signed-core\hypomux-engine-unsigned.exe desktop\bin\hypomux-engine.exe -Force
+          Copy-Item signed-desktop\linkpilot-unsigned.exe desktop\bin\linkpilot.exe -Force
+          Copy-Item signed-core\linkpilot-engine-unsigned.exe desktop\bin\linkpilot-engine.exe -Force
           Push-Location desktop\build\windows\nsis
-          & $env:MAKENSIS "-DARG_WAILS_AMD64_BINARY=..\..\..\bin\hypomux.exe" project.nsi
+          & $env:MAKENSIS "-DARG_WAILS_AMD64_BINARY=..\..\..\bin\linkpilot.exe" project.nsi
           if ($LASTEXITCODE -ne 0) {
             throw "Signed installer repackaging failed with exit code $LASTEXITCODE."
           }
@@ -294,14 +294,14 @@ jobs:
       - name: Stage unsigned installer for SignPath
         if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
         shell: pwsh
-        run: Copy-Item "${{ env.INSTALLER_PATH }}" signing-input\HypoMux-amd64-installer-unsigned.exe -Force
+        run: Copy-Item "${{ env.INSTALLER_PATH }}" signing-input\LinkPilot-amd64-installer-unsigned.exe -Force
 
       - name: Upload installer for SignPath
         if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
         id: upload-installer
         uses: actions/upload-artifact@v7
         with:
-          path: signing-input/HypoMux-amd64-installer-unsigned.exe
+          path: signing-input/LinkPilot-amd64-installer-unsigned.exe
           archive: false
           if-no-files-found: error
 
@@ -311,7 +311,7 @@ jobs:
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: 4463263d-e740-4262-ae16-7eac788453ea
-          project-slug: HypoMux
+          project-slug: LinkPilot
           signing-policy-slug: ${{ inputs.signing_mode == 'test' && 'test-signing' || 'release-signing' }}
           github-artifact-id: ${{ steps.upload-installer.outputs.artifact-id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -323,27 +323,27 @@ jobs:
       - name: Use signed installer
         if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
         shell: pwsh
-        run: Copy-Item signed-installer\HypoMux-amd64-installer-unsigned.exe "${{ env.INSTALLER_PATH }}" -Force
+        run: Copy-Item signed-installer\LinkPilot-amd64-installer-unsigned.exe "${{ env.INSTALLER_PATH }}" -Force
 
       - name: Verify production installer trust policy
         if: github.event_name == 'workflow_dispatch' && (inputs.signing_mode == 'production' || inputs.signing_mode == 'publish')
         shell: pwsh
         run: |
-          $env:HYPOMUX_SIGNED_INSTALLER_TEST = (Resolve-Path "${{ env.INSTALLER_PATH }}").Path
+          $env:LINKPILOT_SIGNED_INSTALLER_TEST = (Resolve-Path "${{ env.INSTALLER_PATH }}").Path
           go -C desktop test ./internal/services -run TestVerifyDownloadedInstallerAuthenticityAcceptsOfficialSignedInstaller -count=1 -v
 
       - name: Resolve build artifact name
         id: artifact_name
         shell: bash
-        run: echo "name=HypoMux-Windows-${{ github.sha }}-${{ github.run_attempt }}" >> "${GITHUB_OUTPUT}"
+        run: echo "name=LinkPilot-Windows-${{ github.sha }}-${{ github.run_attempt }}" >> "${GITHUB_OUTPUT}"
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.artifact_name.outputs.name }}
           path: |
-            desktop/bin/hypomux.exe
-            desktop/bin/hypomux-engine.exe
+            desktop/bin/linkpilot.exe
+            desktop/bin/linkpilot-engine.exe
             ${{ env.INSTALLER_PATH }}
           if-no-files-found: error
 
@@ -353,7 +353,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.signing_mode == 'publish' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     concurrency:
-      group: hypomux-release-publish
+      group: linkpilot-release-publish
       cancel-in-progress: false
     permissions:
       actions: read
@@ -403,14 +403,14 @@ jobs:
         shell: bash
         run: |
           version="${GITHUB_REF_NAME#v}"
-          cp artifacts/hypomux-amd64-installer.exe "artifacts/HypoMux_Setup_${version}.exe"
-          echo "installer_name=HypoMux_Setup_${version}.exe" >> "${GITHUB_OUTPUT}"
+          cp artifacts/linkpilot-amd64-installer.exe "artifacts/LinkPilot_Setup_${version}.exe"
+          echo "installer_name=LinkPilot_Setup_${version}.exe" >> "${GITHUB_OUTPUT}"
 
       - name: Generate update manifest
         shell: bash
         run: |
           version="${GITHUB_REF_NAME#v}"
-          installer_name="HypoMux_Setup_${version}.exe"
+          installer_name="LinkPilot_Setup_${version}.exe"
           installer_path="artifacts/${installer_name}"
           installer_size="$(stat -c%s "${installer_path}")"
           installer_sha256="$(sha256sum "${installer_path}" | awk '{print $1}')"
@@ -418,11 +418,11 @@ jobs:
           jq -n \
             --rawfile notes "${release_notes_path}" \
             --arg version "${version}" \
-            --arg name "HypoMux ${version}" \
+            --arg name "LinkPilot ${version}" \
             --arg installer_name "${installer_name}" \
             --arg installer_sha256 "${installer_sha256}" \
-            --arg github_url "https://github.com/Hypostasis-Cat/HypoMux/releases/download/${GITHUB_REF_NAME}/${installer_name}" \
-            --arg cnb_url "https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/download/${GITHUB_REF_NAME}/${installer_name}" \
+            --arg github_url "https://github.com/LONGHEIHEI/LinkPilot/releases/download/${GITHUB_REF_NAME}/${installer_name}" \
+            --arg cnb_url "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/${GITHUB_REF_NAME}/${installer_name}" \
             --argjson installer_size "${installer_size}" \
             '{
               schema_version: 1,
@@ -443,7 +443,7 @@ jobs:
       - name: Sign update manifest
         shell: bash
         env:
-          UPDATE_MANIFEST_ED25519_PRIVATE_KEY: ${{ secrets.UPDATE_MANIFEST_ED25519_PRIVATE_KEY }}
+          UPDATE_MANIFEST_ED25519_PRIVATE_KEY: ${{ secrets.LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.HYPOMUX_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.UPDATE_MANIFEST_ED25519_PRIVATE_KEY }}
         run: |
           go -C desktop run ./cmd/update-manifest-sign \
             -input ../artifacts/latest.json \
@@ -468,7 +468,7 @@ jobs:
             if [[ -n "${peeled}" ]]; then printf '%s' "${peeled}"; else printf '%s' "${direct}"; fi
           }
           github_commit="$(resolve_remote_tag_commit origin)"
-          cnb_commit="$(resolve_remote_tag_commit https://cnb.cool/Hypostasis-Cat/HypoMux)"
+          cnb_commit="$(resolve_remote_tag_commit https://cnb.cool/LONGHEIHEI/LinkPilot)"
           if [[ -z "${github_commit}" || -z "${cnb_commit}" ||
                 "${github_commit}" != "${cnb_commit}" ||
                 "${github_commit}" != "${expected_commit}" ]]; then
@@ -491,11 +491,11 @@ jobs:
           release_body="${release_body%$'\036'}"
           cnb() {
             docker run --rm -e CNB_TOKEN "${CNB_IMAGE}" \
-              git-cnb --repo=Hypostasis-Cat/HypoMux "$@"
+              git-cnb --repo=LONGHEIHEI/LinkPilot "$@"
           }
 
           if ! cnb release get -t "${tag}" >/dev/null 2>&1; then
-            cnb release create -t "${tag}" -n "HypoMux ${version}" \
+            cnb release create -t "${tag}" -n "LinkPilot ${version}" \
               --body "${release_body}" --make-latest "${{ steps.version.outputs.make_latest }}" \
               --prerelease=${{ steps.version.outputs.prerelease }}
           fi
@@ -510,7 +510,7 @@ jobs:
           fi
 
           installer="artifacts/${{ steps.stage_release.outputs.installer_name }}"
-          asset_url="https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/download/${tag}/$(basename "${installer}")"
+          asset_url="https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/${tag}/$(basename "${installer}")"
           existing="artifacts/cnb-existing-installer.exe"
           status="$(curl --silent --show-error --location --output "${existing}" --write-out '%{http_code}' "${asset_url}" || true)"
           case "${status}" in
@@ -524,7 +524,7 @@ jobs:
             404)
               docker run --rm -e CNB_TOKEN \
                 -v "${PWD}:/workspace:ro" -w /workspace "${CNB_IMAGE}" \
-                git-cnb --repo=Hypostasis-Cat/HypoMux \
+                git-cnb --repo=LONGHEIHEI/LinkPilot \
                   release asset-upload -t "${tag}" -f "${installer}"
               ;;
             *)
@@ -590,7 +590,7 @@ jobs:
         if: steps.github_installer.outputs.upload == 'false'
         uses: softprops/action-gh-release@v3
         with:
-          name: HypoMux ${{ github.ref_name }}
+          name: LinkPilot ${{ github.ref_name }}
           body_path: ${{ steps.release_notes.outputs.path }}
           prerelease: ${{ steps.version.outputs.prerelease == 'true' }}
           make_latest: ${{ steps.version.outputs.make_latest }}
@@ -601,7 +601,7 @@ jobs:
         if: steps.github_installer.outputs.upload == 'true'
         uses: softprops/action-gh-release@v3
         with:
-          name: HypoMux ${{ github.ref_name }}
+          name: LinkPilot ${{ github.ref_name }}
           body_path: ${{ steps.release_notes.outputs.path }}
           prerelease: ${{ steps.version.outputs.prerelease == 'true' }}
           make_latest: ${{ steps.version.outputs.make_latest }}
@@ -633,10 +633,10 @@ jobs:
             return 1
           }
           verify_download GitHub \
-            "https://github.com/Hypostasis-Cat/HypoMux/releases/download/${GITHUB_REF_NAME}/${filename}" \
+            "https://github.com/LONGHEIHEI/LinkPilot/releases/download/${GITHUB_REF_NAME}/${filename}" \
             artifacts/verify-github-installer.exe
           verify_download CNB \
-            "https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/download/${GITHUB_REF_NAME}/${filename}" \
+            "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/${GITHUB_REF_NAME}/${filename}" \
             artifacts/verify-cnb-installer.exe
           sha256sum "${installer}" artifacts/verify-github-installer.exe artifacts/verify-cnb-installer.exe
 
@@ -658,9 +658,9 @@ jobs:
           printf 'protocol=https\nhost=cnb.cool\nusername=cnb\npassword=%s\n\n' "${CNB_TOKEN}" |
             git credential approve
           if git remote get-url cnb >/dev/null 2>&1; then
-            git remote set-url cnb https://cnb.cool/Hypostasis-Cat/HypoMux
+            git remote set-url cnb https://cnb.cool/LONGHEIHEI/LinkPilot
           else
-            git remote add cnb https://cnb.cool/Hypostasis-Cat/HypoMux
+            git remote add cnb https://cnb.cool/LONGHEIHEI/LinkPilot
           fi
 
           git config user.name "github-actions[bot]"
@@ -717,16 +717,16 @@ jobs:
             return 1
           }
           fetch_exact "GitHub latest.json" \
-            "https://raw.githubusercontent.com/Hypostasis-Cat/HypoMux/${{ steps.version.outputs.channel }}/latest.json" \
+            "https://raw.githubusercontent.com/LONGHEIHEI/LinkPilot/${{ steps.version.outputs.channel }}/latest.json" \
             artifacts/latest.json channel-verify/github-latest.json
           fetch_exact "GitHub latest.json.sig" \
-            "https://raw.githubusercontent.com/Hypostasis-Cat/HypoMux/${{ steps.version.outputs.channel }}/latest.json.sig" \
+            "https://raw.githubusercontent.com/LONGHEIHEI/LinkPilot/${{ steps.version.outputs.channel }}/latest.json.sig" \
             artifacts/latest.json.sig channel-verify/github-latest.json.sig
           fetch_exact "CNB latest.json" \
-            "https://cnb.cool/Hypostasis-Cat/HypoMux/-/git/raw/${{ steps.version.outputs.channel }}/latest.json" \
+            "https://cnb.cool/LONGHEIHEI/LinkPilot/-/git/raw/${{ steps.version.outputs.channel }}/latest.json" \
             artifacts/latest.json channel-verify/cnb-latest.json
           fetch_exact "CNB latest.json.sig" \
-            "https://cnb.cool/Hypostasis-Cat/HypoMux/-/git/raw/${{ steps.version.outputs.channel }}/latest.json.sig" \
+            "https://cnb.cool/LONGHEIHEI/LinkPilot/-/git/raw/${{ steps.version.outputs.channel }}/latest.json.sig" \
             artifacts/latest.json.sig channel-verify/cnb-latest.json.sig
           public_key="$(tr -d '\r\n' < desktop/internal/services/update_manifest_ed25519_public_key.txt)"
           go -C desktop run ./cmd/update-manifest-sign \

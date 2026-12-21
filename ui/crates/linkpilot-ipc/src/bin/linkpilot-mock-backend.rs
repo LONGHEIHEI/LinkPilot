@@ -1,0 +1,700 @@
+//! A tiny in-repo mock of the LinkPilot JSON-RPC/JSONL backend.
+//!
+//! Integration tests spawn this binary to exercise the client's timeout,
+//! cancellation, event, error and crash handling without depending on the
+//! real Go services. It is NOT shipped with the UI.
+
+#![recursion_limit = "256"]
+
+use std::collections::HashMap;
+use std::io::{self, BufRead, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+type CancelFlag = Arc<(Mutex<bool>, Condvar)>;
+
+#[derive(Default)]
+struct State {
+    handshaked: Mutex<bool>,
+    seq: AtomicU64,
+    cancels: Mutex<HashMap<u64, CancelFlag>>,
+}
+
+impl State {
+    fn cancel(&self, id: u64) {
+        if let Some(flag) = self.cancels.lock().unwrap().get(&id).cloned() {
+            let (lock, condvar) = &*flag;
+            *lock.lock().unwrap() = true;
+            condvar.notify_all();
+        }
+    }
+}
+
+fn write_json(out: &Arc<Mutex<io::Stdout>>, value: Value) {
+    let mut guard = out.lock().unwrap();
+    let _ = serde_json::to_writer(&mut *guard, &value);
+    let _ = guard.write_all(b"\n");
+    let _ = guard.flush();
+}
+
+fn error(out: &Arc<Mutex<io::Stdout>>, id: Value, code: i32, kind: &str, message: &str) {
+    write_json(
+        out,
+        json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": {
+                "code": code,
+                "message": message,
+                "data": {"kind": kind}
+            }
+        }),
+    );
+}
+
+fn result(out: &Arc<Mutex<io::Stdout>>, id: Value, value: Value) {
+    write_json(out, json!({"jsonrpc": "2.0", "id": id, "result": value}));
+}
+
+fn invalid(out: &Arc<Mutex<io::Stdout>>, id: Value, message: &str) {
+    error(out, id, -32602, "invalid_params", message);
+}
+
+fn path_ok(value: Option<&Value>) -> bool {
+    match value.and_then(Value::as_str).map(str::trim) {
+        Some(path) => !path.is_empty() && path.len() <= 4096 && !path.contains('\0'),
+        None => false,
+    }
+}
+
+fn field_ok(params: &Value, name: &str) -> bool {
+    params
+        .get(name)
+        .and_then(Value::as_str)
+        .map(|value| !value.trim().is_empty())
+        .unwrap_or(false)
+}
+
+fn engine_snapshot() -> Value {
+    json!({
+        "phase": "stopped",
+        "mode": "rule",
+        "weighted": false,
+        "core_connected": false,
+        "core_elevated": false,
+        "download_bps": 0.0,
+        "upload_bps": 0.0,
+        "connections": 0,
+        "session_bytes": 0,
+        "adapters": [],
+        "sampled_at": "2026-01-01T00:00:00Z"
+    })
+}
+
+fn routing_snapshot(params: &Value) -> Value {
+    let rules = params.get("rules").cloned().unwrap_or_else(|| json!([]));
+    let order = params
+        .get("order")
+        .cloned()
+        .unwrap_or_else(|| json!(["process", "domain", "ip"]));
+    json!({
+        "revision": "mock-rev-1",
+        "match_order": order,
+        "rules": rules,
+        "outbounds": [{"id": "direct", "label": "Direct"}, {"id": "proxy", "label": "Proxy"}],
+        "restart_required": false
+    })
+}
+
+fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static str, &'static str)> {
+    let bad = (-32602, "invalid_params", "invalid params");
+    let service = (-32011, "service_error", "mock service failure");
+    let _ = service;
+    match method {
+        "settings.snapshot" => Ok(json!({
+            "config_path": "/mock/settings.json",
+            "settings": {"language": "en", "mode": "rule", "socks_port": 7890, "http_port": 7891, "dns_mode": "fakeip", "dns_domain_rules": []},
+            "migration": {"legacy_found": false, "applied": false}
+        })),
+        "settings.update" => {
+            let fields = params
+                .get("fields")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if fields.is_empty() {
+                return Err(bad);
+            }
+            let mut settings = params.get("settings").cloned().unwrap_or_else(|| json!({}));
+            if let Some(map) = settings.as_object_mut() {
+                map.insert("language".into(), json!("en"));
+                map.entry("dns_mode".to_string())
+                    .or_insert_with(|| json!("fakeip"));
+                map.entry("dns_domain_rules".to_string())
+                    .or_insert_with(|| json!([]));
+            }
+            Ok(json!({
+                "config_path": "/mock/settings.json",
+                "settings": settings,
+                "migration": {"legacy_found": false, "applied": false}
+            }))
+        }
+        "settings.setAutostart" | "settings.setAutoStartEngine" | "autostart.set" => {
+            if params.get("enabled").and_then(Value::as_bool).is_none() {
+                return Err(bad);
+            }
+            Ok(json!({
+                "config_path": "/mock/settings.json",
+                "settings": {
+                    "language": "en",
+                    "mode": "rule",
+                    "dns_mode": "fakeip",
+                    "dns_domain_rules": [],
+                    "autostart": params.get("enabled").and_then(Value::as_bool).unwrap_or(false)
+                },
+                "migration": {"legacy_found": false, "applied": false}
+            }))
+        }
+        "settings.migrateLegacy" | "settings.rollbackLegacy" => Ok(json!({
+            "config_path": "/mock/settings.json",
+            "settings": {"language": "en", "mode": "rule", "dns_mode": "fakeip", "dns_domain_rules": []},
+            "migration": {"legacy_found": false, "applied": false}
+        })),
+        "autostart.get" => {
+            Ok(json!({"enabled": true, "configured": true, "auto_start_engine": false}))
+        }
+        "engine.snapshot" | "engine.start" | "engine.stop" => Ok(engine_snapshot()),
+        "engine.connections" => Ok(json!({
+            "phase": "running",
+            "mode": "rule",
+            "sampled_at": "2026-01-01T00:00:00Z",
+            "connections": [{
+                "id": 1,
+                "process": "mock.exe",
+                "protocol": "tcp",
+                "target": "example.com:443",
+                "domain": "example.com",
+                "remote_ip": "203.0.113.7",
+                "remote_port": "443",
+                "adapter": "Ethernet",
+                "outbound": "direct",
+                "started_at": "2026-01-01T00:00:00Z",
+                "bytes_up": 120,
+                "bytes_down": 2048
+            }]
+        })),
+        "engine.trayStatus" => Ok(json!({"running": false, "mode": "rule"})),
+        "engine.saveScheduling" => Ok(json!({"adapters": []})),
+        "engine.hotspot.adapters" => Ok(json!([])),
+        "engine.hotspot.status" => Ok(json!({"running": false})),
+        "engine.hotspot.preferences" => Ok(json!({})),
+        "engine.hotspot.savePreferences" => Ok(json!({"ok": true})),
+        "engine.hotspot.sessionConfig" => {
+            if !field_ok(params, "session_id") {
+                return Err(bad);
+            }
+            Ok(json!({}))
+        }
+        "engine.hotspot.start" => Ok(json!({"running": true})),
+        "engine.hotspot.stop" => Ok(json!({"running": false})),
+        "engine.steamCdn.status" => Ok(json!({"enabled": false})),
+        "engine.steamCdn.setEnabled" => Ok(json!({
+            "config_path": "/mock/settings.json",
+            "settings": {"language": "en", "mode": "rule", "steam_cdn_enabled": params.get("enabled")},
+            "migration": {"legacy_found": false, "applied": false}
+        })),
+        "adapter.list" | "adapter.refresh" | "adapter.saveSelection" => {
+            if method == "adapter.saveSelection" && !field_ok(params, "mode") {
+                return Err(bad);
+            }
+            Ok(json!({"adapters": []}))
+        }
+        "blockedDomains.list" => Ok(json!({"enabled": true, "use_expiry": false, "entries": []})),
+        "blockedDomains.add" | "blockedDomains.replaceRuntime" => {
+            if method == "blockedDomains.add"
+                && (!field_ok(params, "adapter") || !field_ok(params, "domain"))
+            {
+                return Err(bad);
+            }
+            Ok(json!({"ok": true}))
+        }
+        "routing.snapshot" => Ok(routing_snapshot(&json!({}))),
+        "routing.save" => {
+            let revision_ok = params
+                .get("revision")
+                .and_then(Value::as_str)
+                .map(|rev| rev == "mock-rev-1")
+                .unwrap_or(true);
+            if !revision_ok {
+                return Err((-32011, "service_error", "routing revision conflict"));
+            }
+            Ok(routing_snapshot(params))
+        }
+        "routing.validate" => Ok(json!({"valid": true, "errors": []})),
+        "routing.listProcesses" => Ok(json!(["mock.exe"])),
+        "routing.listProcessChoices" => Ok(json!([{"name": "mock.exe"}])),
+        "routing.previewBatch" => {
+            let match_type = params
+                .get("match_type")
+                .and_then(Value::as_str)
+                .unwrap_or("process");
+            let values = params
+                .get("values")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let outbound = params
+                .get("outbound")
+                .and_then(Value::as_str)
+                .unwrap_or("direct");
+            let mut items = Vec::new();
+            let mut add = 0;
+            let mut invalid = 0;
+            for value in values {
+                let input = value.as_str().unwrap_or("").to_string();
+                if input.trim().is_empty() {
+                    invalid += 1;
+                    items.push(json!({
+                        "input": input,
+                        "status": "invalid",
+                        "rule": {"match_type": match_type, "value": input, "outbound": outbound},
+                        "message": "empty value"
+                    }));
+                } else {
+                    add += 1;
+                    items.push(json!({
+                        "input": input,
+                        "status": "add",
+                        "rule": {"match_type": match_type, "value": input, "outbound": outbound}
+                    }));
+                }
+            }
+            Ok(json!({
+                "items": items,
+                "add_count": add,
+                "duplicate_count": 0,
+                "conflict_count": 0,
+                "invalid_count": invalid
+            }))
+        }
+        "routing.import" => {
+            if !path_ok(params.get("path")) {
+                return Err(bad);
+            }
+            Ok(routing_snapshot(&json!({})))
+        }
+        "routing.export" => {
+            if !path_ok(params.get("path")) {
+                return Err(bad);
+            }
+            Ok(json!({"path": params.get("path").and_then(Value::as_str).unwrap_or("")}))
+        }
+        "ruleSets.list" | "ruleSets.save" | "ruleSets.update" => {
+            if method == "ruleSets.update" && !field_ok(params, "id") {
+                return Err(bad);
+            }
+            Ok(json!([]))
+        }
+        "ruleSets.entries" => {
+            if !field_ok(params, "id") {
+                return Err(bad);
+            }
+            Ok(json!({"entries": [], "total": 0}))
+        }
+        "diagnostics.latest" => Ok(json!({"state": "idle", "results": []})),
+        "diagnostics.run" => {
+            Ok(json!({"state": "completed", "target_ip": "223.5.5.5", "results": []}))
+        }
+        "diagnostics.cancel" => Ok(json!({"state": "idle"})),
+        "diagnostics.logs" => Ok(json!({"lines": [], "entries": []})),
+        "diagnostics.exportLogs" => {
+            if !path_ok(params.get("path")) {
+                return Err(bad);
+            }
+            Ok(json!({"path": params.get("path").and_then(Value::as_str).unwrap_or("")}))
+        }
+        "diagnostics.openLogDirectory" => Ok(json!({"ok": true})),
+        "mtu.current" | "mtu.apply" | "mtu.restore" => {
+            if !field_ok(params, "adapter_id") {
+                return Err(bad);
+            }
+            Ok(
+                json!({"adapter_id": params.get("adapter_id"), "mtu": 1500, "restored": method == "mtu.restore"}),
+            )
+        }
+        "mtu.detect" => {
+            if !field_ok(params, "adapter_id") || !field_ok(params, "target") {
+                return Err(bad);
+            }
+            Ok(
+                json!({"adapter_id": params.get("adapter_id"), "target": params.get("target"), "mtu": 1480}),
+            )
+        }
+        "mtu.cancel" => Ok(json!({"ok": true})),
+        "tun.preflight" | "tun.latest" => Ok(json!({
+            "ready": true,
+            "checked_at": "2026-01-01T00:00:00Z",
+            "selected_adapter_ids": [],
+            "issues": []
+        })),
+        "wfp.repair" => Ok(json!({"ok": true, "repaired": true, "detail": "mock repaired"})),
+        "dns.clearCache" => Ok(json!({
+            "memory_cleared": 3,
+            "persistent_cleared": false,
+            "persistent_pending": false,
+            "tun_running": false
+        })),
+        "appearance.load" => Ok(json!({"payload": "{}"})),
+        "appearance.snapshot" => Ok(json!({"payload": "{\"preset\":\"glass\"}"})),
+        "appearance.update" => {
+            if !field_ok(params, "payload") {
+                return Err(bad);
+            }
+            Ok(json!({"payload": params.get("payload").cloned().unwrap_or_else(|| json!("{}"))}))
+        }
+        "appearance.importWallpaper" => {
+            if !path_ok(params.get("path")) {
+                return Err(bad);
+            }
+            Ok(json!({"payload": params.get("payload").cloned().unwrap_or_else(|| json!("{}"))}))
+        }
+        "updater.check" => Ok(json!({
+            "available": false,
+            "current_version": "0.1.0",
+            "latest_version": "0.1.0",
+            "release": null
+        })),
+        "updater.download" => {
+            let tag = params
+                .pointer("/release/tag_name")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if tag.trim().is_empty() {
+                return Err(bad);
+            }
+            Ok(json!({"path": format!("/mock/LinkPilot-{tag}-Setup.exe")}))
+        }
+        "updater.launchInstaller" => {
+            if !path_ok(params.get("path")) {
+                return Err(bad);
+            }
+            Ok(json!({"ok": true}))
+        }
+        "updater.progress" => Ok(json!({"state": "idle", "percent": 0.0})),
+        "host.openDirectory" => {
+            let path = params
+                .get("path")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            let absolute = path.starts_with('/')
+                || path.starts_with('\\')
+                || (path.len() >= 3
+                    && path.as_bytes()[1] == b':'
+                    && (path.as_bytes()[2] == b'\\' || path.as_bytes()[2] == b'/'));
+            if !path_ok(params.get("path")) || !absolute {
+                return Err(bad);
+            }
+            Ok(json!({"ok": true}))
+        }
+        "host.openURL" => {
+            let url = params
+                .get("url")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            let lower = url.to_ascii_lowercase();
+            let scheme_ok = lower.starts_with("http://") || lower.starts_with("https://");
+            let authority = url
+                .split("://")
+                .nth(1)
+                .unwrap_or("")
+                .split(['/', '?', '#'])
+                .next()
+                .unwrap_or("");
+            if url.is_empty()
+                || url.len() > 2048
+                || !scheme_ok
+                || authority.is_empty()
+                || authority.contains('@')
+                || url.chars().any(|c| c.is_control() || c.is_whitespace())
+            {
+                return Err(bad);
+            }
+            Ok(json!({"ok": true}))
+        }
+        "host.quit" => Ok(json!({"ok": true})),
+        "system.about" => Ok(json!({
+            "name": "LinkPilot",
+            "version": "0.1.0",
+            "backend_version": "mock-0.1.0",
+            "protocol_version": 1,
+            "website": "https://linkpilot.com",
+            "repository": "https://github.com/LONGHEIHEI/LinkPilot",
+            "releases": "https://github.com/LONGHEIHEI/LinkPilot/releases/latest",
+            "license": "GPL-3.0"
+        })),
+        "mcp.status" => Ok(json!({
+            "enabled": true,
+            "url": "http://127.0.0.1:17863/mcp",
+            "read_only": true
+        })),
+        "mcp.enable" => {
+            let port = params.get("port").and_then(Value::as_i64).unwrap_or(0);
+            if !(0..=65535).contains(&port) {
+                return Err(bad);
+            }
+            let read_only = params
+                .get("read_only")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            Ok(json!({
+                "status": {
+                    "enabled": true,
+                    "url": format!("http://127.0.0.1:{}/mcp", if port == 0 { 17863 } else { port }),
+                    "read_only": read_only
+                },
+                "token": "mock-token"
+            }))
+        }
+        "mcp.disable" => Ok(json!({"ok": true})),
+        "mcp.pending" => Ok(json!([{
+            "id": "pending-1",
+            "tool": "set_rule",
+            "arguments": "{\"match_type\":\"process\",\"value\":\"mock.exe\",\"outbound\":\"direct\"}",
+            "description": "Add a routing rule",
+            "at": "2026-01-01T00:00:00Z"
+        }])),
+        "mcp.decide" => {
+            if !field_ok(params, "id") {
+                return Err(bad);
+            }
+            Ok(json!({"ok": true}))
+        }
+        _ => Err((-32601, "method_not_found", "unknown method")),
+    }
+}
+
+fn handle(
+    state: &Arc<State>,
+    out: &Arc<Mutex<io::Stdout>>,
+    id: Value,
+    method: &str,
+    params: Value,
+) {
+    if method != "system.handshake" && !*state.handshaked.lock().unwrap() {
+        error(
+            out,
+            id,
+            -32003,
+            "handshake_required",
+            "system.handshake must succeed first",
+        );
+        return;
+    }
+    match method {
+        "system.handshake" => {
+            let version = params
+                .get("protocol_version")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            if version != 1 {
+                error(
+                    out,
+                    id,
+                    -32002,
+                    "protocol_mismatch",
+                    "unsupported protocol_version",
+                );
+                return;
+            }
+            *state.handshaked.lock().unwrap() = true;
+            result(
+                out,
+                id,
+                json!({
+                    "protocol_version": 1,
+                    "backend_version": "mock-0.2.0",
+                    "go_version": "mock",
+                    "os": std::env::consts::OS,
+                    "arch": std::env::consts::ARCH,
+                    "pid": std::process::id(),
+                    "started_at": "2026-01-01T00:00:00Z",
+                    "methods": [
+                        "system.handshake", "system.ping", "system.shutdown", "system.about",
+                        "test.echo", "test.fail", "test.sleep", "test.emit", "test.crash",
+                        "settings.snapshot", "settings.update", "settings.setAutostart",
+                        "settings.setAutoStartEngine", "settings.migrateLegacy", "settings.rollbackLegacy",
+                        "autostart.get", "autostart.set",
+                        "engine.snapshot", "engine.start", "engine.stop", "engine.connections",
+                        "engine.trayStatus", "engine.saveScheduling",
+                        "engine.hotspot.adapters", "engine.hotspot.status", "engine.hotspot.preferences",
+                        "engine.hotspot.savePreferences", "engine.hotspot.sessionConfig",
+                        "engine.hotspot.start", "engine.hotspot.stop",
+                        "engine.steamCdn.status", "engine.steamCdn.setEnabled",
+                        "adapter.list", "adapter.refresh", "adapter.saveSelection",
+                        "blockedDomains.list", "blockedDomains.add", "blockedDomains.remove",
+                        "blockedDomains.clear", "blockedDomains.replaceRuntime",
+                        "routing.snapshot", "routing.save", "routing.validate", "routing.listProcesses",
+                        "routing.listProcessChoices", "routing.previewBatch",
+                        "routing.import", "routing.export",
+                        "ruleSets.list", "ruleSets.entries", "ruleSets.save", "ruleSets.update",
+                        "diagnostics.latest", "diagnostics.run", "diagnostics.cancel",
+                        "diagnostics.logs", "diagnostics.exportLogs", "diagnostics.openLogDirectory",
+                        "mtu.current", "mtu.detect", "mtu.cancel", "mtu.apply", "mtu.restore",
+                        "tun.preflight", "tun.latest", "dns.clearCache", "wfp.repair",
+                        "appearance.load", "appearance.snapshot", "appearance.update",
+                        "appearance.importWallpaper",
+                        "updater.check", "updater.download", "updater.launchInstaller", "updater.progress",
+                        "host.openDirectory", "host.openURL", "host.quit",
+                        "mcp.status", "mcp.enable", "mcp.disable", "mcp.pending", "mcp.decide"
+                    ],
+                    "events": [
+                        "engine.status", "blockedDomains.changed", "logs.changed", "ruleSets.changed",
+                        "diagnostics.progress", "diagnostics.result", "updater.progress",
+                        "settings.changed", "appearance.changed", "routing.changed",
+                        "test.event"
+                    ],
+                    "config_path": "/mock/settings.json"
+                }),
+            );
+        }
+        "system.ping" => result(
+            out,
+            id,
+            json!({"pong": true, "timestamp": "2026-01-01T00:00:00Z"}),
+        ),
+        "system.shutdown" => {
+            result(out, id, json!({"ok": true}));
+            std::process::exit(0);
+        }
+        "host.quit" => {
+            result(out, id, json!({"ok": true}));
+            std::process::exit(0);
+        }
+        "test.echo" => result(out, id, params),
+        "test.fail" => error(out, id, -32011, "service_error", "mock failure"),
+        "test.invalid" => invalid(out, id, "mock invalid params"),
+        "test.emit" => {
+            let topic = params
+                .get("topic")
+                .and_then(Value::as_str)
+                .unwrap_or("test.event");
+            let data = params.get("data").cloned().unwrap_or(Value::Null);
+            let seq = state.seq.fetch_add(1, Ordering::SeqCst) + 1;
+            write_json(
+                out,
+                json!({
+                    "jsonrpc": "2.0",
+                    "method": "event",
+                    "params": {
+                        "topic": topic,
+                        "seq": seq,
+                        "data": data,
+                        "emitted_at": "2026-01-01T00:00:00Z"
+                    }
+                }),
+            );
+            result(out, id, json!({"emitted": true}));
+        }
+        "test.sleep" => {
+            let ms = params.get("ms").and_then(Value::as_u64).unwrap_or(1000);
+            let flag = Arc::new((Mutex::new(false), Condvar::new()));
+            if let Some(numeric_id) = id.as_u64() {
+                state
+                    .cancels
+                    .lock()
+                    .unwrap()
+                    .insert(numeric_id, Arc::clone(&flag));
+            }
+            let (lock, condvar) = &*flag;
+            let mut canceled = lock.lock().unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_millis(ms);
+            while !*canceled {
+                let now = std::time::Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                let (guard, _) = condvar.wait_timeout(canceled, deadline - now).unwrap();
+                canceled = guard;
+            }
+            let was_canceled = *canceled;
+            drop(canceled);
+            if let Some(numeric_id) = id.as_u64() {
+                state.cancels.lock().unwrap().remove(&numeric_id);
+            }
+            if was_canceled {
+                error(out, id, -32800, "canceled", "request was canceled");
+            } else {
+                result(out, id, json!({"slept_ms": ms}));
+            }
+        }
+        "test.crash" => {
+            eprintln!("mock: crashing on request");
+            std::process::exit(7);
+        }
+        _ => match phase1_result(method, &params) {
+            Ok(value) => result(out, id, value),
+            Err((code, kind, message)) => error(out, id, code, kind, message),
+        },
+    }
+}
+
+fn main() {
+    eprintln!(
+        "[linkpilot-mock-backend] starting pid={}",
+        std::process::id()
+    );
+    let stdout = Arc::new(Mutex::new(io::stdout()));
+    let state = Arc::new(State::default());
+    let stdin = io::stdin();
+    for line in stdin.lock().lines() {
+        let line = match line {
+            Ok(line) => line,
+            Err(_) => break,
+        };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let message: Value = match serde_json::from_str(&line) {
+            Ok(value) => value,
+            Err(_) => {
+                write_json(
+                    &stdout,
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": null,
+                        "error": {
+                            "code": -32700,
+                            "message": "invalid JSON",
+                            "data": {"kind": "parse_error"}
+                        }
+                    }),
+                );
+                continue;
+            }
+        };
+        let method = message
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let id = message.get("id").cloned().unwrap_or(Value::Null);
+        if id.is_null() {
+            if method == "$/cancel" {
+                if let Some(target) = message.pointer("/params/id").and_then(Value::as_u64) {
+                    state.cancel(target);
+                }
+            }
+            continue;
+        }
+        let params = message.get("params").cloned().unwrap_or(Value::Null);
+        let state = Arc::clone(&state);
+        let stdout = Arc::clone(&stdout);
+        std::thread::spawn(move || handle(&state, &stdout, id, &method, params));
+    }
+    // stdin EOF: exit cleanly.
+}

@@ -2,7 +2,7 @@ import type { AppearancePersistence, AppearanceSettings } from "./appearance.typ
 import { appServices } from "../platform/services";
 import { isDesktopRuntime } from "../platform/runtime";
 
-const STORAGE_KEY = "hypomux.appearance.v1";
+const STORAGE_KEY = "linkpilot.appearance.v1";
 let persistedLocalBackgroundURL: string | undefined;
 let appearanceSaveQueue: Promise<void> = Promise.resolve();
 

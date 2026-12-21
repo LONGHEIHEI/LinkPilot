@@ -2,7 +2,7 @@ package startup
 
 import "strings"
 
-const standardUIRelaunchArgument = "--hypomux-standard-ui-relaunch"
+const standardUIRelaunchArgument = "--linkpilot-standard-ui-relaunch"
 
 // DesktopLaunchSecurity describes the privilege boundary established before
 // Wails, WebView2, startup cleanup, or the single-instance mutex is created.

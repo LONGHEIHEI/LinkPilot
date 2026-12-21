@@ -14,7 +14,7 @@ func TestMigrationErrorIdentifiesAndPreservesLegacyFile(t *testing.T) {
 	}
 	home := t.TempDir()
 	t.Setenv("USERPROFILE", home)
-	t.Setenv("HYPOMUX_DATA_DIR", filepath.Join(home, "new"))
+	t.Setenv("LINKPILOT_DATA_DIR", filepath.Join(home, "new"))
 	path := filepath.Join(home, ".hypomux", "config.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)

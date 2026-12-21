@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "kind": "hypomux.strict_go.read_only",
+  "kind": "linkpilot.strict_go.read_only",
   "started_at": "2026-07-30T09:44:38.093525Z",
   "host": {
     "os": "windows",
@@ -8,20 +8,20 @@
     "machine": "amd64"
   },
   "engine": {
-    "executable": "C:\\Program Files\\HypoMux\\bin\\hypomux-engine.exe",
+    "executable": "C:\\Program Files\\LinkPilot\\bin\\linkpilot-engine.exe",
     "size": 9425712,
     "sha256": "3b72ce18b3110d49f1d260a967a07f252ff282e16a12a2f2d2c68b453b5b06a1",
     "authenticode": {
       "status": "UnknownError",
       "status_message": "A certificate chain processed, but terminated in a root certificate which is not trusted by the trust provider",
       "signature_type": "Authenticode",
-      "signer_subject": "CN=Test certificate for 'HypoMux [OSS]'",
-      "signer_issuer": "CN=Test certificate for 'HypoMux [OSS]'",
+      "signer_subject": "CN=Test certificate for 'LinkPilot [OSS]'",
+      "signer_issuer": "CN=Test certificate for 'LinkPilot [OSS]'",
       "signer_thumbprint": "F7408E1AF9B519E5D9D97D1862775020861B673A"
     },
     "signature_acceptance": "pinned-test",
     "hello": {
-      "engine": "hypomux-engine",
+      "engine": "linkpilot-engine",
       "engine_version": "dev-9a591c7",
       "commit": "9a591c72a77777914d10ca4dee4350d12ccf8b29",
       "protocol_version": 1,
@@ -104,7 +104,7 @@
       "detail": "available"
     },
     {
-      "name": "no_preexisting_hypomux_tun_residue",
+      "name": "no_preexisting_linkpilot_tun_residue",
       "passed": true,
       "required": true,
       "detail": {
@@ -113,7 +113,7 @@
       }
     },
     {
-      "name": "no_preexisting_hypomux_owned_processes",
+      "name": "no_preexisting_linkpilot_owned_processes",
       "passed": true,
       "required": true,
       "detail": []
@@ -126,8 +126,8 @@
         "status": "UnknownError",
         "status_message": "A certificate chain processed, but terminated in a root certificate which is not trusted by the trust provider",
         "signature_type": "Authenticode",
-        "signer_subject": "CN=Test certificate for 'HypoMux [OSS]'",
-        "signer_issuer": "CN=Test certificate for 'HypoMux [OSS]'",
+        "signer_subject": "CN=Test certificate for 'LinkPilot [OSS]'",
+        "signer_issuer": "CN=Test certificate for 'LinkPilot [OSS]'",
         "signer_thumbprint": "F7408E1AF9B519E5D9D97D1862775020861B673A"
       }
     },
@@ -210,7 +210,7 @@
       "detail": "available"
     },
     {
-      "name": "no_postflight_hypomux_tun_residue",
+      "name": "no_postflight_linkpilot_tun_residue",
       "passed": true,
       "required": true,
       "detail": {
@@ -219,7 +219,7 @@
       }
     },
     {
-      "name": "no_postflight_hypomux_owned_processes",
+      "name": "no_postflight_linkpilot_owned_processes",
       "passed": true,
       "required": true,
       "detail": []

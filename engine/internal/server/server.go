@@ -13,15 +13,15 @@ import (
 	"sync"
 	"time"
 
-	api "github.com/Hypostasis-Cat/HypoMux/engine/internal/api/v1"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/diagnostic"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/dns"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/platform"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/protocol"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/proxy"
-	engineRuntime "github.com/Hypostasis-Cat/HypoMux/engine/internal/runtime"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/tun"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/wfp"
+	api "github.com/LONGHEIHEI/LinkPilot/engine/internal/api/v1"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/diagnostic"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/dns"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/platform"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/protocol"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/proxy"
+	engineRuntime "github.com/LONGHEIHEI/LinkPilot/engine/internal/runtime"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/tun"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/wfp"
 )
 
 type Metadata struct {
@@ -235,6 +235,8 @@ func (s *Server) handle(ctx context.Context, line []byte) (protocol.Response, bo
 		return s.resolveDNS(ctx, request), false
 	case api.MethodDNSStatus:
 		return s.dnsStatus(request.ID), false
+	case api.MethodDNSClearCache:
+		return s.dnsClearCache(request.ID), false
 	case api.MethodDNSDoHRelay:
 		return s.dnsDoHRelay(request), false
 	case api.MethodHealthCheck:
@@ -602,6 +604,19 @@ func (s *Server) dnsStatus(requestID string) protocol.Response {
 	return protocol.Result(requestID, status)
 }
 
+func (s *Server) dnsClearCache(requestID string) protocol.Response {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	if s.proxy == nil {
+		return protocol.Failure(requestID, "invalid_state", "proxy engine is not running", nil)
+	}
+	cleared, ok := s.proxy.ClearDNSCache()
+	if !ok {
+		return protocol.Failure(requestID, "invalid_state", "proxy engine is not running", nil)
+	}
+	return protocol.Result(requestID, api.DNSClearCacheResult{ClearedEntries: cleared})
+}
+
 func (s *Server) handleDNSFallback(event dns.FallbackEvent) {
 	_ = s.emitEvent(api.EventDNSFallbackRequired, api.DNSFallbackRequiredData{
 		Adapter: event.Adapter,
@@ -809,7 +824,7 @@ func isStaleTunAdapterError(err error) bool {
 		(strings.Contains(value, "create adapter") &&
 			strings.Contains(value, "open existing adapter") &&
 			strings.Contains(value, "element not found")) ||
-		strings.Contains(value, "stale hypomux-tun device still exists")
+		strings.Contains(value, "stale linkpilot-tun device still exists")
 }
 
 func (s *Server) deactivateTun(

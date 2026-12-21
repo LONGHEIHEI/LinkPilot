@@ -56,9 +56,9 @@ jobs:
             git credential approve
 
           if git remote get-url cnb >/dev/null 2>&1; then
-            git remote set-url cnb https://cnb.cool/Hypostasis-Cat/HypoMux
+            git remote set-url cnb https://cnb.cool/LONGHEIHEI/LinkPilot
           else
-            git remote add cnb https://cnb.cool/Hypostasis-Cat/HypoMux
+            git remote add cnb https://cnb.cool/LONGHEIHEI/LinkPilot
           fi
 
           resolve_remote_tag_commit() {

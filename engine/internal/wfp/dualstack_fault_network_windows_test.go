@@ -17,15 +17,15 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/dns"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/proxy"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/dns"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/proxy"
 	"golang.org/x/sys/windows"
 )
 
 // An actual Windows denial scoped to this test executable, source and interface.
 // Other processes, including the user's existing VPN, keep their original policy.
 func TestRealDualStackTCPFaultFallback(t *testing.T) {
-	if os.Getenv("HYPOMUX_RUN_WFP_IPV6_NETWORK_TEST") != "1" {
+	if os.Getenv("LINKPILOT_RUN_WFP_IPV6_NETWORK_TEST") != "1" {
 		t.Skip("enable the elevated, process-scoped dual-stack fault acceptance explicitly")
 	}
 	if !windows.GetCurrentProcessToken().IsElevated() {
@@ -34,7 +34,7 @@ func TestRealDualStackTCPFaultFallback(t *testing.T) {
 	var cfg struct {
 		Adapter proxy.Adapter `json:"adapter"`
 	}
-	if err := json.Unmarshal([]byte(os.Getenv("HYPOMUX_IPV6_ACCEPTANCE_CONFIG")), &cfg); err != nil {
+	if err := json.Unmarshal([]byte(os.Getenv("LINKPILOT_IPV6_ACCEPTANCE_CONFIG")), &cfg); err != nil {
 		t.Fatal(err)
 	}
 	a := cfg.Adapter
@@ -197,7 +197,7 @@ func addAcceptanceTCPBlock(t *testing.T, owned *dnsSession, a proxy.Adapter, net
 	if err != nil {
 		t.Fatal(err)
 	}
-	name, _ := windows.UTF16PtrFromString("HypoMux owned acceptance TCP fault")
+	name, _ := windows.UTF16PtrFromString("LinkPilot owned acceptance TCP fault")
 	entry := filter{FilterKey: key, DisplayData: displayData{Name: name}, LayerKey: layer, SubLayerKey: subLayer,
 		Weight: value{Type: fwpUint8, Value: 15}, NumFilterConditions: uint32(len(conditions)), FilterCondition: &conditions[0],
 		Action: action{Type: 0x1001}} // FWP_ACTION_BLOCK, in this dynamic test session only.

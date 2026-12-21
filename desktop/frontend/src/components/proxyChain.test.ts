@@ -8,7 +8,7 @@ const runScript = (port: number, config: Config, aggregateDirect = true): Config
   new Function(`${buildMihomoChainScript(port, aggregateDirect)}\nreturn main;`)()(config);
 
 describe("Mihomo chain script", () => {
-  it("chains every node through the hidden HypoMux fallback group", () => {
+  it("chains every node through the hidden LinkPilot fallback group", () => {
     const result = runScript(12345, {
       proxies: [
         { name: "HK", type: "ss", server: "hk.example", port: 443 },
@@ -21,20 +21,20 @@ describe("Mihomo chain script", () => {
 
     expect(result.proxies.find((proxy: Config) => proxy.name === "HK")["dialer-proxy"]).toBe(CHAIN_GROUP_NAME);
     expect(result.proxies.find((proxy: Config) => proxy.name === "Direct")["dialer-proxy"]).toBeUndefined();
-    // A user-built chain keeps its second hop; the first hop already egresses through HypoMux.
+    // A user-built chain keeps its second hop; the first hop already egresses through LinkPilot.
     expect(result.proxies.find((proxy: Config) => proxy.name === "Exit")["dialer-proxy"]).toBe("HK");
     expect(result.proxies.at(-1)).toEqual({ name: CHAIN_PROXY_NAME, type: "socks5", server: "127.0.0.1", port: 12345, udp: true });
     const group = result["proxy-groups"].at(-1);
     expect(group).toMatchObject({ name: CHAIN_GROUP_NAME, type: "fallback", proxies: [CHAIN_PROXY_NAME, "DIRECT"], hidden: true });
     expect(result.rules).toEqual([
-      "PROCESS-NAME,hypomux-engine.exe,DIRECT",
-      "PROCESS-NAME,HypoMux.exe,DIRECT",
+      "PROCESS-NAME,linkpilot-engine.exe,DIRECT",
+      "PROCESS-NAME,LinkPilot.exe,DIRECT",
       ...CHAIN_LOCAL_RULES,
       "MATCH,Proxy",
     ]);
   });
 
-  it("sends direct traffic through HypoMux but keeps explicit and local direct rules", () => {
+  it("sends direct traffic through LinkPilot but keeps explicit and local direct rules", () => {
     const result = runScript(10800, {
       rules: [
         "GEOIP,CN,DIRECT,no-resolve",
@@ -62,7 +62,7 @@ describe("Mihomo chain script", () => {
     expect(result["sub-rules"].tcp).toEqual([`DOMAIN-SUFFIX,cn,${CHAIN_GROUP_NAME}`, "MATCH,Proxy"]);
   });
 
-  it("offers HypoMux in groups without changing a manual DIRECT choice", () => {
+  it("offers LinkPilot in groups without changing a manual DIRECT choice", () => {
     const result = runScript(10800, {
       "proxy-groups": [
         { name: "Direct", type: "select", proxies: ["DIRECT", "Proxy"] },
@@ -82,7 +82,7 @@ describe("Mihomo chain script", () => {
       rules: ["GEOIP,CN,DIRECT", "MATCH,Proxy"],
     }, false);
 
-    expect(result.rules).toEqual(["PROCESS-NAME,hypomux-engine.exe,DIRECT", "PROCESS-NAME,HypoMux.exe,DIRECT", "GEOIP,CN,DIRECT", "MATCH,Proxy"]);
+    expect(result.rules).toEqual(["PROCESS-NAME,linkpilot-engine.exe,DIRECT", "PROCESS-NAME,LinkPilot.exe,DIRECT", "GEOIP,CN,DIRECT", "MATCH,Proxy"]);
     expect(result["proxy-groups"][0].proxies).toEqual(["DIRECT"]);
   });
 
@@ -109,7 +109,7 @@ describe("Mihomo chain script", () => {
     expect(twice.rules).toEqual(once.rules);
   });
 
-  it("never chains the HypoMux SOCKS5 entry into itself", () => {
+  it("never chains the LinkPilot SOCKS5 entry into itself", () => {
     const result = runScript(10800, { proxies: [{ name: CHAIN_PROXY_NAME, type: "socks5", port: 1 }] });
 
     expect(result.proxies).toHaveLength(1);
@@ -121,7 +121,7 @@ describe("Mihomo chain script", () => {
 describe("sing-box chain outbound", () => {
   it("is a bare socks outbound sing-box can parse", () => {
     expect(JSON.parse(buildSingBoxChainJSON(23456))).toEqual({
-      outbounds: [{ type: "socks", tag: "hypomux", server: "127.0.0.1", server_port: 23456, version: "5" }],
+      outbounds: [{ type: "socks", tag: "linkpilot", server: "127.0.0.1", server_port: 23456, version: "5" }],
     });
   });
 });
@@ -132,6 +132,6 @@ describe("Mihomo chain YAML", () => {
 
     expect(yaml).toContain("port: 23456");
     expect(yaml).toContain(`dialer-proxy: ${CHAIN_GROUP_NAME}`);
-    expect(yaml).toContain("PROCESS-NAME,hypomux-engine.exe,DIRECT");
+    expect(yaml).toContain("PROCESS-NAME,linkpilot-engine.exe,DIRECT");
   });
 });

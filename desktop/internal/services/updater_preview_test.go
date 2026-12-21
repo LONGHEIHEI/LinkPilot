@@ -56,7 +56,7 @@ func TestPreviewUpdateChannels(t *testing.T) {
 			previewRequests := 0
 			service.client = clientFor(func(r *http.Request) *http.Response {
 				body, sig := stableBody, stableSig
-				if strings.Contains(r.URL.Path, "update-channel-preview/") {
+				if strings.Contains(r.URL.Path, "linkpilot-update-channel-preview/") {
 					mu.Lock()
 					previewRequests++
 					mu.Unlock()
@@ -85,13 +85,13 @@ func TestPreviewUpdateChannels(t *testing.T) {
 }
 
 func TestUpdaterReadsSavedChannelOnEveryCheck(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	s := NewUpdaterServiceWithSettings(settings, func() {})
 	s.manifestPublicKey = testManifestPublicKey()
 	body, sig := signedManifestJSON(t, testManifest("65535.0.0-rc.1", []byte("preview")))
 	s.client = clientFor(func(r *http.Request) *http.Response {
-		if !strings.Contains(r.URL.Path, "update-channel-preview/") {
+		if !strings.Contains(r.URL.Path, "linkpilot-update-channel-preview/") {
 			return stringResponse(r, http.StatusNotFound, "")
 		}
 		if strings.HasSuffix(r.URL.Path, ".sig") {

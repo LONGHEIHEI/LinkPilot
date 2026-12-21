@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/diagnostic"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/diagnostic"
 )
 
 func latencyFixture() (*latencyTable, []Adapter, *time.Time) {

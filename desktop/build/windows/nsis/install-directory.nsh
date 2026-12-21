@@ -1,14 +1,14 @@
 ; InstallDirRegKey reads the default (32-bit) view before .onInit and ignores
 ; SetRegView. Our uninstaller writes InstallLocation in the 64-bit view.
-; .onInit reads that same view into HypoMuxPreviousInstallDir before this call.
-Function HypoMuxInitializeInstallDir
+; .onInit reads that same view into LinkPilotPreviousInstallDir before this call.
+Function LinkPilotInitializeInstallDir
     ; With InstallDir empty and no InstallDirRegKey, only /D= can prefill this.
     ; Run once in .onInit so returning to the directory page keeps user edits.
     ${If} $INSTDIR != ""
         Return
     ${EndIf}
-    ${If} $HypoMuxPreviousInstallDir != ""
-        StrCpy $INSTDIR "$HypoMuxPreviousInstallDir"
+    ${If} $LinkPilotPreviousInstallDir != ""
+        StrCpy $INSTDIR "$LinkPilotPreviousInstallDir"
         Return
     ${EndIf}
     !if "${WAILS_INSTALL_SCOPE}" == "user"

@@ -12,9 +12,9 @@ import (
 // Opt-in and read-only: validates the real Windows query and ICMP ABI without
 // changing interface settings or requiring elevation.
 func TestMTUWindowsReadOnlySmoke(t *testing.T) {
-	id := os.Getenv("HYPOMUX_MTU_SMOKE_ADAPTER")
+	id := os.Getenv("LINKPILOT_MTU_SMOKE_ADAPTER")
 	if id == "" {
-		t.Skip("set HYPOMUX_MTU_SMOKE_ADAPTER for read-only Windows smoke test")
+		t.Skip("set LINKPILOT_MTU_SMOKE_ADAPTER for read-only Windows smoke test")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()

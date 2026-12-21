@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type P
 import { desktopPlatform } from "../platform/desktop";
 import { appearancePersistence, loadLegacyBrowserAppearance } from "./background.service";
 import { appearancePresets, defaultAppearance, getAppearancePreset, resolveAccent } from "./appearance.presets";
-import { createHypoMuxTheme } from "./createFluentTheme";
+import { createLinkPilotTheme } from "./createFluentTheme";
 import { builtinBackgroundSizes } from "./wallpaper";
 import type {
   AppearancePresetId,
@@ -15,7 +15,7 @@ type AppearanceContextValue = {
   settings: AppearanceSettings;
   resolvedMode: ResolvedAppearance;
   accent: string;
-  fluentTheme: ReturnType<typeof createHypoMuxTheme>;
+  fluentTheme: ReturnType<typeof createLinkPilotTheme>;
   nativeResult: NativeAppearanceResult;
   persistenceError?: string;
   update: (patch: Partial<AppearanceSettings>) => void;
@@ -149,7 +149,7 @@ export function AppearanceProvider({ children }: PropsWithChildren) {
     return () => query.removeEventListener("change", onChange);
   }, []);
 
-  const fluentTheme = useMemo(() => createHypoMuxTheme(resolvedMode, accent), [resolvedMode, accent]);
+  const fluentTheme = useMemo(() => createLinkPilotTheme(resolvedMode, accent), [resolvedMode, accent]);
   const pendingSave = useRef<AppearanceSettings>();
   const saveRevision = useRef(0);
   const flushAppearance = useRef(() => {});

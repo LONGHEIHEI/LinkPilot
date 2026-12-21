@@ -9,7 +9,7 @@ const pages: Record<AppPage, [string, string, string, string]> = {
   tools: ["工具箱", "Toolbox", "不知道用哪个工具？说说你遇到的问题。", "Describe the problem and I can help choose the right tool."],
   assistant: ["AI 工作区", "AI workspace", "我在这里，随时可以继续我们的对话。", "I'm here whenever you want to continue."],
   "blocked-domains": ["屏蔽域名", "Blocked domains", "可以告诉我无法访问的网站，我帮你查找原因。", "Tell me which site is unreachable and I can investigate."],
-  about: ["关于", "About", "想了解 HypoMux 能做什么？可以问我。", "Ask me what HypoMux can do."],
+  about: ["关于", "About", "想了解 LinkPilot 能做什么？可以问我。", "Ask me what LinkPilot can do."],
   appearance: ["外观", "Appearance", "我知道你正在调整外观，也可以随时帮你处理网络问题。", "You're adjusting appearance. I can also help with network questions."],
 };
 export function assistantPageContext(page: AppPage, locale: string) {

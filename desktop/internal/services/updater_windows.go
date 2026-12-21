@@ -17,14 +17,19 @@ import (
 	"time"
 	"unsafe"
 
-	desktopplatform "github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
+	desktopplatform "github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform"
 	"golang.org/x/sys/windows"
 )
 
 // The copied, already signed desktop binary also provides a headless native
 // updater. Launching the installed image would keep it locked during upgrade.
 func launchInstallerAfterExit(installerPath string, processID int) error {
-	absolute, err := validateDownloadedInstallerPath(installerPath)
+	return launchInstallerAfterExitForEdition(installerPath, processID, EditionWails)
+}
+
+func launchInstallerAfterExitForEdition(installerPath string, processID int, edition Edition) error {
+	edition = normalizeEdition(edition)
+	absolute, err := validateDownloadedInstallerPathForEdition(installerPath, edition)
 	if err != nil {
 		return err
 	}
@@ -40,7 +45,7 @@ func launchInstallerAfterExit(installerPath string, processID int) error {
 		return err
 	}
 	token := hex.EncodeToString(nonce)
-	helper := filepath.Join(filepath.Dir(absolute), "hypomux-update-helper-"+token+".exe")
+	helper := filepath.Join(filepath.Dir(absolute), "linkpilot-update-helper-"+token+".exe")
 	in, err := os.Open(source)
 	if err != nil {
 		return err
@@ -58,6 +63,7 @@ func launchInstallerAfterExit(installerPath string, processID int) error {
 	}
 	ready := filepath.Join(filepath.Dir(absolute), "ready-"+token)
 	cmd := exec.Command(helper, "--run-update", absolute, strconv.Itoa(processID), token)
+	cmd.Env = environmentWithEdition(os.Environ(), edition)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 	if err = cmd.Start(); err != nil {
 		return fmt.Errorf("启动更新助手失败：%w", err)
@@ -89,11 +95,28 @@ func launchInstallerAfterExit(installerPath string, processID int) error {
 	}
 }
 
+func environmentWithEdition(environ []string, edition Edition) []string {
+	edition = normalizeEdition(edition)
+	prefix := strings.ToUpper(EditionEnv + "=")
+	result := make([]string, 0, len(environ)+1)
+	for _, entry := range environ {
+		if strings.HasPrefix(strings.ToUpper(entry), prefix) {
+			continue
+		}
+		result = append(result, entry)
+	}
+	return append(result, EditionEnv+"="+string(edition))
+}
+
 func RunUpdateHelper(args []string) int {
 	if len(args) != 3 {
 		return 2
 	}
-	installer, err := validateDownloadedInstallerPath(args[0])
+	edition, err := EditionFromEnvironment()
+	if err != nil {
+		return 2
+	}
+	installer, err := validateDownloadedInstallerPathForEdition(args[0], edition)
 	if err != nil {
 		return 2
 	}
@@ -121,7 +144,7 @@ func RunUpdateHelper(args []string) int {
 		if !readySent {
 			_ = writeUpdateReady(ready, e.Error())
 		} else {
-			desktopplatform.ShowErrorMessage("HypoMux 更新未完成", fmt.Sprintf("%v\n\n安装包已保留，可重新运行：\n%s\n\n报告：%s", e, installer, logPath))
+			desktopplatform.ShowErrorMessage("LinkPilot 更新未完成", fmt.Sprintf("%v\n\n安装包已保留，可重新运行：\n%s\n\n报告：%s", e, installer, logPath))
 		}
 		return 1
 	}
@@ -157,7 +180,7 @@ func RunUpdateHelper(args []string) int {
 			return e
 		}
 		if status != windows.WAIT_OBJECT_0 {
-			return errors.New("等待 HypoMux 退出超时，未启动安装程序")
+			return errors.New("等待 LinkPilot 退出超时，未启动安装程序")
 		}
 		return nil
 	}, func() (uint32, error) { return executeUpdateInstaller(installer) }, func() error {
@@ -197,6 +220,24 @@ func finishUpdate(wait func() error, launch func() (uint32, error), cleanup func
 	return nil
 }
 
+type shellExecuteInfo struct {
+	Size        uint32
+	Mask        uint32
+	Window      windows.Handle
+	Verb        *uint16
+	File        *uint16
+	Parameters  *uint16
+	Directory   *uint16
+	Show        int32
+	Instance    windows.Handle
+	IDList      uintptr
+	Class       *uint16
+	ClassKey    windows.Handle
+	HotKey      uint32
+	IconMonitor windows.Handle
+	Process     windows.Handle
+}
+
 func executeUpdateInstaller(installer string) (uint32, error) {
 	verb, _ := windows.UTF16PtrFromString("runas")
 	file, e := windows.UTF16PtrFromString(installer)
@@ -207,7 +248,7 @@ func executeUpdateInstaller(installer string) (uint32, error) {
 	if e != nil {
 		return 0, e
 	}
-	info := natFirewallShellExecuteInfo{Mask: 0x40 | 0x100, Verb: verb, File: file, Directory: dir, Show: 1}
+	info := shellExecuteInfo{Mask: 0x40 | 0x100, Verb: verb, File: file, Directory: dir, Show: 1}
 	info.Size = uint32(unsafe.Sizeof(info))
 	result, _, err := windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteExW").Call(uintptr(unsafe.Pointer(&info)))
 	if result == 0 {
@@ -230,12 +271,21 @@ func executeUpdateInstaller(installer string) (uint32, error) {
 }
 
 func validateDownloadedInstallerPath(installerPath string) (string, error) {
+	return validateDownloadedInstallerPathForEdition(installerPath, EditionWails)
+}
+
+func validateDownloadedInstallerPathForEdition(installerPath string, edition Edition) (string, error) {
+	edition = normalizeEdition(edition)
 	absolute, err := filepath.Abs(installerPath)
 	if err != nil {
 		return "", errors.New("下载的安装包路径无效")
 	}
 	info, err := os.Stat(absolute)
-	if err != nil || !info.Mode().IsRegular() || !installerNamePattern.MatchString(filepath.Base(absolute)) {
+	if err != nil || !info.Mode().IsRegular() ||
+		!installerNamePatternForEdition(edition).MatchString(filepath.Base(absolute)) {
+		if edition == EditionCPUI {
+			return "", fmt.Errorf("下载的安装包不存在或名称无效（CPUI 需要 %s）", cpuiInstallerNameHint)
+		}
 		return "", errors.New("下载的安装包不存在或名称无效")
 	}
 	tempRoot, err := filepath.Abs(os.TempDir())
@@ -247,8 +297,8 @@ func validateDownloadedInstallerPath(installerPath string) (string, error) {
 		return "", errors.New("拒绝启动临时更新目录之外的安装包")
 	}
 	updateDirectory := filepath.Dir(relative)
-	if filepath.Dir(updateDirectory) != "." || !strings.HasPrefix(filepath.Base(updateDirectory), "HypoMuxUpdate-") {
-		return "", errors.New("拒绝启动非 HypoMux 更新目录中的安装包")
+	if filepath.Dir(updateDirectory) != "." || !strings.HasPrefix(filepath.Base(updateDirectory), "LinkPilotUpdate-") {
+		return "", errors.New("拒绝启动非 LinkPilot 更新目录中的安装包")
 	}
 	// Native Unicode APIs accept Chinese names and shell metacharacters literally.
 	// Reject reparse points, including parent directories, before trusting a path.

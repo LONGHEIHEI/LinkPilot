@@ -174,9 +174,9 @@ func OpenDNSExemption(applicationPath string, adapters []Adapter) (DNSExemption,
 	if err != nil {
 		return nil, err
 	}
-	sessionName, _ := windows.UTF16PtrFromString("HypoMux temporary DNS egress exemption")
+	sessionName, _ := windows.UTF16PtrFromString("LinkPilot temporary DNS egress exemption")
 	sessionDescription, _ := windows.UTF16PtrFromString(
-		"Dynamic, per-adapter TCP/UDP 53 permit for HypoMux Core upstream sockets",
+		"Dynamic, per-adapter TCP/UDP 53 permit for LinkPilot Core upstream sockets",
 	)
 	sessionData := session{
 		SessionKey:  sessionKey,
@@ -207,9 +207,9 @@ func OpenDNSExemption(applicationPath string, adapters []Adapter) (DNSExemption,
 	if err != nil {
 		return nil, err
 	}
-	subLayerName, _ := windows.UTF16PtrFromString("HypoMux DNS egress exemption")
+	subLayerName, _ := windows.UTF16PtrFromString("LinkPilot DNS egress exemption")
 	subLayerDescription, _ := windows.UTF16PtrFromString(
-		"High-priority dynamic sublayer for HypoMux bound DNS sockets only",
+		"High-priority dynamic sublayer for LinkPilot bound DNS sockets only",
 	)
 	subLayerData := subLayer{
 		SubLayerKey: subLayerKey,
@@ -337,13 +337,13 @@ func (wfp *api) addDNSFilter(
 		protocol = "TCP"
 	}
 	name, _ := windows.UTF16PtrFromString(fmt.Sprintf(
-		"HypoMux %s DNS %s if%d",
+		"LinkPilot %s DNS %s if%d",
 		protocol,
 		rule.adapter,
 		rule.ifIndex,
 	))
 	description, _ := windows.UTF16PtrFromString(
-		"Permit only HypoMux Core bound upstream DNS sockets through strict route",
+		"Permit only LinkPilot Core bound upstream DNS sockets through strict route",
 	)
 	filterData := filter{
 		FilterKey:           filterKey,

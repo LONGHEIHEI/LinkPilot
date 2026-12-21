@@ -8,13 +8,13 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/diagnostic"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/dns"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/platform"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/protocol"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/proxy"
-	engineRuntime "github.com/Hypostasis-Cat/HypoMux/engine/internal/runtime"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/tun"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/diagnostic"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/dns"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/platform"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/protocol"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/proxy"
+	engineRuntime "github.com/LONGHEIHEI/LinkPilot/engine/internal/runtime"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/tun"
 )
 
 const (
@@ -31,6 +31,7 @@ const (
 	MethodTunDeactivate          = "tun.deactivate"
 	MethodDNSResolve             = "dns.resolve"
 	MethodDNSStatus              = "dns.status"
+	MethodDNSClearCache          = "dns.clearCache"
 	MethodDNSDoHRelay            = "dns.dohRelay"
 	MethodHealthCheck            = "health.check"
 	MethodDiagnosticRun          = "diagnostic.run"
@@ -60,6 +61,7 @@ var capabilities = []string{
 	MethodTunDeactivate,
 	MethodDNSResolve,
 	MethodDNSStatus,
+	MethodDNSClearCache,
 	MethodDNSDoHRelay,
 	MethodHealthCheck,
 	MethodDiagnosticRun,
@@ -311,6 +313,10 @@ type DNSDoHRelayParams struct {
 
 type DNSDoHRelayResult struct {
 	Address string `json:"address"`
+}
+
+type DNSClearCacheResult struct {
+	ClearedEntries int `json:"cleared_entries"`
 }
 
 type ShutdownResult struct {

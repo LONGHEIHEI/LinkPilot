@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/releaseversion"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/releaseversion"
 )
 
 func TestInstallerTransactionOrderAndLegacySafety(t *testing.T) {
@@ -22,19 +22,19 @@ func TestInstallerTransactionOrderAndLegacySafety(t *testing.T) {
 	}
 	section := script[start:end]
 	previous := -1
-	for _, step := range []string{`Call EnsureWebViewRuntime`, `StrCpy $HypoMuxSetupOperation "begin"`, `Call CloseRunningHypoMux`, `Call StopCoreServiceForUpgrade`, `Call RecoverPreviousWailsInstallation`, `Call RecoverLegacyV22Network`, `Call RecoverWailsInstallations`, `Call StopCoreProcessesForUpgrade`, `StrCpy $HypoMuxSetupOperation "apply"`, `install-service --desktop`, `--core-service-self-test`, `!insertmacro HypoMuxWriteRegistration`, `StrCpy $HypoMuxSetupOperation "commit"`, `Call RemoveLegacyInstallations`, `Call RemovePreviousWailsInstallation`, `Call RemoveLegacyAutostartTask`, `Call RestoreAutostart`} {
+	for _, step := range []string{`Call EnsureWebViewRuntime`, `StrCpy $LinkPilotSetupOperation "begin"`, `Call CloseRunningLinkPilot`, `Call StopCoreServiceForUpgrade`, `Call RecoverPreviousWailsInstallation`, `Call RecoverLegacyV22Network`, `Call RecoverWailsInstallations`, `Call StopCoreProcessesForUpgrade`, `StrCpy $LinkPilotSetupOperation "apply"`, `install-service --desktop`, `--core-service-self-test`, `!insertmacro LinkPilotWriteRegistration`, `StrCpy $LinkPilotSetupOperation "commit"`, `Call RemoveLegacyInstallations`, `Call RemovePreviousWailsInstallation`, `Call RemoveLegacyAutostartTask`, `Call RestoreAutostart`} {
 		at := strings.Index(section, step)
 		if at <= previous {
 			t.Fatalf("unsafe/missing step %q at %d after %d", step, at, previous)
 		}
 		previous = at
 	}
-	for _, required := range []string{`!define UNINST_KEY_NAME "HypoMux"`, `InstallDir ""`, `Function .onInstFailed`, `!define MUI_CUSTOMFUNCTION_ABORT RollbackSetupTransaction`, `--setup-transaction rollback`, `--setup-transaction recover`, `IfErrors registrationFailed`} {
+	for _, required := range []string{`!define UNINST_KEY_NAME "LinkPilot"`, `InstallDir ""`, `Function .onInstFailed`, `!define MUI_CUSTOMFUNCTION_ABORT RollbackSetupTransaction`, `--setup-transaction rollback`, `--setup-transaction recover`, `IfErrors registrationFailed`} {
 		if !strings.Contains(script, required) {
 			t.Fatalf("missing %q", required)
 		}
 	}
-	for _, unsafe := range []string{`Call PrepareProtectedCoreDirectory`, `ExecWait '$0 /S'`, `ExecWait '$0 /VERYSILENT`, `RMDir /r "$PROGRAMFILES64\HypoMux\HypoMux"`, `!insertmacro wails.webview2runtime`} {
+	for _, unsafe := range []string{`Call PrepareProtectedCoreDirectory`, `ExecWait '$0 /S'`, `ExecWait '$0 /VERYSILENT`, `RMDir /r "$PROGRAMFILES64\LinkPilot\LinkPilot"`, `!insertmacro wails.webview2runtime`} {
 		if strings.Contains(script[:end], unsafe) {
 			t.Fatalf("unsafe pre-commit operation remains %q", unsafe)
 		}
@@ -47,11 +47,11 @@ func TestInstallerMigratesRegisteredWailsInstallWhenDirectoryChanges(t *testing.
 		t.Fatal(err)
 	}
 	script := strings.ReplaceAll(string(data), "\r\n", "\n")
-	captureAt := strings.Index(script, `ReadRegStr $HypoMuxPreviousInstallDir HKLM "${UNINST_KEY}" "InstallLocation"`)
+	captureAt := strings.Index(script, `ReadRegStr $LinkPilotPreviousInstallDir HKLM "${UNINST_KEY}" "InstallLocation"`)
 	compareAt := strings.Index(script, `Call DetermineInstallPathChange`)
 	recoverAt := strings.Index(script, `Call RecoverPreviousWailsInstallation`)
-	copyAt := strings.Index(script, `StrCpy $HypoMuxSetupOperation "apply"`)
-	commitAt := strings.Index(script, `!insertmacro HypoMuxWriteRegistration`)
+	copyAt := strings.Index(script, `StrCpy $LinkPilotSetupOperation "apply"`)
+	commitAt := strings.Index(script, `!insertmacro LinkPilotWriteRegistration`)
 	removeAt := strings.Index(script, `Call RemovePreviousWailsInstallation`)
 	restoreAt := strings.Index(script, `Call RestoreAutostart`)
 	if captureAt < 0 || compareAt <= captureAt || recoverAt <= compareAt || copyAt <= recoverAt || commitAt <= copyAt || removeAt <= commitAt || restoreAt <= removeAt {
@@ -82,7 +82,7 @@ func TestInstallerMigratesRegisteredWailsInstallWhenDirectoryChanges(t *testing.
 		}
 	}
 	for _, unsafe := range []string{
-		`RMDir /r "$HypoMuxPreviousInstallDir"`,
+		`RMDir /r "$LinkPilotPreviousInstallDir"`,
 		`RMDir /r "$2"`,
 	} {
 		if strings.Contains(script, unsafe) {
@@ -97,12 +97,12 @@ func TestMachineInstallerSeparatesProtectedServiceFromCustomDesktopPath(t *testi
 		t.Fatal(err)
 	}
 	script := strings.ReplaceAll(string(data), "\r\n", "\n")
-	applyAt := strings.Index(script, `StrCpy $HypoMuxSetupOperation "apply"`)
-	installAt := strings.Index(script, `"${HYPOMUX_PROTECTED_CORE_BIN}\hypomux-engine.exe" install-service --desktop`)
+	applyAt := strings.Index(script, `StrCpy $LinkPilotSetupOperation "apply"`)
+	installAt := strings.Index(script, `"${LINKPILOT_PROTECTED_CORE_BIN}\linkpilot-engine.exe" install-service --desktop`)
 	if applyAt < 0 || installAt <= applyAt {
 		t.Fatal("protected payload must be transactionally applied before service registration")
 	}
-	if strings.Contains(script, `"$INSTDIR\bin\hypomux-engine.exe" install-service`) {
+	if strings.Contains(script, `"$INSTDIR\bin\linkpilot-engine.exe" install-service`) {
 		t.Fatal("machine service still runs from the user-selected application directory")
 	}
 	if strings.Contains(script, `RMDir /r $INSTDIR`) || strings.Contains(script, `RMDir /r "$INSTDIR"`) {
@@ -129,7 +129,7 @@ func TestInstallerClearsInheritedPowerShellModulePath(t *testing.T) {
 	if !strings.Contains(script, `System::Call 'kernel32::SetEnvironmentVariable(t "PSModulePath", p 0)'`) {
 		t.Fatal("installer does not clear the inherited PowerShell module path")
 	}
-	if count := strings.Count(script, `!insertmacro HypoMuxClearInheritedPSModulePath`); count != 2 {
+	if count := strings.Count(script, `!insertmacro LinkPilotClearInheritedPSModulePath`); count != 2 {
 		t.Fatalf("installer and uninstaller must both clear the inherited PowerShell module path, got %d calls", count)
 	}
 }
@@ -142,11 +142,11 @@ func TestInstallerWindowsVersionCheckIsForwardCompatible(t *testing.T) {
 	script := strings.ReplaceAll(string(data), "\r\n", "\n")
 	for _, required := range []string{
 		`ManifestSupportedOS Win10`,
-		`Function HypoMuxCheckPlatform`,
-		`Call HypoMuxCheckPlatform`,
+		`Function LinkPilotCheckPlatform`,
+		`Call LinkPilotCheckPlatform`,
 		`CurrentMajorVersionNumber`,
 		`CurrentBuildNumber`,
-		`IntCmp $0 10240 hypoMuxPlatformArchitecture hypoMuxPlatformUnsupportedWindows hypoMuxPlatformArchitecture`,
+		`IntCmp $0 10240 linkpilotPlatformArchitecture linkpilotPlatformUnsupportedWindows linkpilotPlatformArchitecture`,
 		`${IsNativeAMD64}`,
 		`${IsNativeARM64}`,
 		`SetErrorLevel 64`,
@@ -199,7 +199,7 @@ func TestInstallerCoreShutdownBarrierIsPathScopedAndBounded(t *testing.T) {
 			t.Fatalf("installer lock recovery is missing %q", required)
 		}
 	}
-	if count := strings.Count(installer, `!insertmacro HypoMuxEnsureSingleInstaller`); count != 2 {
+	if count := strings.Count(installer, `!insertmacro LinkPilotEnsureSingleInstaller`); count != 2 {
 		t.Fatalf("installer and uninstaller must share the single-instance mutex, got %d calls", count)
 	}
 }
@@ -215,6 +215,9 @@ func TestLegacyRecoveryIsNarrowlyScoped(t *testing.T) {
 		`Where-Object InterfaceAlias -EQ 'HypoMux-Tun'`,
 		`Join-Path $DataRoot 'config.json'`,
 		`[string]$current.ProxyServer -ne $expected`,
+		`public static class HypoMuxLegacyWinInet`,
+		`Could not read the legacy HypoMux port configuration`,
+		`Legacy HypoMux network recovery failed`,
 	} {
 		if !strings.Contains(script, required) {
 			t.Fatalf("legacy recovery is missing safety guard %q", required)
@@ -229,12 +232,12 @@ func TestReleasePublishesLegacyUpdaterCompatibleInstallerName(t *testing.T) {
 	}
 	workflow := string(data)
 	if !strings.Contains(workflow, `version="${GITHUB_REF_NAME#v}"`) ||
-		!strings.Contains(workflow, `HypoMux_Setup_${version}.exe`) {
+		!strings.Contains(workflow, `LinkPilot_Setup_${version}.exe`) {
 		t.Fatal("release workflow does not publish the installer name recognized by v2.2.0")
 	}
 	for _, required := range []string{
-		`INSTALLER_PATH: desktop/bin/hypomux-amd64-installer.exe`,
-		`cp artifacts/hypomux-amd64-installer.exe "artifacts/HypoMux_Setup_${version}.exe"`,
+		`INSTALLER_PATH: desktop/bin/linkpilot-amd64-installer.exe`,
+		`cp artifacts/linkpilot-amd64-installer.exe "artifacts/LinkPilot_Setup_${version}.exe"`,
 	} {
 		if !strings.Contains(workflow, required) {
 			t.Fatalf("release workflow installer casing is inconsistent: missing %q", required)
@@ -268,18 +271,19 @@ func TestReleasePublishesOneSignedInstallerThenUpdatesSignedChannel(t *testing.T
 		`cnb release get -t "${tag}"`,
 		`cnb release create -t "${tag}"`,
 		`release asset-upload -t "${tag}" -f "${installer}"`,
-		`HYPOMUX_SIGNED_INSTALLER_TEST`,
+		`LINKPILOT_SIGNED_INSTALLER_TEST`,
 		`git push origin "${channel_commit}:${channel_ref}"`,
 		`git push cnb "${channel_commit}:${channel_ref}"`,
-		`https://raw.githubusercontent.com/Hypostasis-Cat/HypoMux/${{ steps.version.outputs.channel }}/latest.json`,
-		`https://cnb.cool/Hypostasis-Cat/HypoMux/-/git/raw/${{ steps.version.outputs.channel }}/latest.json`,
+		`https://raw.githubusercontent.com/LONGHEIHEI/LinkPilot/${{ steps.version.outputs.channel }}/latest.json`,
+		`https://cnb.cool/LONGHEIHEI/LinkPilot/-/git/raw/${{ steps.version.outputs.channel }}/latest.json`,
+		`UPDATE_MANIFEST_ED25519_PRIVATE_KEY: ${{ secrets.LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.HYPOMUX_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.UPDATE_MANIFEST_ED25519_PRIVATE_KEY }}`,
 		`-verify-only`,
 	} {
 		if !strings.Contains(workflow, required) {
 			t.Fatalf("dual-source release workflow is missing %q", required)
 		}
 	}
-	if strings.Count(workflow, `cp artifacts/hypomux-amd64-installer.exe`) != 1 {
+	if strings.Count(workflow, `cp artifacts/linkpilot-amd64-installer.exe`) != 1 {
 		t.Fatal("release workflow must stage exactly one signed installer for both mirrors")
 	}
 	if strings.Contains(workflow, `docker.cnb.cool/looc/git-cnb:1.2.0`) {
@@ -296,7 +300,7 @@ func TestReleasePublishesOneSignedInstallerThenUpdatesSignedChannel(t *testing.T
 	verifyAssets := strings.Index(workflow, `- name: Verify both Release installers are byte-identical`)
 	publishChannel := strings.Index(workflow, `- name: Publish signed update channel to GitHub and CNB`)
 	if verifyAssets < 0 || publishChannel < 0 || publishChannel < verifyAssets {
-		t.Fatal("update-channel must be published only after both Release installers are verified")
+		t.Fatal("linkpilot-update-channel must be published only after both Release installers are verified")
 	}
 }
 
@@ -323,7 +327,7 @@ func TestReleaseNotesAreTheSingleSourceForReleaseBodiesAndManifest(t *testing.T)
 		`notes: $notes`,
 		`jq -j '.notes' artifacts/latest.json > artifacts/manifest-notes.md`,
 		`cmp --silent "${release_notes_path}" artifacts/manifest-notes.md`,
-		`name: HypoMux ${{ github.ref_name }}`,
+		`name: LinkPilot ${{ github.ref_name }}`,
 		`body_path: ${{ steps.release_notes.outputs.path }}`,
 		`release_notes_path="${{ steps.release_notes.outputs.path }}"`,
 		`--body "${release_body}" --make-latest "${{ steps.version.outputs.make_latest }}"`,
@@ -349,7 +353,7 @@ func TestCreateReleaseTagSynchronizesCNBIdempotently(t *testing.T) {
 		`CNB_TOKEN: ${{ secrets.CNB_TOKEN }}`,
 		`username=cnb`,
 		`git credential approve`,
-		`git remote add cnb https://cnb.cool/Hypostasis-Cat/HypoMux`,
+		`git remote add cnb https://cnb.cool/LONGHEIHEI/LinkPilot`,
 		`github_commit="$(resolve_remote_tag_commit origin)"`,
 		`cnb_commit="$(resolve_remote_tag_commit cnb)"`,
 		`git push cnb "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"`,
@@ -389,8 +393,9 @@ func TestReleaseTrustSmokeWorkflowIsReadOnly(t *testing.T) {
 		`secrets.CNB_TOKEN`,
 		`docker.cnb.cool/looc/git-cnb@sha256:c254172bb9d6025733a0e2991b4a99af8c46aeedcadcb468788ef5a0dc00275c`,
 		`refs/heads/${{ steps.version.outputs.channel }}`,
-		`https://raw.githubusercontent.com/Hypostasis-Cat/HypoMux/${{ steps.version.outputs.channel }}/latest.json`,
-		`https://cnb.cool/Hypostasis-Cat/HypoMux/-/git/raw/${{ steps.version.outputs.channel }}/latest.json`,
+		`https://raw.githubusercontent.com/LONGHEIHEI/LinkPilot/${{ steps.version.outputs.channel }}/latest.json`,
+		`https://cnb.cool/LONGHEIHEI/LinkPilot/-/git/raw/${{ steps.version.outputs.channel }}/latest.json`,
+		`UPDATE_MANIFEST_ED25519_PRIVATE_KEY: ${{ secrets.LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.HYPOMUX_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.UPDATE_MANIFEST_ED25519_PRIVATE_KEY }}`,
 		`-verify-only`,
 	} {
 		if !strings.Contains(workflow, required) {
@@ -439,7 +444,7 @@ func TestPreviewPublishingIsIsolatedFromStable(t *testing.T) {
 		`--make-latest "${{ steps.version.outputs.make_latest }}"`,
 		`channel_ref="refs/heads/${{ steps.version.outputs.channel }}"`,
 		`-tag $env:GITHUB_REF_NAME -write -notes`,
-		`group: hypomux-release-publish`,
+		`group: linkpilot-release-publish`,
 	} {
 		if !strings.Contains(workflow, required) {
 			t.Fatalf("missing release isolation guard: %s", required)
@@ -465,7 +470,7 @@ func TestApplicationIdentityAndSingleInstanceAreStable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const applicationID = "io.hypomux.desktop"
+	const applicationID = "io.linkpilot.desktop"
 	if !strings.Contains(string(mainData), `SingleInstance: &application.SingleInstanceOptions{`) ||
 		!strings.Contains(string(mainData), `UniqueID: "`+applicationID+`"`) {
 		t.Fatal("desktop entry point is missing the stable single-instance identity")
@@ -701,9 +706,9 @@ func TestWindowsTaskManagerUsesProductName(t *testing.T) {
 		"build/windows/info.json": string(infoData),
 		"main.go":                 string(mainData),
 	} {
-		if !strings.Contains(source, `Description": "HypoMux"`) &&
-			!strings.Contains(source, `Description: "HypoMux"`) {
-			t.Fatalf("%s does not expose HypoMux as the Windows application description", path)
+		if !strings.Contains(source, `Description": "LinkPilot"`) &&
+			!strings.Contains(source, `Description: "LinkPilot"`) {
+			t.Fatalf("%s does not expose LinkPilot as the Windows application description", path)
 		}
 		if strings.Contains(source, "Multi-link network aggregation desktop client") {
 			t.Fatalf("%s still exposes the tagline as the Task Manager application name", path)

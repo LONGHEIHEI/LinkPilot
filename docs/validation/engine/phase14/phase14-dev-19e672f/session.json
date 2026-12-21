@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
-  "kind": "hypomux.strict_go.physical_session",
+  "kind": "linkpilot.strict_go.physical_session",
   "created_at": "2026-07-30T08:58:20.906625Z",
   "updated_at": "2026-07-30T09:06:52.745946Z",
   "candidate": {
-    "executable": "C:\\Program Files\\HypoMux\\bin\\hypomux-engine.exe",
+    "executable": "C:\\Program Files\\LinkPilot\\bin\\linkpilot-engine.exe",
     "size": 9425712,
     "sha256": "e107ed422f6fde84fe93fdaf0261795ae493e0637352826f0ffc2888bf6cd613",
     "engine_version": "dev-19e672f",
@@ -28,7 +28,7 @@
       "status": "passed",
       "evidence": [
         "Fresh test-signed install launched dev-19e672f engine from the packaged bin directory",
-        "Normal tray exit reaped HypoMux and hypomux-engine with zero route, Wintun, or sing-box residue"
+        "Normal tray exit reaped LinkPilot and linkpilot-engine with zero route, Wintun, or sing-box residue"
       ],
       "notes": "",
       "postflight": "postflight-package.json",

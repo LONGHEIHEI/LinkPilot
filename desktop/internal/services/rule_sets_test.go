@@ -5,7 +5,7 @@ import (
 )
 
 func TestExternalRuleSetsRoundTripThroughSettings(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	sets := []RuleSet{{
 		ID:       "11111111-1111-4111-8111-111111111111",
@@ -28,7 +28,7 @@ func TestExternalRuleSetsRoundTripThroughSettings(t *testing.T) {
 }
 
 func TestExternalRuleSetsDefaultToEmptyAfterReload(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	if err := settings.commitLocked(settings.Get()); err != nil {
 		t.Fatal(err)

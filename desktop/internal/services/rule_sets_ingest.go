@@ -115,7 +115,7 @@ func fetchRuleSetOnce(ctx context.Context, set RuleSet, transport *http.Transpor
 	if err != nil {
 		return ruleSetFetchResult{}, fmt.Errorf("订阅地址无法构造请求：%w", err)
 	}
-	request.Header.Set("User-Agent", "HypoMux")
+	request.Header.Set("User-Agent", "LinkPilot")
 	request.Header.Set("Accept", "application/json, text/yaml, text/plain")
 	if set.ETag != "" {
 		request.Header.Set("If-None-Match", set.ETag)

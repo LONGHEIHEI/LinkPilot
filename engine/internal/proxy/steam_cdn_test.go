@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/dns"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/dns"
 )
 
 const testSteamChunk = "/depot/123/chunk/0123456789012345678901234567890123456789"

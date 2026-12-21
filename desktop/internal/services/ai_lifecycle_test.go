@@ -18,7 +18,7 @@ import (
 
 func lifecycleAI(t *testing.T) *AIService {
 	t.Helper()
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	s := NewAIService(NewSettingsService(), nil, nil, nil, nil, nil, nil)
 	t.Cleanup(s.Shutdown)
 	return s
@@ -84,16 +84,10 @@ func TestAIDisabledRejectsAllWorkAndPreservesConfiguration(t *testing.T) {
 		func() error { return s.SendWithContext("hello", `{}`) },
 		func() error { _, err := s.TestConnection(); return err },
 		func() error { _, err := s.ListModels(c, "", false); return err },
-		func() error { _, err := s.EnableMCP(17863, true); return err },
 		func() error {
 			_, err := s.invoke(context.Background(), "assistant", "get_capabilities", json.RawMessage(`{}`))
 			return err
 		},
-		func() error {
-			_, err := s.invoke(context.Background(), "mcp", "set_rule", json.RawMessage(`{"match_type":"process","value":"game.exe","outbound":"direct"}`))
-			return err
-		},
-		func() error { return s.Decide("expired", true) },
 		func() error { _, err := s.SaveConfig(c, "new-key", false); return err },
 		func() error { return s.ClearHistory() },
 	}
@@ -105,6 +99,24 @@ func TestAIDisabledRejectsAllWorkAndPreservesConfiguration(t *testing.T) {
 	if !reflect.DeepEqual(s.config, before) || !reflect.DeepEqual(s.Snapshot().Entries, history) {
 		t.Fatal("turning AI off changed provider credentials or history")
 	}
+	// MCP is independent of the legacy assistant switch: it can be enabled
+	// and serve requests while chat remains disabled.
+	listener, listenErr := net.Listen("tcp4", "127.0.0.1:0")
+	if listenErr != nil {
+		t.Fatal(listenErr)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	listener.Close()
+	if _, err := s.EnableMCP(port, true); err != nil {
+		t.Fatalf("MCP enable while assistant disabled: %v", err)
+	}
+	if !s.MCPStatus().Enabled {
+		t.Fatal("MCP was not enabled while assistant disabled")
+	}
+	if err := s.Decide("expired", true); err == nil || errors.Is(err, errAIDisabled) {
+		t.Fatalf("expired MCP approval should report stale, got %v", err)
+	}
+	s.DisableMCP()
 	setLifecycleAI(t, s, true)
 	if _, err := s.invoke(context.Background(), "assistant", "get_capabilities", json.RawMessage(`{}`)); err != nil {
 		t.Fatalf("re-enabled AI unusable: %v", err)

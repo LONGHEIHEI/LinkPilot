@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/platform"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/platform"
 )
 
 func TestHotspotInspectionRequiresElevatedCore(t *testing.T) {

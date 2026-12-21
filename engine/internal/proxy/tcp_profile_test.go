@@ -65,7 +65,7 @@ func TestTCPTuningPolicy(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			t.Setenv("HYPOMUX_TCP_TUNING", test.environment)
+			t.Setenv("LINKPILOT_TCP_TUNING", test.environment)
 			server, err := New(test.config)
 			if err != nil {
 				t.Fatal(err)

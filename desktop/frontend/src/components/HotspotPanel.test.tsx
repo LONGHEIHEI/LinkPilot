@@ -8,8 +8,8 @@ const mocks = vi.hoisted(() => ({ adapters: vi.fn(), save: vi.fn(), preferences:
 vi.mock("../platform/services", () => ({ appServices: { engine: { hotspotAdapters: mocks.adapters, saveHotspotPreferences: mocks.save, hotspotPreferences: mocks.preferences, hotspotSessionConfig: mocks.sessionConfig, hotspotStatus: mocks.status, startHotspot: mocks.start, stopHotspot: mocks.stop } } }));
 vi.mock("../i18n/i18n", () => ({ useI18n: () => ({ locale: "en" }) }));
 const stopped = { state: "stopped", ssid: "", band: "auto", ready: true, sharing_verified: false, clients: 0 };
-const running = { ...stopped, state: "running", session_id: "session-one", ssid: "My hotspot", sharing_verified: true, shared_adapter: "HypoMux-Tun", clients: 2 };
-beforeEach(() => { vi.resetAllMocks(); mocks.adapters.mockResolvedValue([]); mocks.save.mockResolvedValue(undefined); hotspotDraft.current = undefined; mocks.preferences.mockResolvedValue({ ssid: "HypoMux", password: "", band: "auto" }); mocks.sessionConfig.mockResolvedValue({ ssid: "My hotspot", password: "saved-pass", band: "auto" }); mocks.status.mockResolvedValue(stopped); mocks.start.mockResolvedValue(running); mocks.stop.mockResolvedValue(stopped); });
+const running = { ...stopped, state: "running", session_id: "session-one", ssid: "My hotspot", sharing_verified: true, shared_adapter: "LinkPilot-Tun", clients: 2 };
+beforeEach(() => { vi.resetAllMocks(); mocks.adapters.mockResolvedValue([]); mocks.save.mockResolvedValue(undefined); hotspotDraft.current = undefined; mocks.preferences.mockResolvedValue({ ssid: "LinkPilot", password: "", band: "auto" }); mocks.sessionConfig.mockResolvedValue({ ssid: "My hotspot", password: "saved-pass", band: "auto" }); mocks.status.mockResolvedValue(stopped); mocks.start.mockResolvedValue(running); mocks.stop.mockResolvedValue(stopped); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("HotspotPanel", () => {
@@ -47,7 +47,7 @@ describe("HotspotPanel", () => {
   });
   it("preserves an unavailable saved radio until the user changes it", async () => {
     const id = "{00000000-0000-0000-0000-000000000009}";
-    mocks.preferences.mockResolvedValue({ ssid: "HypoMux", password: "saved-pass", band: "auto", adapter_id: id });
+    mocks.preferences.mockResolvedValue({ ssid: "LinkPilot", password: "saved-pass", band: "auto", adapter_id: id });
     render(<HotspotPanel />);
     await screen.findByText("Hotspot is off");
     await waitFor(() => expect(screen.getByRole("combobox", { name: "Hotspot adapter" }).textContent).toContain("Saved adapter unavailable"));
@@ -158,7 +158,7 @@ describe("HotspotPanel", () => {
     expect(password).toMatch(/^[A-Za-z0-9_-]{16}$/);
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await screen.findByText("Settings saved encrypted and restored next time you open the app.");
-    expect(mocks.save).toHaveBeenCalledWith({ ssid: "HypoMux", password, band: "auto" });
+    expect(mocks.save).toHaveBeenCalledWith({ ssid: "LinkPilot", password, band: "auto" });
     expect(mocks.start).not.toHaveBeenCalled();
   });
   it("renders Windows device details without claiming per-device throughput", async () => {
@@ -263,7 +263,7 @@ describe("HotspotPanel", () => {
     await screen.findByText("Hotspot is on");
     expect(mocks.start).toHaveBeenCalledWith({ ssid: "My hotspot", password: "safe-'$`password", band: "auto" });
     expect(screen.getByLabelText("Connected devices: 2").textContent).toBe("2");
-    expect(screen.getByText(/Shared egress verified: HypoMux-Tun/)).toBeTruthy();
+    expect(screen.getByText(/Shared egress verified: LinkPilot-Tun/)).toBeTruthy();
     fireEvent.click(screen.getByRole("switch", { name: "Aggregation hotspot" }));
     await screen.findByText("Hotspot is off");
     expect((screen.getByLabelText("Network password") as HTMLInputElement).value).toBe("safe-'$`password");

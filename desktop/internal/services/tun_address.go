@@ -52,7 +52,7 @@ func occupiedTunNetworksForStart(ipv6, force bool) ([]netip.Prefix, error) {
 	var inspectionErrors []error
 	var ownIndices = map[uint32]bool{}
 	for _, device := range interfaces {
-		if strings.EqualFold(device.Name, "HypoMux-Tun") {
+		if strings.EqualFold(device.Name, "LinkPilot-Tun") {
 			ownIndices[uint32(device.Index)] = true
 			continue // The core removes its own stale device before activation.
 		}
@@ -86,7 +86,7 @@ func occupiedTunNetworksForStart(ipv6, force bool) ([]netip.Prefix, error) {
 	// from net.Interfaces still identify our stale device without guessing.
 	for i := range routes {
 		if ownIndices[routes[i].InterfaceIndex] {
-			routes[i].Alias = "HypoMux-Tun"
+			routes[i].Alias = "LinkPilot-Tun"
 		}
 	}
 	return append(occupied, occupiedRoutePrefixes(routes)...), errors.Join(inspectionErrors...)

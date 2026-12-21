@@ -14,7 +14,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$previousInput = $env:HYPOMUX_IPV6_TUN_PREPARE_INPUT
+$previousInput = $env:LINKPILOT_IPV6_TUN_PREPARE_INPUT
 $exitCode = 2
 try {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -22,8 +22,8 @@ try {
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         throw 'Run this explicit system test in an elevated PowerShell; it starts strict TUN and terminates only its own sidecar and optional test Core.'
     }
-    if (@(Get-NetAdapter | Where-Object Name -eq 'HypoMux-Tun').Count -gt 0) {
-        throw 'An existing HypoMux-Tun must be stopped before this isolated test.'
+    if (@(Get-NetAdapter | Where-Object Name -eq 'LinkPilot-Tun').Count -gt 0) {
+        throw 'An existing LinkPilot-Tun must be stopped before this isolated test.'
     }
     $nic = @([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object {
         $_.Name -eq $Adapter -and $_.OperationalStatus -eq 'Up' -and $_.NetworkInterfaceType -in @('Ethernet', 'Wireless80211')
@@ -61,8 +61,8 @@ try {
     & $pythonCommand.Source -c 'import sys; assert sys.version_info >= (3, 10), "Python 3.10 or newer required"'
     if ($LASTEXITCODE -ne 0) { throw 'Python runtime validation failed.' }
     $exitCode = 1
-    $engine = Join-Path $output 'ipv6-hypomux-engine.exe'
-    & go -C (Join-Path $projectRoot 'engine') build -trimpath -o $engine ./cmd/hypomux-engine
+    $engine = Join-Path $output 'ipv6-linkpilot-engine.exe'
+    & go -C (Join-Path $projectRoot 'engine') build -trimpath -o $engine ./cmd/linkpilot-engine
     if ($LASTEXITCODE -ne 0) { throw 'Build Core failed.' }
     & go build -trimpath -o (Join-Path $output 'ipv6-system-client.exe') (Join-Path $PSScriptRoot 'qualification/ipv6-system-client.go')
     if ($LASTEXITCODE -ne 0) { throw 'Build independent client failed.' }
@@ -86,7 +86,7 @@ try {
     $binding.dns_servers = $servers
     $prepared = @{adapter = $binding; address_family = $AddressFamily; endpoints = $endpoints; core = $engine; output = (Join-Path $output 'config'); udp_domain = $(if ($RequireUDP) { $NTPDomain } else { '' }); tun_mtu = $TUNMTU; https_domain = $HTTPSDomain; payload_path = $PayloadPath; payload_bytes = $PayloadBytes; core_crash = [bool]$CoreCrash} | ConvertTo-Json -Depth 6
     [IO.File]::WriteAllText($inputPath, $prepared, (New-Object Text.UTF8Encoding($false)))
-    $env:HYPOMUX_IPV6_TUN_PREPARE_INPUT = $inputPath
+    $env:LINKPILOT_IPV6_TUN_PREPARE_INPUT = $inputPath
     & go -C (Join-Path $projectRoot 'desktop') test ./internal/services -run '^TestPrepareIPv6SystemAcceptanceConfig$' -count=1 -timeout 90s
     if ($LASTEXITCODE -ne 0) { throw 'Production configuration preparation failed.' }
     $manifest = Get-Content -LiteralPath (Join-Path $output 'config/activation.json') -Raw | ConvertFrom-Json
@@ -98,6 +98,6 @@ try {
 } catch {
     Write-Host $_.Exception.Message
 } finally {
-    $env:HYPOMUX_IPV6_TUN_PREPARE_INPUT = $previousInput
+    $env:LINKPILOT_IPV6_TUN_PREPARE_INPUT = $previousInput
 }
 exit $exitCode

@@ -1,0 +1,144 @@
+name: Build CPUI Desktop
+
+on:
+  push:
+    branches: [main, LONGHEIHEI/cpui-refactor]
+    paths:
+      - 'ui/**'
+      - 'desktop/**'
+      - 'engine/**'
+      - 'bin/**'
+      - '.github/workflows/cpui.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ui/**'
+      - 'desktop/**'
+      - 'engine/**'
+      - 'bin/**'
+      - '.github/workflows/cpui.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: cpui-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Validate, build and stage CPUI desktop
+    runs-on: windows-2025
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: |
+            engine/go.sum
+            desktop/go.sum
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Restore Cargo cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ui/target
+          key: cargo-cpui-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ui/Cargo.lock', 'ui/Cargo.toml') }}
+
+      - name: Verify Go modules and formatting
+        shell: pwsh
+        run: |
+          go -C engine mod verify
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go -C desktop mod verify
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $goFiles = @(
+            Get-ChildItem -Path desktop\internal\headless, desktop\internal\services, desktop\internal\setup, desktop\internal\cpuipackaging, desktop\cmd -Recurse -Filter *.go |
+              ForEach-Object { $_.FullName }
+          )
+          if ($goFiles.Count -eq 0) { throw "No Go sources found for CPUI." }
+          $unformatted = @(gofmt -l @goFiles)
+          if ($LASTEXITCODE -ne 0) { throw "gofmt failed with exit code $LASTEXITCODE." }
+          if ($unformatted.Count -gt 0) {
+            $unformatted | ForEach-Object { Write-Error "Not gofmt-formatted: $_" }
+            exit 1
+          }
+
+      - name: Vet and test Go headless CPUI backend and packaging
+        shell: pwsh
+        run: |
+          go -C desktop vet ./internal/... ./cmd/...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go -C desktop test ./internal/headless ./internal/services/... ./internal/setup/... ./internal/cpuipackaging ./cmd/linkpilot-backend ./cmd/linkpilot-cpui-setup -count=1 -timeout 300s
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Format, lint, test and build Rust workspace
+        working-directory: ui
+        shell: pwsh
+        run: |
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --workspace --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --workspace --release --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Validate CPUI packaging plan (WhatIf)
+        shell: pwsh
+        run: |
+          & ./desktop/build/cpui/package.ps1 -OutputRoot "$env:RUNNER_TEMP\cpui-whatif" -WhatIf
+          if (-not $?) { exit 1 }
+
+      - name: Build, stage and optionally package CPUI
+        shell: pwsh
+        run: |
+          & ./desktop/build/cpui/package.ps1 -OutputRoot "$env:RUNNER_TEMP\cpui-package" -AllowMissingMakensis
+          if (-not $?) { exit 1 }
+
+      - name: Upload CPUI staging and metadata
+        uses: actions/upload-artifact@v7
+        with:
+          name: linkpilot-cpui-stage
+          path: |
+            ${{ runner.temp }}/cpui-package/staging
+            ${{ runner.temp }}/cpui-package/cpui-package-manifest.json
+            ${{ runner.temp }}/cpui-package/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Locate optional CPUI installer
+        id: installer
+        shell: pwsh
+        run: |
+          $file = Get-ChildItem -LiteralPath "$env:RUNNER_TEMP\cpui-package" -Filter "LinkPilot-CPUI-Setup-*.exe" -File -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+          if ($file) {
+            Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "found=true" -Encoding utf8
+            Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "path=$($file.FullName)" -Encoding utf8
+          } else {
+            Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "found=false" -Encoding utf8
+          }
+
+      - name: Upload CPUI installer when NSIS was available
+        if: steps.installer.outputs.found == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: linkpilot-cpui-installer
+          path: |
+            ${{ steps.installer.outputs.path }}
+            ${{ steps.installer.outputs.path }}.sha256
+          if-no-files-found: error

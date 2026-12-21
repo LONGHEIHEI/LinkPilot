@@ -34,7 +34,7 @@
 | `pnpm --dir frontend build` | 通过，2193 modules |
 | TypeScript | 随前端构建通过 |
 | Wails v3 bindings | 6 services / 36 methods / 14 models |
-| `wails3 build` | 通过，生成 `bin/hypomux.exe` |
+| `wails3 build` | 通过，生成 `bin/linkpilot.exe` |
 | 生产 EXE 启动 | `WaitForInputIdle` 成功，进程稳定后主动关闭 |
 | 1120×800 浅色网络体检 | 通过 |
 | 1120×800 深色网络体检 | 通过 |

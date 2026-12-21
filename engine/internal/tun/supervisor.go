@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/fileintegrity"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/fileintegrity"
 )
 
 const (
@@ -26,7 +26,7 @@ const (
 	cleanupTimeout        = 15 * time.Second
 	gracefulStopTimeout   = 5 * time.Second
 	maxLogLineBytes       = 64 * 1024
-	tunInterfaceName      = "HypoMux-Tun"
+	tunInterfaceName      = "LinkPilot-Tun"
 )
 
 type State string
@@ -187,7 +187,7 @@ func (s *Supervisor) Activate(ctx context.Context, config Config) (Status, error
 	}
 	s.emitLog("[TUN] expected IPv4 address: " + expectedAddress)
 	if err := s.cleanupWithTimeout(ctx); err != nil {
-		err = fmt.Errorf("clean stale HypoMux TUN state: %w", err)
+		err = fmt.Errorf("clean stale LinkPilot TUN state: %w", err)
 		s.failStart(err)
 		return s.Status(), err
 	}
@@ -357,7 +357,7 @@ func configuredTunIPv4Address(path string) (string, error) {
 			}
 		}
 	}
-	return "", errors.New("staged configuration has no IPv4 address for HypoMux-Tun")
+	return "", errors.New("staged configuration has no IPv4 address for LinkPilot-Tun")
 }
 
 func tunInterfaceWithExpectedAddress(expectedAddress string) (*net.Interface, bool) {

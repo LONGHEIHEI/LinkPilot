@@ -1,4 +1,4 @@
-# HypoMux Wails 正式迁移：批次 A / B 验证报告
+# LinkPilot Wails 正式迁移：批次 A / B 验证报告
 
 验证日期：2026-07-31
 
@@ -10,7 +10,7 @@ Wails 工程：`desktop`
 
 ### 已完成
 
-- 使用 `EngineService` 托管 `hypomux-engine.exe` protocol-v1 JSONL 会话。
+- 使用 `EngineService` 托管 `linkpilot-engine.exe` protocol-v1 JSONL 会话。
 - 首页从真实 `AdapterService` 枚举活动 IPv4 网卡，不再使用模拟 Hook。
 - 启停按钮使用 Fluent `Button`、`Play`/`Stop` 图标和 `Spinner`，覆盖
   stopped、starting、running、stopping 与失败恢复/重试。
@@ -29,8 +29,8 @@ Wails 工程：`desktop`
 - `go test ./...`（Go Core）：通过。
 - 真实 Core `engine.hello` / `engine.status`：通过。
 - 真实系统代理启停与恢复集成测试：通过。
-- Wails v3 生产构建：通过，输出 `bin/hypomux.exe`。
-- 实际运行：`hypomux.exe` 与 `hypomux-engine.exe` 均响应。
+- Wails v3 生产构建：通过，输出 `bin/linkpilot.exe`。
+- 实际运行：`linkpilot.exe` 与 `linkpilot-engine.exe` 均响应。
 - 实机截图：`qa/batch-b/wails-actual-final-foreground.png`。
 - 最终首页截图：`qa/batch-a/home-final.png`。
 
@@ -62,7 +62,7 @@ Wails 工程：`desktop`
   - 重复规则按类型和规范值去重；
   - 进程 → 域名 → IP/CIDR 固定优先级；
   - IP 同类型按前缀长度优先。
-- 导入兼容原始列表、`hypomux-routing-rules` v1 和 v2。
+- 导入兼容原始列表、`linkpilot-routing-rules` v1 和 v2。
 - 导入先完整解析/校验，再显示替换确认，确认后原子保存。
 - 导出使用 UTF-8 v2 格式，包含 `format`、`version`、`exported_at` 和 `rules`。
 - 动态单网卡出口保持旧版语义。Go Core 新增 additive
@@ -78,7 +78,7 @@ Wails 工程：`desktop`
 - 动态单网卡 Core 通道：Core 单测通过。
 - 真实 Wails 空配置页与 Go 服务连接：实机截图通过。
 - 前端生产构建、Wails Go 测试、Core 测试、Wails v3 构建：全部通过。
-- 最终 Wails 产物：`bin/hypomux.exe`，2026-07-31 09:00 重建。
+- 最终 Wails 产物：`bin/linkpilot.exe`，2026-07-31 09:00 重建。
 
 ### 未完成 / 已知差异
 

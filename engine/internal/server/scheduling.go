@@ -3,9 +3,9 @@ package server
 import (
 	"encoding/json"
 
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/protocol"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/proxy"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/wfp"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/protocol"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/proxy"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/wfp"
 )
 
 func (s *Server) updateScheduling(request protocol.Request) protocol.Response {

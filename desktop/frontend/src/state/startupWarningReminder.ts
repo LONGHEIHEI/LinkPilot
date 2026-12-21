@@ -1,6 +1,6 @@
 import type { TunPreflightSnapshot } from "../platform/services";
 
-const storageKey = "hypomux.startup-warnings.dismissed-date.v1";
+const storageKey = "linkpilot.startup-warnings.dismissed-date.v1";
 
 const localDate = (now: Date) =>
   `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;

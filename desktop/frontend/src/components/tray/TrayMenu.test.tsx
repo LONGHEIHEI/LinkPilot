@@ -47,7 +47,7 @@ it("loads real state and refreshes state, language and theme when reopened", asy
   expect(mocks.appearance).toHaveBeenCalledTimes(2);
 });
 
-it.each([["显示主窗口", "show"], ["隐藏到托盘", "hide"], ["退出 HypoMux", "quit"]])("dispatches %s to the host", async (name, action) => {
+it.each([["显示主窗口", "show"], ["隐藏到托盘", "hide"], ["退出 LinkPilot", "quit"]])("dispatches %s to the host", async (name, action) => {
   render(<TrayMenu />);
   fireEvent.click(screen.getByRole("menuitem", { name }));
   await waitFor(() => expect(mocks.action).toHaveBeenCalledWith(action));

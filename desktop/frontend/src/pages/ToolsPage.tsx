@@ -52,8 +52,8 @@ export function ToolsPage() {
   const navigate = (next: false | "steam" | "hotspot") => { navigated.current = true; if (next) lastDetail.current = next; setDetail(next); };
   useEffect(() => {
     const changed = () => setRevision(value => value + 1);
-    window.addEventListener("hypomux:ai-changed", changed);
-    return () => window.removeEventListener("hypomux:ai-changed", changed);
+    window.addEventListener("linkpilot:ai-changed", changed);
+    return () => window.removeEventListener("linkpilot:ai-changed", changed);
   }, []);
   useEffect(() => {
     if (!pageActive || saving) return;

@@ -1,7 +1,7 @@
 import type { Transition } from "motion/react";
 
 /**
- * HypoMux motion language. These springs mirror motion.tokens.css, which
+ * LinkPilot motion language. These springs mirror motion.tokens.css, which
  * carries the same physics to CSS as linear() samples; change both together.
  *
  * - snappy: press, toggles, hover and state swaps

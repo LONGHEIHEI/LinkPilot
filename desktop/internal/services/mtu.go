@@ -132,7 +132,7 @@ func (s *MTUService) stopped(ctx context.Context) (func(), error) {
 	s.engine.mu.Unlock()
 	if closing {
 		release()
-		return nil, errors.New("HypoMux 正在退出")
+		return nil, errors.New("LinkPilot 正在退出")
 	}
 	if s.engine.client.Hello().ProtocolVersion != 0 {
 		var status engineStatusResult

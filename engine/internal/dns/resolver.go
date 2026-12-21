@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/expiry"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/expiry"
 )
 
 const maxDNSMessageBytes = 64 * 1024
@@ -92,12 +92,13 @@ type cacheEntry struct {
 }
 
 type lookup struct {
-	done    chan struct{}
-	result  Result
-	err     error
-	ctx     context.Context
-	cancel  context.CancelFunc
-	waiters int
+	done       chan struct{}
+	result     Result
+	err        error
+	ctx        context.Context
+	cancel     context.CancelFunc
+	waiters    int
+	generation uint64
 }
 
 type Resolver struct {
@@ -107,6 +108,7 @@ type Resolver struct {
 	now    func() time.Time
 
 	mu              sync.Mutex
+	generation      uint64
 	cache           map[cacheKey]cacheEntry
 	cacheExpiry     expiry.Index[cacheKey]
 	inflight        map[cacheKey]*lookup
@@ -214,7 +216,7 @@ func (r *Resolver) Resolve(ctx context.Context, query Query) (Result, error) {
 	call := r.inflight[key]
 	if call == nil {
 		lookupCtx, cancel := context.WithTimeout(r.root, r.config.QueryTimeout)
-		call = &lookup{done: make(chan struct{}), ctx: lookupCtx, cancel: cancel}
+		call = &lookup{done: make(chan struct{}), ctx: lookupCtx, cancel: cancel, generation: r.generation}
 		r.inflight[key] = call
 		go r.runLookup(key, binding, call)
 	}
@@ -242,6 +244,20 @@ func (r *Resolver) Resolve(ctx context.Context, query Query) (Result, error) {
 	case <-r.root.Done():
 		return Result{}, r.root.Err()
 	}
+}
+
+// ClearCache drops all cached answers and forgets the current in-flight
+// lookups. Existing waiters still receive their results, but those lookups
+// belong to the previous generation and will not backfill the cache.
+func (r *Resolver) ClearCache() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	cleared := len(r.cache)
+	r.cache = make(map[cacheKey]cacheEntry)
+	r.cacheExpiry = expiry.Index[cacheKey]{}
+	r.inflight = make(map[cacheKey]*lookup)
+	r.generation++
+	return cleared
 }
 
 func (r *Resolver) Status() Status {
@@ -303,7 +319,7 @@ func (r *Resolver) runLookup(key cacheKey, binding Binding, call *lookup) {
 	}
 
 	r.mu.Lock()
-	if err == nil && result.ExpiresAt != nil {
+	if err == nil && result.ExpiresAt != nil && call.generation == r.generation {
 		r.makeCacheRoomLocked(r.now().UTC())
 		r.cache[key] = cacheEntry{result: result, expiresAt: *result.ExpiresAt}
 		r.cacheExpiry.Set(key, *result.ExpiresAt)
@@ -723,7 +739,7 @@ func (r *Resolver) queryDoH(
 	request.Host = endpoint.authority()
 	request.Header.Set("Accept", "application/dns-message")
 	request.Header.Set("Content-Type", "application/dns-message")
-	request.Header.Set("User-Agent", "HypoMux-Engine/1")
+	request.Header.Set("User-Agent", "LinkPilot-Engine/1")
 	transport, err := r.doHTransport(binding, endpoint)
 	if err != nil {
 		return Result{}, 0, err

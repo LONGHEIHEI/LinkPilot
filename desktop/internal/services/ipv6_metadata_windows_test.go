@@ -94,7 +94,7 @@ func TestIPv6PreferredSourceIgnoresULAWithoutIPv6Gateway(t *testing.T) {
 }
 
 func TestIPv6OnlyGeneratedTUNConfigsPassBundledCheck(t *testing.T) {
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	endpoints := map[string]string{"nic_ethernet": "127.0.0.1:19101", "nic_wifi": "127.0.0.1:19102", "aggregation": "127.0.0.1:19103"}
 	adapter := AdapterView{Name: "v6", SourceIPv6: "2001:db8::1", IPv6IfIndex: 7}
 	for _, policy := range []string{"auto", "off", "system", "google", "dnspod"} {
@@ -189,8 +189,8 @@ func TestDesktopIPv6ICMPReportsNativeErrors(t *testing.T) {
 }
 
 func TestReadOnlyWindowsDefaultDNSEgress(t *testing.T) {
-	if os.Getenv("HYPOMUX_RUN_TUN_PREFLIGHT_TEST") != "1" {
-		t.Skip("set HYPOMUX_RUN_TUN_PREFLIGHT_TEST=1 for read-only native default-route inspection")
+	if os.Getenv("LINKPILOT_RUN_TUN_PREFLIGHT_TEST") != "1" {
+		t.Skip("set LINKPILOT_RUN_TUN_PREFLIGHT_TEST=1 for read-only native default-route inspection")
 	}
 	name, err := systemDefaultDNSAdapterID()
 	if err != nil {
@@ -199,7 +199,7 @@ func TestReadOnlyWindowsDefaultDNSEgress(t *testing.T) {
 	if _, err := net.InterfaceByName(name); err != nil {
 		t.Fatalf("default route alias does not map to a real adapter: %s %v", name, err)
 	}
-	if isHypoMuxManagedAdapter(name) {
+	if isLinkPilotManagedAdapter(name) {
 		t.Fatal("own TUN became default DNS egress")
 	}
 	t.Logf("native default DNS egress: %s", name)

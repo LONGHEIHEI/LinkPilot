@@ -63,7 +63,7 @@ func (windowsDiagnosticProbe) ICMP(ctx context.Context, source string, target st
 	}
 	defer icmpCloseHandleProc.Call(handle)
 
-	payload := []byte("HypoMux-Diagnostic-Probe")
+	payload := []byte("LinkPilot-Diagnostic-Probe")
 	reply := make([]byte, int(unsafe.Sizeof(icmpEchoReply{}))+len(payload)+16)
 	var rtts []int
 	bindFailed := false
