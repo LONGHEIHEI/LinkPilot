@@ -48,6 +48,7 @@ pub(crate) const ABOUT_QR_SIZE: f32 = 104.0;
 pub(crate) const ABOUT_QR_GAP: f32 = 12.0;
 pub(crate) const HEALTH_TUN_THREE_COLUMN_MIN_WIDTH: f32 = 900.0;
 pub(crate) const APPEARANCE_MATERIAL_WIDE_MIN_WIDTH: f32 = 900.0;
+pub(crate) const SETTINGS_SWITCH_THREE_COLUMN_MIN_WIDTH: f32 = 960.0;
 pub(crate) const DETAIL_POPOVER_WIDTH: f32 = 440.0;
 pub(crate) const SUMMARY_MAX_CHARS: usize = 96;
 
@@ -224,6 +225,16 @@ pub(crate) fn overview_stat_columns(available_width: f32) -> u32 {
 /// width, two compact columns at the narrow window width.
 pub(crate) fn health_tun_columns(available_width: f32) -> u32 {
     if available_width >= HEALTH_TUN_THREE_COLUMN_MIN_WIDTH {
+        3
+    } else {
+        2
+    }
+}
+
+/// Settings switch grid column count: three columns at the wide content width
+/// so long English switch labels fit, two compact columns at narrow widths.
+pub(crate) fn settings_switch_columns(available_width: f32) -> u32 {
+    if available_width >= SETTINGS_SWITCH_THREE_COLUMN_MIN_WIDTH {
         3
     } else {
         2
@@ -1432,6 +1443,16 @@ mod tests {
             appearance_material_columns(APPEARANCE_MATERIAL_WIDE_MIN_WIDTH - 0.01),
             3
         );
+        assert_eq!(settings_switch_columns(993.0), 3);
+        assert_eq!(settings_switch_columns(653.0), 2);
+        assert_eq!(
+            settings_switch_columns(SETTINGS_SWITCH_THREE_COLUMN_MIN_WIDTH),
+            3
+        );
+        assert_eq!(
+            settings_switch_columns(SETTINGS_SWITCH_THREE_COLUMN_MIN_WIDTH - 0.01),
+            2
+        );
         assert!((96.0..=112.0).contains(&ABOUT_QR_SIZE));
         assert_eq!(about_qr_text_width(993.0), 993.0 - 104.0 - 12.0);
         assert_eq!(about_qr_text_width(250.0), 140.0);
@@ -1457,6 +1478,7 @@ mod tests {
         assert!(tools.contains("button_group(ui"));
         let prefs = include_str!("pages_prefs.rs");
         assert!(prefs.contains("appearance_material_columns(ui.available_width())"));
+        assert!(prefs.contains("settings_switch_columns(ui.available_width())"));
         assert!(prefs.contains("about_qr_text_width(ui.available_width())"));
         assert!(prefs.contains("ABOUT_QR_SIZE"));
         assert!(prefs.contains(".col_span(2)"));
