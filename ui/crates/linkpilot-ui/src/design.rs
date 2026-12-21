@@ -36,9 +36,7 @@ pub(crate) const OVERVIEW_HERO_GAP: f32 = 12.0;
 pub(crate) const OVERVIEW_SPEED_VALUE_SIZE: f32 = 30.0;
 pub(crate) const OVERVIEW_STATS_FIVE_COLUMN_MIN_WIDTH: f32 = 760.0;
 pub(crate) const OVERVIEW_STATS_THREE_COLUMN_MIN_WIDTH: f32 = 480.0;
-pub(crate) const OVERVIEW_GRID_COLUMNS: u32 = 12;
-pub(crate) const OVERVIEW_SCHEDULING_SPAN: u32 = 7;
-pub(crate) const OVERVIEW_SIDE_SPAN: u32 = 5;
+pub(crate) const OVERVIEW_SIDE_COLUMNS: u32 = 2;
 pub(crate) const NOTICE_RADIUS: f32 = 6.0;
 pub(crate) const GROUP_PADDING: f32 = 14.0;
 pub(crate) const CONTROL_HEIGHT: f32 = 30.0;
@@ -200,29 +198,11 @@ pub(crate) fn overview_adapter_slider_width(columns: u32) -> f32 {
     }
 }
 
-/// Main Overview bento grid column count: a 12-column grid beside a wide
-/// window (scheduling 7 / side stack 5) and a single column when narrow.
-pub(crate) fn overview_grid_columns(columns: u32) -> u32 {
+/// Tray + Runtime row column count below the full-width Scheduling panel: two
+/// balanced columns beside a wide window and a single stack when narrow.
+pub(crate) fn overview_side_columns(columns: u32) -> u32 {
     if columns >= 2 {
-        OVERVIEW_GRID_COLUMNS
-    } else {
-        1
-    }
-}
-
-/// Scheduling & adapters panel span inside the Overview bento grid.
-pub(crate) fn overview_scheduling_span(columns: u32) -> u32 {
-    if columns >= 2 {
-        OVERVIEW_SCHEDULING_SPAN
-    } else {
-        1
-    }
-}
-
-/// Tray + Runtime stacked column span inside the Overview bento grid.
-pub(crate) fn overview_side_span(columns: u32) -> u32 {
-    if columns >= 2 {
-        OVERVIEW_SIDE_SPAN
+        OVERVIEW_SIDE_COLUMNS
     } else {
         1
     }
@@ -960,18 +940,9 @@ mod tests {
         );
         const { assert!(OVERVIEW_SLIDER_TWO_COL_WIDTH < OVERVIEW_SLIDER_SINGLE_COL_WIDTH) };
 
-        assert_eq!(overview_grid_columns(2), OVERVIEW_GRID_COLUMNS);
-        assert_eq!(overview_grid_columns(1), 1);
-        assert_eq!(overview_scheduling_span(2), OVERVIEW_SCHEDULING_SPAN);
-        assert_eq!(overview_scheduling_span(1), 1);
-        assert_eq!(overview_side_span(2), OVERVIEW_SIDE_SPAN);
-        assert_eq!(overview_side_span(1), 1);
-        assert_eq!(
-            overview_scheduling_span(2) + overview_side_span(2),
-            overview_grid_columns(2)
-        );
-        assert_eq!(overview_scheduling_span(1), overview_grid_columns(1));
-        assert_eq!(overview_side_span(1), overview_grid_columns(1));
+        assert_eq!(overview_side_columns(2), OVERVIEW_SIDE_COLUMNS);
+        assert_eq!(overview_side_columns(1), 1);
+        assert!(OVERVIEW_SIDE_COLUMNS >= 2);
         assert_eq!(
             overview_stat_columns(OVERVIEW_STATS_FIVE_COLUMN_MIN_WIDTH),
             5
@@ -999,17 +970,28 @@ mod tests {
             .next()
             .expect("page_blocked follows page_overview");
         assert!(overview.contains("overview_columns(ui.available_width())"));
-        assert!(overview.contains("overview_grid_columns(columns)"));
-        assert!(overview.contains("overview_scheduling_span(columns)"));
-        assert!(overview.contains("overview_side_span(columns)"));
+        assert!(overview.contains("overview_side_columns(columns)"));
         assert!(overview.contains("overview_stat_columns(ui.available_width())"));
-        assert!(overview.contains("ui.grid_cols(grid_columns)"));
+        assert!(overview.contains("ui.grid_cols(side_columns)"));
         assert!(overview.contains("ui.grid_cols(stat_columns)"));
         assert!(!overview.contains("ui.grid_cols(columns)"));
         assert!(overview.contains(".items_stretch()"));
         assert!(overview.contains("overview_adapter_slider_width(columns)"));
-        assert!(overview.contains(".col_span(scheduling_span)"));
-        assert!(overview.contains(".col_span(side_span)"));
+        assert!(!overview.contains(".col_span("));
+        let scheduling_row = overview
+            .find("\"调度与网卡\", \"Scheduling & adapters\"")
+            .expect("scheduling panel");
+        let side_grid = overview
+            .find("ui.grid_cols(side_columns)")
+            .expect("tray and runtime side grid");
+        let tray_panel = overview.find("\"托盘与关闭行为\"").expect("tray panel");
+        let runtime_panel = overview
+            .find("\"运行环境\", \"Runtime\"")
+            .expect("runtime panel");
+        assert!(
+            scheduling_row < side_grid && side_grid < tray_panel && tray_panel < runtime_panel,
+            "scheduling must own a full-width row above the tray/runtime grid"
+        );
         assert!(overview.contains("overview_speed_strip(ui, lang, &speed)"));
         assert!(overview.contains("kv_compact("));
         assert!(overview.contains(concat!("Engine unavailable", ".")));

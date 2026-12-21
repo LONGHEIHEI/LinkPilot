@@ -6,14 +6,14 @@
 
 - **顶部全宽引擎主面板（Hero）**：引擎标题与阶段状态、核心连接/管理员/版本元信息；右侧为启动模式选择（TUN / 系统代理）与启动/停止按钮（停止仍先弹出确认对话框）。标题行顶部对齐，使“启动模式 / Start mode”标签与“引擎 / Engine”标题共享同一顶线，选择框与按钮整齐落在下方；按钮仍与选择框底部对齐。下方突出显示 30 px 半粗等宽数字的实时下载/上传速率（不可用时保留 `—` 与本地化不可用提示，不伪造 0 值），实时状态文字右对齐；再下方为紧凑的会话流量、连接数、策略、TCP 配置、采样时间元信息、IPv4-only 回退提示与可折叠“状态详情”。错误通知、停止确认对话框之后以分隔线隔开快捷指标网格。
 - **Hero 快捷指标响应式网格**：内容宽度 ≥ 760 px 为 5 列，≥ 480 px 为 3 列，否则 2 列；保留引擎阶段、运行模式、已选网卡、拦截域名、连接数及本地化标签。
-- **下方 12 列 Bento 网格**：内容宽度 ≥ 900 px 时，左侧“调度与网卡”跨 7 列并撑满高度（网卡列表使用 1 px 分隔线和 6 px 上下行距减少纵向膨胀，`ui.spacer()` 把“保存调度 / 保存网卡选择”操作行推到底部）；右侧 5 列纵向堆叠“托盘与关闭行为”与“运行环境”。窄窗（< 900 px）收敛为单列，源码顺序保持 引擎主面板 → 调度与网卡 → 托盘 → 运行环境。
-- **托盘与运行环境卡片**：托盘标题、状态文字与“关闭到托盘”强调标签在同一可换行标题行；运行环境的 Ping 按钮、延迟与 RPC 计数移入标题行以节省纵向空间，配置路径截断从 44 字符调整为 36 字符以适配 5/12 列宽。
+- **下方分区布局**：内容宽度 ≥ 900 px 时，“调度与网卡”独占 Hero 正下方的全宽一行（网卡列表使用 1 px 分隔线和 6 px 上下行距减少纵向膨胀；“保存调度 / 保存网卡选择”操作行紧随列表之后，不再用 `ui.spacer()` 撑开空白）；其下为“托盘与关闭行为”与“运行环境”并排的两列均衡行。窄窗（< 900 px）时两列收敛为单列，源码顺序保持 引擎主面板 → 调度与网卡 → 托盘 → 运行环境。
+- **托盘与运行环境卡片**：托盘标题、状态文字与“关闭到托盘”强调标签在同一可换行标题行；运行环境的 Ping 按钮、延迟与 RPC 计数移入标题行以节省纵向空间，配置路径截断保持 36 字符以适配半宽列。
 - **保留的控件与行为**：页头刷新（重新加载引擎/托盘/网卡快照）、启动/停止引擎与确认对话框、启动模式选择、负载均衡策略与加权说明、网卡复选框/权重滑杆（非加权或未选网卡时禁用）、刷新网卡、保存调度、保存网卡选择、托盘状态/错误/行为说明折叠、运行环境字段与 Ping、概览 1 s 轮询与实时速率显示、zh/en 本地化与既有无障碍/交互结构。
 
 ### 新增设计常量与辅助函数（`design.rs`）
 
-- 常量：`OVERVIEW_HERO_PADDING = 16`、`OVERVIEW_HERO_GAP = 12`、`OVERVIEW_SPEED_VALUE_SIZE = 30`、`OVERVIEW_STATS_FIVE_COLUMN_MIN_WIDTH = 760`、`OVERVIEW_STATS_THREE_COLUMN_MIN_WIDTH = 480`、`OVERVIEW_GRID_COLUMNS = 12`、`OVERVIEW_SCHEDULING_SPAN = 7`、`OVERVIEW_SIDE_SPAN = 5`。
-- 纯函数：`overview_grid_columns`、`overview_scheduling_span`、`overview_side_span`、`overview_stat_columns`；保留 `overview_columns`、`overview_adapter_slider_width` 等既有辅助。
+- 常量：`OVERVIEW_HERO_PADDING = 16`、`OVERVIEW_HERO_GAP = 12`、`OVERVIEW_SPEED_VALUE_SIZE = 30`、`OVERVIEW_STATS_FIVE_COLUMN_MIN_WIDTH = 760`、`OVERVIEW_STATS_THREE_COLUMN_MIN_WIDTH = 480`、`OVERVIEW_SIDE_COLUMNS = 2`。
+- 纯函数：`overview_side_columns`、`overview_stat_columns`；保留 `overview_columns`、`overview_adapter_slider_width` 等既有辅助。
 
 ## 验证结果
 
@@ -24,7 +24,7 @@
   - `linkpilot-ipc` 单元测试：12 passed / 0 failed。
   - `linkpilot-ipc` mock backend 单元测试：0 tests。
   - `linkpilot-ipc` `tests/client.rs`：14 passed / 0 failed。
-  - `linkpilot-ui` 单元测试：93 passed / 0 failed（含更新的 `overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940` 与新增 `overview_wires_preserved_controls_and_actions` 等）。
+  - `linkpilot-ui` 单元测试：94 passed / 0 failed（含更新的 `overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940`、`overview_wires_preserved_controls_and_actions` 与 `overview_hero_aligns_start_mode_to_heading_top` 等）。
   - Doc-tests：0 tests。
 - `cargo build --workspace --release --locked --offline --manifest-path ui/Cargo.toml`：通过（release 构建成功，保留既有未使用项 warning）。
 - `git diff --check`：通过，无空白/冲突标记问题。

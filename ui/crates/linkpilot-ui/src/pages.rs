@@ -14,9 +14,9 @@ use serde_json::{json, Value};
 use crate::design::{
     action_row, danger_button_theme, disabled_button_theme, empty_state, group_surface,
     group_surface_with, info_tip, meta_pair, notice_with_detail, overview_adapter_slider_width,
-    overview_columns, overview_grid_columns, overview_scheduling_span, overview_side_span,
-    overview_stat_columns, page_header_with, stat_tile, status_text, tag, tone_color,
-    OVERVIEW_COLUMN_GAP, OVERVIEW_HERO_GAP, OVERVIEW_HERO_PADDING, OVERVIEW_SPEED_VALUE_SIZE,
+    overview_columns, overview_side_columns, overview_stat_columns, page_header_with, stat_tile,
+    status_text, tag, tone_color, OVERVIEW_COLUMN_GAP, OVERVIEW_HERO_GAP, OVERVIEW_HERO_PADDING,
+    OVERVIEW_SPEED_VALUE_SIZE,
 };
 pub(crate) use crate::design::{alert_error, field_label, loading_row};
 use crate::models::*;
@@ -1320,18 +1320,12 @@ impl UiApp {
 
         let columns = overview_columns(ui.available_width());
         let adapter_slider_width = overview_adapter_slider_width(columns);
-        let grid_columns = overview_grid_columns(columns);
-        let scheduling_span = overview_scheduling_span(columns);
-        let side_span = overview_side_span(columns);
-        ui.grid_cols(grid_columns)
+        let side_columns = overview_side_columns(columns);
+        ui.column()
             .w_fill()
             .gap(OVERVIEW_COLUMN_GAP)
-            .items_stretch()
             .children(|ui| {
-                group_surface_with(
-                    ui,
-                    |style| style.col_span(scheduling_span).h_fill(),
-                    |ui| {
+                group_surface(ui, |ui| {
             ui.row().w_fill().items_center().gap(8).children(|ui| {
                 ui.heading(tr(lang, "调度与网卡", "Scheduling & adapters"));
                 info_tip(
@@ -1468,7 +1462,6 @@ impl UiApp {
                         adapter.weight = weight;
                     }
                 }
-                ui.spacer();
                 ui.separator();
                 action_row(ui, |ui| {
                     if ui
@@ -1509,12 +1502,12 @@ impl UiApp {
                     }
                 });
             }
-        });
+                });
 
-                ui.column()
-                    .col_span(side_span)
+                ui.grid_cols(side_columns)
                     .w_fill()
                     .gap(OVERVIEW_COLUMN_GAP)
+                    .items_stretch()
                     .children(|ui| {
                         group_surface_with(ui, |style| style.h_fill(), |ui| {
                             let close_to_tray = self
