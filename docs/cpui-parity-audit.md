@@ -68,7 +68,7 @@ Status: parity landed.
 | Proxy DNS mode (`FakeIP` / `Redir-Host`) select in Settings → DNS | done |
 | Domain-specific DNS rule list + add row + delete + validation | done |
 | New settings fields in dirty/save/discard/reload flow | done |
-| Remove desktop pet section from About page | done |
+| Remove desktop pet section/code from CPUI and PoC (no pet/Live2D deps in `ui/`) | done |
 | Visual screenshots of updated Settings page | not yet run |
 
 ## Remaining pages (next batches)

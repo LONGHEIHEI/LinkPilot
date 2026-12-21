@@ -6,7 +6,6 @@
 //! - Markdown / GFM via `pulldown-cmark` rendered with CPUI `rich_text`, tables, cards
 //! - QR code generation via `qrcode` drawn on a CPUI `canvas` with `Painter`
 //! - Native system tray icon + menu via `cpui_desktop::Tray`
-//! - Live2D feasibility survey (research notes only, no implementation)
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -780,17 +779,10 @@ enum Tab {
     Markdown,
     Qr,
     Tray,
-    Live2d,
 }
 
 impl Tab {
-    const ALL: [Tab; 5] = [
-        Tab::Backdrop,
-        Tab::Markdown,
-        Tab::Qr,
-        Tab::Tray,
-        Tab::Live2d,
-    ];
+    const ALL: [Tab; 4] = [Tab::Backdrop, Tab::Markdown, Tab::Qr, Tab::Tray];
 
     fn label(self) -> &'static str {
         match self {
@@ -798,7 +790,6 @@ impl Tab {
             Tab::Markdown => "Markdown",
             Tab::Qr => "QR",
             Tab::Tray => "Tray",
-            Tab::Live2d => "Live2D",
         }
     }
 }
@@ -837,7 +828,6 @@ fn initial_tab() -> Tab {
         "markdown" => Tab::Markdown,
         "qr" => Tab::Qr,
         "tray" => Tab::Tray,
-        "live2d" => Tab::Live2d,
         _ => Tab::Backdrop,
     }
 }
@@ -1452,66 +1442,6 @@ impl PocApp {
                 });
         });
     }
-
-    fn page_live2d(&mut self, ui: &mut Ui<'_>) {
-        ui.heading("Live2D feasibility survey (research only)");
-        ui.text("Phase 0 only surveys integration options; no Live2D runtime is embedded here.")
-            .text_sm()
-            .muted();
-
-        ui.card().children(|ui| {
-            ui.heading("Constraints");
-            ui.text(
-                "CPUI renders its entire window on the CPU with no WebView, no GPU composition \
-                 layer and no child-window API. The Phase 0 shell is a single winit HWND. A \
-                 Live2D model needs either a GPU/Canvas runtime (Cubism Web SDK on WebView2) or \
-                 an offscreen RGBA frame source (Cubism Native / Cubism Web in a hidden WebView2) \
-                 that CPUI can present as pixels.",
-            )
-            .text_sm();
-        });
-
-        let options: [(&str, &str); 3] = [
-            (
-                "Option A — Transparent CPUI overlay + WebView2 child (recommended spike)",
-                "Create a transparent, always-on-top, skip-taskbar CPUI overlay window \
-                 (Options::transparent(true).always_on_top(true).skip_taskbar(true), \
-                 set_click_through while idle) and host a WebView2 child window running the \
-                 Cubism Web SDK. Needs parent/child HWND synchronisation on move/resize, DPI \
-                 change handling, focus/IME routing, and click-through toggling over the model \
-                 hit area. Highest visual fidelity; two composition surfaces to keep in sync.",
-            ),
-            (
-                "Option B — Offscreen RGBA frames into CPUI Bitmap/canvas",
-                "Run Cubism Native or a hidden WebView2 renderer offscreen, read back RGBA \
-                 frames (or shared GPU texture readback), and upload them each frame into a CPUI \
-                 Bitmap/canvas region. Keeps one window and CPUI layout, but adds per-frame copy \
-                 and CPU upload cost (e.g. 60 fps × 512² RGBA ≈ 60 MB/s before scaling) and \
-                 blocks the UI thread unless paced carefully.",
-            ),
-            (
-                "Option C — Pre-rendered sprite / frame sequence in CPUI canvas",
-                "Pre-render idle/tap animation frames or skeletal cut-outs and draw them with \
-                 Painter on a CPUI canvas. Cheapest and fully deterministic on the CPU renderer, \
-                 but it is not real-time Live2D (no physics, no arbitrary expressions). Good as \
-                 a fallback for static mascots or low-power mode.",
-            ),
-        ];
-        for (title, body) in options {
-            ui.card().children(|ui| {
-                ui.text(title).font_semibold();
-                ui.text(body).text_sm().muted();
-            });
-        }
-
-        ui.alert(
-            "Phase 0 outcome: research only, no Live2D runtime implemented. Phase 1 should run \
-             a short spike on Option A (WebView2 child sync + click-through + DPI), keeping \
-             Option C as the fallback if the overlay child window proves unstable.",
-        )
-        .title("Conclusion")
-        .success();
-    }
 }
 
 impl App for PocApp {
@@ -1545,7 +1475,6 @@ impl App for PocApp {
                 Tab::Markdown => self.page_markdown(ui),
                 Tab::Qr => self.page_qr(ui),
                 Tab::Tray => self.page_tray(ui),
-                Tab::Live2d => self.page_live2d(ui),
             });
         });
     }
