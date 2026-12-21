@@ -1326,27 +1326,6 @@ impl UiApp {
             .gap(OVERVIEW_COLUMN_GAP)
             .children(|ui| {
                 group_surface(ui, |ui| {
-            ui.row().w_fill().items_center().gap(8).children(|ui| {
-                ui.heading(tr(lang, "调度与网卡", "Scheduling & adapters"));
-                info_tip(
-                    ui,
-                    tr(lang, "调度说明", "Scheduling details"),
-                    tr(
-                        lang,
-                        "修改先保留为草稿，保存后写入后端。",
-                        "Edits stay in a local draft until saved.",
-                    ),
-                );
-                ui.spacer();
-                if ui
-                    .button(tr(lang, "刷新网卡", "Refresh adapters"))
-                    .ghost()
-                    .icon(IconName::Refresh)
-                    .clicked()
-                {
-                    self.start_op(OpTag::AdapterRefresh);
-                }
-            });
             let mut strategy_index = STRATEGIES
                 .iter()
                 .position(|(id, _, _)| *id == strategy)
@@ -1365,24 +1344,61 @@ impl UiApp {
                     t.muted_foreground
                 }
             };
-            ui.row().w_fill().gap(8).items_end().flex_wrap().children(|ui| {
-                ui.column().gap(4).children(|ui| {
-                    field_label(ui, tr(lang, "负载均衡策略", "Scheduling strategy"));
-                    let _ = ui.select(&mut strategy_index, &strategy_options).w(200);
+            // Header row: title/hint on the left, policy selector and refresh on the right.
+            ui.row()
+                .w_fill()
+                .gap(12)
+                .items_center()
+                .justify_between()
+                .flex_wrap()
+                .children(|ui| {
+                    ui.row().items_center().gap(8).flex_wrap().children(|ui| {
+                        ui.heading(tr(lang, "调度与网卡", "Scheduling & adapters"));
+                        info_tip(
+                            ui,
+                            tr(lang, "调度说明", "Scheduling details"),
+                            tr(
+                                lang,
+                                "修改先保留为草稿，保存后写入后端。",
+                                "Edits stay in a local draft until saved.",
+                            ),
+                        );
+                    });
+                    ui.row()
+                        .items_center()
+                        .gap(8)
+                        .flex_wrap()
+                        .children(|ui| {
+                            ui.row().items_center().gap(8).flex_wrap().children(|ui| {
+                                field_label(
+                                    ui,
+                                    tr(lang, "负载均衡策略", "Scheduling strategy"),
+                                );
+                                let _ =
+                                    ui.select(&mut strategy_index, &strategy_options).w(200);
+                                ui.text(tr(
+                                    lang,
+                                    "加权（按活跃网卡权重）",
+                                    "Weighted (per-adapter weights)",
+                                ))
+                                .text_sm()
+                                .text_color(weighted_color)
+                                .tooltip(tr(
+                                    lang,
+                                    "加权策略按当前活跃网卡的权重分配流量。",
+                                    "Weighted strategy distributes traffic by the weights of active adapters.",
+                                ));
+                            });
+                            if ui
+                                .button(tr(lang, "刷新网卡", "Refresh adapters"))
+                                .ghost()
+                                .icon(IconName::Refresh)
+                                .clicked()
+                            {
+                                self.start_op(OpTag::AdapterRefresh);
+                            }
+                        });
                 });
-                ui.text(tr(
-                    lang,
-                    "加权（按活跃网卡权重）",
-                    "Weighted (per-adapter weights)",
-                ))
-                .text_sm()
-                .text_color(weighted_color)
-                .tooltip(tr(
-                    lang,
-                    "加权策略按当前活跃网卡的权重分配流量。",
-                    "Weighted strategy distributes traffic by the weights of active adapters.",
-                ));
-            });
             ui.separator();
             if self.adapters.is_empty() {
                 if let Some(error) = self.adapters_err.clone() {
@@ -2210,6 +2226,52 @@ mod tests {
         assert!(overview.contains("tr(lang, \"已选网卡\", \"Selected adapters\")"));
         assert!(overview.contains("tr(lang, \"拦截域名\", \"Blocked domains\")"));
         assert!(overview.contains("tr(lang, \"连接\", \"Connections\")"));
+    }
+
+    #[test]
+    fn overview_scheduling_header_aligns_policy_and_refresh_on_right() {
+        let src = include_str!("pages.rs");
+        let overview = src
+            .split("fn page_overview(")
+            .nth(1)
+            .expect("page_overview exists")
+            .split("fn page_blocked(")
+            .next()
+            .expect("page_blocked follows page_overview");
+        let header = overview
+            .split(
+                "// Header row: title/hint on the left, policy selector and refresh on the right.",
+            )
+            .nth(1)
+            .expect("scheduling header row exists")
+            .split("ui.separator();")
+            .next()
+            .expect("header is followed by a separator");
+        // The header row splits title/hint left from controls right and wraps
+        // cleanly when the window gets too narrow for one line.
+        assert!(header.contains(".justify_between()"));
+        assert!(header.contains(".flex_wrap()"));
+        assert!(header.contains("ui.heading(tr(lang, \"调度与网卡\", \"Scheduling & adapters\"))"));
+        assert!(header.contains("tr(lang, \"调度说明\", \"Scheduling details\")"));
+        // The policy label, strategy selector, weighted hint and refresh action
+        // share that header row's right-aligned control group.
+        assert!(header.contains("tr(lang, \"负载均衡策略\", \"Scheduling strategy\")"));
+        assert!(header.contains("ui.select(&mut strategy_index, &strategy_options).w(200)"));
+        assert!(header.contains("加权（按活跃网卡权重）"));
+        assert!(header.contains("Weighted (per-adapter weights)"));
+        assert!(header.contains("tr(lang, \"刷新网卡\", \"Refresh adapters\")"));
+        assert!(header.contains("self.start_op(OpTag::AdapterRefresh);"));
+        assert!(!header.contains("ui.column().gap(4)"));
+        let heading = header.find("调度与网卡").expect("heading");
+        let policy = header.find("负载均衡策略").expect("policy label");
+        let select = header
+            .find("ui.select(&mut strategy_index, &strategy_options)")
+            .expect("strategy select");
+        let hint = header
+            .find("加权（按活跃网卡权重）")
+            .expect("weighted hint");
+        let refresh = header.find("刷新网卡").expect("refresh button");
+        assert!(heading < policy && policy < select && select < hint && hint < refresh);
     }
 
     #[test]
