@@ -873,6 +873,32 @@ pub(crate) fn format_ruleset_time(seconds: i64, lang: Lang) -> String {
     }
 }
 
+/// Picks the raw Overview engine phase from the snapshot, falling back to the
+/// tray snapshot only when the engine phase is genuinely missing. Empty values
+/// are treated as missing so stale blank fields never mask a usable fallback.
+pub(crate) fn overview_engine_raw_phase<'a>(
+    engine_phase: Option<&'a str>,
+    tray_phase: Option<&'a str>,
+) -> &'a str {
+    engine_phase
+        .map(str::trim)
+        .filter(|phase| !phase.is_empty())
+        .or_else(|| tray_phase.map(str::trim).filter(|phase| !phase.is_empty()))
+        .unwrap_or("")
+}
+
+/// Maps an Overview engine phase to its display tone and label. Internal or
+/// missing phases become a localized unavailable state instead of exposing the
+/// raw backend token; genuine phases keep their existing wording and tones.
+pub(crate) fn overview_engine_phase_display(lang: Lang, phase: &str) -> (Tone, String) {
+    match phase.trim() {
+        "" | "unknown" => (Tone::Warning, tr(lang, "不可用", "Unavailable").to_string()),
+        "running" => (Tone::Success, "running".to_string()),
+        "starting" | "stopping" => (Tone::Warning, phase.trim().to_string()),
+        other => (Tone::Neutral, other.to_string()),
+    }
+}
+
 impl UiApp {
     pub(crate) fn render_page(&mut self, ui: &mut Ui<'_>) {
         match self.page {
@@ -917,12 +943,12 @@ impl UiApp {
                 }
             },
         );
-        let phase = self
-            .engine
-            .as_ref()
-            .map(|engine| engine.phase.clone())
-            .or_else(|| self.tray_status.as_ref().map(|tray| tray.phase.clone()))
-            .unwrap_or_else(|| "unknown".into());
+        let phase = overview_engine_raw_phase(
+            self.engine.as_ref().map(|engine| engine.phase.as_str()),
+            self.tray_status.as_ref().map(|tray| tray.phase.as_str()),
+        )
+        .to_string();
+        let (phase_tone, phase_label) = overview_engine_phase_display(lang, &phase);
         let mode = self
             .engine
             .as_ref()
@@ -945,13 +971,6 @@ impl UiApp {
             .unwrap_or_else(|| "round-robin".into());
 
         // Quick stats row.
-        let phase_tone = if phase == "running" {
-            Tone::Success
-        } else if phase == "starting" || phase == "stopping" {
-            Tone::Warning
-        } else {
-            Tone::Neutral
-        };
         group_surface(ui, |ui| {
             ui.flow().w_fill().gap(10).children(|ui| {
                 let connections = if self.connections_ui.has_snapshot {
@@ -968,7 +987,7 @@ impl UiApp {
                 stat_tile(
                     ui,
                     tr(lang, "引擎阶段", "Engine phase"),
-                    phase.clone(),
+                    phase_label.clone(),
                     phase_tone,
                     None,
                 );
@@ -1023,14 +1042,7 @@ impl UiApp {
                 group_surface_with(ui, |style| style.h_fill(), |ui| {
                     ui.row().w_fill().items_center().gap(8).children(|ui| {
                         ui.heading(tr(lang, "引擎", "Engine"));
-                        let (tone, phase_text) = if phase == "running" {
-                            (Tone::Success, phase.clone())
-                        } else if phase == "starting" || phase == "stopping" {
-                            (Tone::Warning, phase.clone())
-                        } else {
-                            (Tone::Neutral, phase.clone())
-                        };
-                        status_text(ui, tone, &phase_text);
+                        status_text(ui, phase_tone, &phase_label);
                         ui.spacer();
                         if let Some(engine) = &self.engine {
                             ui.row().gap(8).items_center().flex_wrap().children(|ui| {
@@ -1440,8 +1452,14 @@ impl UiApp {
                         );
                     }
                     if let Some(tray) = &self.tray_status {
+                        let (_, tray_phase_label) =
+                            overview_engine_phase_display(lang, &tray.phase);
                         ui.column().w_fill().gap(4).children(|ui| {
-                            kv_compact(ui, tr(lang, "托盘阶段", "Tray phase"), tray.phase.clone());
+                            kv_compact(
+                                ui,
+                                tr(lang, "托盘阶段", "Tray phase"),
+                                tray_phase_label,
+                            );
                             kv_compact(ui, tr(lang, "托盘模式", "Tray mode"), tray.mode.clone());
                         });
                     } else if let Some(error) = &self.tray_status_err {
@@ -1837,4 +1855,127 @@ pub(crate) fn validate_ruleset_draft(
         return Err("priority must be between 0 and 999".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overview_engine_phase_maps_missing_and_unknown_to_localized_unavailable() {
+        for (lang, expected) in [(Lang::Zh, "不可用"), (Lang::En, "Unavailable")] {
+            for phase in ["", "  ", "unknown", " unknown "] {
+                let (tone, label) = overview_engine_phase_display(lang, phase);
+                assert_eq!(tone, Tone::Warning);
+                assert_eq!(label, expected);
+                assert_ne!(label, "unknown");
+                assert!(!label.trim().is_empty());
+            }
+        }
+        assert_eq!(overview_engine_raw_phase(None, None), "");
+        assert_eq!(overview_engine_raw_phase(Some(""), Some("  ")), "");
+        let (tone, label) =
+            overview_engine_phase_display(Lang::Zh, overview_engine_raw_phase(None, None));
+        assert_eq!(tone, Tone::Warning);
+        assert_eq!(label, "不可用");
+        let (_, label) =
+            overview_engine_phase_display(Lang::En, overview_engine_raw_phase(Some(""), None));
+        assert_eq!(label, "Unavailable");
+    }
+
+    #[test]
+    fn overview_engine_phase_preserves_real_states_and_tray_fallback() {
+        for (phase, tone, label) in [
+            ("running", Tone::Success, "running"),
+            ("starting", Tone::Warning, "starting"),
+            ("stopping", Tone::Warning, "stopping"),
+            ("stopped", Tone::Neutral, "stopped"),
+            ("degraded", Tone::Neutral, "degraded"),
+        ] {
+            let (actual_tone, actual_label) = overview_engine_phase_display(Lang::Zh, phase);
+            assert_eq!(actual_tone, tone);
+            assert_eq!(actual_label, label);
+        }
+        assert_eq!(
+            overview_engine_raw_phase(Some("running"), Some("stopped")),
+            "running"
+        );
+        assert_eq!(
+            overview_engine_raw_phase(Some(""), Some("starting")),
+            "starting"
+        );
+        assert_eq!(
+            overview_engine_raw_phase(Some("unknown"), Some("running")),
+            "unknown",
+            "a real engine snapshot keeps precedence over tray fallback"
+        );
+        assert_eq!(
+            overview_engine_phase_display(
+                Lang::En,
+                overview_engine_raw_phase(Some("unknown"), Some("running")),
+            ),
+            (Tone::Warning, "Unavailable".to_string())
+        );
+    }
+
+    #[test]
+    fn overview_unavailable_state_keeps_failure_reason_available() {
+        let mut app = UiApp::new(None, None);
+        app.engine = None;
+        app.tray_status = None;
+        app.engine_unavailable = true;
+        app.engine_err = Some("engine binary not found at C:/missing/engine".into());
+
+        let raw = overview_engine_raw_phase(
+            app.engine.as_ref().map(|engine| engine.phase.as_str()),
+            app.tray_status.as_ref().map(|tray| tray.phase.as_str()),
+        );
+        assert_eq!(raw, "");
+        assert_eq!(overview_engine_phase_display(Lang::Zh, raw).1, "不可用");
+        assert_eq!(
+            overview_engine_phase_display(Lang::En, raw).1,
+            "Unavailable"
+        );
+        assert!(app.engine_unavailable);
+        assert_eq!(
+            app.engine_err.as_deref(),
+            Some("engine binary not found at C:/missing/engine")
+        );
+
+        app.tray_status = Some(TraySnapshot {
+            phase: "unknown".into(),
+            mode: "tun".into(),
+        });
+        let raw = overview_engine_raw_phase(
+            app.engine.as_ref().map(|engine| engine.phase.as_str()),
+            app.tray_status.as_ref().map(|tray| tray.phase.as_str()),
+        );
+        assert_eq!(raw, "unknown");
+        assert_eq!(
+            overview_engine_phase_display(Lang::En, raw).1,
+            "Unavailable"
+        );
+    }
+
+    #[test]
+    fn overview_wires_localized_phase_and_warning_detail() {
+        let src = include_str!("pages.rs");
+        let overview = src
+            .split("fn page_overview(")
+            .nth(1)
+            .expect("page_overview exists")
+            .split("fn page_blocked(")
+            .next()
+            .expect("page_blocked follows page_overview");
+        assert!(overview.contains("overview_engine_raw_phase("));
+        assert!(overview.contains("overview_engine_phase_display(lang, &phase)"));
+        assert!(overview.contains("phase_label.clone()"));
+        assert!(overview.contains("status_text(ui, phase_tone, &phase_label)"));
+        assert!(overview.contains("self.engine_err.clone()"));
+        assert!(overview.contains("if self.engine_unavailable"));
+        assert!(overview.contains("notice_with_detail("));
+        assert!(overview.contains("tr(lang, \"引擎暂不可用。\", \"Engine unavailable.\")"));
+        assert!(overview.contains("&error,"));
+        assert!(!overview.contains("\"unknown\".into()"));
+    }
 }
