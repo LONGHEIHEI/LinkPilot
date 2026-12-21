@@ -208,7 +208,7 @@
 | CPUI 便携 NSIS 编译 | CPUI 安装器构建 | `package.ps1 -SkipBuild` + SourceForge NSIS 3.10 便携 zip 哈希校验 | Implemented（已编译，未执行） | 临时目录编译出 `LinkPilot-CPUI-Setup-2.9.0-beta.1.exe`（42,708,046 bytes，SHA-256 `b217aa35…`）；`/V4` 复编译字节一致、无警告/错误；未运行安装器 |
 | CPUI 独立更新通道与资产 | 更新检查/下载/确认/进度 | `services.EditionEnv/EditionFromEnvironment`、`NewUpdaterServiceForEdition`、`updater_windows.go` 强制 helper `LINKPILOT_EDITION`；Rust 注入 `LINKPILOT_EDITION=cpui` 并更新关于/更新文案 | Wired（离线验证） | Go fake HTTP 测试覆盖 CPUI 通道/资产选择、SHA-256 校验/失败、缺失 CPUI 资产、跨 edition/通道拒绝、helper 环境变量强制；Rust 静态文案契约；真实下载/安装未执行 |
 | `LinkPilotCore` 服务策略与自检 | 服务策略/pipe 客户端/安装器 | `engine/` `service_policy_windows.go`/`pipe_host_windows.go` 客户端钉住与旧策略兼容；`installer.nsi` 机器级 `install-service --desktop linkpilot-ui.exe` + `linkpilot-backend --core-service-self-test` + 回滚；卸载移除服务 | Wired（未实机服务操作） | Engine Go 单测（CPUI/Wails 策略、旧策略兼容、成对布局拒绝、主机/客户端镜像校验）与 desktop CPUIPackaging 安装器静态顺序/回滚断言；真实服务注册/启动/停止/删除/升级/卸载受云 RDP 约束未执行 |
-| CPUI 发布工作流 | 标签发布/签名/渠道更新 | `.github/workflows/cpui-release.yml`（`windows-2025` 构建 + `ubuntu-latest` 发布，便携 NSIS 固定哈希，复用 `UPDATE_MANIFEST_ED25519_PRIVATE_KEY`/`CNB_TOKEN`/`GITHUB_TOKEN`/现有签名钩子） | Implemented（未实际运行） | 静态契约测试覆盖标签/runner/NSIS 哈希/发布脚本/CPUI 通道与资产/无硬编码证书/无 Wails 改名；Wails `build.yml` 保留断言；Actions 未实际运行，CPUI 安装器当前未签名 |
+| CPUI 发布工作流 | 标签发布/签名/渠道更新 | `.github/workflows/cpui-release.yml`（仅新建 `v*` 标签触发；`windows-2025` 构建 + `ubuntu-latest` 发布，便携 NSIS 固定哈希；始终用内置 `GITHUB_TOKEN` 发布/校验 GitHub Release，发布说明缺失时生成回退；CNB Release、Ed25519 签名与更新渠道仅在配置 `CNB_TOKEN`/签名密钥时启用；保留现有签名钩子） | Implemented（未实际运行） | 静态契约测试覆盖标签-only/runner/NSIS 哈希/发布脚本/能力门控/发布说明回退/CPUI 通道与资产/无硬编码证书/无 Wails 改名；Wails `build.yml` 保留断言；Actions 未实际运行，CPUI 安装器当前未签名 |
 
 补充说明：
 
