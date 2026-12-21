@@ -1081,7 +1081,7 @@ impl UiApp {
             |ui| {
                 ui.row()
                     .w_fill()
-                    .items_start()
+                    .items_center()
                     .justify_between()
                     .gap(12)
                     .flex_wrap()
@@ -1124,8 +1124,8 @@ impl UiApp {
                         } else {
                             "tun".to_string()
                         };
-                        ui.row().gap(8).items_end().flex_wrap().children(|ui| {
-                            ui.column().gap(4).children(|ui| {
+                        ui.row().gap(8).items_center().flex_wrap().children(|ui| {
+                            ui.row().items_center().gap(8).children(|ui| {
                                 field_label(ui, tr(lang, "启动模式", "Start mode"));
                                 let options = [
                                     (
@@ -2318,7 +2318,7 @@ mod tests {
     }
 
     #[test]
-    fn overview_hero_aligns_start_mode_to_heading_top() {
+    fn overview_hero_keeps_start_mode_label_inline_with_controls() {
         let src = include_str!("pages.rs");
         let overview = src
             .split("fn page_overview(")
@@ -2338,16 +2338,40 @@ mod tests {
             .split("let mut start_mode =")
             .next()
             .expect("start mode follows engine summary");
-        // The engine heading column and Start mode column align tops, so the
-        // Start mode label no longer floats above the Engine heading.
-        assert!(hero_summary.contains(".items_start()"));
-        assert!(!hero_summary.contains(".items_end()"));
-        // Buttons inside the Start mode group still bottom-align with the select.
+        // The two-line engine summary centers against the compact control row.
+        let hero_row = hero_summary
+            .split("ui.column().gap(4)")
+            .next()
+            .expect("summary column follows hero row");
+        let hero_row = hero_row.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(hero_row.contains(".w_fill() .items_center() .justify_between()"));
+        assert!(!hero_row.contains(".items_start()"));
+        assert!(!hero_row.contains(".items_end()"));
+        // The Start mode label sits inline to the left of the select instead of
+        // stacking above it; the label/select pair wraps as one unit with the
+        // Start/Stop buttons.
         let start_mode = hero
             .split("let mut start_mode =")
             .nth(1)
             .expect("start mode group exists");
-        assert!(start_mode.contains("ui.row().gap(8).items_end().flex_wrap()"));
+        assert!(start_mode.contains("ui.row().gap(8).items_center().flex_wrap()"));
+        assert!(!start_mode.contains("ui.column().gap(4)"));
+        let label_start = start_mode
+            .find("ui.row().items_center().gap(8).children(|ui| {")
+            .expect("inline label row");
+        let label = start_mode
+            .find("tr(lang, \"启动模式\", \"Start mode\")")
+            .expect("start mode label");
+        let select = start_mode
+            .find("ui.select(&mut start_mode, &options).w(160)")
+            .expect("start mode select");
+        let start = start_mode
+            .find("tr(lang, \"启动引擎\", \"Start engine\")")
+            .expect("start engine button");
+        let stop = start_mode
+            .find("tr(lang, \"停止引擎\", \"Stop engine\")")
+            .expect("stop engine button");
+        assert!(label_start < label && label < select && select < start && start < stop);
     }
 
     #[test]
