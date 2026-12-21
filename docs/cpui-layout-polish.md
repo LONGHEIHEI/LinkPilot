@@ -20,6 +20,13 @@
 - 通用与网络字段行改用 `grid_cols(3)` 等宽列对齐，消除右侧大片空白；旧版迁移的 `迁移旧版配置`/`回滚旧版迁移` 操作移入迁移标题/状态行右侧的 `button_group`（`split_row`），不再独占底部一行；页头保存/重载/放弃包入同一 `button_group`。旧版文件/备份文件元数据与“保存后生效。”帮助行保持紧凑单行。
 - 新增 `settings_switch_columns` 断点测试与 `settings_layout_groups_switches_and_inlines_migration_action` 源码守卫测试；视觉预览由协调者另行检查。
 
+### 卡片/表面样式刷新（后续批次）
+
+- 集中修改 `design.rs` 的 `group_surface_with`，所有 `group_surface` 调用点（概览/设置/DNS/路由/列表/对话框/外观单层预览等）统一获得新的卡片表面，保持单层结构、`GROUP_PADDING=14`、子项 `gap=10` 与全部 ID/无障碍/行为不变。
+- `surface_stroke` 改为浅色 `border.alpha(0.62)`、深色 `border.alpha(0.50)` 的安静 1 px hairline；`group_radius` 改为 `(radius * 1.45).clamp(12.0, 16.0)`（默认 10 px 半径对应约 14.5 px）。
+- 新增 `surface_gradient`（`Gradient::linear(180.0, top, bottom)`，保留 `t.surface.a`）：浅色 top/bottom 为 `surface.mix(白, 0.35)` / `surface.mix(background, 0.35)`，深色为 `surface.mix(白, 0.03)` / `surface.mix(background, 0.30)`，随主题表面/背景与半透明面板自适应；`surface_shadow` 为 `theme.shadow.alpha(0.06)`（浅）/`0.22`（深），以单一静态 `shadow(14, 2, ...)` 应用。
+- 回归测试：`grouped_surfaces_use_restrained_radii_and_compact_tokens` 更新为 12–16 px 圆角与 `GROUP_PADDING=14`；`grouped_surfaces_have_quiet_hairlines_gradient_and_shadow` 校验浅/深 hairline 透明度、主题派生渐变、单阴影参数与集中式 `group_surface_style` 接线；既有 `pages_avoid_nested_card_widgets_and_shadows` 继续禁止页面 `ui.card()` 与 `.shadow_sm/md/lg()`。未新增依赖，`ui/Cargo.lock` 未改动。
+
 ### 可复用布局辅助（`design.rs` / `util.rs`）
 
 - 常量：`FORM_ROW_GAP = 10`、`BUTTON_GROUP_GAP = 8`、`ABOUT_QR_SIZE = 104`、`ABOUT_QR_GAP = 12`、`HEALTH_TUN_THREE_COLUMN_MIN_WIDTH = 900`、`APPEARANCE_MATERIAL_WIDE_MIN_WIDTH = 900`。

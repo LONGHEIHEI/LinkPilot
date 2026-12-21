@@ -11,7 +11,7 @@
 Phase 5 在 Phase 4 的 Apple 分组式界面上做收敛式打磨，重点是减少重复 chrome、统一控件状态与层级、降低徽章/卡片/边框/阴影噪声：
 
 - **外壳收敛**：标题栏移除重复的当前页面名称/图标，改为品牌标记 `L` + `LinkPilot` + 状态胶囊 + 写入指示 + 30 px 图标按钮（侧栏折叠/刷新/语言/主题/最小化/最大化/关闭），页面工具区与窗口控制之间改为短竖向 hairline；侧边栏使用更紧凑的 214 px / 折叠 58 px 宽、8 px 内边距、半透明表面与胶囊选中态，折叠态显示单字母 `L` 标记，底部状态改为圆点 + 文本；标题栏/侧边栏/内容区补充静默 hairline 分隔。
-- **页头与控件**：统一 `page_header_with`（克制 eyebrow + 28 px semibold 标题 + 13 px 次级副标题 + 右侧 30 px 高操作区）；`status_dot`/`status_text`/`meta_pair` 替代大段徽章/药丸；分组表面保持单层、10–12 px 圆角、14 px 内边距，浅色无外框、深色仅极低对比 hairline、无阴影；输入/下拉保持 30 px 高度，按钮恢复 CPUI 默认 32 px 高度（追加打磨移除 `.small()`，操作组用 8 px 间距横向排列，仅窄窗自然换行，详见第 8 节）。
+- **页头与控件**：统一 `page_header_with`（克制 eyebrow + 28 px semibold 标题 + 13 px 次级副标题 + 右侧 30 px 高操作区）；`status_dot`/`status_text`/`meta_pair` 替代大段徽章/药丸；分组表面保持单层、12–16 px 圆角与 14 px 内边距，浅/深色均使用安静 hairline，并叠加主题派生的极淡纵向渐变与单个静态柔和阴影（见 `docs/cpui-layout-polish.md` 卡片样式刷新）；输入/下拉保持 30 px 高度，按钮恢复 CPUI 默认 32 px 高度（追加打磨移除 `.small()`，操作组用 8 px 间距横向排列，仅窄窗自然换行，详见第 8 节）。
 - **状态表达**：`notice` 改为扁平行（细语义色竖条 + 图标 + 轻 tint，无圆角彩色 alert 卡片）；`alert_error` 复用同一扁平通知并只显示短问题标题 + 简短可操作引导，完整原始错误收进可选中 `详情` 弹出层（第 8 节）；空状态改为纯图标 + 标题 + 说明（`empty_state`），不使用圆角图标块；工具栏危险操作用 `danger_button_theme`（浅红/暗红着色底 + 可读红字），仅最终确认对话框保留实心危险色；禁用操作统一由 `disabled_button_theme` 提供中性半透明填充 + 次级文字（含 ghost/outline 前景），不再出现红色/强调色“半禁用”按钮。
 - **13 页层级**：概览指标改为 24 px semibold 数值 + 语义圆点/标签、无信息圆图标、无嵌套卡片，底部两栏等高；连接/拦截/路由/规则集统一页头操作、44/40 px 行高、右侧分页、扁平空/错误态与元信息；诊断/健康/MTU/NAT/AI 统一状态文本、健康预检状态网格与行内 WFP 修复、STUN 文本状态、防火墙状态行、AI 分组/编辑器操作；设置分组行与页头保存/重载/放弃操作；外观单层预览条/色板/控件样本（无嵌套预览卡片）；关于/更新/QR/Live2D 收敛分组与按钮样式。
 - **验证与测量**：`fmt`/`clippy -D warnings`/`test --workspace --locked`（12 IPC 单元 + 10 IPC 集成 + 72 UI 单元，0 失败）/ release 构建通过；13 页 × 浅/深 × 中/英 × 1280×820/940×620 共 104 张隔离普通窗口截图全部成功关闭、退出码 0、无残留；默认与壁纸场景各 3 次安全资源测量空闲 CPU 中位数均为 0 s，UI WorkingSet 与 Phase 4 差异 −0.11/−0.07 MiB、Private 低 0.13 MiB，未出现实质回退（详见第 4 节）。
@@ -33,7 +33,7 @@ Phase 5 在 Phase 4 的 Apple 分组式界面上做收敛式打磨，重点是�
 | 令牌/辅助 | 值/行为 |
 | --- | --- |
 | 外壳布局 | `TITLE_BAR_HEIGHT=38`、`TITLE_BAR_BUTTON=30`、`SIDEBAR_WIDTH=214`、`SIDEBAR_COMPACT_WIDTH=58`、`SIDEBAR_PADDING=8`、`CONTENT_PADDING=22`、`CONTENT_GAP=14`、`CONTROL_HEIGHT=30` |
-| 页头/指标/分组 | `PAGE_HEADER_TITLE=28`、`PAGE_HEADER_SUBTITLE=13`、`STAT_VALUE_SIZE=24`、`STAT_TILE_MIN_WIDTH=156`、`GROUP_PADDING=14`、`NOTICE_RADIUS=6`、`group_radius` 夹取 10–12 px |
+| 页头/指标/分组 | `PAGE_HEADER_TITLE=28`、`PAGE_HEADER_SUBTITLE=13`、`STAT_VALUE_SIZE=24`、`STAT_TILE_MIN_WIDTH=156`、`GROUP_PADDING=14`、`NOTICE_RADIUS=6`、`group_radius` 夹取 12–16 px（默认半径约 14.5 px） |
 | 紧凑操作组 | `ACTION_GAP=8`、`ACTION_HEIGHT=32`；`action_row`/`action_row_end` 横向排列操作并右对齐，移除 `.small()` 后按钮统一 32 px，仅窄窗自然换行 |
 | 详情/提示收纳 | `DETAIL_POPOVER_WIDTH=440`、`SUMMARY_MAX_CHARS=96`、`excerpt`、`info_tip`、`notice_with_detail`、`notice_auto`；长说明、诊断详情与原始错误收进 tooltip/折叠面板/可选中 `详情` 弹出层 |
 | `page_header_with` | 13 px 图标 + 11 px eyebrow、28 px semibold 标题、13 px 副标题、右侧 `min_h(30)` 操作行；移除未使用的旧 `page_header` |
@@ -41,7 +41,7 @@ Phase 5 在 Phase 4 的 Apple 分组式界面上做收敛式打磨，重点是�
 | `notice` / `alert_error` | 扁平通知行：2 px 语义竖条 + 图标 + 轻 tint 背景 + 可选标题 + 短正文；无圆角 alert 卡片，错误复用同一实现并只保留短标题/短摘要 + `详情` 入口 |
 | `empty_state` | 纯线性图标 + semibold 标题 + 次级说明，无圆角图标底板 |
 | `stat_tile` | 圆点 + 标签、24 px semibold 等宽数字、可选说明；无信息图标与嵌套卡片 |
-| `group_surface` / `surface_stroke` | 单层表面、14 px 内边距、10–12 px 圆角；浅色透明外框、深色 `border.alpha(0.36)` 极淡 hairline，无阴影 |
+| `group_surface` / `surface_stroke` | 单层表面、14 px 内边距、12–16 px 圆角；浅/深色安静 hairline（`border.alpha(0.62)` / `border.alpha(0.50)`）；`surface_gradient` 主题派生纵向渐变（浅色近白→冷背景轻染，深色微提亮石墨→渐暗）与单个静态环境阴影 `shadow(14, 2, shadow.alpha(0.06 / 0.22))` |
 | `chrome_hairline` | 标题栏/侧边栏/内容区拆分线使用 `border.alpha(0.55)` |
 | `danger_button_theme` | 浅色白底混 9% 危险色、深色 `#2C2C2E` 混 17%，文字 `#A50E16` / `#FF7A70`；悬停/按下分档；仅最终确认对话框使用默认实心危险主题 |
 | `disabled_button_theme` | 统一中性半透明填充（浅色 72%、深色 82%）+ `muted_foreground` 文字，含 ghost/outline 的 `foreground`；`disabled_opacity=1.0` 避免二次淡化 |
@@ -95,9 +95,9 @@ Phase 5 新增/更新的 UI 回归测试（`ui/crates/linkpilot-ui/src/design.rs
 
 - `design::tests::text_and_restrained_danger_meet_contrast_targets`：在测试内实现 WCAG 相对亮度/合成对比度计算，校验浅/深主文字 ≥7.0、表面/背景次级文字 ≥4.5、克制危险按钮红字对混合底色 ≥4.5、禁用按钮次级文字 ≥3.0。
 - `design::tests::shell_and_pages_use_phase5_layout_helpers`：校验标题栏使用 `TITLE_BAR_BUTTON`/`chrome_hairline` 且不包含 `page.label`/`page.icon`；`pages*.rs` 不含 `ui.badge/empty/alert/card` 且使用 `page_header_with`，并确认 `status_text`/`meta_pair`/`notice` 被使用。
-- `grouped_surfaces_use_restrained_radii_and_compact_tokens`：更新并覆盖 `TITLE_BAR_BUTTON=30`、`CONTROL_HEIGHT=30`、页头标题 28、副标题 13、统计数值 24–26、分组内边距 14–16 等 Phase 5 令牌。
+- `grouped_surfaces_use_restrained_radii_and_compact_tokens`：更新并覆盖 `TITLE_BAR_BUTTON=30`、`CONTROL_HEIGHT=30`、页头标题 28、副标题 13、统计数值 24–26、分组内边距 14、分组圆角 12–16 px（默认约 14.5 px）等令牌。
 - `toolbar_danger_is_restrained_and_confirmation_theme_stays_solid`、`disabled_buttons_use_uniform_neutral_fill_and_secondary_text`：校验克制危险色更接近表面、危险文字可读；禁用填充统一中性、前景/危险/次级文字均为 `muted_foreground`、`disabled_opacity=1`；对比确认对话框仍通过默认实心危险主题（未改 `Theme::danger`）。
-- `notice_is_flat_and_has_no_alert_card`、`grouped_surfaces_have_no_light_border_and_quiet_dark_hairline`、`sidebar_theme_is_translucent_with_capsule_selection`、`pages_avoid_nested_card_widgets_and_shadows`、`base_theme_uses_apple_grouped_tokens` 持续覆盖扁平通知、单层表面/hairline、半透明胶囊侧栏、无嵌套卡片/阴影与 Apple 基色。
+- `notice_is_flat_and_has_no_alert_card`、`grouped_surfaces_have_quiet_hairlines_gradient_and_shadow`、`sidebar_theme_is_translucent_with_capsule_selection`、`pages_avoid_nested_card_widgets_and_shadows`、`base_theme_uses_apple_grouped_tokens` 持续覆盖扁平通知、单层表面/安静 hairline、主题派生渐变与单一克制阴影、半透明胶囊侧栏、无嵌套卡片/页面级 `.shadow_*()` 与 Apple 基色。
 - `compact_action_tokens_and_detail_helpers`：校验 `ACTION_GAP=8`、`ACTION_HEIGHT=32`、`DETAIL_POPOVER_WIDTH=440`、`SUMMARY_MAX_CHARS=96`、`excerpt` 归一化/截断省略号，以及 `action_row`/`action_row_end`/`info_tip`/`notice_with_detail`/`notice_auto` 辅助存在。
 - `ui_buttons_stay_default_height_with_accessible_icon_labels`：扫描 `main.rs`/`util.rs`/`pages*.rs` 确认无 `.small()`，校验图标按钮 `aria_label`、托盘/设置/外观使用详情弹出层/折叠/tooltip 辅助。
 - `appearance_preview_is_single_layer_with_collapsed_details`：扫描 `appearance_preview_card` 确认使用 `info_tip`/`collapsible`/圆形色板，且不再包含 `Engine & connections` 嵌套 mock 卡片、嵌套背景画布或 `PREVIEW_WIDTH`/`PREVIEW_HEIGHT` 常量。
@@ -155,7 +155,7 @@ Phase 5 新增/更新的 UI 回归测试（`ui/crates/linkpilot-ui/src/design.rs
 - 使用最终 release UI + 当前 LinkPilot backend，在隔离临时目录（无引擎二进制、临时 `LINKPILOT_DATA_DIR`、`LINKPILOT_ENGINE_PATH` 不存在）以 `LINKPILOT_UI_PAGE`/`LINKPILOT_UI_LANG`/`LINKPILOT_UI_DARK` 启动普通窗口，通过 `PrintWindow(PW_RENDERFULLCONTENT)` 截图并用正常 `WM_CLOSE` 关闭。
 - 覆盖矩阵：13 页（overview、connections、blocked、routing、rulesets、diagnostics、health、mtu、nat、ai、settings、appearance、about）× 4 种主题/语言组合（浅色中文、深色英文、浅色英文、深色中文）× 2 种尺寸（1280×820、940×620），共 **104** 张截图（文件名含 `页-主题-语言-宽x高`，避免不同尺寸互相覆盖）；最终重跑 `DONE total=104 failed=0`，全部捕获成功、UI 退出码 0、无残留 `linkpilot-ui`/`linkpilot-backend`/`linkpilot-engine` 进程。
 - 初始 Phase 5 截图检查发现并修复：标题栏的工具区分隔原为横跨剩余空间的水平线，改为 `spacer` 后右对齐工具区 + 1×18 px 竖向 hairline 分隔窗口控制；最大化按钮从 28 px `small()` 统一为 30 px `TITLE_BAR_BUTTON`；禁用 ghost 按钮（如设置“放弃更改”、MTU“取消探测”）原先仍用主文字色，补充 `disabled_button_theme` 的 `foreground = muted_foreground` 后中性禁用态清晰可辨。
-- 最终矩阵目视确认：标题栏仅保留品牌/状态胶囊与右侧工具/窗口控制，无重复页面名；侧边栏胶囊选中与折叠态 `L` 正常；各页单层分组表面、浅色无外框/深色极淡 hairline、无嵌套卡片/阴影；概览 940 指标 3+2 换行；路由字段行 + 底部右对齐 `添加/校验`，设置/外观/关于页头操作，诊断/健康/MTU/NAT/AI 的操作组均横向紧凑（8 px 间距），940 窄窗仅自然换行、未退化为单按钮逐行；错误/托盘/配置加载改为短标题 + 简短引导 + `详情` 弹出层，页面无长段原始错误/环境变量提示；长说明已收进 tooltip/折叠面板；危险确认对话框全文与实心危险层级保持。
+- 最终矩阵目视确认：标题栏仅保留品牌/状态胶囊与右侧工具/窗口控制，无重复页面名；侧边栏胶囊选中与折叠态 `L` 正常；各页单层分组表面、安静 hairline、主题派生极淡渐变与单一静态柔和阴影、无嵌套卡片；概览 940 指标 3+2 换行；路由字段行 + 底部右对齐 `添加/校验`，设置/外观/关于页头操作，诊断/健康/MTU/NAT/AI 的操作组均横向紧凑（8 px 间距），940 窄窗仅自然换行、未退化为单按钮逐行；错误/托盘/配置加载改为短标题 + 简短引导 + `详情` 弹出层，页面无长段原始错误/环境变量提示；长说明已收进 tooltip/折叠面板；危险确认对话框全文与实心危险层级保持。
 - 第三轮核对截图确认（1280×820 与 940×620 的概览/健康/外观/设置/NAT 抽查）：概览引擎警告仅一句短状态 + `详情`，调度组标题旁为 `info_tip` 图标而不再有底部草稿长句，托盘/运行环境无长段直接说明；健康页错误通知为短标题/引导 + `详情`，WFP 修复与“需要管理员权限”及 `info_tip`/克制红按钮同在 TUN 预检分组底部一行，不再有独立白色分组或独占按钮行；外观预览为单层主/次按钮样本 + 语义状态 + 圆形色板，无 `LinkPilot / Engine & connections` 嵌套卡片，长预览句/字体/圆角参数移入 `info_tip` 与折叠 `预览详情`，壁纸 SHA-256/路径与 DWM 原始诊断保持在折叠区域，分组长副标题已移除；NAT 防火墙按钮行缩短为必要单行提示 + `info_tip`；按钮组与危险确认层级保持不变。
 - 第四轮概览布局截图确认（`shots-followup/` 中 overview 的 1280×820 与 940×620 × 浅/深 × 中/英共 8 张）：1280×820 顶部 5 指标行保持整宽，第一行 `引擎` | `调度与网卡`、第二行 `托盘与关闭行为` | `运行环境` 为严格 50/50 等宽两列并上下对齐，像素扫描两侧 x=735/1250 的白色分组表面纵向范围均为 y=240–471 与 y=486–719（上下行等高、整页紧凑无内部溢出/裁切）；引擎警告收为一句短状态 + `详情`，启动模式下拉与启动/停止同一横向组，调度下拉/滑块/权重与操作按钮在半宽内不挤压，托盘/运行环境紧凑 KV 无长句；940×620 自动按 `引擎` → `调度与网卡` → `托盘与关闭行为` → `运行环境` 顺序单列堆叠，顶部指标 3+2 换行，按钮组保持紧凑横向组，无固定宽+右侧填充、无横向挤压/裁切（额外 940×1400 预览确认四个面板完整同序堆叠）；其余 12 页抽查（连接/健康/设置/NAT/外观等）布局与上一轮一致、未受影响。
 - 截图位于临时目录 `C:\Users\longqiuyu\AppData\Local\Temp\opencode\cpui-phase5\shots-followup\`（104 张，按 `页-主题-语言-宽x高` 命名；本轮第四轮布局后已原位重跑覆盖，捕获日志 `capture-suite-104-followup4.log`；初始 Phase 5 的 `shots\` 已被该最终矩阵取代），不提交仓库。
@@ -173,7 +173,7 @@ Phase 5 新增/更新的 UI 回归测试（`ui/crates/linkpilot-ui/src/design.rs
 
 | 路径 | 内容 |
 | --- | --- |
-| `ui/crates/linkpilot-ui/src/design.rs` | Phase 5 紧凑令牌；`page_header_with`/`status_dot`/`status_text`/`meta_pair`/扁平 `notice`/`empty_state`/`stat_tile`/`danger_button_theme`/`disabled_button_theme`/`chrome_hairline`/`surface_stroke`/单层预览条（无嵌套画布或 mock 卡片）；新增对比度、布局与预览单层回归测试；概览等宽网格纯辅助 `overview_columns`/`overview_adapter_slider_width`/`#[cfg(test)] overview_page_content_width` 与常量 `OVERVIEW_TWO_COLUMN_MIN_WIDTH=900`、`OVERVIEW_COLUMN_GAP=12`、`OVERVIEW_SLIDER_TWO_COL_WIDTH=112`、`OVERVIEW_SLIDER_SINGLE_COL_WIDTH=180`、`KV_COMPACT_LABEL_WIDTH=96` |
+| `ui/crates/linkpilot-ui/src/design.rs` | Phase 5 紧凑令牌；`page_header_with`/`status_dot`/`status_text`/`meta_pair`/扁平 `notice`/`empty_state`/`stat_tile`/`danger_button_theme`/`disabled_button_theme`/`chrome_hairline`/`surface_stroke`/`surface_gradient`/`surface_shadow`/单层预览条（无嵌套画布或 mock 卡片）；新增对比度、布局、卡片渐变/细边/单阴影与预览单层回归测试；概览等宽网格纯辅助 `overview_columns`/`overview_adapter_slider_width`/`#[cfg(test)] overview_page_content_width` 与常量 `OVERVIEW_TWO_COLUMN_MIN_WIDTH=900`、`OVERVIEW_COLUMN_GAP=12`、`OVERVIEW_SLIDER_TWO_COL_WIDTH=112`、`OVERVIEW_SLIDER_SINGLE_COL_WIDTH=180`、`KV_COMPACT_LABEL_WIDTH=96` |
 | `ui/crates/linkpilot-ui/src/appearance.rs` | `apple_palette` 控件高度令牌（30/28）同步，保留 Apple 调色板与 Blur/半透明路径 |
 | `ui/crates/linkpilot-ui/src/main.rs` | 品牌标记 + 状态胶囊标题栏（无重复页面名）、30 px 工具按钮与竖向 hairline、紧凑侧栏/折叠标记/底部圆点、`page_banner` 使用扁平通知 |
 | `ui/crates/linkpilot-ui/src/pages.rs` | 概览/连接/拦截/路由/规则集视觉层级、页头操作、表格行高、状态/元信息/空态/通知与克制危险/中性禁用；概览四面板改为 `grid_cols` 等宽 2×2/单列响应式网格、半宽精简文案与紧凑控件（引擎短警告 + `详情`、标题右侧核心状态、160 px 启动模式 + 启停横向组、200 px 调度下拉、自适应网卡滑块、托盘/运行环境紧凑 KV）；概览引擎短状态 + `详情`、状态说明折叠、调度草稿 `info_tip` |
