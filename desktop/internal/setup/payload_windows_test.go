@@ -32,8 +32,8 @@ func TestVerifyPayloadIntegrityAcceptsMatchingDigests(t *testing.T) {
 	dir := t.TempDir()
 	expected := payloadDigestList(t, dir, map[string]string{
 		"linkpilot-engine.exe": "engine-bytes",
-		"sing-box.exe":       "sidecar-bytes",
-		"wintun.dll":         "driver-bytes",
+		"sing-box.exe":         "sidecar-bytes",
+		"wintun.dll":           "driver-bytes",
 	})
 	if err := verifyPayloadIntegrity(dir, expected, false); err != nil {
 		t.Fatalf("matching payload rejected: %v", err)
@@ -44,8 +44,8 @@ func TestVerifyPayloadIntegrityRejectsTamperedPayload(t *testing.T) {
 	dir := t.TempDir()
 	expected := payloadDigestList(t, dir, map[string]string{
 		"linkpilot-engine.exe": "engine-bytes",
-		"sing-box.exe":       "sidecar-bytes",
-		"wintun.dll":         "driver-bytes",
+		"sing-box.exe":         "sidecar-bytes",
+		"wintun.dll":           "driver-bytes",
 	})
 	mustWrite(t, filepath.Join(dir, "sing-box.exe"), "replaced sidecar")
 	err := verifyPayloadIntegrity(dir, expected, false)
@@ -58,7 +58,7 @@ func TestVerifyPayloadIntegrityRejectsMissingDigest(t *testing.T) {
 	dir := t.TempDir()
 	expected := payloadDigestList(t, dir, map[string]string{
 		"linkpilot-engine.exe": "engine-bytes",
-		"sing-box.exe":       "sidecar-bytes",
+		"sing-box.exe":         "sidecar-bytes",
 	})
 	if err := verifyPayloadIntegrity(dir, expected, false); err == nil {
 		t.Fatal("incomplete digest list accepted")
@@ -69,8 +69,8 @@ func TestVerifyPayloadIntegrityRejectsUnknownAndMalformedEntries(t *testing.T) {
 	dir := t.TempDir()
 	expected := payloadDigestList(t, dir, map[string]string{
 		"linkpilot-engine.exe": "engine-bytes",
-		"sing-box.exe":       "sidecar-bytes",
-		"wintun.dll":         "driver-bytes",
+		"sing-box.exe":         "sidecar-bytes",
+		"wintun.dll":           "driver-bytes",
 	})
 	for _, entry := range []string{"cmd.exe=run", "sing-box.exe"} {
 		if err := verifyPayloadIntegrity(dir, expected+" "+entry, false); err == nil {
@@ -93,8 +93,8 @@ func TestVerifyPayloadIntegrityRejectsUntrustedMachineStaging(t *testing.T) {
 	dir := t.TempDir()
 	expected := payloadDigestList(t, dir, map[string]string{
 		"linkpilot-engine.exe": "engine-bytes",
-		"sing-box.exe":       "sidecar-bytes",
-		"wintun.dll":         "driver-bytes",
+		"sing-box.exe":         "sidecar-bytes",
+		"wintun.dll":           "driver-bytes",
 	})
 	err := verifyPayloadIntegrity(dir, expected, true)
 	if err == nil || !strings.Contains(err.Error(), "untrusted payload staging") {
@@ -106,8 +106,8 @@ func TestVerifyPayloadIntegrityRejectsLinkedPayload(t *testing.T) {
 	dir := t.TempDir()
 	expected := payloadDigestList(t, dir, map[string]string{
 		"linkpilot-engine.exe": "engine-bytes",
-		"sing-box.exe":       "sidecar-bytes",
-		"wintun.dll":         "driver-bytes",
+		"sing-box.exe":         "sidecar-bytes",
+		"wintun.dll":           "driver-bytes",
 	})
 	outer := t.TempDir()
 	link := filepath.Join(outer, "wintun.dll")

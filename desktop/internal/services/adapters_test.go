@@ -6,8 +6,8 @@ func TestIsLinkPilotManagedAdapter(t *testing.T) {
 	tests := map[string]bool{
 		"LinkPilot-Tun":   true,
 		" linkpilot-tun ": true,
-		"WLAN":          false,
-		"Other TUN":     false,
+		"WLAN":            false,
+		"Other TUN":       false,
 	}
 	for name, expected := range tests {
 		if actual := isLinkPilotManagedAdapter(name); actual != expected {
