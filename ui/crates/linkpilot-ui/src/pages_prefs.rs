@@ -9,7 +9,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 
-use cpui::{IconName, Rect, Tone, Ui};
+use cpui::{IconName, Tone, Ui};
 use linkpilot_ipc::{
     validate_directory_path, validate_path, validate_url, AppSettings, DnsDomainRule,
     SettingsSnapshot,
@@ -3014,11 +3014,7 @@ impl UiApp {
             ui,
             lang,
             page,
-            tr(
-                lang,
-                "产品信息、更新与桌面宠物",
-                "Product info, updates and desktop pet",
-            ),
+            tr(lang, "产品信息与更新", "Product info and updates"),
             |ui| {
                 let check_clicked = if downloading {
                     ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
@@ -3434,90 +3430,6 @@ impl UiApp {
                     actions.push(AboutAction::LaunchInstaller(path));
                 }
             }
-        });
-
-        // Live2D decision record: Option A was not executable in this
-        // environment; Option C ships as a clearly labeled sprite fallback.
-        group_surface(ui, |ui| {
-            ui.row()
-                .w_fill()
-                .items_center()
-                .gap(8)
-                .flex_wrap()
-                .children(|ui| {
-                    ui.heading(tr(lang, "桌面宠物（Live2D）", "Desktop pet (Live2D)"));
-                    status_text(ui, Tone::Accent, "Option C");
-                    status_text(
-                        ui,
-                        Tone::Warning,
-                        tr(lang, "预渲染精灵回退", "Pre-rendered sprite fallback"),
-                    );
-                });
-            ui.row().w_fill().gap(14).items_start().flex_wrap().children(|ui| {
-                let t = ui.theme();
-                let sprite_bg = t.background;
-                let sprite_head = t.accent;
-                let sprite_body = t.accent.mix(t.foreground, 0.25);
-                let sprite_detail = t.background;
-                let corner = t.radius_lg;
-                ui.canvas(180.0, 120.0).paint(move |p| {
-                    let (w, h) = p.size();
-                    if w <= 0.0 || h <= 0.0 {
-                        return;
-                    }
-                    p.rounded(Rect::new(0.0, 0.0, w, h), corner, sprite_bg);
-                    p.rounded(
-                        Rect::new(w * 0.33, h * 0.14, w * 0.34, h * 0.42),
-                        34.0,
-                        sprite_head,
-                    );
-                    p.rect(
-                        Rect::new(w * 0.42, h * 0.30, w * 0.045, h * 0.075),
-                        sprite_detail,
-                    );
-                    p.rect(
-                        Rect::new(w * 0.535, h * 0.30, w * 0.045, h * 0.075),
-                        sprite_detail,
-                    );
-                    p.rounded(
-                        Rect::new(w * 0.30, h * 0.58, w * 0.40, h * 0.28),
-                        18.0,
-                        sprite_body,
-                    );
-                });
-                ui.column().w_fill().gap(4).children(|ui| {
-                    ui.text(tr(
-                        lang,
-                        "当前交付预渲染精灵回退（方案 C）。",
-                        "This build ships the pre-rendered sprite fallback (Option C).",
-                    ))
-                    .text_sm()
-                    .muted();
-                    ui.collapsible(tr(lang, "方案详情", "Option details")).children(|ui| {
-                        ui.text(tr(
-                            lang,
-                            "方案 A（WebView2 叠加层 + Cubism SDK）在当前构建环境中无法执行验证，未引入 Live2D 运行时依赖。",
-                            "Option A (WebView2 overlay + Cubism SDK) could not be executed or verified in this environment, so no Live2D runtime dependency was introduced.",
-                        ))
-                        .text_sm()
-                        .muted();
-                        ui.text(tr(
-                            lang,
-                            "当前版本交付方案 C：明确标注的预渲染精灵回退，仅包含占位预览，不捆绑精灵资源。",
-                            "This build ships Option C: a clearly labeled pre-rendered sprite fallback with a placeholder preview and no bundled sprite assets.",
-                        ))
-                        .text_sm()
-                        .muted();
-                        ui.text(tr(
-                            lang,
-                            "详细评估结果与后续接入条件记录在 docs/cpui-phase1.md。",
-                            "The full evaluation result and follow-up integration conditions are recorded in docs/cpui-phase1.md.",
-                        ))
-                        .text_sm()
-                        .muted();
-                    });
-                });
-            });
         });
 
         for action in actions {

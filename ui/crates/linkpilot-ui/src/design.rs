@@ -1400,4 +1400,15 @@ mod tests {
         assert!(parity.contains("form_row(ui"));
         assert!(parity.contains("button_group(ui"));
     }
+
+    #[test]
+    fn about_page_has_no_desktop_pet() {
+        let prefs = include_str!("pages_prefs.rs");
+        for banned in ["桌面宠物", "Desktop pet", "Live2D", "live2d"] {
+            assert!(
+                !prefs.contains(banned),
+                "pages_prefs.rs should not mention {banned}"
+            );
+        }
+    }
 }
