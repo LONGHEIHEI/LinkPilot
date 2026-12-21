@@ -1081,7 +1081,7 @@ impl UiApp {
             |ui| {
                 ui.row()
                     .w_fill()
-                    .items_end()
+                    .items_start()
                     .justify_between()
                     .gap(12)
                     .flex_wrap()
@@ -2209,6 +2209,39 @@ mod tests {
         assert!(overview.contains("tr(lang, \"已选网卡\", \"Selected adapters\")"));
         assert!(overview.contains("tr(lang, \"拦截域名\", \"Blocked domains\")"));
         assert!(overview.contains("tr(lang, \"连接\", \"Connections\")"));
+    }
+
+    #[test]
+    fn overview_hero_aligns_start_mode_to_heading_top() {
+        let src = include_str!("pages.rs");
+        let overview = src
+            .split("fn page_overview(")
+            .nth(1)
+            .expect("page_overview exists")
+            .split("fn page_blocked(")
+            .next()
+            .expect("page_blocked follows page_overview");
+        let hero = overview
+            .split("// Hero surface")
+            .nth(1)
+            .expect("hero surface exists")
+            .split("overview_speed_strip(ui, lang, &speed)")
+            .next()
+            .expect("speed strip follows hero top row");
+        let hero_summary = hero
+            .split("let mut start_mode =")
+            .next()
+            .expect("start mode follows engine summary");
+        // The engine heading column and Start mode column align tops, so the
+        // Start mode label no longer floats above the Engine heading.
+        assert!(hero_summary.contains(".items_start()"));
+        assert!(!hero_summary.contains(".items_end()"));
+        // Buttons inside the Start mode group still bottom-align with the select.
+        let start_mode = hero
+            .split("let mut start_mode =")
+            .nth(1)
+            .expect("start mode group exists");
+        assert!(start_mode.contains("ui.row().gap(8).items_end().flex_wrap()"));
     }
 
     #[test]
