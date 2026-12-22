@@ -590,15 +590,17 @@ impl UiApp {
                                 });
                         });
                 } else {
-                    self.overview_engine_status_title(
-                        ui,
-                        lang,
-                        &phase,
-                        phase_tone,
-                        &phase_label,
-                        mode,
-                    );
-                    self.overview_engine_subinfo(ui, lang);
+                    ui.column().gap(4).children(|ui| {
+                        self.overview_engine_status_title(
+                            ui,
+                            lang,
+                            &phase,
+                            phase_tone,
+                            &phase_label,
+                            mode,
+                        );
+                        self.overview_engine_subinfo(ui, lang);
+                    });
                     ui.row()
                         .w_fill()
                         .items_end()
@@ -826,7 +828,7 @@ impl UiApp {
                                     icon: IconName::RotateCcw,
                                     short_label: tr(lang, "重启", "Restart"),
                                     label: restart_label,
-                                    variant: ButtonVariant::Ghost,
+                                    variant: ButtonVariant::Secondary,
                                     loading: engine_busy == Some(EngineBusy::Restart),
                                     disabled: false,
                                     animate: self.animations_enabled(),
@@ -840,7 +842,7 @@ impl UiApp {
                                         icon: IconName::RotateCcw,
                                         short_label: tr(lang, "重启", "Restart"),
                                         label: restart_label,
-                                        variant: ButtonVariant::Ghost,
+                                        variant: ButtonVariant::Secondary,
                                         loading: engine_busy == Some(EngineBusy::Restart),
                                         disabled: true,
                                         animate: self.animations_enabled(),

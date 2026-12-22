@@ -372,7 +372,8 @@ fn overview_wires_preserved_controls_and_actions() {
     assert!(overview.contains("form_control_theme(&ui.theme())"));
     assert!(overview.contains("ButtonVariant::Primary"));
     assert!(overview.contains("ButtonVariant::Danger"));
-    assert!(overview.contains("ButtonVariant::Ghost"));
+    assert_eq!(overview.matches("ButtonVariant::Secondary").count(), 2);
+    assert!(!overview.contains("ButtonVariant::Ghost"));
     assert!(overview.contains("danger_button_theme(&ui.theme())"));
     assert_eq!(
         overview
@@ -821,11 +822,13 @@ fn overview_hero_uses_two_columns_when_wide_and_stacks_when_narrow() {
     assert!(wide_speed.contains("overview_speed_cells(ui, lang, &speed, 24.0)"));
     assert!(wide_speed.contains("render_overview_speed_chart("));
     assert!(wide_speed.contains("OVERVIEW_SPEED_COLUMN_WIDTH,"));
-    // Narrow layout: status, subinfo, speed band, controls, meta in order.
+    // Narrow layout: status, subinfo (grouped with the same 4 px spacing as
+    // the wide column), speed band, controls, meta in order.
     let narrow = engine_surface
         .split("} else {")
         .nth(1)
         .expect("narrow hero branch");
+    assert!(narrow.contains("ui.column().gap(4).children(|ui| {"));
     let narrow_status = narrow
         .find("self.overview_engine_status_title(")
         .expect("narrow status");
