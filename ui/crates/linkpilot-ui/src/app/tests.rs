@@ -773,6 +773,35 @@ fn scheduling_strategy_draft_survives_errors_and_clears_on_success_and_reset() {
 }
 
 #[test]
+fn engine_start_mode_draft_survives_errors_and_clears_on_success_and_reset() {
+    let mut app = UiApp::new(None, None);
+    let start = || OpTag::EngineStart {
+        mode: Some("proxy".into()),
+    };
+    let snapshot = || {
+        Ok(json!({
+            "phase": "running",
+            "mode": "proxy",
+            "weighted": false,
+            "core_connected": true,
+            "core_elevated": false,
+            "download_bps": 0.0,
+            "upload_bps": 0.0,
+            "connections": 0,
+            "session_bytes": 0
+        }))
+    };
+    app.engine_start_mode_draft = Some("proxy".into());
+    app.handle_done(start(), Err(IpcError::Protocol("start failed".into())));
+    assert_eq!(app.engine_start_mode_draft.as_deref(), Some("proxy"));
+    app.handle_done(start(), snapshot());
+    assert!(app.engine_start_mode_draft.is_none());
+    app.engine_start_mode_draft = Some("tun".into());
+    app.reset_backend_state();
+    assert!(app.engine_start_mode_draft.is_none());
+}
+
+#[test]
 fn overview_poll_state_coalesces_timers_and_ignores_stale_generations() {
     let mut state = OverviewPollState::default();
     let first = state.schedule().expect("first timer");

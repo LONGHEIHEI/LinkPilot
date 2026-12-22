@@ -193,11 +193,15 @@ fn overview_wires_preserved_controls_and_actions() {
     assert!(overview.contains("self.start_load(LoadKind::Engine);"));
     assert!(overview.contains("self.start_load(LoadKind::Tray);"));
     assert!(overview.contains("self.start_load(LoadKind::Adapters);"));
-    // Engine start mode select, start action and stop confirmation dialog.
+    // Engine start mode tags, start action and stop confirmation dialog.
     assert!(overview.contains("tr(lang, \"启动模式\", \"Start mode\")"));
     assert!(overview.contains("tr(lang, \"系统代理\", \"System Proxy\")"));
     assert!(!overview.contains("系统代理模式"));
-    assert!(overview.contains("ui.select(&mut start_mode, &options).w(160)"));
+    assert!(!overview.contains("ui.select(&mut start_mode"));
+    assert!(overview.contains(".segmented(&mut start_mode)"));
+    assert!(overview.contains("tr(lang, \"TUN 模式\", \"TUN mode\")"));
+    assert!(overview.contains("if mode_changed {"));
+    assert!(overview.contains("self.engine_start_mode_draft = Some(start_mode.to_string());"));
     assert!(overview.contains("OpTag::EngineStart"));
     assert!(overview.contains("OpTag::EngineRestart"));
     assert!(overview.contains("ui.open_dialog(\"confirm-engine-stop\")"));
@@ -494,7 +498,19 @@ fn overview_removes_status_details_section() {
 }
 
 #[test]
-fn overview_hero_keeps_start_mode_label_inline_with_controls() {
+fn overview_start_mode_selection_prefers_valid_draft_and_falls_back() {
+    assert_eq!(overview_start_mode_selection("proxy", None), "proxy");
+    assert_eq!(overview_start_mode_selection("tun", None), "tun");
+    assert_eq!(overview_start_mode_selection("bogus", None), "tun");
+    assert_eq!(overview_start_mode_selection("tun", Some("proxy")), "proxy");
+    assert_eq!(
+        overview_start_mode_selection("proxy", Some("bogus")),
+        "proxy"
+    );
+}
+
+#[test]
+fn overview_hero_stacks_mode_tags_above_buttons_left_and_speed_right() {
     let src = crate::test_sources::pages_source();
     let overview = src
         .split("fn page_overview(")
@@ -507,51 +523,38 @@ fn overview_hero_keeps_start_mode_label_inline_with_controls() {
         .split("// Hero surface")
         .nth(1)
         .expect("hero surface exists")
-        .split("overview_speed_strip(ui, lang, &speed)")
+        .split("// Full-width quick metrics card")
         .next()
-        .expect("speed strip follows hero top row");
-    let hero_summary = hero
-        .split("let mut start_mode =")
-        .next()
-        .expect("start mode follows engine summary");
-    // The two-line engine summary centers against the compact control row.
-    let hero_row = hero_summary
-        .split("ui.column().gap(4)")
-        .next()
-        .expect("summary column follows hero row");
-    let hero_row = hero_row.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(hero_row.contains(".w_fill() .items_center() .justify_between()"));
-    assert!(!hero_row.contains(".items_start()"));
-    assert!(!hero_row.contains(".items_end()"));
-    // The Start mode label sits inline to the left of the select instead of
-    // stacking above it; the label/select pair wraps as one unit with the
-    // Start/Stop buttons.
-    let start_mode = hero
-        .split("let mut start_mode =")
-        .nth(1)
-        .expect("start mode group exists");
-    assert!(start_mode.contains("ui.row().gap(8).items_center().flex_wrap()"));
-    assert!(!start_mode.contains("ui.column().gap(4)"));
-    let label_start = start_mode
-        .find("ui.row().items_center().gap(8).children(|ui| {")
-        .expect("inline label row");
-    let label = start_mode
+        .expect("stats card follows hero");
+    let hero_normalized = hero.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(hero_normalized
+        .contains(".w_fill() .items_center() .justify_between() .gap(24) .flex_wrap()"));
+    assert!(!hero.contains("ui.select(&mut start_mode"));
+    let label = hero
         .find("tr(lang, \"启动模式\", \"Start mode\")")
         .expect("start mode label");
-    let select = start_mode
-        .find("ui.select(&mut start_mode, &options).w(160)")
-        .expect("start mode select");
-    let start = start_mode
+    let segmented = hero
+        .find(".segmented(&mut start_mode)")
+        .expect("start mode tag group");
+    let start = hero
         .find("tr(lang, \"启动引擎\", \"Start engine\")")
         .expect("start engine button");
-    let stop = start_mode
+    let stop = hero
         .find("tr(lang, \"停止引擎\", \"Stop engine\")")
         .expect("stop engine button");
-    let restart = start_mode
+    let restart = hero
         .find("tr(lang, \"重启引擎\", \"Restart engine\")")
         .expect("restart engine button");
-    assert!(label_start < label && label < select && select < start && start < stop);
-    assert!(stop < restart);
+    let right_column = hero
+        .find("ui.column().items_end().children(|ui| {")
+        .expect("right speed column");
+    let speed = hero
+        .find("overview_speed_strip(ui, lang, &speed)")
+        .expect("speed strip");
+    assert!(label < segmented && segmented < start && start < stop && stop < restart);
+    let mode_row = &hero[segmented..start];
+    assert!(mode_row.contains("ui.row().gap(8).items_center().flex_wrap()"));
+    assert!(restart < right_column && right_column < speed);
 }
 
 #[test]

@@ -49,6 +49,7 @@ impl UiApp {
                     self.engine = Some(snapshot);
                     self.engine_err = None;
                     self.engine_unavailable = false;
+                    self.engine_start_mode_draft = None;
                     self.ok_toast("引擎启动请求已提交", "Engine start requested");
                     self.push_toast(format!("engine phase: {phase}"), ToastKind::Success);
                     self.start_load(LoadKind::Tray);
