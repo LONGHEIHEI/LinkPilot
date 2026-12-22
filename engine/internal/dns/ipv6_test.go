@@ -27,8 +27,9 @@ func TestIPv6OnlyBindingAndScopedDNS(t *testing.T) {
 	if err != nil || b.DNSServers[0] != "fe80::1%7" {
 		t.Fatalf("binding=%+v error=%v", b, err)
 	}
-	if _, err = NormalizeBinding(Binding{Name: "v6", SourceIPv6: "2001:db8::1", IPv6IfIndex: 7, DNSServers: []string{"fe80::1%8"}}); err == nil {
-		t.Fatal("accepted DNS on another interface")
+	ignored, err := NormalizeBinding(Binding{Name: "v6", SourceIPv6: "2001:db8::1", IPv6IfIndex: 7, DNSServers: []string{"fe80::1%8"}})
+	if err != nil || len(ignored.DNSServers) != 0 {
+		t.Fatalf("DNS on another interface was not ignored: binding=%+v error=%v", ignored, err)
 	}
 	if _, err = NormalizeBinding(Binding{Name: "empty"}); err == nil {
 		t.Fatal("accepted an unbound DNS adapter")

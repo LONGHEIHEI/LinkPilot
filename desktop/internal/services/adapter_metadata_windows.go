@@ -81,25 +81,19 @@ func adapterPlatformMetadata() map[int]adapterMetadata {
 		// The IPv6 source is chosen after the gateway so that a ULA-only link
 		// without an IPv6 default route is not mistaken for IPv6 egress.
 		details.PreferredIPv6 = preferredIPv6Source(current.FirstUnicastAddress, details.IPv6Gateway != "")
-		seenDNS := make(map[string]struct{})
+		var dnsServers []string
 		for server := current.FirstDnsServerAddress; server != nil; server = server.Next {
 			ip := server.Address.IP()
 			if ip == nil {
-				continue
-			}
-			if ip.IsUnspecified() || ip.IsMulticast() {
 				continue
 			}
 			value := ip.String()
 			if ip.IsLinkLocalUnicast() && ip.To4() == nil {
 				value += "%" + strconv.Itoa(details.IPv6IfIndex)
 			}
-			if _, exists := seenDNS[value]; exists {
-				continue
-			}
-			seenDNS[value] = struct{}{}
-			details.DNSServers = append(details.DNSServers, value)
+			dnsServers = append(dnsServers, value)
 		}
+		details.DNSServers = normalizeAdapterDNSServers(dnsServers)
 		row := windows.MibIpInterfaceRow{
 			Family:         windows.AF_INET,
 			InterfaceLuid:  current.Luid,

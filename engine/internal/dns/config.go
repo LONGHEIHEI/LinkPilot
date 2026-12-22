@@ -243,11 +243,7 @@ func NormalizeBinding(binding Binding) (Binding, error) {
 	if binding.SourceIPv6 != "" && binding.IPv6IfIndex == 0 {
 		binding.IPv6IfIndex = binding.IfIndex
 	}
-	servers, err := normalizeIPList(binding.DNSServers, &binding)
-	if err != nil {
-		return Binding{}, fmt.Errorf("adapter %q DNS servers: %w", binding.Name, err)
-	}
-	binding.DNSServers = servers
+	binding.DNSServers = normalizeBindingDNSServers(binding.DNSServers, &binding)
 	return binding, nil
 }
 
@@ -343,6 +339,43 @@ func normalizeIPList(values []string, binding *Binding) ([]string, error) {
 		}
 	}
 	return result, nil
+}
+
+// normalizeBindingDNSServers filters adapter-provided resolvers instead of
+// failing engine startup. Windows can report link-local metadata addresses
+// (for example 169.254.169.254), malformed entries, or IPv6 link-local servers
+// scoped to another interface. Those entries are ignored so resolution falls
+// back to the explicitly configured legacy servers and DoH endpoints.
+func normalizeBindingDNSServers(values []string, binding *Binding) []string {
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		text := strings.TrimSpace(value)
+		if text == "" {
+			continue
+		}
+		ip, err := netip.ParseAddr(text)
+		if err != nil || ip.IsUnspecified() || ip.IsMulticast() {
+			continue
+		}
+		ip = ip.Unmap()
+		if ip.IsLinkLocalUnicast() {
+			if !ip.Is6() || binding.IPv6IfIndex <= 0 {
+				continue
+			}
+			zone := strconv.Itoa(binding.IPv6IfIndex)
+			if ip.Zone() != "" && ip.Zone() != zone && ip.Zone() != binding.Name {
+				continue
+			}
+			ip = ip.WithZone(zone)
+		} else if ip.Zone() != "" {
+			continue
+		}
+		text = ip.String()
+		if !contains(result, text) {
+			result = append(result, text)
+		}
+	}
+	return result
 }
 
 func supportsEndpoint(binding Binding, endpoint string) bool {
