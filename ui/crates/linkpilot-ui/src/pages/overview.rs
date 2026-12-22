@@ -270,29 +270,6 @@ fn render_overview_speed_chart(
     ui.tooltip(&response, detail);
 }
 
-pub(crate) fn overview_speed_metric(
-    ui: &mut Ui<'_>,
-    icon: IconName,
-    label: &str,
-    value: &str,
-    color: Color,
-) {
-    ui.column().gap(2).children(|ui| {
-        ui.row().items_center().gap(6).children(|ui| {
-            ui.icon(icon).size(15).text_color(color);
-            ui.text(label.to_string())
-                .text_sm()
-                .font_medium()
-                .text_color(color);
-        });
-        ui.text(value.to_string())
-            .text_size(OVERVIEW_SPEED_VALUE_SIZE)
-            .font_semibold()
-            .tabular_nums(true)
-            .text_color(color);
-    });
-}
-
 fn overview_speed_strip(ui: &mut Ui<'_>, lang: Lang, speed: &OverviewSpeedDisplay) {
     let t = ui.theme();
     let (down_color, up_color) = overview_speed_colors(&t, speed.available);
@@ -302,19 +279,27 @@ fn overview_speed_strip(ui: &mut Ui<'_>, lang: Lang, speed: &OverviewSpeedDispla
         .gap(28)
         .flex_wrap()
         .children(|ui| {
-            overview_speed_metric(
+            metric_cell(
                 ui,
-                IconName::ArrowDown,
-                tr(lang, "下行", "Down"),
-                &speed.download,
-                down_color,
+                MetricCell {
+                    icon: Some((IconName::ArrowDown, 15.0)),
+                    icon_gap: 6.0,
+                    label: tr(lang, "下行", "Down"),
+                    value: &speed.download,
+                    value_size: OVERVIEW_SPEED_VALUE_SIZE,
+                    color: down_color,
+                },
             );
-            overview_speed_metric(
+            metric_cell(
                 ui,
-                IconName::ArrowUp,
-                tr(lang, "上行", "Up"),
-                &speed.upload,
-                up_color,
+                MetricCell {
+                    icon: Some((IconName::ArrowUp, 15.0)),
+                    icon_gap: 6.0,
+                    label: tr(lang, "上行", "Up"),
+                    value: &speed.upload,
+                    value_size: OVERVIEW_SPEED_VALUE_SIZE,
+                    color: up_color,
+                },
             );
         });
 }

@@ -217,13 +217,21 @@ impl UiApp {
                                     let mut meta = if lang == Lang::Zh {
                                         format!(
                                             "{} · 优先级 {}",
-                                            ruleset_outbound_label(lang, &set.outbound, &outbounds),
+                                            routing_outbound_display(
+                                                lang,
+                                                &set.outbound,
+                                                &outbounds
+                                            ),
                                             set.priority
                                         )
                                     } else {
                                         format!(
                                             "{} · Priority {}",
-                                            ruleset_outbound_label(lang, &set.outbound, &outbounds),
+                                            routing_outbound_display(
+                                                lang,
+                                                &set.outbound,
+                                                &outbounds
+                                            ),
                                             set.priority
                                         )
                                     };

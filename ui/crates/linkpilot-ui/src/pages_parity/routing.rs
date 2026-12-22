@@ -18,7 +18,7 @@ pub(super) fn routing_outbound_options(
         .map(|outbound| {
             (
                 outbound.id.clone(),
-                routing_outbound_label(lang, &outbound.id, outbounds),
+                routing_outbound_display(lang, &outbound.id, outbounds),
             )
         })
         .collect();
@@ -26,7 +26,7 @@ pub(super) fn routing_outbound_options(
         if !options.iter().any(|(id, _)| id == builtin) {
             options.push((
                 builtin.to_string(),
-                routing_outbound_label(lang, builtin, outbounds),
+                routing_outbound_display(lang, builtin, outbounds),
             ));
         }
     }
@@ -34,7 +34,7 @@ pub(super) fn routing_outbound_options(
         if !current.is_empty() && !options.iter().any(|(id, _)| id == current) {
             options.push((
                 current.to_string(),
-                routing_outbound_label(lang, current, outbounds),
+                routing_outbound_display(lang, current, outbounds),
             ));
         }
     }
@@ -217,7 +217,7 @@ impl UiApp {
                     field_label(ui, tr(lang, "匹配顺序", "Match order"));
                     let options: Vec<(String, String)> = MATCH_ORDERS
                         .iter()
-                        .map(|order| (order.to_string(), routing_order_display(lang, order)))
+                        .map(|order| (order.to_string(), routing_match_order_display(lang, order)))
                         .collect();
                     ui.select(&mut match_order, &options)
                         .aria_label(tr(lang, "匹配顺序", "Match order"))
@@ -322,7 +322,7 @@ impl UiApp {
                 }
                 contains_ignore_case(&draft.rule.value, needle)
                     || contains_ignore_case(
-                        &routing_outbound_label(lang, &draft.rule.outbound, &outbounds),
+                        &routing_outbound_display(lang, &draft.rule.outbound, &outbounds),
                         needle,
                     )
             })

@@ -289,6 +289,45 @@ pub(crate) fn stat_strip_divider(ui: &mut Ui<'_>) {
     ui.column().w(1).h(32).rounded_full().bg(color);
 }
 
+/// Flat semantic metric cell: optional leading icon plus a medium label above a
+/// semibold tabular value, with one color across icon, label and value. Used by
+/// live speed strips and traffic totals; callers own the surrounding row.
+pub(crate) struct MetricCell<'a> {
+    pub icon: Option<(IconName, f32)>,
+    pub icon_gap: f32,
+    pub label: &'a str,
+    pub value: &'a str,
+    pub value_size: f32,
+    pub color: Color,
+}
+
+pub(crate) fn metric_cell(ui: &mut Ui<'_>, cell: MetricCell<'_>) {
+    let MetricCell {
+        icon,
+        icon_gap,
+        label,
+        value,
+        value_size,
+        color,
+    } = cell;
+    ui.column().gap(2).children(|ui| {
+        ui.row().items_center().gap(icon_gap).children(|ui| {
+            if let Some((icon, size)) = icon {
+                ui.icon(icon).size(size).text_color(color);
+            }
+            ui.text(label.to_string())
+                .text_sm()
+                .font_medium()
+                .text_color(color);
+        });
+        ui.text(value.to_string())
+            .text_size(value_size)
+            .font_semibold()
+            .tabular_nums(true)
+            .text_color(color);
+    });
+}
+
 /// Flat in-group notice row: semantic icon, thin left accent, light tint and
 /// secondary text; no rounded coloured alert card.
 pub(crate) fn notice(ui: &mut Ui<'_>, tone: Tone, title: Option<&str>, message: &str) {

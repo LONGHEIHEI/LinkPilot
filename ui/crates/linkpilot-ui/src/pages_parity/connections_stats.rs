@@ -207,19 +207,6 @@ pub(crate) fn traffic_rank_tooltip(
     lines.join("\n")
 }
 
-/// Compact duration formatting for closed connections (h:mm:ss or m:ss).
-pub(crate) fn traffic_duration_label(duration_ms: i64) -> String {
-    let seconds = (duration_ms / 1000).max(0);
-    let hours = seconds / 3600;
-    let minutes = (seconds % 3600) / 60;
-    let remaining = seconds % 60;
-    if hours > 0 {
-        format!("{}:{minutes:02}:{remaining:02}", hours)
-    } else {
-        format!("{}:{remaining:02}", minutes)
-    }
-}
-
 /// Closed connection timing: (duration, local time range, full datetime range).
 pub(crate) fn traffic_closed_time_range(
     connection: &TrafficClosedConnection,
@@ -230,9 +217,9 @@ pub(crate) fn traffic_closed_time_range(
     let started_ms = started_seconds.map(|seconds| seconds * 1000);
     let ended_ms = ended_seconds.map(|seconds| seconds * 1000);
     let duration = if connection.duration_ms > 0 {
-        traffic_duration_label(connection.duration_ms)
+        format_duration_ms(connection.duration_ms)
     } else if let (Some(started), Some(ended)) = (started_ms, ended_ms) {
-        traffic_duration_label((ended - started).max(0))
+        format_duration_ms((ended - started).max(0))
     } else {
         "—".to_string()
     };
@@ -316,31 +303,6 @@ pub(crate) fn traffic_closed_client_label(connection: &TrafficClosedConnection) 
     }
 }
 
-fn connections_totals_metric(
-    ui: &mut Ui<'_>,
-    icon: Option<IconName>,
-    label: &str,
-    value: &str,
-    color: Color,
-) {
-    ui.column().gap(2).children(|ui| {
-        ui.row().items_center().gap(5).children(|ui| {
-            if let Some(icon) = icon {
-                ui.icon(icon).size(13).text_color(color);
-            }
-            ui.text(label.to_string())
-                .text_sm()
-                .font_medium()
-                .text_color(color);
-        });
-        ui.text(value.to_string())
-            .text_size(CONNECTIONS_STATS_TOTAL_VALUE_SIZE)
-            .font_semibold()
-            .tabular_nums(true)
-            .text_color(color);
-    });
-}
-
 fn connections_totals_block(ui: &mut Ui<'_>, lang: Lang, title: &str, totals: &TrafficTotals) {
     let t = ui.theme();
     let up_color = traffic_up_color(&t);
@@ -353,30 +315,42 @@ fn connections_totals_block(ui: &mut Ui<'_>, lang: Lang, title: &str, totals: &T
             .items_end()
             .flex_wrap()
             .children(|ui| {
-                connections_totals_metric(
+                metric_cell(
                     ui,
-                    Some(IconName::ArrowDown),
-                    tr(lang, "下行", "Down"),
-                    &format_connection_bytes(totals.download_bytes),
-                    down_color,
+                    MetricCell {
+                        icon: Some((IconName::ArrowDown, 13.0)),
+                        icon_gap: 5.0,
+                        label: tr(lang, "下行", "Down"),
+                        value: &format_connection_bytes(totals.download_bytes),
+                        value_size: CONNECTIONS_STATS_TOTAL_VALUE_SIZE,
+                        color: down_color,
+                    },
                 );
-                connections_totals_metric(
+                metric_cell(
                     ui,
-                    Some(IconName::ArrowUp),
-                    tr(lang, "上行", "Up"),
-                    &format_connection_bytes(totals.upload_bytes),
-                    up_color,
+                    MetricCell {
+                        icon: Some((IconName::ArrowUp, 13.0)),
+                        icon_gap: 5.0,
+                        label: tr(lang, "上行", "Up"),
+                        value: &format_connection_bytes(totals.upload_bytes),
+                        value_size: CONNECTIONS_STATS_TOTAL_VALUE_SIZE,
+                        color: up_color,
+                    },
                 );
-                connections_totals_metric(
+                metric_cell(
                     ui,
-                    None,
-                    tr(lang, "合计", "Total"),
-                    &format_connection_bytes(
-                        totals
-                            .total_bytes
-                            .max(totals.upload_bytes.saturating_add(totals.download_bytes)),
-                    ),
-                    t.foreground,
+                    MetricCell {
+                        icon: None,
+                        icon_gap: 5.0,
+                        label: tr(lang, "合计", "Total"),
+                        value: &format_connection_bytes(
+                            totals
+                                .total_bytes
+                                .max(totals.upload_bytes.saturating_add(totals.download_bytes)),
+                        ),
+                        value_size: CONNECTIONS_STATS_TOTAL_VALUE_SIZE,
+                        color: t.foreground,
+                    },
                 );
             });
     });

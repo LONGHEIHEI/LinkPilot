@@ -387,6 +387,14 @@ fn routing_test_result_labels_are_localized_from_structured_fields() {
         routing_test_order_display(Lang::En, &manual.match_order),
         "Process → Domain → IP"
     );
+    assert_eq!(
+        routing_match_order_display(Lang::En, "process,domain,ip"),
+        "Process → Domain → IP"
+    );
+    assert_eq!(
+        routing_match_order_display(Lang::Zh, "domain,ip"),
+        "域名 → IP"
+    );
 
     let rule_set = RoutingTestMatchResult {
         matched: true,

@@ -1,8 +1,5 @@
 //! Pure rule-set label and validation helpers.
 
-use linkpilot_ipc::Outbound;
-
-use super::routing_outbound_label;
 use crate::util::*;
 
 // ---------------------------------------------------------------------------
@@ -18,10 +15,6 @@ pub(crate) fn ruleset_kind_label(lang: Lang, kind: &str) -> String {
         "ip_cidr" => "IP / CIDR".to_string(),
         other => other.to_string(),
     }
-}
-
-pub(crate) fn ruleset_outbound_label(lang: Lang, id: &str, outbounds: &[Outbound]) -> String {
-    routing_outbound_label(lang, id, outbounds)
 }
 
 pub(crate) fn ruleset_priority_valid(text: &str) -> bool {

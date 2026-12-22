@@ -495,7 +495,7 @@ impl UiApp {
                                         if lang == Lang::Zh {
                                             format!(
                                                 "当前出口：{}",
-                                                routing_outbound_label(
+                                                routing_outbound_display(
                                                     lang,
                                                     &item.existing_outbound,
                                                     &outbounds
@@ -504,7 +504,7 @@ impl UiApp {
                                         } else {
                                             format!(
                                                 "Current egress: {}",
-                                                routing_outbound_label(
+                                                routing_outbound_display(
                                                     lang,
                                                     &item.existing_outbound,
                                                     &outbounds

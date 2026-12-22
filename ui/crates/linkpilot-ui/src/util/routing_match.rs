@@ -206,16 +206,26 @@ pub fn routing_outbound_display(lang: Lang, id: &str, outbounds: &[Outbound]) ->
     id.strip_prefix("nic_").unwrap_or(id).to_string()
 }
 
-/// Formats the effective match order array as `Process → Domain → IP`.
-pub fn routing_test_order_display(lang: Lang, order: &[String]) -> String {
+/// Localized label for one routing match dimension.
+pub fn routing_match_kind_label(lang: Lang, kind: &str) -> String {
+    match kind {
+        "ip" => "IP".to_string(),
+        "domain" => tr(lang, "域名", "Domain").to_string(),
+        "process" => tr(lang, "进程", "Process").to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Formats a comma-separated match order as `Process → Domain → IP`.
+pub fn routing_match_order_display(lang: Lang, order: &str) -> String {
     order
-        .iter()
-        .map(|kind| match kind.as_str() {
-            "ip" => "IP".to_string(),
-            "domain" => tr(lang, "域名", "Domain").to_string(),
-            "process" => tr(lang, "进程", "Process").to_string(),
-            other => other.to_string(),
-        })
+        .split(',')
+        .map(|kind| routing_match_kind_label(lang, kind))
         .collect::<Vec<_>>()
         .join(" → ")
+}
+
+/// Formats the effective match order array as `Process → Domain → IP`.
+pub fn routing_test_order_display(lang: Lang, order: &[String]) -> String {
+    routing_match_order_display(lang, &order.join(","))
 }

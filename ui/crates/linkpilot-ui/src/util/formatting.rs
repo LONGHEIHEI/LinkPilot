@@ -57,6 +57,25 @@ pub fn format_mcp_timestamp(at: &str) -> String {
     normalized.chars().take(19).collect()
 }
 
+/// Compact elapsed duration as `h:mm:ss` once an hour is reached, otherwise
+/// `m:ss`. Negative values clamp to zero.
+pub fn format_duration_seconds(seconds: i64) -> String {
+    let seconds = seconds.max(0);
+    let hours = seconds / 3600;
+    let minutes = (seconds % 3600) / 60;
+    let remaining = seconds % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{remaining:02}")
+    } else {
+        format!("{minutes}:{remaining:02}")
+    }
+}
+
+/// Formats a millisecond duration with [`format_duration_seconds`].
+pub fn format_duration_ms(duration_ms: i64) -> String {
+    format_duration_seconds(duration_ms / 1000)
+}
+
 pub fn format_bytes(bytes: i64) -> String {
     if bytes <= 0 {
         return "0 B".into();
