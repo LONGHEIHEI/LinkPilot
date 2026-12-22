@@ -15,6 +15,9 @@ use crate::pages::*;
 use crate::util::*;
 use crate::{ConnectionSortKey, DraftRoutingRule, UiApp};
 
+/// Left inset for expanded child connection rows below a flush group header.
+pub(crate) const CONNECTION_CHILD_INDENT: f32 = 20.0;
+
 fn connection_match_type_label(lang: Lang, match_type: &str) -> &'static str {
     match match_type {
         "process" => tr(lang, "进程", "Process"),
@@ -101,18 +104,7 @@ impl UiApp {
         let mut new_query = query.clone();
         let mut new_live = live;
         let mut refresh_clicked = false;
-        let kicker = tr(
-            lang,
-            "当前加速会话的实时网络流",
-            "Live network flows in this acceleration session",
-        );
-        let title = tr(lang, "活动连接", "Active connections");
-        let subtitle = tr(
-            lang,
-            "按进程查看目标域名、远端 IP、实际出口网卡、分流策略与会话流量。",
-            "Inspect destination domains, remote IPs, actual egress adapters, routing policy, and session traffic by process.",
-        );
-        page_header_with_copy(ui, lang, Page::Connections, kicker, title, subtitle, |ui| {
+        page_header_with(ui, lang, Page::Connections, |ui| {
             ui.text_input(&mut new_query)
                 .placeholder(tr(
                     lang,
@@ -158,6 +150,9 @@ impl UiApp {
         }
         let sampled = parse_rfc3339_seconds(&snapshot.sampled_at).map(|seconds| seconds * 1000);
         group_surface(ui, |ui| {
+            let t = ui.theme();
+            let up_color = traffic_up_color(&t);
+            let down_color = traffic_down_color(&t);
             ui.row()
                 .w_fill()
                 .items_center()
@@ -187,18 +182,22 @@ impl UiApp {
                         ui.text(tr(lang, "条活动连接", "active")).text_sm().muted();
                     });
                     ui.row().items_center().gap(6).children(|ui| {
-                        ui.icon(IconName::ArrowUp).size(14);
+                        ui.icon(IconName::ArrowUp).size(14).text_color(up_color);
                         ui.text(format_connection_bytes(total_up))
                             .font_semibold()
                             .tabular_nums(true);
-                        ui.text(tr(lang, "上传", "uploaded")).text_sm().muted();
+                        ui.text(tr(lang, "上行", "Up"))
+                            .text_sm()
+                            .text_color(up_color);
                     });
                     ui.row().items_center().gap(6).children(|ui| {
-                        ui.icon(IconName::ArrowDown).size(14);
+                        ui.icon(IconName::ArrowDown).size(14).text_color(down_color);
                         ui.text(format_connection_bytes(total_down))
                             .font_semibold()
                             .tabular_nums(true);
-                        ui.text(tr(lang, "下载", "downloaded")).text_sm().muted();
+                        ui.text(tr(lang, "下行", "Down"))
+                            .text_sm()
+                            .text_color(down_color);
                     });
                     ui.text(if has_snapshot {
                         format!(
@@ -490,8 +489,13 @@ impl UiApp {
                                     .muted();
                                 });
                                 ui.row().items_center().gap(10).children(|ui| {
+                                    let t = ui.theme();
+                                    let down_color = traffic_down_color(&t);
+                                    let up_color = traffic_up_color(&t);
                                     ui.row().items_center().gap(4).children(|ui| {
-                                        ui.icon(IconName::ArrowDown).size(13);
+                                        ui.icon(IconName::ArrowDown)
+                                            .size(13)
+                                            .text_color(down_color);
                                         ui.text(format!(
                                             "{}/s",
                                             format_connection_bytes(
@@ -499,16 +503,18 @@ impl UiApp {
                                             )
                                         ))
                                         .text_sm()
-                                        .tabular_nums(true);
+                                        .tabular_nums(true)
+                                        .text_color(down_color);
                                     });
                                     ui.row().items_center().gap(4).children(|ui| {
-                                        ui.icon(IconName::ArrowUp).size(13);
+                                        ui.icon(IconName::ArrowUp).size(13).text_color(up_color);
                                         ui.text(format!(
                                             "{}/s",
                                             format_connection_bytes(group.upload_bps.round() as i64)
                                         ))
                                         .text_sm()
-                                        .tabular_nums(true);
+                                        .tabular_nums(true)
+                                        .text_color(up_color);
                                     });
                                 });
                             });
@@ -531,7 +537,14 @@ impl UiApp {
                             }
                         } else {
                             for connection in &group.connections {
-                                connection_row(ui, lang, connection, now, &mut quick_add);
+                                connection_row(
+                                    ui,
+                                    lang,
+                                    connection,
+                                    now,
+                                    &mut quick_add,
+                                    CONNECTION_CHILD_INDENT,
+                                );
                             }
                         }
                     }
@@ -551,7 +564,7 @@ impl UiApp {
                     }
                 } else {
                     for connection in &page_items {
-                        connection_row(ui, lang, connection, now, &mut quick_add);
+                        connection_row(ui, lang, connection, now, &mut quick_add, 0.0);
                     }
                 }
                 if pages > 1 {
@@ -781,8 +794,11 @@ fn connection_row(
     connection: &ConnectionView,
     now: i64,
     quick_add: &mut Option<(ConnectionView, &'static str, String)>,
+    indent: f32,
 ) {
     let t = ui.theme();
+    let up_color = traffic_up_color(&t);
+    let down_color = traffic_down_color(&t);
     let raw_identity = connection_identity_raw(connection);
     let identity = if raw_identity.is_empty() {
         tr(lang, "未识别连接", "Unidentified connection").to_string()
@@ -812,6 +828,7 @@ fn connection_row(
         .items_center()
         .gap(10)
         .px(8)
+        .pl(8.0 + indent)
         .py(7)
         .rounded(8.0)
         .hover(move |style| style.bg(t.muted.alpha(0.55)))
@@ -840,16 +857,18 @@ fn connection_row(
             });
             ui.column().w(160.0).gap(1).children(|ui| {
                 ui.row().items_center().gap(4).children(|ui| {
-                    ui.icon(IconName::ArrowUp).size(12);
+                    ui.icon(IconName::ArrowUp).size(12).text_color(up_color);
                     ui.text(format_connection_bytes(connection.bytes_up))
                         .text_sm()
-                        .tabular_nums(true);
+                        .tabular_nums(true)
+                        .text_color(up_color);
                 });
                 ui.row().items_center().gap(4).children(|ui| {
-                    ui.icon(IconName::ArrowDown).size(12);
+                    ui.icon(IconName::ArrowDown).size(12).text_color(down_color);
                     ui.text(format_connection_bytes(connection.bytes_down))
                         .text_sm()
-                        .tabular_nums(true);
+                        .tabular_nums(true)
+                        .text_color(down_color);
                 });
             });
             ui.column().w(140.0).gap(1).children(|ui| {
@@ -907,11 +926,13 @@ fn render_process_group(
     quick_add: &mut Option<(ConnectionView, &'static str, String)>,
 ) {
     if group.connections.len() == 1 {
-        connection_row(ui, lang, &group.connections[0], now, quick_add);
+        connection_row(ui, lang, &group.connections[0], now, quick_add, 0.0);
         return;
     }
     let is_expanded = expanded.contains(group_key);
     let t = ui.theme();
+    let up_color = traffic_up_color(&t);
+    let down_color = traffic_down_color(&t);
     let process = if group.summary.process.trim().is_empty() {
         tr(lang, "未识别连接", "Unidentified connection").to_string()
     } else {
@@ -1021,16 +1042,18 @@ fn render_process_group(
             });
             ui.column().w(160.0).gap(1).children(|ui| {
                 ui.row().items_center().gap(4).children(|ui| {
-                    ui.icon(IconName::ArrowUp).size(12);
+                    ui.icon(IconName::ArrowUp).size(12).text_color(up_color);
                     ui.text(format_connection_bytes(group.summary.bytes_up))
                         .text_sm()
-                        .tabular_nums(true);
+                        .tabular_nums(true)
+                        .text_color(up_color);
                 });
                 ui.row().items_center().gap(4).children(|ui| {
-                    ui.icon(IconName::ArrowDown).size(12);
+                    ui.icon(IconName::ArrowDown).size(12).text_color(down_color);
                     ui.text(format_connection_bytes(group.summary.bytes_down))
                         .text_sm()
-                        .tabular_nums(true);
+                        .tabular_nums(true)
+                        .text_color(down_color);
                 });
             });
             ui.column().w(140.0).gap(1).children(|ui| {
@@ -1045,7 +1068,14 @@ fn render_process_group(
     }
     if is_expanded {
         for connection in &group.connections {
-            connection_row(ui, lang, connection, now, quick_add);
+            connection_row(
+                ui,
+                lang,
+                connection,
+                now,
+                quick_add,
+                CONNECTION_CHILD_INDENT,
+            );
         }
     }
 }
@@ -1111,58 +1141,42 @@ impl UiApp {
         } else {
             tr(lang, "读取当前配置", "Loading current configuration").to_string()
         };
-        page_header_with_copy(
-            ui,
-            lang,
-            Page::Routing,
-            tr(lang, "高级分流规则", "Advanced Split Rules"),
-            tr(
-                lang,
-                "决定每类流量从哪条链路离开",
-                "Choose the exit path for each type of traffic",
-            ),
-            tr(
-                lang,
-                "按进程、域名或 IP 指定出口；同时命中多类规则时，按所选匹配顺序处理。",
-                "Choose an egress by process, domain or IP. When multiple types match, the selected order decides which takes precedence.",
-            ),
-            |ui| {
-                if !view_sets {
+        page_header_with(ui, lang, Page::Routing, |ui| {
+            if !view_sets {
+                if ui
+                    .button(tr(lang, "重新载入", "Reload"))
+                    .outline()
+                    .disabled(saving || loading)
+                    .clicked()
+                {
+                    reload_clicked = true;
+                }
+                ui.text(status_text_value.clone()).text_sm().muted();
+                let save_label = tr(lang, "保存更改", "Save changes");
+                let save_disabled = saving || !pending_save;
+                if pending_save {
                     if ui
-                        .button(tr(lang, "重新载入", "Reload"))
-                        .outline()
-                        .disabled(saving || loading)
-                        .clicked()
-                    {
-                        reload_clicked = true;
-                    }
-                    ui.text(status_text_value.clone()).text_sm().muted();
-                    let save_label = tr(lang, "保存更改", "Save changes");
-                    let save_disabled = saving || !pending_save;
-                    if pending_save {
-                        if ui
-                            .button(save_label)
-                            .icon(IconName::Save)
-                            .loading(saving)
-                            .primary()
-                            .disabled(save_disabled)
-                            .clicked()
-                        {
-                            save_clicked = true;
-                        }
-                    } else if ui
                         .button(save_label)
                         .icon(IconName::Save)
                         .loading(saving)
-                        .outline()
+                        .primary()
                         .disabled(save_disabled)
                         .clicked()
                     {
                         save_clicked = true;
                     }
+                } else if ui
+                    .button(save_label)
+                    .icon(IconName::Save)
+                    .loading(saving)
+                    .outline()
+                    .disabled(save_disabled)
+                    .clicked()
+                {
+                    save_clicked = true;
                 }
-            },
-        );
+            }
+        });
         if reload_clicked {
             self.routing_reload();
         }
@@ -1197,34 +1211,21 @@ impl UiApp {
                     "Routing rules are loaded only in TUN mode; current system-proxy traffic is not routed or blocked by these rules.",
                 ),
             );
-        } else if engine_phase == "running" || engine_phase == "degraded" {
-            if restart_required {
-                let message = if restart_reason == "enable_fakeip" {
-                    tr(
-                        lang,
-                        "规则已保存，但域名分流所需的 DNS 配置尚未启用；请重启聚合以完整生效。",
-                        "Rules are saved, but the DNS configuration required for domain routing is not active; restart aggregation for full effect.",
-                    )
-                } else {
-                    tr(
-                        lang,
-                        "规则已保存，但当前 TUN 配置无法完整加载这项更改；请重启聚合。",
-                        "Rules are saved, but the current TUN configuration cannot load this change completely; restart aggregation.",
-                    )
-                };
-                notice(ui, Tone::Warning, None, message);
+        } else if (engine_phase == "running" || engine_phase == "degraded") && restart_required {
+            let message = if restart_reason == "enable_fakeip" {
+                tr(
+                    lang,
+                    "规则已保存，但域名分流所需的 DNS 配置尚未启用；请重启聚合以完整生效。",
+                    "Rules are saved, but the DNS configuration required for domain routing is not active; restart aggregation for full effect.",
+                )
             } else {
-                notice(
-                    ui,
-                    Tone::Accent,
-                    None,
-                    tr(
-                        lang,
-                        "规则保存后会自动热更新；已有连接保持当前路径，新连接使用新规则。",
-                        "Saved rules are hot-reloaded automatically. Existing connections keep their current path; new connections use the updated rules.",
-                    ),
-                );
-            }
+                tr(
+                    lang,
+                    "规则已保存，但当前 TUN 配置无法完整加载这项更改；请重启聚合。",
+                    "Rules are saved, but the current TUN configuration cannot load this change completely; restart aggregation.",
+                )
+            };
+            notice(ui, Tone::Warning, None, message);
         }
 
         if active_view {
@@ -1275,10 +1276,12 @@ impl UiApp {
                     ui.select(&mut match_order, &options)
                         .aria_label(tr(lang, "匹配顺序", "Match order"))
                         .disabled(loading || saving || batch_applying)
+                        .tooltip(tr(
+                            lang,
+                            "同时命中多类规则时，按从左到右的顺序优先匹配。",
+                            "When multiple rule types match, the leftmost type wins.",
+                        ))
                         .changed();
-                    ui.text(tr(lang, "从左到右优先", "Leftmost first"))
-                        .text_sm()
-                        .muted();
                 });
             });
         if type_tab_changed && active_type != self.routing_ui.active_type {
@@ -2297,26 +2300,16 @@ impl UiApp {
     pub(crate) fn page_rulesets(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
         let mut refresh_clicked = false;
-        page_header_with(
-            ui,
-            lang,
-            Page::RuleSets,
-            tr(
-                lang,
-                "订阅类似 Clash / sing-box 的域名分类列表，把一整类网络一键指定到某个出口，无需逐条填写域名。",
-                "Subscribe to Clash / sing-box style domain category lists and route a whole category through one outbound without typing domains one by one.",
-            ),
-            |ui| {
-                if ui
-                    .button(tr(lang, "刷新", "Refresh"))
-                    .outline()
-                    .icon(IconName::Refresh)
-                    .clicked()
-                {
-                    refresh_clicked = true;
-                }
-            },
-        );
+        page_header_with(ui, lang, Page::RuleSets, |ui| {
+            if ui
+                .button(tr(lang, "刷新", "Refresh"))
+                .outline()
+                .icon(IconName::Refresh)
+                .clicked()
+            {
+                refresh_clicked = true;
+            }
+        });
         if refresh_clicked {
             self.load_rulesets();
         }
@@ -2355,15 +2348,7 @@ impl UiApp {
         let mut page_intent: Option<usize> = None;
 
         if show_heading {
-            section_header(
-                ui,
-                tr(lang, "订阅管理", "Subscription management"),
-                Some(tr(
-                    lang,
-                    "订阅类似 Clash / sing-box 的域名分类列表，把一整类网络一键指定到某个出口，无需逐条填写域名。",
-                    "Subscribe to Clash / sing-box style domain category lists and route a whole category through one outbound without typing domains one by one.",
-                )),
-            );
+            section_header(ui, tr(lang, "订阅管理", "Subscription management"));
         }
         if let Some((ok, message)) = &notice_value {
             notice(
@@ -2651,13 +2636,6 @@ impl UiApp {
                             });
                         if is_selected {
                             ui.separator();
-                            ui.text(tr(
-                                lang,
-                                "已下载并解析的条目；实际出口还受手动规则和优先级影响。",
-                                "Downloaded entries; manual rules and priorities also affect routing.",
-                            ))
-                            .text_sm()
-                            .muted();
                             ui.row()
                                 .w_fill()
                                 .items_center()
@@ -2898,6 +2876,8 @@ impl UiApp {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn routing_tabs_and_match_order_share_one_wrapping_row() {
         let src = include_str!("pages_parity.rs");
@@ -2917,7 +2897,7 @@ mod tests {
             .expect("match order wiring follows row");
         let normalized = header.split_whitespace().collect::<Vec<_>>().join(" ");
         // Type tabs stay on the left and the match-order group (label,
-        // select, hint) sits on the right of the same wrapping row.
+        // select, tooltip) sits on the right of the same wrapping row.
         assert!(normalized.contains(
             "ui.row() .w_fill() .items_center() .justify_between() .gap(12) .flex_wrap() .children(|ui| { if ui.tabs(&mut active_type, &type_tabs).line().changed() { type_tab_changed = true; } ui.row().items_center().gap(8).flex_wrap().children(|ui| {"
         ));
@@ -2931,20 +2911,23 @@ mod tests {
         let order_select = header
             .find("ui.select(&mut match_order, &options)")
             .expect("match order select");
-        let order_hint = header
-            .find("tr(lang, \"从左到右优先\", \"Leftmost first\")")
-            .expect("match order hint");
-        assert!(tabs < order_label && order_label < order_select && order_select < order_hint);
+        let order_tooltip = header
+            .find("同时命中多类规则时，按从左到右的顺序优先匹配。")
+            .expect("match order tooltip");
+        assert!(tabs < order_label && order_label < order_select && order_select < order_tooltip);
+        assert!(!header.contains("tr(lang, \"从左到右优先\", \"Leftmost first\")"));
         assert_eq!(
             header
                 .matches("field_label(ui, tr(lang, \"匹配顺序\", \"Match order\"))")
                 .count(),
             1
         );
-        // Accessibility label and disabled state are preserved.
+        // Accessibility label and disabled state are preserved before the tooltip.
         assert!(normalized.contains(
-            "ui.select(&mut match_order, &options) .aria_label(tr(lang, \"匹配顺序\", \"Match order\")) .disabled(loading || saving || batch_applying) .changed();"
+            "ui.select(&mut match_order, &options) .aria_label(tr(lang, \"匹配顺序\", \"Match order\")) .disabled(loading || saving || batch_applying) .tooltip(tr("
         ));
+        assert!(normalized.contains("\"When multiple rule types match, the leftmost type wins.\""));
+        assert!(normalized.contains(".changed();"));
         // Tab switching still updates the active type and clears selection.
         assert!(normalized.contains(
             "if type_tab_changed && active_type != self.routing_ui.active_type { self.routing_ui.active_type = active_type.clone(); self.routing_ui.selected.clear(); }"
@@ -2955,5 +2938,136 @@ mod tests {
             .nth(1)
             .expect("match order wiring exists");
         assert!(tail.contains("self.routing_set_match_order(&match_order);"));
+    }
+
+    #[test]
+    fn connections_group_children_indent_below_flush_header() {
+        let src = include_str!("pages_parity.rs");
+        assert!((12.0..=28.0).contains(&CONNECTION_CHILD_INDENT));
+        let row = src
+            .split("fn connection_row(")
+            .nth(1)
+            .expect("connection_row exists")
+            .split("#[allow(clippy::too_many_arguments)]")
+            .next()
+            .expect("process group renderer follows connection row");
+        assert!(row.contains(".px(8)"));
+        assert!(row.contains(".pl(8.0 + indent)"));
+        assert!(!row.contains("connection_row("));
+        let render = src
+            .split("fn render_process_group(")
+            .nth(1)
+            .expect("render_process_group exists")
+            .split("fn routing_outbound_options(")
+            .next()
+            .expect("routing outbound helper follows process group");
+        let header = render
+            .split("if response.clicked() {")
+            .next()
+            .expect("group header precedes toggle");
+        assert!(header.contains(".px(8)"));
+        assert!(!header.contains(".pl("));
+        assert!(!header.contains("CONNECTION_CHILD_INDENT"));
+        let expanded = render
+            .rsplit("if is_expanded {")
+            .next()
+            .expect("expanded branch exists");
+        assert!(expanded.contains("CONNECTION_CHILD_INDENT"));
+        let connections = src
+            .split("pub(crate) fn page_connections(")
+            .nth(1)
+            .expect("page_connections exists")
+            .split("fn connections_quick_rule_dialog(")
+            .next()
+            .expect("quick rule dialog follows connections page");
+        let adapter_children = connections
+            .split("for connection in &group.connections {")
+            .nth(1)
+            .expect("adapter group child rows exist");
+        assert!(adapter_children.contains("CONNECTION_CHILD_INDENT"));
+        // Ungrouped top-level connection rows stay flush.
+        assert!(
+            connections.contains("connection_row(ui, lang, connection, now, &mut quick_add, 0.0);")
+        );
+    }
+
+    #[test]
+    fn connections_use_up_down_labels_and_distinct_direction_colors() {
+        let src = include_str!("pages_parity.rs");
+        assert!(!src.contains("tr(lang, \"上传\", \"uploaded\")"));
+        assert!(!src.contains("tr(lang, \"下载\", \"downloaded\")"));
+        assert!(src.contains("tr(lang, \"上行\", \"Up\")"));
+        assert!(src.contains("tr(lang, \"下行\", \"Down\")"));
+        assert!(src.contains("traffic_up_color(&t)"));
+        assert!(src.contains("traffic_down_color(&t)"));
+        let connections = src
+            .split("pub(crate) fn page_connections(")
+            .nth(1)
+            .expect("page_connections exists")
+            .split("fn connections_quick_rule_dialog(")
+            .next()
+            .expect("quick rule dialog follows connections page");
+        assert!(connections.contains("let up_color = traffic_up_color(&t);"));
+        assert!(connections.contains("let down_color = traffic_down_color(&t);"));
+        assert!(connections.contains("text_color(up_color)"));
+        assert!(connections.contains("text_color(down_color)"));
+        let row = src
+            .split("fn connection_row(")
+            .nth(1)
+            .expect("connection_row exists")
+            .split("#[allow(clippy::too_many_arguments)]")
+            .next()
+            .expect("process group renderer follows connection row");
+        assert!(row.contains("let up_color = traffic_up_color(&t);"));
+        assert!(row.contains("let down_color = traffic_down_color(&t);"));
+        assert_eq!(row.matches("text_color(up_color)").count(), 2);
+        assert_eq!(row.matches("text_color(down_color)").count(), 2);
+        let render = src
+            .split("fn render_process_group(")
+            .nth(1)
+            .expect("render_process_group exists")
+            .split("fn routing_outbound_options(")
+            .next()
+            .expect("routing outbound helper follows process group");
+        assert!(render.contains("let up_color = traffic_up_color(&t);"));
+        assert!(render.contains("let down_color = traffic_down_color(&t);"));
+        assert_eq!(render.matches("text_color(up_color)").count(), 2);
+        assert_eq!(render.matches("text_color(down_color)").count(), 2);
+    }
+
+    #[test]
+    fn parity_pages_keep_main_titles_without_explanatory_copy() {
+        let src = include_str!("pages_parity.rs");
+        let production = src.split("#[cfg(test)]").next().expect("production code");
+        assert!(!production.contains("page_header_with_copy"));
+        for removed in [
+            "当前加速会话的实时网络流",
+            "Live network flows in this acceleration session",
+            "按进程查看目标域名、远端 IP、实际出口网卡、分流策略与会话流量。",
+            "Inspect destination domains, remote IPs, actual egress adapters, routing policy, and session traffic by process.",
+            "高级分流规则",
+            "Advanced Split Rules",
+            "决定每类流量从哪条链路离开",
+            "Choose the exit path for each type of traffic",
+            "按进程、域名或 IP 指定出口；同时命中多类规则时，按所选匹配顺序处理。",
+            "Choose an egress by process, domain or IP. When multiple types match, the selected order decides which takes precedence.",
+            "规则保存后会自动热更新；已有连接保持当前路径，新连接使用新规则。",
+            "Saved rules are hot-reloaded automatically. Existing connections keep their current path; new connections use the updated rules.",
+            "订阅类似 Clash / sing-box 的域名分类列表，把一整类网络一键指定到某个出口，无需逐条填写域名。",
+            "Subscribe to Clash / sing-box style domain category lists and route a whole category through one outbound without typing domains one by one.",
+            "已下载并解析的条目；实际出口还受手动规则和优先级影响。",
+            "Downloaded entries; manual rules and priorities also affect routing.",
+            "tr(lang, \"从左到右优先\", \"Leftmost first\")",
+        ] {
+            assert!(
+                !production.contains(removed),
+                "pages_parity.rs still renders {removed}"
+            );
+        }
+        assert!(production.contains("page_header_with(ui, lang, Page::Connections"));
+        assert!(production.contains("page_header_with(ui, lang, Page::Routing"));
+        assert!(production.contains("page_header_with(ui, lang, Page::RuleSets"));
+        assert!(production
+            .contains("section_header(ui, tr(lang, \"订阅管理\", \"Subscription management\"));"));
     }
 }

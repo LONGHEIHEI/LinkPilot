@@ -22,7 +22,6 @@ pub(crate) const SIDEBAR_PADDING: f32 = 8.0;
 pub(crate) const CONTENT_PADDING: f32 = 22.0;
 pub(crate) const CONTENT_GAP: f32 = 14.0;
 pub(crate) const PAGE_HEADER_TITLE: f32 = 28.0;
-pub(crate) const PAGE_HEADER_SUBTITLE: f32 = 13.0;
 pub(crate) const STAT_VALUE_SIZE: f32 = 24.0;
 pub(crate) const KV_LABEL_WIDTH: f32 = 190.0;
 pub(crate) const OVERVIEW_TWO_COLUMN_MIN_WIDTH: f32 = 900.0;
@@ -70,6 +69,22 @@ pub(crate) fn tone_color(theme: &Theme, tone: Tone) -> Color {
         Tone::Success => theme.success,
         Tone::Warning => theme.warning,
         Tone::Danger => theme.danger,
+    }
+}
+
+/// Theme-aware accent for upstream (上行 / Up) traffic values and labels.
+pub(crate) fn traffic_up_color(theme: &Theme) -> Color {
+    theme.accent
+}
+
+/// Theme-aware accent for downstream (下行 / Down) traffic values and labels.
+/// Falls back to the warning accent only if a custom accent collides with the
+/// success token so the two directions always stay visually distinct.
+pub(crate) fn traffic_down_color(theme: &Theme) -> Color {
+    if theme.accent == theme.success {
+        theme.warning
+    } else {
+        theme.success
     }
 }
 
@@ -184,20 +199,6 @@ pub(crate) fn disabled_button_theme(theme: &Theme) -> Theme {
     scoped
 }
 
-/// Navigation group label used as a restrained eyebrow above page titles and
-/// in the sidebar.
-pub(crate) fn page_group(page: Page, lang: Lang) -> &'static str {
-    match page {
-        Page::Overview | Page::Connections | Page::Blocked | Page::Routing | Page::RuleSets => {
-            tr(lang, "工作台", "Workspace")
-        }
-        Page::Dns | Page::Diagnostics | Page::Health | Page::Mtu | Page::Mcp => {
-            tr(lang, "网络与工具", "Network & Tools")
-        }
-        Page::Settings | Page::Appearance | Page::About => tr(lang, "应用", "Application"),
-    }
-}
-
 /// Equal column count for the Overview panel grid at an available page content
 /// width: two 50/50 columns when wide, one ordered stack when narrow.
 pub(crate) fn overview_columns(available_width: f32) -> u32 {
@@ -267,58 +268,11 @@ pub(crate) fn about_qr_text_width(content_width: f32) -> f32 {
     (content_width - ABOUT_QR_SIZE - ABOUT_QR_GAP).max(140.0)
 }
 
-/// Page header with explicit kicker/title copy. Used by pages whose Wails
-/// layout uses a descriptive kicker and title instead of the navigation label.
-pub(crate) fn page_header_with_copy(
-    ui: &mut Ui<'_>,
-    lang: Lang,
-    page: Page,
-    kicker: &str,
-    title: &str,
-    subtitle: &str,
-    actions: impl FnOnce(&mut Ui<'_>),
-) {
-    let t = ui.theme();
-    ui.row()
-        .w_fill()
-        .items_end()
-        .gap(16)
-        .flex_wrap()
-        .children(|ui| {
-            ui.column().w_fill().gap(1).children(|ui| {
-                ui.row().items_center().gap(5).children(|ui| {
-                    ui.icon(page.icon()).size(13).text_color(t.muted_foreground);
-                    ui.text(kicker.to_string())
-                        .text_size(11.0)
-                        .font_semibold()
-                        .letter_spacing(0.6)
-                        .text_color(t.muted_foreground);
-                });
-                ui.text(title.to_string())
-                    .text_size(PAGE_HEADER_TITLE)
-                    .font_semibold()
-                    .line_height(34.0)
-                    .text_color(t.foreground);
-                ui.text(subtitle.to_string())
-                    .text_size(PAGE_HEADER_SUBTITLE)
-                    .text_color(t.muted_foreground);
-            });
-            ui.row()
-                .min_h(CONTROL_HEIGHT)
-                .items_center()
-                .gap(8)
-                .flex_wrap()
-                .children(actions);
-        });
-    let _ = lang;
-}
-
-/// Page header with right-aligned primary page actions.
+/// Main-title-only page header with right-aligned page actions.
 pub(crate) fn page_header_with(
     ui: &mut Ui<'_>,
     lang: Lang,
     page: Page,
-    subtitle: &str,
     actions: impl FnOnce(&mut Ui<'_>),
 ) {
     let t = ui.theme();
@@ -328,23 +282,13 @@ pub(crate) fn page_header_with(
         .gap(16)
         .flex_wrap()
         .children(|ui| {
-            ui.column().w_fill().gap(1).children(|ui| {
-                ui.row().items_center().gap(5).children(|ui| {
-                    ui.icon(page.icon()).size(13).text_color(t.muted_foreground);
-                    ui.text(page_group(page, lang))
-                        .text_size(11.0)
-                        .font_semibold()
-                        .letter_spacing(0.6)
-                        .text_color(t.muted_foreground);
-                });
+            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                ui.icon(page.icon()).size(18).text_color(t.muted_foreground);
                 ui.text(page.label(lang))
                     .text_size(PAGE_HEADER_TITLE)
                     .font_semibold()
                     .line_height(34.0)
                     .text_color(t.foreground);
-                ui.text(subtitle.to_string())
-                    .text_size(PAGE_HEADER_SUBTITLE)
-                    .text_color(t.muted_foreground);
             });
             ui.row()
                 .min_h(CONTROL_HEIGHT)
@@ -454,18 +398,13 @@ pub(crate) fn info_tip(ui: &mut Ui<'_>, label: &str, detail: &str) {
 }
 
 /// Small spaced section title used above grouped inset surfaces.
-pub(crate) fn section_header(ui: &mut Ui<'_>, title: &str, hint: Option<&str>) {
+pub(crate) fn section_header(ui: &mut Ui<'_>, title: &str) {
     let t = ui.theme();
-    ui.column().w_fill().gap(1).children(|ui| {
-        ui.text(title.to_string())
-            .text_size(12.0)
-            .font_semibold()
-            .letter_spacing(0.3)
-            .text_color(t.muted_foreground);
-        if let Some(hint) = hint {
-            ui.text(hint.to_string()).text_sm().muted();
-        }
-    });
+    ui.text(title.to_string())
+        .text_size(12.0)
+        .font_semibold()
+        .letter_spacing(0.3)
+        .text_color(t.muted_foreground);
 }
 
 /// Grouped inset radius derived from the user's control radius, restrained to
@@ -933,7 +872,6 @@ mod tests {
         assert_eq!(TITLE_BAR_BUTTON, 30.0);
         assert_eq!(CONTROL_HEIGHT, 30.0);
         assert!((28.0..=30.0).contains(&PAGE_HEADER_TITLE));
-        assert_eq!(PAGE_HEADER_SUBTITLE, 13.0);
         assert!((24.0..=26.0).contains(&STAT_VALUE_SIZE));
         assert_eq!(GROUP_PADDING, 14.0);
     }
@@ -1451,16 +1389,56 @@ mod tests {
     }
 
     #[test]
-    fn page_groups_cover_every_page() {
+    fn pages_have_localized_labels() {
         for page in Page::ALL {
-            for lang in [Lang::Zh, Lang::En] {
-                assert!(!page_group(page, lang).is_empty());
-            }
             assert!(!page.label(Lang::Zh).is_empty());
             assert!(!page.label(Lang::En).is_empty());
         }
-        assert_eq!(page_group(Page::Dns, Lang::Zh), "网络与工具");
-        assert_eq!(page_group(Page::Dns, Lang::En), "Network & Tools");
+        assert_eq!(Page::Dns.label(Lang::Zh), "DNS");
+        assert_eq!(Page::Connections.label(Lang::En), "Connections");
+    }
+
+    #[test]
+    fn page_header_shows_only_main_title_and_actions() {
+        let src = include_str!("design.rs");
+        let header = src
+            .split("pub(crate) fn page_header_with(")
+            .nth(1)
+            .expect("page_header_with exists")
+            .split("/// Quiet text badge")
+            .next()
+            .expect("next helper follows page header");
+        assert!(header.contains("ui.icon(page.icon())"));
+        assert!(header.contains("ui.text(page.label(lang))"));
+        assert!(header.contains("PAGE_HEADER_TITLE"));
+        assert!(!header.contains("page_group"));
+        assert!(!header.contains("PAGE_HEADER_SUBTITLE"));
+        assert!(!header.contains("subtitle"));
+        let production = src.split("#[cfg(test)]").next().expect("production code");
+        assert!(!production.contains("page_header_with_copy"));
+        assert!(!production.contains("PAGE_HEADER_SUBTITLE"));
+        assert!(!production.contains("fn page_group"));
+    }
+
+    #[test]
+    fn traffic_direction_colors_are_theme_aware_and_distinct() {
+        for dark in [false, true] {
+            let theme = base_theme(dark);
+            let up = traffic_up_color(&theme);
+            let down = traffic_down_color(&theme);
+            assert_ne!(up, down);
+            assert_eq!(up, theme.accent);
+            assert_eq!(down, theme.success);
+        }
+        let light = base_theme(false);
+        let dark = base_theme(true);
+        assert_ne!(traffic_down_color(&light), traffic_down_color(&dark));
+        let mut custom = base_theme(false);
+        custom.accent = Color::hex(0xAA3377);
+        assert_eq!(traffic_up_color(&custom), Color::hex(0xAA3377));
+        assert_ne!(traffic_up_color(&custom), traffic_down_color(&custom));
+        custom.accent = custom.success;
+        assert_ne!(traffic_up_color(&custom), traffic_down_color(&custom));
     }
 
     #[test]

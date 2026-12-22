@@ -7,15 +7,16 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, VecDeque};
 
-use cpui::{IconName, TableColumn, Tone, Ui};
+use cpui::{Color, IconName, TableColumn, Tone, Ui};
 use linkpilot_ipc::{BlockedDomainEntry, EngineSnapshot, Outbound, RoutingRule, RoutingSnapshot};
 use serde_json::{json, Value};
 
 use crate::design::{
     action_row, danger_button_theme, disabled_button_theme, empty_state, group_surface,
     group_surface_with, info_tip, meta_pair, notice_with_detail, overview_adapter_slider_width,
-    overview_columns, page_header_with, stat_strip_divider, stat_tile, status_text, tone_color,
-    OVERVIEW_HERO_GAP, OVERVIEW_HERO_PADDING, OVERVIEW_SPEED_VALUE_SIZE,
+    overview_columns, page_header_with, stat_strip_divider, stat_tile, status_text,
+    traffic_down_color, traffic_up_color, OVERVIEW_HERO_GAP, OVERVIEW_HERO_PADDING,
+    OVERVIEW_SPEED_VALUE_SIZE,
 };
 pub(crate) use crate::design::{alert_error, field_label, loading_row};
 use crate::models::*;
@@ -929,13 +930,16 @@ fn overview_speed_metric(
     label: &str,
     value: &str,
     available: bool,
-    tone: Tone,
+    color: Color,
 ) {
     let t = ui.theme();
     ui.column().gap(2).children(|ui| {
         ui.row().items_center().gap(6).children(|ui| {
-            ui.icon(icon).size(15).text_color(tone_color(&t, tone));
-            ui.text(label.to_string()).text_sm().font_medium().muted();
+            ui.icon(icon).size(15).text_color(color);
+            ui.text(label.to_string())
+                .text_sm()
+                .font_medium()
+                .text_color(color);
         });
         ui.text(value.to_string())
             .text_size(OVERVIEW_SPEED_VALUE_SIZE)
@@ -950,10 +954,11 @@ fn overview_speed_metric(
 }
 
 fn overview_speed_strip(ui: &mut Ui<'_>, lang: Lang, speed: &OverviewSpeedDisplay) {
-    let tone = if speed.available {
-        Tone::Accent
+    let t = ui.theme();
+    let (down_color, up_color) = if speed.available {
+        (traffic_down_color(&t), traffic_up_color(&t))
     } else {
-        Tone::Neutral
+        (t.muted_foreground, t.muted_foreground)
     };
     ui.row()
         .w_fill()
@@ -966,18 +971,18 @@ fn overview_speed_strip(ui: &mut Ui<'_>, lang: Lang, speed: &OverviewSpeedDispla
                 overview_speed_metric(
                     ui,
                     IconName::ArrowDown,
-                    tr(lang, "下载", "Download"),
+                    tr(lang, "下行", "Down"),
                     &speed.download,
                     speed.available,
-                    tone,
+                    down_color,
                 );
                 overview_speed_metric(
                     ui,
                     IconName::ArrowUp,
-                    tr(lang, "上传", "Upload"),
+                    tr(lang, "上行", "Up"),
                     &speed.upload,
                     speed.available,
-                    tone,
+                    up_color,
                 );
             });
             status_text(
@@ -1014,28 +1019,18 @@ impl UiApp {
     fn page_overview(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
         let page = self.page;
-        page_header_with(
-            ui,
-            lang,
-            page,
-            tr(
-                lang,
-                "引擎状态、调度与连接概览",
-                "Engine status, scheduling and connections",
-            ),
-            |ui| {
-                if ui
-                    .button(tr(lang, "刷新", "Refresh"))
-                    .ghost()
-                    .icon(IconName::Refresh)
-                    .clicked()
-                {
-                    self.start_load(LoadKind::Engine);
-                    self.start_load(LoadKind::Tray);
-                    self.start_load(LoadKind::Adapters);
-                }
-            },
-        );
+        page_header_with(ui, lang, page, |ui| {
+            if ui
+                .button(tr(lang, "刷新", "Refresh"))
+                .ghost()
+                .icon(IconName::Refresh)
+                .clicked()
+            {
+                self.start_load(LoadKind::Engine);
+                self.start_load(LoadKind::Tray);
+                self.start_load(LoadKind::Adapters);
+            }
+        });
         let phase = overview_engine_raw_phase(
             self.engine.as_ref().map(|engine| engine.phase.as_str()),
             self.tray_status.as_ref().map(|tray| tray.phase.as_str()),
@@ -1353,15 +1348,7 @@ impl UiApp {
                 .map(|(index, (_, zh, en))| (index, tr(lang, zh, en)))
                 .collect();
             let weighted = strategy == "weighted";
-            let weighted_color = {
-                let t = ui.theme();
-                if weighted {
-                    t.accent
-                } else {
-                    t.muted_foreground
-                }
-            };
-            // Header row: title/hint on the left, policy selector and refresh on the right.
+            // Header row: title on the left, policy selector and refresh on the right.
             ui.row()
                 .w_fill()
                 .gap(12)
@@ -1391,20 +1378,13 @@ impl UiApp {
                                     ui,
                                     tr(lang, "负载均衡策略", "Scheduling strategy"),
                                 );
-                                let _ =
-                                    ui.select(&mut strategy_index, &strategy_options).w(200);
-                                ui.text(tr(
-                                    lang,
-                                    "加权（按活跃网卡权重）",
-                                    "Weighted (per-adapter weights)",
-                                ))
-                                .text_sm()
-                                .text_color(weighted_color)
-                                .tooltip(tr(
-                                    lang,
-                                    "加权策略按当前活跃网卡的权重分配流量。",
-                                    "Weighted strategy distributes traffic by the weights of active adapters.",
-                                ));
+                                ui.select(&mut strategy_index, &strategy_options)
+                                    .w(200)
+                                    .tooltip(tr(
+                                        lang,
+                                        "选择调度策略；加权策略按当前活跃网卡的权重分配流量。",
+                                        "Choose the scheduling strategy; weighted distributes traffic by the weights of active adapters.",
+                                    ));
                             });
                             if ui
                                 .button(tr(lang, "刷新网卡", "Refresh adapters"))
@@ -1545,48 +1525,38 @@ impl UiApp {
     fn page_blocked(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
         let page = self.page;
-        page_header_with(
-            ui,
-            lang,
-            page,
-            tr(
-                lang,
-                "按网卡维护运行时拦截域名",
-                "Runtime blocked domains by adapter",
-            ),
-            |ui| {
-                if ui
-                    .button(tr(lang, "刷新", "Refresh"))
-                    .icon(IconName::Refresh)
-                    .clicked()
-                {
-                    self.start_load(LoadKind::Blocked);
-                }
-                let empty = self
-                    .blocked
-                    .as_ref()
-                    .map(|snapshot| snapshot.entries.is_empty())
-                    .unwrap_or(true);
-                let clear_clicked = if empty {
-                    ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                        ui.button(tr(lang, "清空全部", "Clear all"))
-                            .primary()
-                            .disabled(true)
-                            .clicked()
-                    })
-                } else {
-                    ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
-                        ui.button(tr(lang, "清空全部", "Clear all"))
-                            .danger()
-                            .icon(IconName::Trash)
-                            .clicked()
-                    })
-                };
-                if clear_clicked {
-                    ui.open_dialog("confirm-blocked-clear");
-                }
-            },
-        );
+        page_header_with(ui, lang, page, |ui| {
+            if ui
+                .button(tr(lang, "刷新", "Refresh"))
+                .icon(IconName::Refresh)
+                .clicked()
+            {
+                self.start_load(LoadKind::Blocked);
+            }
+            let empty = self
+                .blocked
+                .as_ref()
+                .map(|snapshot| snapshot.entries.is_empty())
+                .unwrap_or(true);
+            let clear_clicked = if empty {
+                ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                    ui.button(tr(lang, "清空全部", "Clear all"))
+                        .primary()
+                        .disabled(true)
+                        .clicked()
+                })
+            } else {
+                ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
+                    ui.button(tr(lang, "清空全部", "Clear all"))
+                        .danger()
+                        .icon(IconName::Trash)
+                        .clicked()
+                })
+            };
+            if clear_clicked {
+                ui.open_dialog("confirm-blocked-clear");
+            }
+        });
         if let Some(error) = self.blocked_err.clone() {
             alert_error(
                 ui,
@@ -1732,13 +1702,6 @@ impl UiApp {
                         }
                     }
                 });
-            ui.text(tr(
-                lang,
-                "仅接受裸主机名（例如 example.com）。",
-                "Bare hostnames only (for example example.com).",
-            ))
-            .text_sm()
-            .muted();
         });
 
         ui.row().w_fill().gap(10).items_center().children(|ui| {
@@ -2040,7 +2003,9 @@ mod tests {
         assert!(overview.contains("EngineBusy::Restart"));
         // Scheduling strategy, weighted toggle and adapter rows.
         assert!(overview.contains("tr(lang, \"负载均衡策略\", \"Scheduling strategy\")"));
-        assert!(overview.contains("ui.select(&mut strategy_index, &strategy_options).w(200)"));
+        let overview_normalized = overview.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(overview_normalized
+            .contains("ui.select(&mut strategy_index, &strategy_options) .w(200) .tooltip(tr("));
         assert!(overview.contains("let weighted = strategy == \"weighted\";"));
         assert!(overview.contains("ui.checkbox(&mut selected, \"\")"));
         assert!(overview.contains(".slider(&mut weight, 1..=100)"));
@@ -2176,26 +2141,28 @@ mod tests {
             .next()
             .expect("page_blocked follows page_overview");
         let header = overview
-            .split(
-                "// Header row: title/hint on the left, policy selector and refresh on the right.",
-            )
+            .split("// Header row: title on the left, policy selector and refresh on the right.")
             .nth(1)
             .expect("scheduling header row exists")
             .split("ui.separator();")
             .next()
             .expect("header is followed by a separator");
-        // The header row splits title/hint left from controls right and wraps
+        // The header row splits the title left from controls right and wraps
         // cleanly when the window gets too narrow for one line.
         assert!(header.contains(".justify_between()"));
         assert!(header.contains(".flex_wrap()"));
         assert!(header.contains("ui.heading(tr(lang, \"调度与网卡\", \"Scheduling & adapters\"))"));
         assert!(header.contains("tr(lang, \"调度说明\", \"Scheduling details\")"));
-        // The policy label, strategy selector, weighted hint and refresh action
-        // share that header row's right-aligned control group.
+        // The policy label, strategy selector and refresh action share that
+        // header row's right-aligned control group; the weighted explanation
+        // lives in the selector tooltip instead of a separate visible hint.
         assert!(header.contains("tr(lang, \"负载均衡策略\", \"Scheduling strategy\")"));
-        assert!(header.contains("ui.select(&mut strategy_index, &strategy_options).w(200)"));
-        assert!(header.contains("加权（按活跃网卡权重）"));
-        assert!(header.contains("Weighted (per-adapter weights)"));
+        assert!(header.contains("ui.select(&mut strategy_index, &strategy_options)"));
+        assert!(header.contains(".tooltip(tr("));
+        assert!(header.contains("加权策略按当前活跃网卡的权重分配流量。"));
+        assert!(header.contains("weighted distributes traffic by the weights of active adapters."));
+        assert!(!header.contains("加权（按活跃网卡权重）"));
+        assert!(!header.contains("Weighted (per-adapter weights)"));
         assert!(header.contains("tr(lang, \"刷新网卡\", \"Refresh adapters\")"));
         assert!(header.contains("self.start_op(OpTag::AdapterRefresh);"));
         assert!(!header.contains("ui.column().gap(4)"));
@@ -2204,11 +2171,8 @@ mod tests {
         let select = header
             .find("ui.select(&mut strategy_index, &strategy_options)")
             .expect("strategy select");
-        let hint = header
-            .find("加权（按活跃网卡权重）")
-            .expect("weighted hint");
         let refresh = header.find("刷新网卡").expect("refresh button");
-        assert!(heading < policy && policy < select && select < hint && hint < refresh);
+        assert!(heading < policy && policy < select && select < refresh);
     }
 
     #[test]
@@ -2327,7 +2291,48 @@ mod tests {
             .expect("page_blocked follows page_overview");
         assert!(overview.contains("overview_speed_display(lang, self.engine.as_ref())"));
         assert!(overview.contains("overview_speed_strip(ui, lang, &speed)"));
-        assert!(src.contains("tr(lang, \"下载\", \"Download\")"));
-        assert!(src.contains("tr(lang, \"上传\", \"Upload\")"));
+        let strip = src
+            .split("fn overview_speed_strip(")
+            .nth(1)
+            .expect("speed strip exists")
+            .split("impl UiApp")
+            .next()
+            .expect("impl follows speed strip");
+        let metric = src
+            .split("fn overview_speed_metric(")
+            .nth(1)
+            .expect("speed metric exists")
+            .split("fn overview_speed_strip(")
+            .next()
+            .expect("speed strip follows speed metric");
+        assert!(strip.contains("traffic_down_color(&t)"));
+        assert!(strip.contains("traffic_up_color(&t)"));
+        assert!(strip.contains("tr(lang, \"下行\", \"Down\")"));
+        assert!(strip.contains("tr(lang, \"上行\", \"Up\")"));
+        assert!(metric.contains("text_color(color)"));
+        let down = strip.find("IconName::ArrowDown").expect("down metric");
+        let up = strip.find("IconName::ArrowUp").expect("up metric");
+        assert!(down < up);
+        assert!(!src.contains("tr(lang, \"下载\", \"Download\")"));
+        assert!(!src.contains("tr(lang, \"上传\", \"Upload\")"));
+    }
+
+    #[test]
+    fn page_headers_keep_titles_without_descriptive_copy() {
+        let src = include_str!("pages.rs");
+        let production = src.split("#[cfg(test)]").next().expect("production code");
+        for removed in [
+            "引擎状态、调度与连接概览",
+            "Engine status, scheduling and connections",
+            "按网卡维护运行时拦截域名",
+            "Runtime blocked domains by adapter",
+            "仅接受裸主机名（例如 example.com）。",
+            "Bare hostnames only (for example example.com).",
+        ] {
+            assert!(
+                !production.contains(removed),
+                "pages.rs still renders {removed}"
+            );
+        }
     }
 }
