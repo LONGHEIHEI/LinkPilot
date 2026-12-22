@@ -15,6 +15,7 @@ import (
 // public test-domain query; normal startup must verify its DNS egress first.
 type tunDNSConfiguration struct {
 	Policy        string           `json:"policy"`
+	Strict        bool             `json:"strict"`
 	LegacyServers []string         `json:"legacy_servers"`
 	DoHEndpoints  []tunDoHEndpoint `json:"doh_endpoints"`
 	DoTEndpoints  []tunDoHEndpoint `json:"dot_endpoints"`
@@ -29,7 +30,7 @@ type tunDoHEndpoint struct {
 
 func configuredTUNDNS(config tunDNSConfiguration, adapter AdapterView) (dnsResolveResult, error) {
 	result := dnsResolveResult{Adapter: adapter.Name}
-	useNetworkDNS := config.Policy == "auto" && adapter.Address == "" && len(adapter.DNSServers) > 0
+	useNetworkDNS := !config.Strict && config.Policy == "auto" && adapter.Address == "" && len(adapter.DNSServers) > 0
 	if config.Policy != "off" && config.Policy != "system" && !useNetworkDNS {
 		endpoints, transport, defaultPort := config.encryptedEndpoints()
 		for _, endpoint := range endpoints {
@@ -46,7 +47,11 @@ func configuredTUNDNS(config tunDNSConfiguration, adapter AdapterView) (dnsResol
 		}
 		return result, fmt.Errorf("核心未提供当前 DNS 策略 %q 的有效上游配置", config.Policy)
 	}
-	for _, server := range append(append([]string(nil), adapter.DNSServers...), config.LegacyServers...) {
+	servers := append([]string(nil), config.LegacyServers...)
+	if !config.Strict || config.Policy == "system" {
+		servers = append(append([]string(nil), adapter.DNSServers...), servers...)
+	}
+	for _, server := range servers {
 		if ip, err := netip.ParseAddr(strings.TrimSpace(server)); err == nil && ((ip.Unmap().Is4() && adapter.Address != "") || (ip.Is6() && !ip.Is4In6() && adapter.SourceIPv6 != "")) {
 			result.Transport, result.Server = "udp", net.JoinHostPort(ip.String(), "53")
 			return result, nil

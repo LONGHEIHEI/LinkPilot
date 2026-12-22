@@ -9,7 +9,7 @@ Unicode true
 ## durable setup transaction (desktop/internal/setup) and uninstaller safety
 ## rules. The differences are deliberate:
 ##   * desktop entrypoint is linkpilot-ui.exe beside linkpilot-backend.exe;
-##   * the setup helper is staged separately as linkpilot-cpui-setup.exe;
+##   * the setup helper is staged separately as linkpilot-setup.exe;
 ##   * WebView2 bootstrapper logic is omitted (CPUI does not use WebView2);
 ##   * for machine installs, LinkPilotCore is registered/started pinned to
 ##     linkpilot-ui.exe with the sibling linkpilot-backend.exe as the actual Core
@@ -27,7 +27,7 @@ Unicode true
 ; replace the registration and shortcuts instead of creating a second entry.
 !define UNINST_KEY_NAME "LinkPilot"
 !define PRODUCT_EXECUTABLE "linkpilot-ui.exe"
-!define LINKPILOT_CPUI_SETUP_EXE "linkpilot-cpui-setup.exe"
+!define LINKPILOT_CPUI_SETUP_EXE "linkpilot-setup.exe"
 
 !include "${__FILEDIR__}\..\windows\nsis\version.nsh"
 
@@ -48,7 +48,7 @@ Unicode true
     !define LINKPILOT_CPUI_STAGE_DIR "${__FILEDIR__}\..\..\..\..\dist\cpui\staging"
 !endif
 !ifndef LINKPILOT_INSTALLER_OUTFILE
-    !define LINKPILOT_INSTALLER_OUTFILE "${__FILEDIR__}\..\..\..\..\dist\cpui\LinkPilot-CPUI-Setup-${INFO_PRODUCTVERSION}.exe"
+    !define LINKPILOT_INSTALLER_OUTFILE "${__FILEDIR__}\..\..\..\..\dist\cpui\LinkPilot-Setup-${INFO_PRODUCTVERSION}.exe"
 !endif
 
 ; Includes x64.nsh/WinVer.nsh/FileFunc.nsh and shared shell-context macros.
@@ -67,7 +67,7 @@ VIProductVersion "${LINKPILOT_WINDOWS_VERSION}"
 VIFileVersion    "${LINKPILOT_WINDOWS_VERSION}"
 
 VIAddVersionKey "CompanyName"     "${INFO_COMPANYNAME}"
-VIAddVersionKey "FileDescription" "${INFO_PRODUCTNAME} CPUI Installer"
+VIAddVersionKey "FileDescription" "${INFO_PRODUCTNAME} Installer"
 VIAddVersionKey "ProductVersion"  "${INFO_PRODUCTVERSION}"
 VIAddVersionKey "FileVersion"     "${INFO_PRODUCTVERSION}"
 VIAddVersionKey "LegalCopyright"  "${INFO_COPYRIGHT}"
@@ -387,6 +387,18 @@ closePoll:
         Goto closeRetryWait
     ${EndIf}
     nsExec::ExecToStack /TIMEOUT=10000 '"$SYSDIR\taskkill.exe" /F /IM "linkpilot.exe"'
+    Pop $0
+    Pop $1
+    ${If} $0 != 128
+        Goto closeRetryWait
+    ${EndIf}
+    nsExec::ExecToStack /TIMEOUT=10000 '"$SYSDIR\taskkill.exe" /F /IM "linkpilot-setup.exe"'
+    Pop $0
+    Pop $1
+    ${If} $0 != 128
+        Goto closeRetryWait
+    ${EndIf}
+    nsExec::ExecToStack /TIMEOUT=10000 '"$SYSDIR\taskkill.exe" /F /IM "linkpilot-cpui-setup.exe"'
     Pop $0
     Pop $1
     ${If} $0 != 128
@@ -995,6 +1007,10 @@ Section "uninstall"
     nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\taskkill.exe" /IM "linkpilot-backend.exe" /T /F'
     Pop $0
     nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\taskkill.exe" /IM "linkpilot.exe" /T /F'
+    Pop $0
+    nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\taskkill.exe" /IM "linkpilot-setup.exe" /T /F'
+    Pop $0
+    nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\taskkill.exe" /IM "linkpilot-cpui-setup.exe" /T /F'
     Pop $0
     !if "${WAILS_INSTALL_SCOPE}" != "user"
         SetRegView 64

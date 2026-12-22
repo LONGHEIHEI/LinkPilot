@@ -19,7 +19,7 @@ func cpuiManifest(version string, payload []byte) updateManifest {
 	manifest := updateManifest{
 		SchemaVersion: 1,
 		Version:       version,
-		Name:          "LinkPilot CPUI " + version,
+		Name:          "LinkPilot " + version,
 		Notes:         "CPUI release notes",
 	}
 	manifest.Installer.Name = installerName
@@ -97,11 +97,11 @@ func TestCPUIUpdaterChecksOnlyCPUIChannelAndSelectsCPUIAsset(t *testing.T) {
 		t.Fatal(err)
 	}
 	if result.Release.TagName != "v2.5.8" ||
-		result.Release.InstallerName != "LinkPilot-CPUI-Setup-2.5.8.exe" {
+		result.Release.InstallerName != "LinkPilot-Setup-2.5.8.exe" {
 		t.Fatalf("CPUI check result = %#v", result.Release)
 	}
 	if result.Release.InstallerURLs[0] !=
-		cnbDownloadURL+"v2.5.8/LinkPilot-CPUI-Setup-2.5.8.exe" {
+		cnbDownloadURL+"v2.5.8/LinkPilot-Setup-2.5.8.exe" {
 		t.Fatalf("CPUI mirror selection = %#v", result.Release.InstallerURLs)
 	}
 	for _, url := range requested {
@@ -141,7 +141,7 @@ func TestCPUIUpdaterPreviewChannelIsEditionScoped(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !result.Available || result.Release.TagName != "v2.7.0-beta.1" ||
-		result.Release.InstallerName != "LinkPilot-CPUI-Setup-2.7.0-beta.1.exe" {
+		result.Release.InstallerName != "LinkPilot-Setup-2.7.0-beta.1.exe" {
 		t.Fatalf("CPUI preview result = %#v", result)
 	}
 	foundPreview := false
@@ -193,7 +193,7 @@ func TestCPUIUpdaterRejectsStablePrereleaseAndWailsAssets(t *testing.T) {
 		}
 	})
 	_, err := cpuiService.Check()
-	if err == nil || !strings.Contains(err.Error(), "LinkPilot-CPUI-Setup-2.5.8.exe") {
+	if err == nil || !strings.Contains(err.Error(), "LinkPilot-Setup-2.5.8.exe") {
 		t.Fatalf("CPUI channel accepted Wails manifest or lost CPUI name hint: %v", err)
 	}
 
@@ -258,13 +258,13 @@ func TestEditionMetadataAndMirrorValidationAreDisjoint(t *testing.T) {
 		}
 	}
 	for _, url := range []string{
-		cnbDownloadURL + "v2.5.8/LinkPilot-CPUI-Setup-2.5.8.exe",
-		releaseDownloadURL + "v2.5.8/LinkPilot-CPUI-Setup-2.5.8.exe",
+		cnbDownloadURL + "v2.5.8/LinkPilot-Setup-2.5.8.exe",
+		releaseDownloadURL + "v2.5.8/LinkPilot-Setup-2.5.8.exe",
 	} {
-		if err := validateInstallerMirrorURLForEdition(url, "v2.5.8", "LinkPilot-CPUI-Setup-2.5.8.exe", EditionCPUI); err != nil {
+		if err := validateInstallerMirrorURLForEdition(url, "v2.5.8", "LinkPilot-Setup-2.5.8.exe", EditionCPUI); err != nil {
 			t.Fatalf("CPUI mirror rejected: %s: %v", url, err)
 		}
-		if err := validateInstallerMirrorURLForEdition(url, "v2.5.8", "LinkPilot-CPUI-Setup-2.5.8.exe", EditionWails); err == nil {
+		if err := validateInstallerMirrorURLForEdition(url, "v2.5.8", "LinkPilot-Setup-2.5.8.exe", EditionWails); err == nil {
 			t.Fatalf("Wails accepted CPUI mirror: %s", url)
 		}
 	}
@@ -273,6 +273,7 @@ func TestEditionMetadataAndMirrorValidationAreDisjoint(t *testing.T) {
 		t.Fatal("CPUI accepted Wails mirror")
 	}
 	for _, legacy := range []string{
+		"LinkPilot-CPUI-Setup-2.5.8.exe",
 		"HypoMux-CPUI-Setup-2.5.8.exe",
 		"cpui-2.5.8.exe",
 	} {
@@ -286,8 +287,8 @@ func TestEditionMetadataAndMirrorValidationAreDisjoint(t *testing.T) {
 		}
 	}
 	if err := validateInstallerMirrorURLForEdition(
-		"https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/download/v2.5.8/LinkPilot-CPUI-Setup-2.5.8.exe",
-		"v2.5.8", "LinkPilot-CPUI-Setup-2.5.8.exe", EditionCPUI,
+		"https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/download/v2.5.8/LinkPilot-Setup-2.5.8.exe",
+		"v2.5.8", "LinkPilot-Setup-2.5.8.exe", EditionCPUI,
 	); err == nil {
 		t.Fatal("CPUI accepted pre-rename repository mirror")
 	}
@@ -306,20 +307,21 @@ func TestCPUIManifestRequiresExactCPUIAssetName(t *testing.T) {
 	}
 	wails := testManifest("2.5.8", []byte("cpui"))
 	_, err := releaseFromManifestForEdition(wails, EditionCPUI)
-	if err == nil || !strings.Contains(err.Error(), "LinkPilot-CPUI-Setup-2.5.8.exe") {
+	if err == nil || !strings.Contains(err.Error(), "LinkPilot-Setup-2.5.8.exe") {
 		t.Fatalf("CPUI manifest missing asset name error: %v", err)
 	}
 	cases := map[string]func(*updateManifest){
 		"missing installer name": func(value *updateManifest) { value.Installer.Name = "" },
-		"wrong version name":     func(value *updateManifest) { value.Installer.Name = "LinkPilot-CPUI-Setup-2.5.9.exe" },
+		"wrong version name":     func(value *updateManifest) { value.Installer.Name = "LinkPilot-Setup-2.5.9.exe" },
 		"wails name":             func(value *updateManifest) { value.Installer.Name = "LinkPilot_Setup_2.5.8.exe" },
 		"legacy cpui name":       func(value *updateManifest) { value.Installer.Name = "HypoMux-CPUI-Setup-2.5.8.exe" },
+		"old cpui name":          func(value *updateManifest) { value.Installer.Name = "LinkPilot-CPUI-Setup-2.5.8.exe" },
 		"wails urls": func(value *updateManifest) {
 			value.Installer.URLs = []string{cnbDownloadURL + "v2.5.8/LinkPilot_Setup_2.5.8.exe"}
 		},
 		"prerelease malformed": func(value *updateManifest) {
 			value.Version = "2.5.8-beta"
-			value.Installer.Name = "LinkPilot-CPUI-Setup-2.5.8-beta.exe"
+			value.Installer.Name = "LinkPilot-Setup-2.5.8-beta.exe"
 		},
 	}
 	for name, mutate := range cases {
@@ -351,7 +353,7 @@ func TestCPUIManifestRequiresExactCPUIAssetName(t *testing.T) {
 func TestCPUIUpdaterDownloadUsesOnlyCPUIInstallerAndVerifiesDigest(t *testing.T) {
 	payload := []byte("cpui-signed-installer-placeholder")
 	release := cpuiReleaseFromManifest(t, cpuiManifest("2.5.8", payload))
-	if !strings.HasSuffix(release.InstallerURLs[0], "/LinkPilot-CPUI-Setup-2.5.8.exe") {
+	if !strings.HasSuffix(release.InstallerURLs[0], "/LinkPilot-Setup-2.5.8.exe") {
 		t.Fatalf("CPUI release mirrors = %#v", release.InstallerURLs)
 	}
 	var mu sync.Mutex
@@ -372,7 +374,7 @@ func TestCPUIUpdaterDownloadUsesOnlyCPUIInstallerAndVerifiesDigest(t *testing.T)
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(filepath.Dir(installerPath))
-	if filepath.Base(installerPath) != "LinkPilot-CPUI-Setup-2.5.8.exe" {
+	if filepath.Base(installerPath) != "LinkPilot-Setup-2.5.8.exe" {
 		t.Fatalf("downloaded asset = %s", installerPath)
 	}
 	if progress := service.Progress(); progress.State != "ready" {
@@ -439,7 +441,7 @@ func TestCPUIUpdaterDigestAndDownloadFailuresAreFailClosed(t *testing.T) {
 		if err == nil || path != "" {
 			t.Fatalf("CPUI downloaded Wails release: path=%q err=%v", path, err)
 		}
-		if err == nil || !strings.Contains(err.Error(), "LinkPilot-CPUI-Setup-2.5.8.exe") {
+		if err == nil || !strings.Contains(err.Error(), "LinkPilot-Setup-2.5.8.exe") {
 			t.Fatalf("CPUI rejection lost expected asset name: %v", err)
 		}
 		if requests != 0 {

@@ -1,4 +1,4 @@
-name: Build CPUI Desktop
+name: Build LinkPilot Desktop
 
 on:
   push:
@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   build:
-    name: Validate, build and stage CPUI desktop
+    name: Validate, build and stage LinkPilot desktop
     runs-on: windows-2025
 
     steps:
@@ -69,7 +69,7 @@ jobs:
             Get-ChildItem -Path desktop\internal\headless, desktop\internal\services, desktop\internal\setup, desktop\internal\cpuipackaging, desktop\cmd -Recurse -Filter *.go |
               ForEach-Object { $_.FullName }
           )
-          if ($goFiles.Count -eq 0) { throw "No Go sources found for CPUI." }
+          if ($goFiles.Count -eq 0) { throw "No Go sources found for LinkPilot." }
           $unformatted = @(gofmt -l @goFiles)
           if ($LASTEXITCODE -ne 0) { throw "gofmt failed with exit code $LASTEXITCODE." }
           if ($unformatted.Count -gt 0) {
@@ -77,12 +77,12 @@ jobs:
             exit 1
           }
 
-      - name: Vet and test Go headless CPUI backend and packaging
+      - name: Vet and test Go headless LinkPilot backend and packaging
         shell: pwsh
         run: |
           go -C desktop vet ./internal/... ./cmd/...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go -C desktop test ./internal/headless ./internal/services/... ./internal/setup/... ./internal/cpuipackaging ./cmd/linkpilot-backend ./cmd/linkpilot-cpui-setup -count=1 -timeout 300s
+          go -C desktop test ./internal/headless ./internal/services/... ./internal/setup/... ./internal/cpuipackaging ./cmd/linkpilot-backend ./cmd/linkpilot-setup -count=1 -timeout 300s
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Format, lint, test and build Rust workspace
@@ -98,33 +98,33 @@ jobs:
           cargo build --workspace --release --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Validate CPUI packaging plan (WhatIf)
+      - name: Validate LinkPilot packaging plan (WhatIf)
         shell: pwsh
         run: |
           & ./desktop/build/cpui/package.ps1 -OutputRoot "$env:RUNNER_TEMP\cpui-whatif" -WhatIf
           if (-not $?) { exit 1 }
 
-      - name: Build, stage and optionally package CPUI
+      - name: Build, stage and optionally package LinkPilot
         shell: pwsh
         run: |
           & ./desktop/build/cpui/package.ps1 -OutputRoot "$env:RUNNER_TEMP\cpui-package" -AllowMissingMakensis
           if (-not $?) { exit 1 }
 
-      - name: Upload CPUI staging and metadata
+      - name: Upload LinkPilot staging and metadata
         uses: actions/upload-artifact@v7
         with:
-          name: linkpilot-cpui-stage
+          name: linkpilot-stage
           path: |
             ${{ runner.temp }}/cpui-package/staging
-            ${{ runner.temp }}/cpui-package/cpui-package-manifest.json
+            ${{ runner.temp }}/cpui-package/linkpilot-package-manifest.json
             ${{ runner.temp }}/cpui-package/SHA256SUMS.txt
           if-no-files-found: error
 
-      - name: Locate optional CPUI installer
+      - name: Locate optional LinkPilot installer
         id: installer
         shell: pwsh
         run: |
-          $file = Get-ChildItem -LiteralPath "$env:RUNNER_TEMP\cpui-package" -Filter "LinkPilot-CPUI-Setup-*.exe" -File -ErrorAction SilentlyContinue |
+          $file = Get-ChildItem -LiteralPath "$env:RUNNER_TEMP\cpui-package" -Filter "LinkPilot-Setup-*.exe" -File -ErrorAction SilentlyContinue |
             Select-Object -First 1
           if ($file) {
             Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "found=true" -Encoding utf8
@@ -133,11 +133,11 @@ jobs:
             Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "found=false" -Encoding utf8
           }
 
-      - name: Upload CPUI installer when NSIS was available
+      - name: Upload LinkPilot installer when NSIS was available
         if: steps.installer.outputs.found == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: linkpilot-cpui-installer
+          name: linkpilot-installer
           path: |
             ${{ steps.installer.outputs.path }}
             ${{ steps.installer.outputs.path }}.sha256

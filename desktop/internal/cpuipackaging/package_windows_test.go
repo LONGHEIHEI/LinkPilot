@@ -75,7 +75,7 @@ func newPackageFixture(t *testing.T) packageFixture {
 	contents := map[string][]byte{
 		"ui":      []byte("fixture-linkpilot-ui-binary"),
 		"backend": []byte("fixture-linkpilot-backend-binary"),
-		"helper":  []byte("fixture-linkpilot-cpui-setup-binary"),
+		"helper":  []byte("fixture-linkpilot-setup-binary"),
 		"engine":  []byte("fixture-linkpilot-engine-binary"),
 		"singbox": []byte("fixture-sing-box-binary"),
 		"wintun":  []byte("fixture-wintun-dll"),
@@ -129,7 +129,7 @@ func sha256File(t *testing.T, path string) string {
 
 func readManifest(t *testing.T, outputRoot string) stageManifest {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(outputRoot, "cpui-package-manifest.json"))
+	data, err := os.ReadFile(filepath.Join(outputRoot, "linkpilot-package-manifest.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestCPUIPackageScriptStagingTempDir(t *testing.T) {
 	expectedStaged := map[string]string{
 		"linkpilot-ui.exe":         "ui",
 		"linkpilot-backend.exe":    "backend",
-		"linkpilot-cpui-setup.exe": "helper",
+		"linkpilot-setup.exe":      "helper",
 		"bin/linkpilot-engine.exe": "engine",
 		"bin/sing-box.exe":         "singbox",
 		"bin/wintun.dll":           "wintun",
@@ -170,12 +170,12 @@ func TestCPUIPackageScriptStagingTempDir(t *testing.T) {
 			t.Fatalf("staged file %s has wrong content: %q", rel, got)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(outputRoot, "LinkPilot-CPUI-Setup-"+expectedVersion+".exe")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(outputRoot, "LinkPilot-Setup-"+expectedVersion+".exe")); !os.IsNotExist(err) {
 		t.Fatalf("staging-only run created an installer: %v", err)
 	}
 
 	manifest := readManifest(t, outputRoot)
-	if manifest.SchemaVersion != 1 || manifest.Product != "LinkPilot CPUI" || manifest.Version != expectedVersion || manifest.Arch != "amd64" || manifest.InstallScope != "machine" {
+	if manifest.SchemaVersion != 1 || manifest.Product != "LinkPilot" || manifest.Version != expectedVersion || manifest.Arch != "amd64" || manifest.InstallScope != "machine" {
 		t.Fatalf("unexpected manifest header: %+v", manifest)
 	}
 	if manifest.Installer.Built || manifest.Installer.Reason != "installer_skipped" {
@@ -269,8 +269,11 @@ func TestCPUIPackageScriptStagingTempDir(t *testing.T) {
 			t.Fatalf("digest for %s = %q, want %q", name, digestMap[name], want)
 		}
 	}
-	if _, ok := digestMap["linkpilot-cpui-setup.exe"]; ok {
+	if _, ok := digestMap["linkpilot-setup.exe"]; ok {
 		t.Fatal("setup helper must not be part of the payload digest list")
+	}
+	if _, ok := digestMap["linkpilot-cpui-setup.exe"]; ok {
+		t.Fatal("legacy setup helper must not be part of the payload digest list")
 	}
 }
 
@@ -320,7 +323,7 @@ func TestCPUIPackageScriptMissingMakensis(t *testing.T) {
 	if manifest.Installer.Built || manifest.Installer.Reason != "makensis_not_found" {
 		t.Fatalf("unexpected installer status with missing makensis: %+v", manifest.Installer)
 	}
-	if matches, _ := filepath.Glob(filepath.Join(allowOut, "LinkPilot-CPUI-Setup-*.exe")); len(matches) != 0 {
+	if matches, _ := filepath.Glob(filepath.Join(allowOut, "LinkPilot-Setup-*.exe")); len(matches) != 0 {
 		t.Fatalf("unexpected installer files: %v", matches)
 	}
 

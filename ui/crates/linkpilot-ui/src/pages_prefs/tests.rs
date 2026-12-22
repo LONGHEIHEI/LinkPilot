@@ -154,6 +154,12 @@ fn settings_validator_checks_dns_lists() {
     custom.doh_servers = Some(vec!["https://dns.google/dns-query".into()]);
     assert!(validate_settings_draft(&custom).is_ok());
 
+    let mut doh_policy = valid_settings();
+    doh_policy.dns_policy = "doh".into();
+    assert!(validate_settings_draft(&doh_policy).is_err());
+    doh_policy.doh_servers = Some(vec!["https://dns.google/dns-query".into()]);
+    assert!(validate_settings_draft(&doh_policy).is_ok());
+
     let mut dot_policy = valid_settings();
     dot_policy.dns_policy = "dot".into();
     assert!(validate_settings_draft(&dot_policy).is_err());

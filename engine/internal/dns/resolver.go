@@ -51,6 +51,7 @@ type Result struct {
 
 type Status struct {
 	Policy             string     `json:"policy"`
+	Strict             bool       `json:"strict,omitempty"`
 	LegacyServers      []string   `json:"legacy_servers"`
 	DoHEndpoints       []Endpoint `json:"doh_endpoints,omitempty"`
 	DoTEndpoints       []Endpoint `json:"dot_endpoints,omitempty"`
@@ -102,10 +103,11 @@ type lookup struct {
 }
 
 type Resolver struct {
-	root   context.Context
-	config Config
-	dial   DialFunc
-	now    func() time.Time
+	root        context.Context
+	config      Config
+	dial        DialFunc
+	now         func() time.Time
+	domainRules []parsedDomainRule
 
 	historyMu       sync.Mutex
 	historySequence uint64
@@ -151,11 +153,16 @@ func New(root context.Context, config Config, dial DialFunc) (*Resolver, error) 
 	if err != nil {
 		return nil, err
 	}
+	_, domainRules, err := normalizeDomainRuleConfig(normalized.DomainRules)
+	if err != nil {
+		return nil, err
+	}
 	resolver := &Resolver{
 		root:            root,
 		config:          normalized,
 		dial:            dial,
 		now:             time.Now,
+		domainRules:     domainRules,
 		cache:           make(map[cacheKey]cacheEntry),
 		inflight:        make(map[cacheKey]*lookup),
 		strictFailures:  make(map[string]int),
@@ -275,6 +282,7 @@ func (r *Resolver) Status() Status {
 	r.mu.Unlock()
 	return Status{
 		Policy:             r.config.Policy,
+		Strict:             r.config.Strict,
 		LegacyServers:      append([]string(nil), r.config.LegacyServers...),
 		DoHEndpoints:       ConfigEndpoints(r.config),
 		DoTEndpoints:       ConfigDoTEndpoints(r.config),
@@ -353,6 +361,11 @@ func (r *Resolver) resolveUncached(
 	binding Binding,
 ) (Result, time.Duration, error) {
 	_, wireType, _ := normalizeRecordType(recordType)
+	// Domain-specific rules are evaluated most-specific first and bypass the
+	// global provider/fallback chain so a configured server is authoritative.
+	if rule := r.matchDomainRule(domain); rule != nil {
+		return r.resolveDomainRule(ctx, domain, wireType, binding, rule)
+	}
 	if r.config.Policy == PolicyDoT {
 		result, ttl, err := r.resolveDoT(ctx, domain, wireType, binding, ConfigDoTEndpoints(r.config))
 		if err != nil {
@@ -364,7 +377,8 @@ func (r *Resolver) resolveUncached(
 	}
 	// Network-provided DNS preserves the network's DNS64 prefix on IPv6-only
 	// links. Explicit provider policies retain their encrypted-only semantics.
-	if r.config.Policy == PolicyAuto && binding.SourceIP == "" && len(binding.DNSServers) > 0 {
+	// Strict TUN resolution never binds adapter-provided DNS for Auto.
+	if r.config.Policy == PolicyAuto && !r.config.Strict && binding.SourceIP == "" && len(binding.DNSServers) > 0 {
 		legacyCtx, cancel := context.WithTimeout(ctx, remainingQueryBudget(ctx, r.config.QueryTimeout)/2)
 		result, ttl, err := r.resolveLegacyUsing(legacyCtx, domain, wireType, binding, networkDNSServers(binding))
 		cancel()
@@ -643,11 +657,22 @@ func (r *Resolver) queryUDP(
 	binding Binding,
 	server string,
 ) (Result, time.Duration, error) {
+	return r.queryUDPAt(ctx, domain, recordType, binding, server, "53")
+}
+
+func (r *Resolver) queryUDPAt(
+	ctx context.Context,
+	domain string,
+	recordType uint16,
+	binding Binding,
+	server string,
+	port string,
+) (Result, time.Duration, error) {
 	packet, queryID, err := buildQuery(domain, recordType)
 	if err != nil {
 		return Result{}, 0, err
 	}
-	address := net.JoinHostPort(server, "53")
+	address := net.JoinHostPort(server, port)
 	connection, err := r.dial(ctx, endpointNetwork("udp", server), address, binding)
 	if err != nil {
 		return Result{}, 0, err
@@ -683,11 +708,22 @@ func (r *Resolver) queryTCP(
 	binding Binding,
 	server string,
 ) (Result, time.Duration, error) {
+	return r.queryTCPAt(ctx, domain, recordType, binding, server, "53")
+}
+
+func (r *Resolver) queryTCPAt(
+	ctx context.Context,
+	domain string,
+	recordType uint16,
+	binding Binding,
+	server string,
+	port string,
+) (Result, time.Duration, error) {
 	packet, queryID, err := buildQuery(domain, recordType)
 	if err != nil {
 		return Result{}, 0, err
 	}
-	address := net.JoinHostPort(server, "53")
+	address := net.JoinHostPort(server, port)
 	connection, err := r.dial(ctx, endpointNetwork("tcp", server), address, binding)
 	if err != nil {
 		return Result{}, 0, err
@@ -803,7 +839,7 @@ func (r *Resolver) recordDoHSuccess(binding Binding) {
 func (r *Resolver) recordStrictFailure(binding Binding, failure error) {
 	// An explicitly custom encrypted-only policy must never request a desktop
 	// compatibility restart that silently changes the policy to plaintext.
-	if r.config.Policy == PolicyCustom || r.config.Policy == PolicyDoT {
+	if r.config.Policy == PolicyCustom || r.config.Policy == PolicyDoH || r.config.Policy == PolicyDoT {
 		return
 	}
 	key := bindingKey(binding)

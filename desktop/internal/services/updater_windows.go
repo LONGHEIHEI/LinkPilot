@@ -284,7 +284,7 @@ func validateDownloadedInstallerPathForEdition(installerPath string, edition Edi
 	if err != nil || !info.Mode().IsRegular() ||
 		!installerNamePatternForEdition(edition).MatchString(filepath.Base(absolute)) {
 		if edition == EditionCPUI {
-			return "", fmt.Errorf("下载的安装包不存在或名称无效（CPUI 需要 %s）", cpuiInstallerNameHint)
+			return "", fmt.Errorf("下载的安装包不存在或名称无效（LinkPilot 需要 %s）", cpuiInstallerNameHint)
 		}
 		return "", errors.New("下载的安装包不存在或名称无效")
 	}

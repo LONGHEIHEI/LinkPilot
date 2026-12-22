@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -38,6 +39,8 @@ type Server struct {
 	ctx                       context.Context
 	cancel                    context.CancelFunc
 	listeners                 []net.Listener
+	dnsListener               *dns.Listener
+	dnsEgressAdapter          string
 	endpoints                 Endpoints
 	running                   bool
 	wg                        sync.WaitGroup
@@ -164,6 +167,14 @@ func (s *Server) Start() (Endpoints, error) {
 	}
 	resolver.SetFallbackHandler(s.dnsFallbackHandler)
 	s.resolver = resolver
+	s.dnsEgressAdapter = s.config.DNSEgressAdapter
+	dnsListener, err := dns.StartListener(s.ctx, s.resolveWireDNS)
+	if err != nil {
+		s.cancel()
+		s.resolver = nil
+		return Endpoints{}, err
+	}
+	s.dnsListener = dnsListener
 	s.cdn = newSteamCDN(s.ctx, s.config.SteamCDNEnabled)
 	s.wg.Add(1)
 	go func(ctx context.Context) { defer s.wg.Done(); s.scheduler.latency.run(ctx, s.scheduler) }(s.ctx)
@@ -177,6 +188,7 @@ func (s *Server) Start() (Endpoints, error) {
 	}
 	socks, err := s.listenTCP("tcp4", listenAddress(s.config.ListenHost, s.config.SOCKSPort))
 	if err != nil {
+		_ = s.closeDNSListener()
 		s.cancel()
 		s.resolver = nil
 		return Endpoints{}, fmt.Errorf("listen SOCKS: %w", err)
@@ -184,6 +196,7 @@ func (s *Server) Start() (Endpoints, error) {
 	httpListener, err := s.listenTCP("tcp4", listenAddress(s.config.ListenHost, s.config.HTTPPort))
 	if err != nil {
 		_ = socks.Close()
+		_ = s.closeDNSListener()
 		s.cancel()
 		s.resolver = nil
 		return Endpoints{}, fmt.Errorf("listen HTTP: %w", err)
@@ -192,6 +205,7 @@ func (s *Server) Start() (Endpoints, error) {
 	s.endpoints = Endpoints{
 		SOCKS: socks.Addr().String(),
 		HTTP:  httpListener.Addr().String(),
+		DNS:   dnsListener.Addr(),
 	}
 	s.running = true
 	s.wg.Add(2)
@@ -215,6 +229,7 @@ func (s *Server) startChannelListeners() (Endpoints, error) {
 			for _, opened := range listeners {
 				_ = opened.Close()
 			}
+			_ = s.closeDNSListener()
 			s.cancel()
 			s.resolver = nil
 			return Endpoints{}, fmt.Errorf("listen channel %q: %w", channel.Name, err)
@@ -223,7 +238,7 @@ func (s *Server) startChannelListeners() (Endpoints, error) {
 		endpoints[channel.Name] = listener.Addr().String()
 	}
 	s.listeners = listeners
-	s.endpoints = Endpoints{Channels: endpoints}
+	s.endpoints = Endpoints{Channels: endpoints, DNS: s.dnsListener.Addr()}
 	s.running = true
 	for index, listener := range listeners {
 		channel := s.config.Channels[index].Name
@@ -245,11 +260,18 @@ func (s *Server) Stop(ctx context.Context) error {
 	}
 	listeners := append([]net.Listener(nil), s.listeners...)
 	s.listeners = nil
+	dnsListener := s.dnsListener
+	s.dnsListener = nil
 	s.mu.Unlock()
 
 	var closeErrors []error
 	for _, listener := range listeners {
 		if err := listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			closeErrors = append(closeErrors, err)
+		}
+	}
+	if dnsListener != nil {
+		if err := dnsListener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 			closeErrors = append(closeErrors, err)
 		}
 	}
@@ -448,6 +470,91 @@ func (s *Server) dnsResolverAdapter(adapterName string) (*dns.Resolver, *Adapter
 		return nil, nil, fmt.Errorf("unknown adapter %q", adapterName)
 	}
 	return resolver, selected, nil
+}
+
+// closeDNSListener is called only while s.mu is held.
+func (s *Server) closeDNSListener() error {
+	listener := s.dnsListener
+	s.dnsListener = nil
+	if listener == nil {
+		return nil
+	}
+	return listener.Close()
+}
+
+// SetDNSEgressAdapter updates which physical adapter answers system DNS
+// queries routed through the engine loopback listener. TUN startup calls this
+// again after egress probe fallback so the listener binds the verified adapter.
+func (s *Server) SetDNSEgressAdapter(name string) error {
+	name = strings.TrimSpace(name)
+	if name != "" {
+		known := false
+		for _, adapter := range s.config.Adapters {
+			if adapter.Name == name {
+				known = true
+				break
+			}
+		}
+		if !known {
+			return fmt.Errorf("unknown DNS egress adapter %q", name)
+		}
+	}
+	s.mu.Lock()
+	s.dnsEgressAdapter = name
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Server) dnsListenerBinding(egressAdapter string) (dns.Binding, error) {
+	adapters := s.scheduler.snapshot().Adapters
+	selectAdapter := func(name string) *Adapter {
+		for index := range adapters {
+			if adapters[index].Name == name {
+				adapter := adapters[index]
+				return &adapter
+			}
+		}
+		for index := range s.config.Adapters {
+			if s.config.Adapters[index].Name == name {
+				adapter := s.config.Adapters[index]
+				return &adapter
+			}
+		}
+		return nil
+	}
+	if egressAdapter != "" {
+		if adapter := selectAdapter(egressAdapter); adapter != nil {
+			return adapterDNSBinding(*adapter), nil
+		}
+		return dns.Binding{}, fmt.Errorf("unknown DNS egress adapter %q", egressAdapter)
+	}
+	if len(adapters) > 0 {
+		return adapterDNSBinding(adapters[0]), nil
+	}
+	if len(s.config.Adapters) > 0 {
+		return adapterDNSBinding(s.config.Adapters[0]), nil
+	}
+	return dns.Binding{}, fmt.Errorf("no adapter is available for DNS resolution")
+}
+
+func (s *Server) resolveWireDNS(ctx context.Context, domain string, recordType dns.RecordType) (dns.Result, error) {
+	s.mu.RLock()
+	resolver := s.resolver
+	running := s.running
+	egressAdapter := s.dnsEgressAdapter
+	s.mu.RUnlock()
+	if resolver == nil || !running {
+		return dns.Result{}, fmt.Errorf("proxy engine is not running")
+	}
+	binding, err := s.dnsListenerBinding(egressAdapter)
+	if err != nil {
+		return dns.Result{}, err
+	}
+	return resolver.Resolve(ctx, dns.Query{
+		Domain:     domain,
+		RecordType: recordType,
+		Binding:    binding,
+	})
 }
 
 func (s *Server) SetDNSFallbackHandler(handler func(dns.FallbackEvent)) {

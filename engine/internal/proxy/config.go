@@ -46,6 +46,7 @@ type Config struct {
 	Channels              []Channel              `json:"channels,omitempty"`
 	ConnectTimeout        time.Duration          `json:"-"`
 	DNS                   dns.Config             `json:"-"`
+	DNSEgressAdapter      string                 `json:"dns_egress_adapter,omitempty"`
 	DomainIsolation       *bool                  `json:"domain_isolation,omitempty"`
 	DomainIsolationExpiry *bool                  `json:"domain_isolation_expiry,omitempty"`
 	DomainQuarantines     []DomainQuarantineSeed `json:"domain_quarantines,omitempty"`
@@ -61,6 +62,7 @@ type Endpoints struct {
 	SOCKS    string            `json:"socks,omitempty"`
 	HTTP     string            `json:"http,omitempty"`
 	Channels map[string]string `json:"channels,omitempty"`
+	DNS      string            `json:"dns,omitempty"`
 }
 
 func normalizeConfig(config Config) (Config, error) {
@@ -180,6 +182,12 @@ func normalizeConfig(config Config) (Config, error) {
 		adapters = append(adapters, adapter)
 	}
 	config.Adapters = adapters
+	config.DNSEgressAdapter = strings.TrimSpace(config.DNSEgressAdapter)
+	if config.DNSEgressAdapter != "" {
+		if _, exists := seenNames[config.DNSEgressAdapter]; !exists {
+			return Config{}, fmt.Errorf("DNS egress adapter %q is not configured", config.DNSEgressAdapter)
+		}
+	}
 	if err := normalizeChannels(&config); err != nil {
 		return Config{}, err
 	}

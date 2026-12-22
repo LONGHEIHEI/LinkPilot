@@ -167,7 +167,7 @@ func failureAttribution(policy string) (string, string) {
 		return "doh", "DNSPod DoH"
 	case PolicyGoogle:
 		return "doh", "Google DoH"
-	case PolicyCustom:
+	case PolicyCustom, PolicyDoH:
 		return "doh", "Custom DoH"
 	case PolicyDoT:
 		return "dot", "DoT"

@@ -171,12 +171,12 @@ func orderTUNDNSPool(adapter AdapterView, config tunDNSConfiguration, encrypted 
 			}
 		}
 	}
-	if config.Policy == "auto" && adapter.Address == "" && len(adapter.DNSServers) > 0 {
+	if !config.Strict && config.Policy == "auto" && adapter.Address == "" && len(adapter.DNSServers) > 0 {
 		appendLegacy(adapter.DNSServers)
 	}
 	result = append(result, encrypted...)
 	if config.Policy == "auto" || config.Policy == "off" {
-		if adapter.Address != "" || config.Policy == "off" {
+		if !config.Strict && (adapter.Address != "" || config.Policy == "off") {
 			appendLegacy(adapter.DNSServers)
 		}
 		appendLegacy(config.LegacyServers)

@@ -199,6 +199,11 @@ fn overview_wires_preserved_controls_and_actions() {
     assert!(!overview.contains("系统代理模式"));
     assert!(!overview.contains("ui.select(&mut start_mode"));
     assert!(overview.contains(".segmented(&mut start_mode)"));
+    assert!(overview.contains(".aria_label(mode_label)"));
+    assert!(!overview.contains("field_label(ui, mode_label)"));
+    let overview_normalized = overview.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(overview_normalized
+        .contains(".segmented(&mut start_mode) .w_fill() .aria_label(mode_label)"));
     assert!(overview.contains("tr(lang, \"TUN 模式\", \"TUN mode\")"));
     assert!(overview.contains("if mode_changed {"));
     assert!(overview.contains("self.engine_start_mode_draft = Some(start_mode.to_string());"));
@@ -207,19 +212,35 @@ fn overview_wires_preserved_controls_and_actions() {
     assert!(overview.contains("ui.open_dialog(\"confirm-engine-stop\")"));
     assert!(overview.contains("alert_dialog("));
     assert!(overview.contains("self.start_op(OpTag::EngineStop);"));
-    // Engine controls stay compact icon buttons, slightly wider than square.
+    // Engine controls stay compact icon buttons that fill the tag row width.
     assert!(!overview.contains(".icon_only()"));
-    assert_eq!(overview.matches(".button(\"\")").count(), 4);
-    assert_eq!(
-        overview.matches(".w(OVERVIEW_ENGINE_BUTTON_WIDTH)").count(),
-        4
-    );
-    assert!(crate::design::OVERVIEW_ENGINE_BUTTON_WIDTH > crate::design::CONTROL_HEIGHT);
-    assert!(crate::design::OVERVIEW_ENGINE_BUTTON_WIDTH <= 48.0);
+    assert!(!overview.contains("OVERVIEW_ENGINE_BUTTON_WIDTH"));
+    assert_eq!(overview.matches("overview_engine_icon_button(").count(), 4);
+    assert!(overview_normalized.contains("ui.row().w_fill().gap(8).items_center().children(|ui| {"));
     for label in ["start_label", "stop_label", "restart_label"] {
-        assert!(overview.contains(&format!(".tooltip({label})")));
-        assert!(overview.contains(&format!(".aria_label({label})")));
+        assert!(overview.contains(label));
     }
+    let helper = src
+        .split("fn overview_engine_icon_button(")
+        .nth(1)
+        .expect("engine icon button helper exists")
+        .split("\nfn ")
+        .next()
+        .expect("helper ends at next function");
+    assert!(helper.contains("ui.stack()"));
+    assert!(helper.contains(".w_fill()"));
+    assert!(helper.contains(".justify_center()"));
+    assert!(helper.contains(".items_center()"));
+    assert!(helper.contains(".button(\"\")"));
+    assert!(helper.contains(".variant(variant)"));
+    assert!(helper.contains(".tooltip(label)"));
+    assert!(helper.contains(".aria_label(label)"));
+    assert!(helper.contains(".disabled(disabled)"));
+    assert!(helper.contains("ui.icon(icon)"));
+    assert!(helper.contains("ui.spinner()"));
+    assert!(helper.contains(".text_color(foreground)"));
+    assert!(helper.contains(".opacity(opacity)"));
+    assert!(!helper.contains(".loading("));
     assert!(overview.contains("tr(lang, \"重启引擎\", \"Restart engine\")"));
     assert!(overview.contains("matches!(phase.as_str(), \"running\" | \"degraded\")"));
     assert!(overview.contains("self.engine_busy"));
@@ -228,7 +249,6 @@ fn overview_wires_preserved_controls_and_actions() {
     assert!(overview.contains("EngineBusy::Restart"));
     // Scheduling strategy, weighted toggle and adapter rows.
     assert!(overview.contains("tr(lang, \"负载均衡策略\", \"Scheduling strategy\")"));
-    let overview_normalized = overview.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(overview_normalized
         .contains(".select(&mut strategy_index, &strategy_options) .w(200) .tooltip(tr("));
     assert!(overview.contains(".changed()"));
@@ -537,12 +557,16 @@ fn overview_hero_stacks_mode_tags_above_buttons_left_and_speed_right() {
     assert!(hero_normalized
         .contains(".w_fill() .items_center() .justify_between() .gap(24) .flex_wrap()"));
     assert!(!hero.contains("ui.select(&mut start_mode"));
-    let label = hero
-        .find("tr(lang, \"启动模式\", \"Start mode\")")
-        .expect("start mode label");
+    assert!(!hero.contains("field_label(ui, mode_label)"));
+    let left_column = hero
+        .find("ui.column().gap(10).children(|ui| {")
+        .expect("left engine column");
     let segmented = hero
         .find(".segmented(&mut start_mode)")
         .expect("start mode tag group");
+    let button_row = hero
+        .find("ui.row().w_fill().gap(8).items_center().children(|ui| {")
+        .expect("filled engine button row");
     let start = hero
         .find("tr(lang, \"启动引擎\", \"Start engine\")")
         .expect("start engine button");
@@ -558,9 +582,30 @@ fn overview_hero_stacks_mode_tags_above_buttons_left_and_speed_right() {
     let speed = hero
         .find("overview_speed_strip(ui, lang, &speed)")
         .expect("speed strip");
-    assert!(label < segmented && segmented < start && start < stop && stop < restart);
-    let mode_row = &hero[segmented..start];
-    assert!(mode_row.contains("ui.row().gap(8).items_center().flex_wrap()"));
+    assert!(
+        left_column < segmented
+            && segmented < button_row
+            && button_row < start
+            && start < stop
+            && stop < restart
+    );
+    let tags = &hero[segmented..button_row];
+    let tags_normalized = tags.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        tags_normalized.contains(".segmented(&mut start_mode) .w_fill() .aria_label(mode_label)")
+    );
+    assert!(tags.contains("self.engine_start_mode_draft = Some(start_mode.to_string());"));
+    let buttons_normalized = hero[button_row..right_column]
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(buttons_normalized.contains("ui.row().w_fill().gap(8).items_center().children(|ui| {"));
+    assert_eq!(
+        buttons_normalized
+            .matches("overview_engine_icon_button(")
+            .count(),
+        4
+    );
     assert!(restart < right_column && right_column < speed);
 }
 

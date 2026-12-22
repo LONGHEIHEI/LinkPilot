@@ -1,6 +1,6 @@
 //! Overview engine/speed helpers and Overview page renderer.
 
-use cpui::{Color, IconName, Theme, Tone, Ui};
+use cpui::{ButtonVariant, Color, IconName, Style, Theme, Tone, Ui};
 use linkpilot_ipc::{AdapterView, EngineSnapshot};
 
 use super::STRATEGIES;
@@ -151,6 +151,52 @@ fn overview_speed_strip(ui: &mut Ui<'_>, lang: Lang, speed: &OverviewSpeedDispla
                 up_color,
             );
         });
+}
+
+fn overview_engine_icon_button(
+    ui: &mut Ui<'_>,
+    icon: IconName,
+    label: &str,
+    variant: ButtonVariant,
+    loading: bool,
+    disabled: bool,
+) -> bool {
+    let theme = ui.theme();
+    let foreground = match variant {
+        ButtonVariant::Primary => theme.accent_foreground,
+        ButtonVariant::Danger => theme.danger_foreground,
+        ButtonVariant::Secondary => theme.secondary_foreground,
+        ButtonVariant::Outline | ButtonVariant::Ghost | ButtonVariant::Link => theme.foreground,
+    };
+    let opacity = if disabled && !loading {
+        theme.disabled_opacity
+    } else {
+        1.0
+    };
+    ui.stack()
+        .w_fill()
+        .justify_center()
+        .items_center()
+        .children(|ui| {
+            let clicked = ui
+                .button("")
+                .w_fill()
+                .variant(variant)
+                .tooltip(label)
+                .aria_label(label)
+                .disabled(disabled)
+                .clicked();
+            ui.container(Style::default().opacity(opacity))
+                .text_color(foreground)
+                .children(|ui| {
+                    if loading {
+                        ui.spinner();
+                    } else {
+                        ui.icon(icon);
+                    }
+                });
+            clicked
+        })
 }
 
 fn push_unique_address(target: &mut Vec<String>, value: &str) {
@@ -305,36 +351,35 @@ impl UiApp {
                                 &mode,
                                 self.engine_start_mode_draft.as_deref(),
                             );
-                            ui.row().items_center().gap(8).flex_wrap().children(|ui| {
-                                let mode_label = tr(lang, "启动模式", "Start mode");
-                                field_label(ui, mode_label);
-                                let mode_changed = ui
-                                    .segmented(&mut start_mode)
-                                    .aria_label(mode_label)
-                                    .children(|group| {
-                                        group.item("tun", tr(lang, "TUN 模式", "TUN mode"));
-                                        group.item("proxy", tr(lang, "系统代理", "System Proxy"));
-                                    });
-                                if mode_changed {
-                                    self.engine_start_mode_draft = Some(start_mode.to_string());
-                                }
-                            });
-                            // CPUI icon-only buttons lock their width to the control height, so
-                            // empty visible text plus a fixed width keeps these compact icon
-                            // buttons slightly wider while aria_label keeps their names.
-                            ui.row().gap(8).items_center().flex_wrap().children(|ui| {
+                            let mode_label = tr(lang, "启动模式", "Start mode");
+                            let mode_changed = ui
+                                .segmented(&mut start_mode)
+                                .w_fill()
+                                .aria_label(mode_label)
+                                .children(|group| {
+                                    group.item("tun", tr(lang, "TUN 模式", "TUN mode"));
+                                    group.item("proxy", tr(lang, "系统代理", "System Proxy"));
+                                });
+                            if mode_changed {
+                                self.engine_start_mode_draft = Some(start_mode.to_string());
+                            }
+                            // Both the tag row and the button row fill the left column, whose
+                            // width adapts to the wider of their contents. Filling the tags too
+                            // keeps their track edge aligned with the three equal buttons and
+                            // their gaps. Each button keeps its full-width empty label while the
+                            // icon is centered in a non-interactive stack overlay, because CPUI
+                            // icon-only buttons lock their width to the control height and a
+                            // button's leading icon slot shifts off-center in an empty button.
+                            ui.row().w_fill().gap(8).items_center().children(|ui| {
                                 let start_label = tr(lang, "启动引擎", "Start engine");
-                                if ui
-                                    .button("")
-                                    .w(OVERVIEW_ENGINE_BUTTON_WIDTH)
-                                    .primary()
-                                    .icon(IconName::Play)
-                                    .tooltip(start_label)
-                                    .aria_label(start_label)
-                                    .loading(engine_busy == Some(EngineBusy::Start))
-                                    .disabled(busy)
-                                    .clicked()
-                                {
+                                if overview_engine_icon_button(
+                                    ui,
+                                    IconName::Play,
+                                    start_label,
+                                    ButtonVariant::Primary,
+                                    engine_busy == Some(EngineBusy::Start),
+                                    busy,
+                                ) {
                                     self.start_op(OpTag::EngineStart {
                                         mode: Some(start_mode.to_string()),
                                     });
@@ -342,41 +387,39 @@ impl UiApp {
                                 let stop_label = tr(lang, "停止引擎", "Stop engine");
                                 let stop_clicked = if phase != "running" || busy {
                                     ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                                        ui.button("")
-                                            .w(OVERVIEW_ENGINE_BUTTON_WIDTH)
-                                            .primary()
-                                            .icon(IconName::Stop)
-                                            .tooltip(stop_label)
-                                            .aria_label(stop_label)
-                                            .loading(engine_busy == Some(EngineBusy::Stop))
-                                            .disabled(true)
-                                            .clicked()
+                                        overview_engine_icon_button(
+                                            ui,
+                                            IconName::Stop,
+                                            stop_label,
+                                            ButtonVariant::Primary,
+                                            engine_busy == Some(EngineBusy::Stop),
+                                            true,
+                                        )
                                     })
                                 } else {
                                     ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
-                                        ui.button("")
-                                            .w(OVERVIEW_ENGINE_BUTTON_WIDTH)
-                                            .danger()
-                                            .icon(IconName::Stop)
-                                            .tooltip(stop_label)
-                                            .aria_label(stop_label)
-                                            .clicked()
+                                        overview_engine_icon_button(
+                                            ui,
+                                            IconName::Stop,
+                                            stop_label,
+                                            ButtonVariant::Danger,
+                                            false,
+                                            false,
+                                        )
                                     })
                                 };
                                 if stop_clicked {
                                     ui.open_dialog("confirm-engine-stop");
                                 }
                                 let restart_label = tr(lang, "重启引擎", "Restart engine");
-                                if ui
-                                    .button("")
-                                    .w(OVERVIEW_ENGINE_BUTTON_WIDTH)
-                                    .icon(IconName::RotateCcw)
-                                    .tooltip(restart_label)
-                                    .aria_label(restart_label)
-                                    .loading(engine_busy == Some(EngineBusy::Restart))
-                                    .disabled(!restart_available)
-                                    .clicked()
-                                {
+                                if overview_engine_icon_button(
+                                    ui,
+                                    IconName::RotateCcw,
+                                    restart_label,
+                                    ButtonVariant::Secondary,
+                                    engine_busy == Some(EngineBusy::Restart),
+                                    !restart_available,
+                                ) {
                                     self.start_op(OpTag::EngineRestart);
                                 }
                             });

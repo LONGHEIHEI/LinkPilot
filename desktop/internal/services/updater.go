@@ -45,12 +45,12 @@ const (
 	updateMetadataTimeout          = 10 * time.Second
 	installerDownloadTimeout       = 15 * time.Minute
 	installerIdleTimeout           = 30 * time.Second
-	cpuiInstallerNamePrefix        = "LinkPilot-CPUI-Setup-"
-	cpuiInstallerNameHint          = "LinkPilot-CPUI-Setup-<version>.exe"
+	cpuiInstallerNamePrefix        = "LinkPilot-Setup-"
+	cpuiInstallerNameHint          = "LinkPilot-Setup-<version>.exe"
 	wailsInstallerNamePrefix       = "LinkPilot_Setup_"
 	wailsInstallerNameDisplay      = "LinkPilot_Setup_<version>.exe"
 	defaultInstallerPatternLiteral = `(?i)^LinkPilot_Setup_[A-Za-z0-9][A-Za-z0-9._+\-]*\.exe$`
-	cpuiInstallerPatternLiteral    = `(?i)^LinkPilot-CPUI-Setup-[A-Za-z0-9][A-Za-z0-9._+\-]*\.exe$`
+	cpuiInstallerPatternLiteral    = `(?i)^LinkPilot-Setup-[A-Za-z0-9][A-Za-z0-9._+\-]*\.exe$`
 )
 
 var (
@@ -341,7 +341,7 @@ func releaseFromManifestForEdition(manifest updateManifest, edition Edition) (Re
 	if manifest.Installer.Name != expectedName ||
 		!installerNamePatternForEdition(edition).MatchString(manifest.Installer.Name) {
 		if edition == EditionCPUI {
-			return ReleaseInfo{}, fmt.Errorf("manifest 安装包名称与版本不一致（CPUI 需要 %s）", expectedName)
+			return ReleaseInfo{}, fmt.Errorf("manifest 安装包名称与版本不一致（LinkPilot 需要 %s）", expectedName)
 		}
 		return ReleaseInfo{}, errors.New("manifest 安装包名称与版本不一致")
 	}
@@ -708,7 +708,7 @@ func validateReleaseInfoForEdition(release ReleaseInfo, edition Edition) error {
 	if release.InstallerName != expectedName ||
 		!installerNamePatternForEdition(edition).MatchString(release.InstallerName) {
 		if edition == EditionCPUI {
-			return fmt.Errorf("安装包名称与更新版本不一致（CPUI 需要 %s）", expectedName)
+			return fmt.Errorf("安装包名称与更新版本不一致（LinkPilot 需要 %s）", expectedName)
 		}
 		return errors.New("安装包名称与更新版本不一致")
 	}
