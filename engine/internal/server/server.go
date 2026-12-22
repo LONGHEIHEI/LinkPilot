@@ -233,6 +233,8 @@ func (s *Server) handle(ctx context.Context, line []byte) (protocol.Response, bo
 		return s.deactivateTun(ctx, request.ID), false
 	case api.MethodDNSResolve:
 		return s.resolveDNS(ctx, request), false
+	case api.MethodDNSTestResolve:
+		return s.testResolveDNS(ctx, request), false
 	case api.MethodDNSStatus:
 		return s.dnsStatus(request.ID), false
 	case api.MethodDNSClearCache:
@@ -576,6 +578,59 @@ func (s *Server) resolveDNS(ctx context.Context, request protocol.Request) proto
 		)
 	}
 	return protocol.Result(request.ID, result)
+}
+
+func (s *Server) testResolveDNS(ctx context.Context, request protocol.Request) protocol.Response {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	if s.proxy == nil || !s.proxy.Running() {
+		return protocol.Failure(request.ID, "invalid_state", "proxy engine is not running", nil)
+	}
+	var params api.DNSTestResolveParams
+	if len(request.Params) > 0 {
+		if err := json.Unmarshal(request.Params, &params); err != nil {
+			return protocol.Failure(request.ID, "invalid_params", "DNS test params are not valid JSON", nil)
+		}
+	}
+	params.Domain = strings.TrimSpace(params.Domain)
+	if params.Domain == "" {
+		return protocol.Failure(request.ID, "invalid_params", "domain is required", nil)
+	}
+	timeoutMS := params.TimeoutMS
+	if timeoutMS <= 0 {
+		timeoutMS = 8000
+	}
+	timeoutMS = min(timeoutMS, 30000)
+	lookupCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMS)*time.Millisecond)
+	defer cancel()
+	outcome, err := s.proxy.TestResolveDNS(lookupCtx, params.Domain, params.RecordType)
+	if err != nil {
+		return protocol.Failure(
+			request.ID,
+			"dns_failed",
+			"DNS test resolution failed",
+			map[string]any{"message": err.Error()},
+		)
+	}
+	return protocol.Result(request.ID, api.DNSTestResolveResult{
+		Success:    outcome.Success,
+		Error:      outcome.Error,
+		Domain:     outcome.Domain,
+		RecordType: outcome.RecordType,
+		Address:    outcome.Address,
+		Addresses:  outcome.Addresses,
+		Policy:     outcome.Policy,
+		Adapter:    outcome.Adapter,
+		Transport:  outcome.Transport,
+		Provider:   outcome.Provider,
+		Server:     outcome.Server,
+		DoHPath:    outcome.DoHPath,
+		Cached:     outcome.Cached,
+		DurationMS: outcome.DurationMS,
+		ExpiresAt:  outcome.ExpiresAt,
+		Recorded:   outcome.Recorded,
+		RecordID:   outcome.RecordID,
+	})
 }
 
 func (s *Server) dnsDoHRelay(request protocol.Request) protocol.Response {

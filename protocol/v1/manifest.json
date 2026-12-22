@@ -85,6 +85,12 @@
       "cancellation": "caller_deadline_and_host_context"
     },
     {
+      "name": "dns.testResolve",
+      "idempotency": "read_only_probe_records_history",
+      "privilege": "none",
+      "cancellation": "caller_deadline_and_host_context"
+    },
+    {
       "name": "dns.status",
       "idempotency": "read_only",
       "privilege": "none",

@@ -76,6 +76,7 @@ impl UiApp {
             adapters_err: None,
             connections_ui: ConnectionsUi::default(),
             dns_records_ui: DnsRecordsUi::default(),
+            dns_test_ui: DnsTestUi::default(),
             blocked: None,
             blocked_err: None,
             blocked_filter: String::new(),
@@ -191,6 +192,7 @@ impl UiApp {
         self.adapters_err = None;
         self.connections_ui = ConnectionsUi::default();
         self.dns_records_ui = DnsRecordsUi::default();
+        self.dns_test_ui = DnsTestUi::default();
         self.blocked = None;
         self.blocked_err = None;
         self.routing_ui = RoutingUi::default();
@@ -341,6 +343,7 @@ impl UiApp {
             }
             Page::Dns => {
                 self.start_load(LoadKind::Settings);
+                self.start_load(LoadKind::Engine);
                 self.start_load(LoadKind::Adapters);
                 self.dns_records_on_page_enter();
             }

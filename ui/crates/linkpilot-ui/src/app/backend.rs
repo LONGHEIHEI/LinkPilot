@@ -291,6 +291,7 @@ pub(crate) fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcEr
         OpTag::WfpRepair => client.wfp_repair(),
         OpTag::DnsClearCache => client.dns_clear_cache(),
         OpTag::DnsClearRecords => enc("dns.clearRecords", client.dns_clear_records()),
+        OpTag::DnsTestResolve { domain } => enc("dns.testResolve", client.dns_test_resolve(domain)),
         OpTag::AppearanceUpdate { payload } => {
             enc("appearance.update", client.appearance_update(payload))
         }

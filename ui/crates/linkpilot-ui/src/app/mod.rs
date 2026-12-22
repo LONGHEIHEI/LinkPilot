@@ -34,9 +34,9 @@ use cpui::{
 use cpui_desktop::{Acquired, SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu};
 use linkpilot_ipc::{
     AdapterView, AppSettings, AppearanceDocument, AutostartStatus, BackendClient, BackendConfig,
-    BackendEvent, BlockedDomainSnapshot, DNSClearRecordsResult, DNSRecordsSnapshot, EngineSnapshot,
-    EventNotification, HandshakeResult, IpcError, Outbound, RoutingRule, RoutingSnapshot,
-    SettingsSnapshot, SystemAbout, WriteQueue,
+    BackendEvent, BlockedDomainSnapshot, DNSClearRecordsResult, DNSRecordsSnapshot,
+    DNSTestResolveResult, EngineSnapshot, EventNotification, HandshakeResult, IpcError, Outbound,
+    RoutingRule, RoutingSnapshot, SettingsSnapshot, SystemAbout, WriteQueue,
 };
 use serde::Serialize;
 use serde_json::{json, Value};

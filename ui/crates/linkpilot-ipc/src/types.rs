@@ -402,6 +402,35 @@ pub struct DNSClearRecordsResult {
     pub cleared_records: i32,
 }
 
+/// `dns.testResolve` result. Resolution failures are in-band with
+/// `success=false`; a stopped engine is reported through `engine_running=false`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+pub struct DNSTestResolveResult {
+    pub engine_running: bool,
+    pub phase: String,
+    pub mode: String,
+    pub success: bool,
+    pub error: String,
+    pub domain: String,
+    pub record_type: String,
+    pub address: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub addresses: Vec<String>,
+    pub policy: String,
+    pub adapter: String,
+    pub transport: String,
+    pub provider: String,
+    pub server: String,
+    pub doh_path: String,
+    pub cached: bool,
+    pub duration_ms: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+    pub recorded: bool,
+    pub record_id: u64,
+}
+
 /// Phase 1 method names (additive to the Phase 0 read-only surface).
 /// Kept in sync with `phase1Handlers` in `desktop/internal/headless/handlers.go`.
 pub const PHASE1_METHODS: &[&str] = &[
@@ -456,6 +485,7 @@ pub const PHASE1_METHODS: &[&str] = &[
     "dns.clearCache",
     "dns.clearRecords",
     "dns.records",
+    "dns.testResolve",
     "wfp.repair",
     "appearance.snapshot",
     "appearance.update",

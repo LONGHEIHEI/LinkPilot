@@ -225,6 +225,7 @@ pub(crate) struct UiApp {
     pub(crate) adapters_err: Option<String>,
     pub(crate) connections_ui: ConnectionsUi,
     pub(crate) dns_records_ui: DnsRecordsUi,
+    pub(crate) dns_test_ui: DnsTestUi,
     pub(crate) blocked: Option<BlockedDomainSnapshot>,
     pub(crate) blocked_err: Option<String>,
     pub(crate) blocked_filter: String,

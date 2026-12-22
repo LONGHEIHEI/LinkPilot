@@ -111,6 +111,39 @@ impl UiApp {
         self.start_op(OpTag::DnsClearRecords);
     }
 
+    /// Starts one resolver test lookup with the same client-side domain
+    /// validation the IPC client enforces.
+    pub(crate) fn start_dns_test_resolve(&mut self) {
+        if self.dns_test_ui.loading {
+            return;
+        }
+        let domain = self.dns_test_ui.domain.trim().to_string();
+        if domain.is_empty() {
+            self.dns_test_ui.result = None;
+            self.dns_test_ui.error = tr(
+                self.lang,
+                "请输入要测试解析的域名",
+                "Enter a domain to test",
+            )
+            .to_string();
+            return;
+        }
+        if domain.len() > 253 || domain.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            self.dns_test_ui.result = None;
+            self.dns_test_ui.error =
+                tr(self.lang, "域名格式无效", "Invalid domain name").to_string();
+            return;
+        }
+        self.dns_test_ui.error.clear();
+        if !self.connected() {
+            return;
+        }
+        self.dns_test_ui.loading = true;
+        self.dns_test_ui.result = None;
+        self.dns_test_ui.error.clear();
+        self.start_op(OpTag::DnsTestResolve { domain });
+    }
+
     pub(crate) fn connections_sort_by(&mut self, key: ConnectionSortKey) {
         let default_ascending = match key {
             ConnectionSortKey::Process => true,

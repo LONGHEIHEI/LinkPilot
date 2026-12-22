@@ -55,7 +55,7 @@ func (r *Resolver) ClearRecords() int {
 	return cleared
 }
 
-func (r *Resolver) recordResolution(record Record) {
+func (r *Resolver) recordResolution(record Record) Record {
 	record.ID = 0
 	record.Domain = strings.TrimSpace(record.Domain)
 	record.Addresses = append([]string(nil), record.Addresses...)
@@ -78,6 +78,7 @@ func (r *Resolver) recordResolution(record Record) {
 		r.history = r.history[:len(r.history)-drop]
 	}
 	r.history = append(r.history, record)
+	return record
 }
 
 func durationMilliseconds(started time.Time) float64 {

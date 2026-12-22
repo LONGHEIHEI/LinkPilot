@@ -627,6 +627,89 @@ fn dns_records_reply_poll_and_clear_state() {
 }
 
 #[test]
+fn dns_test_resolve_state_validation_and_reply() {
+    let mut app = UiApp::new(None, None);
+    assert_eq!(app.dns_test_ui.domain, "example.com");
+    app.dns_test_ui.domain.clear();
+    app.start_dns_test_resolve();
+    assert!(!app.dns_test_ui.loading);
+    assert!(!app.dns_test_ui.error.is_empty());
+
+    app.dns_test_ui.domain = "bad domain".into();
+    app.start_dns_test_resolve();
+    assert!(!app.dns_test_ui.loading);
+    assert!(!app.dns_test_ui.error.is_empty());
+
+    app.dns_test_ui.domain = "example.com".into();
+    app.start_dns_test_resolve();
+    assert!(!app.dns_test_ui.loading);
+    assert!(app.dns_test_ui.error.is_empty());
+    app.dns_test_ui.loading = true;
+    app.page = Page::Dns;
+    app.inflight.insert(LoadKind::DnsRecords);
+    app.handle_done(
+        OpTag::DnsTestResolve {
+            domain: "example.com".into(),
+        },
+        Ok(json!({
+            "engine_running": true,
+            "phase": "running",
+            "mode": "proxy",
+            "success": true,
+            "domain": "example.com",
+            "record_type": "A",
+            "address": "203.0.113.7",
+            "addresses": ["203.0.113.7"],
+            "policy": "auto",
+            "adapter": "Ethernet",
+            "transport": "doh",
+            "provider": "AliDNS DoH",
+            "server": "dns.alidns.com@223.5.5.5:443",
+            "cached": true,
+            "duration_ms": 12.5,
+            "recorded": true,
+            "record_id": 4
+        })),
+    );
+    assert!(!app.dns_test_ui.loading);
+    assert!(app.dns_test_ui.error.is_empty());
+    let result = app.dns_test_ui.result.clone().expect("test result");
+    assert!(result.engine_running && result.success && result.recorded);
+    assert_eq!(result.address, "203.0.113.7");
+    assert_eq!(result.record_id, 4);
+    assert!(app.dns_records_ui.discard_next_reply);
+
+    app.dns_records_ui.discard_next_reply = false;
+    app.dns_test_ui.loading = true;
+    app.handle_done(
+        OpTag::DnsTestResolve {
+            domain: "example.com".into(),
+        },
+        Err(IpcError::Protocol("boom".into())),
+    );
+    assert!(!app.dns_test_ui.loading);
+    assert!(app.dns_test_ui.result.is_none());
+    assert!(app.dns_test_ui.error.contains("boom"));
+    assert!(!app.dns_records_ui.discard_next_reply);
+    assert_eq!(
+        OpTag::DnsTestResolve {
+            domain: "example.com".into()
+        }
+        .label(),
+        "dns.testResolve"
+    );
+
+    app.dns_test_ui.domain = "other.example".into();
+    app.dns_test_ui.result = Some(Default::default());
+    app.dns_test_ui.error = "old".into();
+    app.reset_backend_state();
+    assert_eq!(app.dns_test_ui.domain, "example.com");
+    assert!(app.dns_test_ui.result.is_none());
+    assert!(app.dns_test_ui.error.is_empty());
+    assert!(!app.dns_test_ui.loading);
+}
+
+#[test]
 fn startup_loads_defer_page_specific_snapshots() {
     assert_eq!(STARTUP_LOADS.len(), 5);
     assert!(STARTUP_LOADS.contains(&LoadKind::Settings));

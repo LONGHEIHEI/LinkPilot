@@ -11,6 +11,7 @@ use crate::design::*;
 use crate::pages::{alert_error, field_label, loading_row};
 use crate::util::*;
 use crate::{LoadKind, OpTag, UiApp};
+use linkpilot_ipc::DNSTestResolveResult;
 
 use super::validation::{
     dns_adapter_options, domain_rule_error_label, normalize_dns_domain_pattern,
@@ -24,8 +25,134 @@ enum DnsAction {
     Reload,
     Discard,
     ClearDnsCache,
+    DnsTestResolve,
     RefreshRecords,
     ClearRecords,
+}
+
+fn dns_summary_cell(ui: &mut Ui<'_>, label: &str, value: &str, detail: &str) {
+    ui.column().gap(2).w_fill().children(|ui| {
+        ui.text(label.to_string()).text_sm().muted();
+        ui.text(value.to_string())
+            .font_medium()
+            .truncate()
+            .tooltip(detail.to_string());
+    });
+}
+
+fn dns_test_result_view(ui: &mut Ui<'_>, lang: Lang, result: &DNSTestResolveResult) {
+    if !result.engine_running {
+        notice(
+            ui,
+            Tone::Warning,
+            Some(tr(lang, "引擎未运行", "Engine is not running")),
+            tr(
+                lang,
+                "启动引擎后再测试 DNS 解析；当前不会向引擎发送查询。",
+                "Start the engine before testing DNS resolution; no query was sent.",
+            ),
+        );
+        return;
+    }
+    let domain = if result.domain.trim().is_empty() {
+        "—"
+    } else {
+        result.domain.trim()
+    };
+    let record_type = result.record_type.trim();
+    ui.row()
+        .w_fill()
+        .items_center()
+        .gap(8)
+        .flex_wrap()
+        .children(|ui| {
+            ui.text(domain.to_string()).font_semibold().truncate();
+            if !record_type.is_empty() {
+                tag(ui, record_type, Tone::Neutral);
+            }
+            if result.success {
+                tag(ui, tr(lang, "解析成功", "Resolved"), Tone::Success);
+                tag(
+                    ui,
+                    if result.cached {
+                        tr(lang, "缓存命中", "Cache hit")
+                    } else {
+                        tr(lang, "实时解析", "Fresh lookup")
+                    },
+                    Tone::Neutral,
+                );
+            } else {
+                tag(ui, tr(lang, "解析失败", "Resolution failed"), Tone::Danger);
+            }
+            tag(
+                ui,
+                if result.recorded {
+                    tr(lang, "已写入解析记录", "Added to history")
+                } else {
+                    tr(lang, "未写入解析记录", "Not recorded")
+                },
+                if result.recorded {
+                    Tone::Accent
+                } else {
+                    Tone::Neutral
+                },
+            );
+            ui.spacer();
+            ui.text(format_dns_latency(result.duration_ms))
+                .text_sm()
+                .muted()
+                .tabular_nums(true);
+        });
+    if !result.success {
+        let message = if result.error.trim().is_empty() {
+            tr(
+                lang,
+                "DNS 解析失败，请检查域名或 DNS 配置。",
+                "DNS resolution failed; check the domain or DNS settings.",
+            )
+            .to_string()
+        } else {
+            result.error.trim().to_string()
+        };
+        notice(ui, Tone::Danger, None, &message);
+        return;
+    }
+    let ips = dns_test_resolved_ips(result);
+    let source_primary = if !result.provider.trim().is_empty() {
+        result.provider.trim()
+    } else if !result.server.trim().is_empty() {
+        result.server.trim()
+    } else {
+        "—"
+    };
+    let source_secondary = dns_test_source_secondary(result);
+    let source_value = if source_secondary == "—" {
+        source_primary.to_string()
+    } else {
+        format!("{source_primary} · {source_secondary}")
+    };
+    let policy = dns_effective_policy_label(lang, &result.policy);
+    let adapter = if result.adapter.trim().is_empty() {
+        "—".to_string()
+    } else {
+        result.adapter.trim().to_string()
+    };
+    ui.grid_cols(2).w_fill().gap(8).children(|ui| {
+        dns_summary_cell(ui, tr(lang, "解析结果", "Resolved IPs"), &ips, &ips);
+        dns_summary_cell(
+            ui,
+            tr(lang, "DNS 来源", "DNS source"),
+            &source_value,
+            &source_value,
+        );
+        dns_summary_cell(ui, tr(lang, "解析策略", "Policy"), &policy, &policy);
+        dns_summary_cell(
+            ui,
+            tr(lang, "出口网卡", "Egress adapter"),
+            &adapter,
+            &adapter,
+        );
+    });
 }
 
 fn dns_record_row(ui: &mut Ui<'_>, lang: Lang, record: &DNSRecord) {
@@ -252,6 +379,200 @@ impl UiApp {
         let mode_options = select_options(&DNS_MODE_OPTIONS, lang);
         let egress_options = select_options(&DNS_EGRESS_OPTIONS, lang);
         let adapter_options = dns_adapter_options(&adapters, &dns_adapter_selection, lang);
+        let engine_running = self
+            .engine
+            .as_ref()
+            .map(|engine| engine.phase.trim() == "running")
+            .unwrap_or(false);
+        let engine_mode = self
+            .engine
+            .as_ref()
+            .filter(|_| engine_running)
+            .map(|engine| engine.mode.trim().to_string())
+            .filter(|mode| !mode.is_empty())
+            .unwrap_or_else(|| snapshot.settings.mode.trim().to_string());
+        let summary = dns_saved_summary(
+            &snapshot.settings,
+            engine_running,
+            &engine_mode,
+            &self.adapters,
+        );
+        let (summary_headline, summary_tag) = dns_takeover_labels(lang, summary.state);
+        let mut test_domain = self.dns_test_ui.domain.clone();
+        let test_loading = self.dns_test_ui.loading;
+        let test_result = self.dns_test_ui.result.clone();
+        let test_error = self.dns_test_ui.error.clone();
+
+        section_header(ui, tr(lang, "DNS 接管概览", "DNS takeover overview"));
+        group_surface(ui, |ui| {
+            let state_tone = match summary.state {
+                DnsTakeoverState::TunTakeover => Tone::Accent,
+                _ => Tone::Neutral,
+            };
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(8)
+                .flex_wrap()
+                .children(|ui| {
+                    ui.text(summary_headline).font_semibold();
+                    tag(ui, summary_tag, state_tone);
+                });
+            let t = ui.theme();
+            ui.row().w_fill().items_start().gap(6).children(|ui| {
+                ui.icon(IconName::Info)
+                    .size(14)
+                    .text_color(t.muted_foreground);
+                ui.text(tr(
+                    lang,
+                    "TUN 模式下引擎会透明劫持 DNS 查询，不会修改网卡 DNS 设置。",
+                    "In TUN mode the engine transparently hijacks DNS queries and never modifies NIC DNS settings.",
+                ))
+                .text_sm()
+                .text_color(t.muted_foreground)
+                .w_fill();
+            });
+            let default_label = if summary.default_server.is_empty() {
+                "—".to_string()
+            } else {
+                summary.default_server.clone()
+            };
+            let default_detail = if summary.servers.is_empty() {
+                default_label.clone()
+            } else {
+                format!(
+                    "{}\n{}: {}",
+                    default_label,
+                    tr(lang, "服务器列表", "Server list"),
+                    summary.servers
+                )
+            };
+            let doh = if summary.doh_servers.is_empty() {
+                "—".to_string()
+            } else {
+                summary.doh_servers.clone()
+            };
+            let dot = if summary.dot_servers.is_empty() {
+                "—".to_string()
+            } else {
+                summary.dot_servers.clone()
+            };
+            let policy_text = dns_policy_label(lang, &summary.policy);
+            let mode_text = dns_mode_label(&summary.dns_mode);
+            let egress_text = dns_egress_mode_label(lang, &summary.egress_mode);
+            let adapter_text = if summary.egress_adapter.is_empty() {
+                if summary.egress_mode == "adapter" {
+                    tr(lang, "未指定", "Not specified").to_string()
+                } else {
+                    "—".to_string()
+                }
+            } else {
+                summary.egress_adapter.clone()
+            };
+            let rule_count_text = match lang {
+                Lang::Zh => format!("{} 条", summary.domain_rule_count),
+                Lang::En => format!(
+                    "{} {}",
+                    summary.domain_rule_count,
+                    if summary.domain_rule_count == 1 {
+                        "rule"
+                    } else {
+                        "rules"
+                    }
+                ),
+            };
+            ui.grid_cols(2).w_fill().gap(8).children(|ui| {
+                dns_summary_cell(
+                    ui,
+                    tr(lang, "解析策略", "Resolution policy"),
+                    &policy_text,
+                    &policy_text,
+                );
+                dns_summary_cell(ui, tr(lang, "DNS 模式", "DNS mode"), &mode_text, &mode_text);
+                dns_summary_cell(
+                    ui,
+                    tr(lang, "默认上游", "Default upstream"),
+                    &default_label,
+                    &default_detail,
+                );
+                dns_summary_cell(ui, tr(lang, "DoH 上游", "DoH upstream"), &doh, &doh);
+                dns_summary_cell(ui, tr(lang, "DoT 上游", "DoT upstream"), &dot, &dot);
+                dns_summary_cell(
+                    ui,
+                    tr(lang, "域名规则", "Domain rules"),
+                    &rule_count_text,
+                    &rule_count_text,
+                );
+                dns_summary_cell(
+                    ui,
+                    tr(lang, "DNS 出口模式", "DNS egress mode"),
+                    &egress_text,
+                    &egress_text,
+                );
+                dns_summary_cell(
+                    ui,
+                    tr(lang, "DNS 出口网卡", "DNS egress adapter"),
+                    &adapter_text,
+                    &adapter_text,
+                );
+            });
+        });
+
+        section_header(ui, tr(lang, "测试 DNS 解析", "Test DNS resolution"));
+        group_surface(ui, |ui| {
+            ui.row()
+                .w_fill()
+                .items_end()
+                .gap(8)
+                .flex_wrap()
+                .children(|ui| {
+                    ui.column().w_fill().min_w(220.0).gap(4).children(|ui| {
+                        field_label(ui, tr(lang, "域名", "Domain"));
+                        ui.text_input(&mut test_domain)
+                            .placeholder("example.com")
+                            .mono()
+                            .clearable()
+                            .aria_label(tr(lang, "要测试解析的域名", "Domain to resolve"))
+                            .w_fill();
+                    });
+                    let clicked = if test_loading {
+                        ui.button(tr(lang, "测试解析", "Test resolution"))
+                            .primary()
+                            .icon(IconName::Search)
+                            .loading(true)
+                            .clicked()
+                    } else {
+                        ui.button(tr(lang, "测试解析", "Test resolution"))
+                            .primary()
+                            .icon(IconName::Search)
+                            .clicked()
+                    };
+                    if clicked {
+                        actions.push(DnsAction::DnsTestResolve);
+                    }
+                });
+            if let Some(result) = test_result.as_ref() {
+                dns_test_result_view(ui, lang, result);
+            }
+            if !test_error.is_empty() {
+                alert_error(
+                    ui,
+                    lang,
+                    "测试 DNS 解析失败",
+                    "DNS resolution test failed",
+                    &test_error,
+                );
+            }
+            if test_result.is_none() && test_error.is_empty() && !test_loading {
+                ui.text(tr(
+                    lang,
+                    "使用与代理流量相同的策略、上游、域名规则和出口网卡解析。",
+                    "Resolves with the same policy, upstreams, domain rules and egress adapter as proxy traffic.",
+                ))
+                .text_sm()
+                .muted();
+            }
+        });
 
         group_surface(ui, |ui| {
             ui.grid_cols(2).w_fill().gap(10).children(|ui| {
@@ -707,6 +1028,7 @@ impl UiApp {
         self.dns_domain_rule_domain = domain_rule_domain;
         self.dns_domain_rule_server = domain_rule_server;
         self.dns_domain_rule_err = domain_rule_err;
+        self.dns_test_ui.domain = test_domain;
 
         for action in actions {
             match action {
@@ -727,6 +1049,7 @@ impl UiApp {
                         self.start_op(OpTag::DnsClearCache);
                     }
                 }
+                DnsAction::DnsTestResolve => self.start_dns_test_resolve(),
                 DnsAction::RefreshRecords => self.load_dns_records(true),
                 DnsAction::ClearRecords => self.clear_dns_records(),
             }

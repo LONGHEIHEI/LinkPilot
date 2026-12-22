@@ -59,6 +59,40 @@ func TestResolverRecordsLegacyLookupAndCacheAttribution(t *testing.T) {
 	}
 }
 
+func TestResolverResolveWithRecordReturnsRecordedAttribution(t *testing.T) {
+	var dials atomic.Int64
+	resolver, err := New(context.Background(), Config{
+		Policy:          PolicyOff,
+		LegacyServers:   []string{"192.0.2.53"},
+		CacheTTL:        time.Minute,
+		QueryTimeout:    time.Second,
+		MaxCacheEntries: 16,
+	}, answeringDialer(t, &dials, "192.0.2.44", 60, 10*time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := Query{Domain: "record.example", RecordType: RecordA, Binding: loopbackBinding}
+	result, record, err := resolver.ResolveWithRecord(context.Background(), query)
+	if err != nil || result.Address != "192.0.2.44" {
+		t.Fatalf("result=%+v record=%+v err=%v", result, record, err)
+	}
+	if record.ID == 0 || !record.Success || record.Domain != "record.example" ||
+		record.Address != result.Address || record.Cached {
+		t.Fatalf("record=%+v", record)
+	}
+	records := resolver.Records()
+	if len(records) != 1 || records[0].ID != record.ID {
+		t.Fatalf("history=%+v record=%+v", records, record)
+	}
+	cachedResult, cachedRecord, err := resolver.ResolveWithRecord(context.Background(), query)
+	if err != nil || !cachedResult.Cached {
+		t.Fatalf("cached result=%+v err=%v", cachedResult, err)
+	}
+	if cachedRecord.ID <= record.ID || !cachedRecord.Cached || cachedRecord.Address != "192.0.2.44" {
+		t.Fatalf("cached record=%+v", cachedRecord)
+	}
+}
+
 func TestResolverRecordsDoHAttributionAndProviderLabels(t *testing.T) {
 	f := newDoHFixture(t, true, func(w http.ResponseWriter, req *http.Request) {
 		serveDoHAnswer(t, w, req)

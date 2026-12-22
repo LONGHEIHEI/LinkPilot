@@ -374,6 +374,28 @@ impl UiApp {
                     }
                 }
             }
+            OpTag::DnsTestResolve { .. } => {
+                self.dns_test_ui.loading = false;
+                match decode_reply::<DNSTestResolveResult>(result) {
+                    Ok(test) => {
+                        self.dns_test_ui.error.clear();
+                        let recorded = test.recorded;
+                        self.dns_test_ui.result = Some(test);
+                        if recorded {
+                            // Make the new resolution record visible immediately.
+                            if self.inflight.contains(&LoadKind::DnsRecords) {
+                                self.dns_records_ui.discard_next_reply = true;
+                            } else {
+                                self.load_dns_records(false);
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        self.dns_test_ui.result = None;
+                        self.dns_test_ui.error = error;
+                    }
+                }
+            }
             OpTag::AppearanceUpdate { .. } => {
                 match decode_reply::<String>(result) {
                     Ok(payload) => match self.apply_appearance_payload(&payload) {

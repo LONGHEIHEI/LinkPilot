@@ -175,6 +175,7 @@ func (s *Server) SupportedMethods() []string {
 		"dns.clearCache",
 		"dns.clearRecords",
 		"dns.records",
+		"dns.testResolve",
 		"engine.connections",
 		"engine.hotspot.adapters",
 		"engine.hotspot.preferences",

@@ -95,6 +95,7 @@ type cacheEntry struct {
 type lookup struct {
 	done       chan struct{}
 	result     Result
+	record     Record
 	err        error
 	ctx        context.Context
 	cancel     context.CancelFunc
@@ -180,20 +181,28 @@ func (r *Resolver) SetFallbackHandler(handler func(FallbackEvent)) {
 }
 
 func (r *Resolver) Resolve(ctx context.Context, query Query) (Result, error) {
+	result, _, err := r.ResolveWithRecord(ctx, query)
+	return result, err
+}
+
+// ResolveWithRecord behaves like Resolve and additionally returns the history
+// record created (or reused) for this lookup. Setup errors that never reach
+// the resolver return a zero record.
+func (r *Resolver) ResolveWithRecord(ctx context.Context, query Query) (Result, Record, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	binding, err := NormalizeBinding(query.Binding)
 	if err != nil {
-		return Result{}, err
+		return Result{}, Record{}, err
 	}
 	domain, err := normalizeDomain(query.Domain)
 	if err != nil {
-		return Result{}, err
+		return Result{}, Record{}, err
 	}
 	recordType, _, err := normalizeRecordType(query.RecordType)
 	if err != nil {
-		return Result{}, err
+		return Result{}, Record{}, err
 	}
 	key := cacheKey{
 		adapter:     binding.Name,
@@ -222,8 +231,8 @@ func (r *Resolver) Resolve(ctx context.Context, query Query) (Result, error) {
 			result.Cached = true
 			r.mu.Unlock()
 			r.cacheHits.Add(1)
-			r.recordResolution(resolutionRecord(result, binding, r.config.Policy, true, durationMilliseconds(started)))
-			return result, nil
+			record := r.recordResolution(resolutionRecord(result, binding, r.config.Policy, true, durationMilliseconds(started)))
+			return result, record, nil
 		}
 	}
 	call := r.inflight[key]
@@ -251,11 +260,13 @@ func (r *Resolver) Resolve(ctx context.Context, query Query) (Result, error) {
 	case <-call.done:
 		result := call.result
 		result.Addresses = append([]string(nil), result.Addresses...)
-		return result, call.err
+		record := call.record
+		record.Addresses = append([]string(nil), record.Addresses...)
+		return result, record, call.err
 	case <-ctx.Done():
-		return Result{}, ctx.Err()
+		return Result{}, Record{}, ctx.Err()
 	case <-r.root.Done():
-		return Result{}, r.root.Err()
+		return Result{}, Record{}, r.root.Err()
 	}
 }
 
@@ -333,6 +344,13 @@ func (r *Resolver) runLookup(key cacheKey, binding Binding, call *lookup) {
 		}
 	}
 
+	durationMS := durationMilliseconds(started)
+	var record Record
+	if err == nil {
+		record = resolutionRecord(result, binding, r.config.Policy, false, durationMS)
+	} else {
+		record = failureResolutionRecord(key.domain, key.recordType, binding, r.config.Policy, durationMS, err)
+	}
 	r.mu.Lock()
 	if err == nil && result.ExpiresAt != nil && call.generation == r.generation {
 		r.makeCacheRoomLocked(r.now().UTC())
@@ -341,17 +359,14 @@ func (r *Resolver) runLookup(key cacheKey, binding Binding, call *lookup) {
 	}
 	call.result = result
 	call.err = err
+	// Record the history entry before publishing completion so callers that
+	// inspect the returned record or the history see a consistent snapshot.
+	call.record = r.recordResolution(record)
 	if r.inflight[key] == call {
 		delete(r.inflight, key)
 	}
 	close(call.done)
 	r.mu.Unlock()
-	durationMS := durationMilliseconds(started)
-	if err == nil {
-		r.recordResolution(resolutionRecord(result, binding, r.config.Policy, false, durationMS))
-	} else {
-		r.recordResolution(failureResolutionRecord(key.domain, key.recordType, binding, r.config.Policy, durationMS, err))
-	}
 }
 
 func (r *Resolver) resolveUncached(

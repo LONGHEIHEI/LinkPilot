@@ -475,6 +475,24 @@ impl Default for DnsRecordsUi {
     }
 }
 
+pub(crate) struct DnsTestUi {
+    pub domain: String,
+    pub loading: bool,
+    pub result: Option<DNSTestResolveResult>,
+    pub error: String,
+}
+
+impl Default for DnsTestUi {
+    fn default() -> Self {
+        Self {
+            domain: "example.com".into(),
+            loading: false,
+            result: None,
+            error: String::new(),
+        }
+    }
+}
+
 static NEXT_UI_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn new_ui_id() -> String {
@@ -615,6 +633,9 @@ pub(crate) enum OpTag {
     WfpRepair,
     DnsClearCache,
     DnsClearRecords,
+    DnsTestResolve {
+        domain: String,
+    },
     AppearanceUpdate {
         payload: String,
     },
@@ -698,6 +719,7 @@ impl OpTag {
             OpTag::TunPreflight { .. } => "tun.preflight",
             OpTag::WfpRepair => "wfp.repair",
             OpTag::DnsClearCache => "dns.clearCache",
+            OpTag::DnsTestResolve { .. } => "dns.testResolve",
             OpTag::DnsClearRecords => "dns.clearRecords",
             OpTag::AppearanceUpdate { .. } => "appearance.update",
             OpTag::AppearanceImportWallpaper { .. } => "appearance.importWallpaper",

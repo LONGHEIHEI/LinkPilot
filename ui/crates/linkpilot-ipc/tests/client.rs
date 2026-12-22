@@ -554,6 +554,32 @@ fn dns_records_and_clear_round_trip_against_mock() {
 }
 
 #[test]
+fn dns_test_resolve_round_trips_and_validates_domain() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    client.handshake();
+    let result = client
+        .dns_test_resolve("  example.com  ")
+        .expect("dns.testResolve");
+    assert!(result.engine_running && result.success);
+    assert_eq!(result.domain, "example.com");
+    assert_eq!(result.address, "203.0.113.7");
+    assert_eq!(result.addresses, vec!["203.0.113.7".to_string()]);
+    assert_eq!(result.policy, "auto");
+    assert_eq!(result.adapter, "Ethernet");
+    assert_eq!(result.transport, "doh");
+    assert_eq!(result.provider, "AliDNS DoH");
+    assert!(result.recorded);
+    assert_eq!(result.record_id, 2);
+    for bad in ["", "   ", "bad domain", "example.com\nnext"] {
+        assert!(
+            matches!(client.dns_test_resolve(bad), Err(IpcError::Validation(_))),
+            "expected validation error for {bad:?}"
+        );
+    }
+    client.shutdown();
+}
+
+#[test]
 fn dns_clear_cache_returns_mock_result() {
     let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
     let result = client.dns_clear_cache().expect("dns.clearCache");
