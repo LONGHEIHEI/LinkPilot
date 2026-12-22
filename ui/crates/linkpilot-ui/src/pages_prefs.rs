@@ -19,10 +19,10 @@ use serde_json::{json, Value};
 use crate::appearance::AppearanceVisual;
 use crate::design::{
     about_qr_text_width, action_row_end, appearance_material_columns, appearance_preview_card,
-    button_group, danger_button_theme, disabled_button_theme, excerpt, group_surface, info_tip,
-    meta_pair, notice, notice_auto, notice_with_detail, page_header_with, section_header,
-    settings_switch_columns, split_row, status_text, ABOUT_QR_GAP, ABOUT_QR_SIZE,
-    SUMMARY_MAX_CHARS,
+    button_group, danger_button_theme, disabled_button_theme, excerpt, group_surface,
+    group_surface_with, info_tip, meta_pair, notice, notice_auto, notice_with_detail,
+    page_header_with, section_header, settings_switch_columns, split_row, status_text,
+    ABOUT_QR_GAP, ABOUT_QR_SIZE, SUMMARY_MAX_CHARS,
 };
 use crate::dwm::WindowMaterial;
 use crate::pages::{alert_error, field_label, loading_row};
@@ -1172,134 +1172,146 @@ impl UiApp {
             .unwrap_or_default();
 
         // Config file & migration status.
-        group_surface(ui, |ui| {
-            ui.row()
-                .w_fill()
-                .items_center()
-                .gap(8)
-                .flex_wrap()
-                .children(|ui| {
-                    ui.heading(tr(lang, "配置文件", "Configuration file"));
-                    status_text(
-                        ui,
-                        if dirty { Tone::Warning } else { Tone::Success },
-                        if dirty {
-                            tr(lang, "有未保存的更改", "Unsaved changes")
-                        } else {
-                            tr(lang, "已同步", "Synced")
-                        },
-                    );
-                });
-            if !snapshot.config_path.is_empty() {
-                ui.row()
-                    .w_fill()
-                    .items_center()
-                    .gap(8)
-                    .flex_wrap()
-                    .children(|ui| {
-                        ui.text(snapshot.config_path.clone())
-                            .mono()
-                            .text_sm()
-                            .selectable()
-                            .w_fill();
-                        let open_clicked = if config_dir.is_empty() {
-                            ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                                ui.button(tr(lang, "打开所在目录", "Open folder"))
-                                    .icon(IconName::FolderOpen)
-                                    .disabled(true)
-                                    .clicked()
-                            })
-                        } else {
-                            ui.button(tr(lang, "打开所在目录", "Open folder"))
-                                .icon(IconName::FolderOpen)
-                                .clicked()
-                        };
-                        if open_clicked {
-                            actions.push(SettingsAction::OpenDirectory(config_dir.clone()));
-                        }
-                    });
-            }
-            if let Some(error) = snapshot.startup_error.clone() {
-                notice_with_detail(
-                    ui,
-                    lang,
-                    Tone::Danger,
-                    Some(tr(lang, "配置加载错误", "Configuration load error")),
-                    tr(lang, "展开详情查看原因。", "Open Details for the cause."),
-                    &error,
-                );
-                if let Some(path) = snapshot.startup_error_path.clone() {
-                    kv_mono(ui, tr(lang, "问题文件", "Problem file"), path);
-                }
-            }
-            if snapshot.migration.legacy_found {
-                ui.separator();
-                ui.column().w_fill().gap(4).children(|ui| {
-                    split_row(ui, |ui| {
+        group_surface_with(
+            ui,
+            |style| style.py(8).gap(4),
+            |ui| {
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    ui.column().w_fill().min_w(0.0).gap(2).children(|ui| {
                         ui.row()
                             .w_fill()
                             .items_center()
                             .gap(8)
                             .flex_wrap()
                             .children(|ui| {
-                                ui.text(tr(lang, "旧版配置迁移", "Legacy configuration migration"))
-                                    .font_semibold();
+                                ui.heading(tr(lang, "配置文件", "Configuration file"));
                                 status_text(
                                     ui,
-                                    if snapshot.migration.applied {
-                                        Tone::Success
+                                    if dirty { Tone::Warning } else { Tone::Success },
+                                    if dirty {
+                                        tr(lang, "有未保存的更改", "Unsaved changes")
                                     } else {
-                                        Tone::Warning
-                                    },
-                                    if snapshot.migration.applied {
-                                        tr(lang, "已迁移", "Migrated")
-                                    } else {
-                                        tr(lang, "待迁移", "Pending")
+                                        tr(lang, "已同步", "Synced")
                                     },
                                 );
                             });
-                        button_group(ui, |ui| {
-                            if snapshot.migration.applied {
-                                if ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
-                                    ui.button(tr(
-                                        lang,
-                                        "回滚旧版迁移",
-                                        "Roll back legacy migration",
-                                    ))
-                                    .danger()
-                                    .icon(IconName::RotateCcw)
-                                    .clicked()
-                                }) {
-                                    ui.open_dialog("confirm-settings-rollback");
-                                }
-                            } else if ui
-                                .button(tr(lang, "迁移旧版配置", "Migrate legacy configuration"))
-                                .primary()
-                                .icon(IconName::Check)
-                                .clicked()
-                            {
-                                ui.open_dialog("confirm-settings-migrate");
-                            }
-                        });
+                        if !snapshot.config_path.is_empty() {
+                            ui.text(snapshot.config_path.clone())
+                                .mono()
+                                .text_sm()
+                                .selectable()
+                                .w_fill()
+                                .truncate();
+                        }
                     });
-                    if !snapshot.migration.message.is_empty() {
-                        notice_auto(ui, lang, Tone::Neutral, None, &snapshot.migration.message);
-                    }
-                    if !snapshot.migration.legacy_path.is_empty() {
-                        kv_mono(
-                            ui,
-                            tr(lang, "旧版文件", "Legacy file"),
-                            snapshot.migration.legacy_path.clone(),
-                        );
-                    }
-                    if let Some(path) = snapshot.migration.backup_path.clone() {
-                        if !path.is_empty() {
-                            kv_mono(ui, tr(lang, "备份文件", "Backup file"), path);
+                    if !snapshot.config_path.is_empty() {
+                        let open_clicked = if config_dir.is_empty() {
+                            ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                                ui.button(tr(lang, "打开目录", "Open folder"))
+                                    .icon(IconName::FolderOpen)
+                                    .disabled(true)
+                                    .clicked()
+                            })
+                        } else {
+                            ui.button(tr(lang, "打开目录", "Open folder"))
+                                .icon(IconName::FolderOpen)
+                                .clicked()
+                        };
+                        if open_clicked {
+                            actions.push(SettingsAction::OpenDirectory(config_dir.clone()));
                         }
                     }
                 });
-            }
-        });
+                if let Some(error) = snapshot.startup_error.clone() {
+                    notice_with_detail(
+                        ui,
+                        lang,
+                        Tone::Danger,
+                        Some(tr(lang, "配置加载错误", "Configuration load error")),
+                        tr(lang, "展开详情查看原因。", "Open Details for the cause."),
+                        &error,
+                    );
+                    if let Some(path) = snapshot.startup_error_path.clone() {
+                        kv_mono(ui, tr(lang, "问题文件", "Problem file"), path);
+                    }
+                }
+                if snapshot.migration.legacy_found {
+                    ui.separator();
+                    ui.column().w_fill().gap(4).children(|ui| {
+                        split_row(ui, |ui| {
+                            ui.row()
+                                .w_fill()
+                                .items_center()
+                                .gap(8)
+                                .flex_wrap()
+                                .children(|ui| {
+                                    ui.text(tr(
+                                        lang,
+                                        "旧版配置迁移",
+                                        "Legacy configuration migration",
+                                    ))
+                                    .font_semibold();
+                                    status_text(
+                                        ui,
+                                        if snapshot.migration.applied {
+                                            Tone::Success
+                                        } else {
+                                            Tone::Warning
+                                        },
+                                        if snapshot.migration.applied {
+                                            tr(lang, "已迁移", "Migrated")
+                                        } else {
+                                            tr(lang, "待迁移", "Pending")
+                                        },
+                                    );
+                                });
+                            button_group(ui, |ui| {
+                                if snapshot.migration.applied {
+                                    if ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
+                                        ui.button(tr(
+                                            lang,
+                                            "回滚旧版迁移",
+                                            "Roll back legacy migration",
+                                        ))
+                                        .danger()
+                                        .icon(IconName::RotateCcw)
+                                        .clicked()
+                                    }) {
+                                        ui.open_dialog("confirm-settings-rollback");
+                                    }
+                                } else if ui
+                                    .button(tr(
+                                        lang,
+                                        "迁移旧版配置",
+                                        "Migrate legacy configuration",
+                                    ))
+                                    .primary()
+                                    .icon(IconName::Check)
+                                    .clicked()
+                                {
+                                    ui.open_dialog("confirm-settings-migrate");
+                                }
+                            });
+                        });
+                        if !snapshot.migration.message.is_empty() {
+                            notice_auto(ui, lang, Tone::Neutral, None, &snapshot.migration.message);
+                        }
+                        if !snapshot.migration.legacy_path.is_empty() {
+                            kv_mono(
+                                ui,
+                                tr(lang, "旧版文件", "Legacy file"),
+                                snapshot.migration.legacy_path.clone(),
+                            );
+                        }
+                        if let Some(path) = snapshot.migration.backup_path.clone() {
+                            if !path.is_empty() {
+                                kv_mono(ui, tr(lang, "备份文件", "Backup file"), path);
+                            }
+                        }
+                    });
+                }
+            },
+        );
 
         // General preferences.
         let mut language = draft.language.clone();
