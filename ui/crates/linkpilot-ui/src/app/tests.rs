@@ -66,7 +66,7 @@ fn appearance_form_preserves_unknown_keys_and_local_url() {
     assert_eq!(material, "solid");
     assert_eq!(panel, "blur");
     assert_eq!(accent, "cyan");
-    assert_eq!(custom, "#1677D2");
+    assert_eq!(custom, "#0F6FD1");
     assert_eq!(background, "local");
     let updated = apply_appearance_form_to_base(
         &base,

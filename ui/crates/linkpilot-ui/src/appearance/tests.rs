@@ -58,7 +58,7 @@ fn parses_defaults_aliases_and_unknown_values() {
     assert_eq!(visual.panel_material, PanelMaterial::Blur);
     assert_eq!(visual.panel_opacity, 0.5);
     assert_eq!(visual.panel_blur, 20.0);
-    assert_eq!(visual.accent_rgb, 0x1677D2);
+    assert_eq!(visual.accent_rgb, 0x0F6FD1);
     assert_eq!(visual.background_source, BackgroundSource::System);
     assert_eq!(visual.background_scale, BackgroundScale::Cover);
     assert!((visual.background_overlay - 26.0).abs() < f32::EPSILON);
@@ -98,8 +98,8 @@ fn parses_defaults_aliases_and_unknown_values() {
 fn resolves_accents_and_gradients() {
     assert_eq!(resolve_accent_rgb("cyan", ""), 0x087E8B);
     assert_eq!(resolve_accent_rgb("custom", "#abcdef"), 0xABCDEF);
-    assert_eq!(resolve_accent_rgb("custom", "not-a-color"), 0x1677D2);
-    assert_eq!(resolve_accent_rgb("missing", ""), 0x1677D2);
+    assert_eq!(resolve_accent_rgb("custom", "not-a-color"), 0x0F6FD1);
+    assert_eq!(resolve_accent_rgb("missing", ""), 0x0F6FD1);
     assert_eq!(
         parse_gradient_colors("linear-gradient(135deg, #CBD8E2 0%, #E9E3DA 52%, #c7d9e4 100%)"),
         vec![0xCBD8E2, 0xE9E3DA, 0xC7D9E4]
@@ -174,8 +174,24 @@ fn theme_applies_accent_material_opacity_and_fallback() {
 }
 
 #[test]
+fn default_accent_uses_white_primary_foreground() {
+    let visual = AppearanceVisual::from_value(&serde_json::json!({}), None);
+    assert_eq!(visual.accent_rgb, 0x0F6FD1);
+    for dark in [false, true] {
+        let theme = build_theme(&visual, dark, WindowMaterial::Opaque, false);
+        assert_eq!(theme.accent, Color::hex(0x0F6FD1));
+        assert_rgb(theme.accent_foreground, 0xFFFFFF);
+        assert!(contrast(theme.accent, theme.accent_foreground) >= 4.5);
+    }
+    let palette = apple_palette(Theme::light(), Color::hex(0x0F6FD1));
+    assert_rgb(palette.accent_foreground, 0xFFFFFF);
+    let palette = apple_palette(Theme::dark(), Color::hex(0x0F6FD1));
+    assert_rgb(palette.accent_foreground, 0xFFFFFF);
+}
+
+#[test]
 fn apple_palette_uses_grouped_surfaces_and_readable_semantic_tones() {
-    let accent = Color::hex(0x1677D2);
+    let accent = Color::hex(0x0F6FD1);
     let light = apple_palette(Theme::light(), accent);
     assert_rgb(light.background, 0xF2F2F7);
     assert_rgb(light.surface, 0xFFFFFF);

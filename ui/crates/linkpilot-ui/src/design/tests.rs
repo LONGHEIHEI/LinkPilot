@@ -4,7 +4,7 @@ use super::*;
 use crate::appearance::{build_theme, AppearanceVisual};
 use crate::dwm::WindowMaterial;
 use crate::util::{Lang, Page};
-use cpui::Color;
+use cpui::{Color, Tone};
 
 #[test]
 fn base_theme_uses_apple_grouped_tokens() {
@@ -28,6 +28,40 @@ fn base_theme_uses_apple_grouped_tokens() {
     assert_eq!(dark.surface, Color::hex(0x2C2C2E));
     assert!(light.background.r > dark.background.r);
     assert!(dark.background.r < 0.3);
+}
+
+#[test]
+fn overview_surface_helpers_derive_theme_aware_tints() {
+    for dark in [false, true] {
+        let theme = base_theme(dark);
+        let (top, bottom) = surface_gradient_stops(&theme);
+        let _hero = hero_surface_gradient(&theme);
+        assert_ne!(top, bottom);
+        assert!(hero_stroke(&theme).a > 0.0 && hero_stroke(&theme).a < theme.accent.a);
+        assert!(hero_shadow(&theme).a > 0.0);
+        assert!(metric_strip_bg(&theme).a > 0.0);
+        assert!(metric_strip_stroke(&theme).a > 0.0);
+        assert!(metric_divider(&theme).a > 0.0);
+        assert!(scheduling_shadow(&theme).a > 0.0);
+        assert_ne!(adapter_row_bg(&theme, true), adapter_row_bg(&theme, false));
+        assert_ne!(
+            adapter_row_border(&theme, true),
+            adapter_row_border(&theme, false)
+        );
+        assert!(chip_bg(&theme).a > 0.0);
+        for tone in [
+            Tone::Neutral,
+            Tone::Accent,
+            Tone::Success,
+            Tone::Warning,
+            Tone::Danger,
+        ] {
+            let halo = status_halo(&theme, tone);
+            assert!(halo.a > 0.0 && halo.a < 1.0);
+        }
+        // Hero is the strongest ambient shadow; scheduling stays restrained.
+        assert!(hero_shadow(&theme).a > scheduling_shadow(&theme).a);
+    }
 }
 
 #[test]
@@ -105,8 +139,15 @@ fn overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940() {
     // shared breakpoint, shows speed cells in both layouts and draws the
     // empty chart placeholder instead of leaving a blank area.
     assert!(overview.contains("let wide = ui.available_width() >= OVERVIEW_TWO_COLUMN_MIN_WIDTH;"));
-    assert!(overview.contains("overview_speed_cells(ui, lang, &speed, 24.0)"));
-    assert!(overview.contains("overview_speed_cells(ui, lang, &speed, 20.0)"));
+    let overview_flat = overview.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(overview_flat
+        .contains("overview_speed_cells( ui, lang, &speed, 24.0, OVERVIEW_SPEED_VALUE_SIZE, )"));
+    assert!(overview_flat.contains(
+        "overview_speed_cells( ui, lang, &speed, 20.0, OVERVIEW_SPEED_VALUE_SIZE_COMPACT, )"
+    ));
+    assert!(overview.contains("OVERVIEW_HERO_PADDING_COMPACT"));
+    assert!(overview.contains("OVERVIEW_HERO_MIN_H"));
+    assert!(overview.contains("OVERVIEW_SCHEDULING_LIST_MIN_H"));
     assert!(!overview.contains("overview_speed_strip"));
     assert!(src.contains("暂无速率数据"));
     // The tray/close-behavior and runtime cards are gone from Overview.
@@ -142,22 +183,57 @@ fn overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940() {
         engine < stats && stats < scheduling,
         "overview stack must be engine, quick stats, then scheduling with no removed cards"
     );
-    // Overview redesign tokens keep their documented values.
-    assert_eq!(OVERVIEW_HERO_PADDING, 16.0);
-    assert_eq!(OVERVIEW_HERO_GAP, 12.0);
-    assert_eq!(OVERVIEW_HERO_COLUMN_GAP, 24.0);
-    assert_eq!(OVERVIEW_STATUS_SIZE, 20.0);
+    // Overview redesign v3 tokens keep their documented values.
+    assert_eq!(OVERVIEW_HERO_PADDING, 22.0);
+    assert_eq!(OVERVIEW_HERO_PADDING_COMPACT, 16.0);
+    assert_eq!(OVERVIEW_HERO_GAP, 16.0);
+    assert_eq!(OVERVIEW_HERO_GAP_COMPACT, 12.0);
+    assert_eq!(OVERVIEW_HERO_COLUMN_GAP, 28.0);
+    assert_eq!(OVERVIEW_HERO_MIN_H, 204.0);
+    assert_eq!(OVERVIEW_HERO_RADIUS, 18.0);
+    assert_eq!(OVERVIEW_HERO_SHADOW_BLUR, 24.0);
+    assert_eq!(OVERVIEW_HERO_SHADOW_OFFSET, 8.0);
+    assert_eq!(OVERVIEW_STATUS_SIZE, 26.0);
+    assert_eq!(OVERVIEW_STATUS_SIZE_COMPACT, 22.0);
+    assert_eq!(OVERVIEW_STATUS_LINE_HEIGHT, 32.0);
+    assert_eq!(OVERVIEW_STATUS_LINE_HEIGHT_COMPACT, 28.0);
+    assert_eq!(OVERVIEW_STATUS_MODE_SIZE, 15.0);
     assert_eq!(OVERVIEW_ENGINE_BUTTON_MIN_WIDTH, 88.0);
     assert_eq!(OVERVIEW_ENGINE_BUTTON_ICON, 16.0);
     assert_eq!(OVERVIEW_START_MODE_WIDTH, 196.0);
-    assert_eq!(OVERVIEW_SPEED_COLUMN_WIDTH, 260.0);
-    assert_eq!(OVERVIEW_SPEED_VALUE_SIZE, 26.0);
-    assert_eq!(OVERVIEW_SPEED_CHART_WIDTH, 220.0);
-    assert_eq!(OVERVIEW_SPEED_CHART_HEIGHT, 44.0);
-    assert_eq!(OVERVIEW_METRIC_PADDING_X, 16.0);
-    assert_eq!(OVERVIEW_METRIC_PADDING_Y, 12.0);
+    assert_eq!(OVERVIEW_SPEED_COLUMN_WIDTH, 300.0);
+    assert_eq!(OVERVIEW_SPEED_VALUE_SIZE, 30.0);
+    assert_eq!(OVERVIEW_SPEED_VALUE_SIZE_COMPACT, 24.0);
+    assert_eq!(OVERVIEW_SPEED_LABEL_SIZE, 12.0);
+    assert_eq!(OVERVIEW_SPEED_UNIT_SIZE, 13.0);
+    assert_eq!(OVERVIEW_SPEED_CHART_WIDTH, 300.0);
+    assert_eq!(OVERVIEW_SPEED_CHART_WIDTH_COMPACT, 240.0);
+    assert_eq!(OVERVIEW_SPEED_CHART_HEIGHT, 64.0);
+    assert_eq!(OVERVIEW_SPEED_CHART_HEIGHT_COMPACT, 52.0);
+    assert_eq!(OVERVIEW_METRIC_PADDING_X, 22.0);
+    assert_eq!(OVERVIEW_METRIC_PADDING_Y, 20.0);
+    assert_eq!(OVERVIEW_METRIC_RADIUS, 14.0);
+    assert_eq!(OVERVIEW_METRIC_VALUE_SIZE, 30.0);
+    assert_eq!(OVERVIEW_METRIC_SUFFIX_SIZE, 14.0);
+    assert_eq!(OVERVIEW_METRIC_DIVIDER_H, 40.0);
+    assert_eq!(OVERVIEW_CARD_TITLE_SIZE, 16.0);
+    assert_eq!(OVERVIEW_SCHEDULING_PADDING, 22.0);
+    assert_eq!(OVERVIEW_SCHEDULING_GAP, 12.0);
+    assert_eq!(OVERVIEW_SCHEDULING_RADIUS, 16.0);
+    assert_eq!(OVERVIEW_SCHEDULING_LIST_MIN_H, 176.0);
+    assert_eq!(OVERVIEW_ADAPTER_ROW_PADDING_X, 14.0);
+    assert_eq!(OVERVIEW_ADAPTER_ROW_PADDING_Y, 12.0);
+    assert_eq!(OVERVIEW_ADAPTER_ROW_RADIUS, 12.0);
+    assert_eq!(OVERVIEW_ADAPTER_ROW_GAP, 8.0);
+    assert_eq!(OVERVIEW_SLIDER_TWO_COL_WIDTH, 120.0);
+    assert_eq!(OVERVIEW_SLIDER_SINGLE_COL_WIDTH, 180.0);
+    assert_eq!(OVERVIEW_WEIGHT_VALUE_WIDTH, 30.0);
+    assert_eq!(OVERVIEW_WEIGHT_VALUE_SIZE, 13.0);
+    assert_eq!(OVERVIEW_CHIP_H, 24.0);
+    assert_eq!(OVERVIEW_CHIP_RADIUS, 8.0);
+    assert_eq!(OVERVIEW_SURFACE_GAP, 16.0);
     assert_eq!(OVERVIEW_STRATEGY_SELECT_WIDTH, 184.0);
-    assert_eq!(OVERVIEW_ADAPTER_ROW_PADDING_Y, 10.0);
+    assert_eq!(OVERVIEW_EMPTY_ICON_TILE, 44.0);
 }
 
 #[test]
@@ -172,21 +248,36 @@ fn stat_strip_tiles_fill_equally_and_divider_uses_hairline() {
         .expect("divider follows stat_tile");
     let tile_flat = tile.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(tile_flat.contains(
-        "ui.column() .w_fill() .items_start() .px(OVERVIEW_METRIC_PADDING_X) .py(OVERVIEW_METRIC_PADDING_Y) .gap(2)"
+        "ui.column() .w_fill() .items_start() .px(OVERVIEW_METRIC_PADDING_X) .py(OVERVIEW_METRIC_PADDING_Y) .gap(4)"
     ));
     assert!(!tile.contains(".min_w("));
+    assert!(!tile.contains(".min_h("));
     assert!(!tile.contains(".rounded("));
     assert!(!tile.contains(".justify_center()"));
     assert!(!tile.contains(".items_center()"));
     assert!(!tile.contains(".text_align(Align::Center)"));
     assert!(!tile.contains("status_dot("));
     assert!(!tile.contains("tone"));
-    assert!(tile_flat
-        .contains("ui.text(label.to_string()) .text_sm() .muted() .line_height(16.0) .truncate()"));
     assert!(tile_flat.contains(
-        "ui.text(value) .w_fill() .text_size(STAT_VALUE_SIZE) .font_semibold() .tabular_nums(true) .text_color(t.foreground) .line_height(30.0) .truncate()"
+        "ui.text(label.to_string()) .text_size(OVERVIEW_METRIC_LABEL_SIZE) .font_medium() .text_color(t.muted_foreground) .line_height(OVERVIEW_METRIC_LABEL_LINE_HEIGHT) .truncate()"
+    ));
+    assert!(tile_flat.contains("let (number, suffix) = split_stat_value(&value);"));
+    assert!(tile_flat.contains("ui.row().w_fill().items_baseline().gap(3).children(|ui| {"));
+    assert!(tile_flat.contains(
+        "ui.text(number.to_string()) .text_size(OVERVIEW_METRIC_VALUE_SIZE) .font_semibold() .tabular_nums(true) .text_color(t.foreground) .line_height(OVERVIEW_METRIC_VALUE_LINE_HEIGHT) .truncate()"
+    ));
+    assert!(tile_flat.contains(
+        "if let Some(suffix) = suffix { ui.text(suffix) .text_size(OVERVIEW_METRIC_SUFFIX_SIZE) .font_medium() .text_color(t.muted_foreground) .line_height(OVERVIEW_METRIC_VALUE_LINE_HEIGHT);"
     ));
     assert_eq!(tile.matches(".truncate()").count(), 2);
+    assert_eq!(split_stat_value("0 B"), ("0", Some("B".to_string())));
+    assert_eq!(split_stat_value("1/1"), ("1", Some("/1".to_string())));
+    assert_eq!(
+        split_stat_value("1.00 KiB"),
+        ("1.00", Some("KiB".to_string()))
+    );
+    assert_eq!(split_stat_value("—"), ("—", None));
+    assert_eq!(split_stat_value("42"), ("42", None));
     let divider = src
         .split("pub(crate) fn stat_strip_divider(")
         .nth(1)
@@ -194,15 +285,15 @@ fn stat_strip_tiles_fill_equally_and_divider_uses_hairline() {
         .split("pub(crate) fn notice(")
         .next()
         .expect("notice follows divider");
-    assert!(divider.contains("chrome_hairline(&ui.theme())"));
+    assert!(divider.contains("metric_divider(&ui.theme())"));
     assert!(divider.contains(".w(1)"));
-    assert!(divider.contains(".h(32)"));
+    assert!(divider.contains(".h(OVERVIEW_METRIC_DIVIDER_H)"));
     assert!(divider.contains(".rounded_full()"));
     assert!(divider.contains(".bg(color)"));
     assert!(divider.contains(".self_center()"));
     let theme = base_theme(false);
-    let hairline = chrome_hairline(&theme);
-    assert!(hairline.a > 0.0 && hairline.a < theme.border.a);
+    let hairline = metric_divider(&theme);
+    assert!(hairline.a > 0.0 && hairline.a < theme.border_strong.a);
 }
 
 #[test]

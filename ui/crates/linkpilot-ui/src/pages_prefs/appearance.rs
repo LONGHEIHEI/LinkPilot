@@ -353,7 +353,7 @@ impl UiApp {
                         );
                         if ui
                             .text_input(&mut custom_accent)
-                            .placeholder("#1677D2")
+                            .placeholder("#0F6FD1")
                             .mono()
                             .clearable()
                             .w_fill()

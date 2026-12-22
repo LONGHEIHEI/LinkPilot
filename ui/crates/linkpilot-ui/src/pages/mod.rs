@@ -11,6 +11,7 @@ mod routing;
 mod rulesets;
 
 pub(crate) use connections::*;
+pub(crate) use overview::overview_engine_phase_display;
 pub(crate) use routing::*;
 pub(crate) use rulesets::*;
 

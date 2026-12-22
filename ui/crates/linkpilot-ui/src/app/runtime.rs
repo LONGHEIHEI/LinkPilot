@@ -143,7 +143,7 @@ impl UiApp {
             appearance_material: "mica".into(),
             appearance_panel_material: "blur".into(),
             appearance_accent: "linkpilot".into(),
-            appearance_custom_accent: "#1677D2".into(),
+            appearance_custom_accent: "#0F6FD1".into(),
             appearance_background: "system".into(),
             appearance_wallpaper_path: String::new(),
             appearance_preview: None,

@@ -283,17 +283,13 @@ impl UiApp {
                     } else {
                         let phase = self.engine_phase().to_string();
                         let t = ui.theme();
-                        let (phase_color, phase_tone) = if phase == "running" {
-                            (t.success, Tone::Success)
-                        } else if phase == "starting" || phase == "stopping" {
-                            (t.warning, Tone::Warning)
-                        } else {
-                            (t.muted_foreground, Tone::Neutral)
-                        };
+                        let (phase_tone, phase_label) =
+                            crate::pages::overview_engine_phase_display(lang, &phase);
+                        let phase_color = design::tone_color(&t, phase_tone);
                         ui.column().w_fill().p(8).gap(3).children(|ui| {
                             ui.row().w_fill().items_center().gap(6).children(|ui| {
-                                design::status_dot(ui, phase_tone);
-                                ui.text(format!("{}: {phase}", tr(lang, "引擎", "Engine")))
+                                ui.column().w(6).h(6).rounded_full().bg(phase_color);
+                                ui.text(format!("{}: {}", tr(lang, "引擎", "Engine"), phase_label))
                                     .text_sm()
                                     .font_semibold()
                                     .text_color(phase_color)

@@ -485,8 +485,8 @@ fn settings_validator_checks_dns_mode_and_domain_rules() {
 
 #[test]
 fn appearance_hex_color_and_presets() {
-    assert_eq!(validate_hex_color("#1677d2").unwrap(), "#1677D2");
-    assert!(validate_hex_color("1677D2").is_err());
+    assert_eq!(validate_hex_color("#0f6fd1").unwrap(), "#0F6FD1");
+    assert!(validate_hex_color("0F6FD1").is_err());
     assert!(validate_hex_color("#12345").is_err());
     assert!(validate_hex_color("#GGGGGG").is_err());
     assert_eq!(
@@ -525,7 +525,7 @@ fn appearance_base_validates_enums_custom_accent_and_local_background() {
         "material": "mica",
         "panelMaterial": "blur",
         "accentPreset": "custom",
-        "customAccent": "#1677D2",
+        "customAccent": "#0F6FD1",
         "backgroundSource": "local",
         "localBackgroundUrl": png_url,
         "unknownVendor": {"keep": true}
@@ -537,7 +537,7 @@ fn appearance_base_validates_enums_custom_accent_and_local_background() {
     assert!(validate_background_data_url("not-a-data-url").is_err());
 
     let mut bad = base.clone();
-    bad["customAccent"] = json!("1677D2");
+    bad["customAccent"] = json!("0F6FD1");
     assert!(validate_appearance_base(&bad, false).is_err());
     bad = base.clone();
     bad["material"] = json!("glass");
@@ -668,7 +668,7 @@ fn settings_dirty_and_preset_edit_helpers() {
         "solid",
         "solid",
         "linkpilot",
-        "#1677D2",
+        "#0F6FD1",
         "solid",
         &mut editor,
         false,
@@ -689,7 +689,7 @@ fn settings_dirty_and_preset_edit_helpers() {
         "mica",
         "blur",
         "system",
-        "#1677D2",
+        "#0F6FD1",
         "system",
         &mut editor_dirty,
         true,

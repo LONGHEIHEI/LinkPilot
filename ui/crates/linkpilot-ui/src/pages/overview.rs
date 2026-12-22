@@ -46,6 +46,16 @@ pub(crate) fn overview_strategy_index(strategy: &str) -> usize {
         .unwrap_or(0)
 }
 
+/// Localized display label for a scheduling strategy id; unknown ids pass
+/// through unchanged so backend data is never hidden.
+pub(crate) fn overview_strategy_label(lang: Lang, strategy: &str) -> String {
+    STRATEGIES
+        .iter()
+        .find(|(id, _, _)| *id == strategy)
+        .map(|(_, zh, en)| tr(lang, zh, en).to_string())
+        .unwrap_or_else(|| strategy.to_string())
+}
+
 /// Resolves the Overview engine start mode from an optional local draft,
 /// falling back to the persisted value and finally to TUN when either value
 /// is not one of the engine-supported start modes.
@@ -196,7 +206,7 @@ fn overview_speed_detail(lang: Lang, speed: &OverviewSpeedDisplay) -> String {
             speed.upload
         )
     } else {
-        tr(lang, "暂无速率数据", "No throughput data yet").to_string()
+        tr(lang, "暂无速率数据", "No speed data yet").to_string()
     }
 }
 
@@ -206,45 +216,43 @@ fn render_overview_speed_chart(
     chart: &OverviewSpeedChart,
     speed: &OverviewSpeedDisplay,
     chart_width: f32,
+    chart_height: f32,
 ) {
     let t = ui.theme();
     let detail = overview_speed_detail(lang, speed);
     if chart.is_empty() {
-        let baseline_color = t.border.alpha(if t.is_dark() { 0.45 } else { 0.35 });
-        ui.stack()
-            .w(chart_width)
-            .h(OVERVIEW_SPEED_CHART_HEIGHT)
-            .children(|ui| {
-                let response = ui
-                    .canvas(chart_width, OVERVIEW_SPEED_CHART_HEIGHT)
-                    .aria_label(tr(lang, "近期速率曲线", "Recent throughput curve"))
-                    .paint(|p| {
-                        let (width, height) = p.size();
-                        if width <= 0.0 || height <= 0.0 {
-                            return;
-                        }
-                        let baseline_y = (height - 3.0).max(3.0);
-                        p.line((0.0, baseline_y), (width, baseline_y), 1.0, baseline_color);
-                    });
-                ui.tooltip(&response, detail);
-                ui.container(
-                    Style::default()
-                        .w_fill()
-                        .h_fill()
-                        .items_center()
-                        .justify_center(),
-                )
-                .children(|ui| {
-                    ui.text(tr(lang, "暂无速率数据", "No throughput data yet"))
-                        .text_sm()
-                        .muted();
+        let baseline_color = t.border.alpha(0.45);
+        ui.stack().w(chart_width).h(chart_height).children(|ui| {
+            let response = ui
+                .canvas(chart_width, chart_height)
+                .aria_label(tr(lang, "近期速率曲线", "Recent throughput curve"))
+                .paint(|p| {
+                    let (width, height) = p.size();
+                    if width <= 0.0 || height <= 0.0 {
+                        return;
+                    }
+                    let baseline_y = (height - 3.0).max(3.0);
+                    p.line((0.0, baseline_y), (width, baseline_y), 1.0, baseline_color);
                 });
+            ui.tooltip(&response, detail);
+            ui.container(
+                Style::default()
+                    .w_fill()
+                    .h_fill()
+                    .items_center()
+                    .justify_center(),
+            )
+            .children(|ui| {
+                ui.text(tr(lang, "暂无速率数据", "No speed data yet"))
+                    .text_size(12.0)
+                    .text_color(t.muted_foreground.alpha(0.8));
             });
+        });
         return;
     }
-    let (down_color, up_color) = overview_speed_colors(&t, speed.available);
+    let accent = t.accent;
     let response = ui
-        .canvas(chart_width, OVERVIEW_SPEED_CHART_HEIGHT)
+        .canvas(chart_width, chart_height)
         .aria_label(tr(lang, "近期速率曲线", "Recent throughput curve"))
         .paint(|p| {
             let (width, height) = p.size();
@@ -254,12 +262,9 @@ fn render_overview_speed_chart(
             let plot_top = 3.0_f32;
             let baseline_y = (height - 3.0).max(plot_top);
             let plot_height = (baseline_y - plot_top).max(1.0);
-            let baseline_color = t.border.alpha(if t.is_dark() { 0.45 } else { 0.35 });
+            let baseline_color = t.border.alpha(0.5);
             p.line((0.0, baseline_y), (width, baseline_y), 1.0, baseline_color);
-            for (series, color, fill_alpha) in [
-                (&chart.upload, up_color, 0.10_f32),
-                (&chart.download, down_color, 0.16_f32),
-            ] {
+            for series in [&chart.upload, &chart.download] {
                 if series.is_empty() {
                     continue;
                 }
@@ -287,8 +292,8 @@ fn render_overview_speed_chart(
                 }
                 area.line_to(last.0, baseline_y).close();
                 let stops = [
-                    ColorStop::new(color.alpha(fill_alpha), 0.0),
-                    ColorStop::new(color.alpha(0.0), 1.0),
+                    ColorStop::new(accent.alpha(0.20), 0.0),
+                    ColorStop::new(accent.alpha(0.0), 1.0),
                 ];
                 p.fill_path_gradient(
                     &area,
@@ -299,10 +304,10 @@ fn render_overview_speed_chart(
                 );
                 p.stroke_path(
                     &line,
-                    StrokeStyle::new(1.5)
+                    StrokeStyle::new(2.0)
                         .cap(LineCap::Round)
                         .join(LineJoin::Round),
-                    color,
+                    accent,
                 );
             }
         });
@@ -315,6 +320,20 @@ struct OverviewSpeedCell<'a> {
     value: &'a str,
     color: Color,
     available: bool,
+    value_size: f32,
+}
+
+/// Splits a formatted speed value such as `"1.2 MB/s"` into its number and
+/// muted unit; em-dashes and unit-less values stay whole.
+pub(crate) fn overview_speed_value_parts(value: &str) -> (&str, Option<&str>) {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed == "—" {
+        return (value, None);
+    }
+    match trimmed.rsplit_once(' ') {
+        Some((number, unit)) if !number.is_empty() && !unit.is_empty() => (number, Some(unit)),
+        _ => (trimmed, None),
+    }
 }
 
 fn overview_speed_cell(ui: &mut Ui<'_>, cell: OverviewSpeedCell<'_>) {
@@ -329,23 +348,44 @@ fn overview_speed_cell(ui: &mut Ui<'_>, cell: OverviewSpeedCell<'_>) {
     } else {
         t.muted_foreground
     };
+    let (number, unit) = overview_speed_value_parts(cell.value);
+    let value_line_height = if cell.value_size >= OVERVIEW_SPEED_VALUE_SIZE {
+        OVERVIEW_SPEED_VALUE_LINE_HEIGHT
+    } else {
+        OVERVIEW_SPEED_VALUE_LINE_HEIGHT_COMPACT
+    };
     ui.column().gap(2).items_start().children(|ui| {
         ui.row().items_center().gap(6).children(|ui| {
             ui.icon(cell.icon).size(15.0).text_color(label_color);
             ui.text(cell.label.to_string())
-                .text_size(13.0)
+                .text_size(OVERVIEW_SPEED_LABEL_SIZE)
                 .font_medium()
                 .text_color(label_color);
         });
-        ui.text(cell.value.to_string())
-            .text_size(OVERVIEW_SPEED_VALUE_SIZE)
-            .font_semibold()
-            .tabular_nums(true)
-            .text_color(value_color);
+        ui.row().items_baseline().gap(3).children(|ui| {
+            ui.text(number.to_string())
+                .text_size(cell.value_size)
+                .font_semibold()
+                .tabular_nums(true)
+                .line_height(value_line_height)
+                .text_color(value_color);
+            if let Some(unit) = unit {
+                ui.text(unit.to_string())
+                    .text_size(OVERVIEW_SPEED_UNIT_SIZE)
+                    .font_medium()
+                    .text_color(t.muted_foreground);
+            }
+        });
     });
 }
 
-fn overview_speed_cells(ui: &mut Ui<'_>, lang: Lang, speed: &OverviewSpeedDisplay, gap: f32) {
+fn overview_speed_cells(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    speed: &OverviewSpeedDisplay,
+    gap: f32,
+    value_size: f32,
+) {
     let t = ui.theme();
     let (down_color, up_color) = overview_speed_colors(&t, speed.available);
     ui.row().items_start().gap(gap).children(|ui| {
@@ -357,6 +397,7 @@ fn overview_speed_cells(ui: &mut Ui<'_>, lang: Lang, speed: &OverviewSpeedDispla
                 value: &speed.download,
                 color: down_color,
                 available: speed.available,
+                value_size,
             },
         );
         overview_speed_cell(
@@ -367,9 +408,119 @@ fn overview_speed_cells(ui: &mut Ui<'_>, lang: Lang, speed: &OverviewSpeedDispla
                 value: &speed.upload,
                 color: up_color,
                 available: speed.available,
+                value_size,
             },
         );
     });
+}
+
+fn overview_meta_chip(ui: &mut Ui<'_>, label: &str, value: &str, tooltip: Option<&str>) {
+    let t = ui.theme();
+    let (_, response) = ui
+        .container(
+            Style::row()
+                .items_center()
+                .h(OVERVIEW_CHIP_H)
+                .px(OVERVIEW_CHIP_PADDING_X)
+                .gap(OVERVIEW_CHIP_GAP)
+                .rounded(OVERVIEW_CHIP_RADIUS)
+                .bg(chip_bg(&t)),
+        )
+        .children_with_response(|ui| {
+            ui.text(label.to_string())
+                .text_size(OVERVIEW_CHIP_LABEL_SIZE)
+                .text_color(t.muted_foreground);
+            ui.text(value.to_string())
+                .text_size(OVERVIEW_CHIP_VALUE_SIZE)
+                .font_medium()
+                .text_color(t.foreground);
+        });
+    if let Some(tooltip) = tooltip {
+        ui.tooltip(&response, tooltip.to_string());
+    }
+}
+
+fn overview_meta_warning(ui: &mut Ui<'_>, text: &str) {
+    let t = ui.theme();
+    ui.row().items_center().gap(5).children(|ui| {
+        status_dot(ui, Tone::Warning);
+        ui.text(text.to_string())
+            .text_size(OVERVIEW_CHIP_VALUE_SIZE)
+            .font_medium()
+            .text_color(t.warning);
+    });
+}
+
+fn overview_status_ring(ui: &mut Ui<'_>, tone: Tone) {
+    let t = ui.theme();
+    let dot = if tone == Tone::Neutral {
+        t.muted_foreground
+    } else {
+        tone_color(&t, tone)
+    };
+    let halo = status_halo(&t, tone);
+    ui.container(
+        Style::default()
+            .w(18)
+            .h(18)
+            .rounded(9.0)
+            .bg(halo)
+            .items_center()
+            .justify_center(),
+    )
+    .children(|ui| {
+        ui.column().w(8).h(8).rounded_full().bg(dot);
+    });
+}
+
+struct OverviewStatusTitle<'a> {
+    lang: Lang,
+    phase: &'a str,
+    phase_tone: Tone,
+    phase_label: &'a str,
+    mode: &'a str,
+    wide: bool,
+}
+
+fn overview_adapter_empty(ui: &mut Ui<'_>, lang: Lang, wide: bool) {
+    let t = ui.theme();
+    let description = tr(
+        lang,
+        "点击“刷新网卡”重新枚举系统网络适配器。",
+        "Use Refresh adapters to enumerate system interfaces.",
+    );
+    ui.column()
+        .w_fill()
+        .items_center()
+        .justify_center()
+        .gap(OVERVIEW_EMPTY_GAP)
+        .p(OVERVIEW_EMPTY_PADDING)
+        .min_h(if wide {
+            OVERVIEW_SCHEDULING_LIST_MIN_H
+        } else {
+            0.0
+        })
+        .children(|ui| {
+            ui.container(
+                Style::default()
+                    .w(OVERVIEW_EMPTY_ICON_TILE)
+                    .h(OVERVIEW_EMPTY_ICON_TILE)
+                    .rounded(OVERVIEW_EMPTY_ICON_TILE / 2.0)
+                    .bg(t.muted.alpha(if t.is_dark() { 0.60 } else { 0.55 }))
+                    .items_center()
+                    .justify_center(),
+            )
+            .children(|ui| {
+                ui.icon(IconName::Wifi)
+                    .size(OVERVIEW_EMPTY_ICON_SIZE)
+                    .text_color(t.muted_foreground);
+            });
+            ui.text(tr(lang, "没有可用网卡", "No adapters found"))
+                .text_size(OVERVIEW_EMPTY_TITLE_SIZE)
+                .font_semibold()
+                .text_color(t.foreground)
+                .tooltip(description.to_string());
+        });
 }
 
 struct OverviewEngineButton<'a> {
@@ -527,9 +678,14 @@ impl UiApp {
                     .and_then(|snapshot| snapshot.settings.strategy.clone())
             })
             .unwrap_or_else(|| "round-robin".into());
-        self.overview_engine_surface(ui, lang, &mode, &strategy);
-        self.overview_metrics_strip(ui, lang);
-        self.overview_scheduling_surface(ui, lang, &mode, &strategy);
+        ui.column()
+            .w_fill()
+            .gap(OVERVIEW_SURFACE_GAP)
+            .children(|ui| {
+                self.overview_engine_surface(ui, lang, &mode, &strategy);
+                self.overview_metrics_strip(ui, lang);
+                self.overview_scheduling_surface(ui, lang, &mode, &strategy);
+            });
     }
 
     fn overview_engine_surface(&mut self, ui: &mut Ui<'_>, lang: Lang, mode: &str, strategy: &str) {
@@ -547,11 +703,37 @@ impl UiApp {
                 .unwrap_or(&[]),
         );
         let wide = ui.available_width() >= OVERVIEW_TWO_COLUMN_MIN_WIDTH;
+        let t = ui.theme();
         // Hero surface: engine status and controls on the left, live speed on
         // the right in wide layouts and in a band when stacked.
         group_surface_with(
             ui,
-            |style| style.p(OVERVIEW_HERO_PADDING).gap(OVERVIEW_HERO_GAP),
+            |style| {
+                let style = style
+                    .p(if wide {
+                        OVERVIEW_HERO_PADDING
+                    } else {
+                        OVERVIEW_HERO_PADDING_COMPACT
+                    })
+                    .gap(if wide {
+                        OVERVIEW_HERO_GAP
+                    } else {
+                        OVERVIEW_HERO_GAP_COMPACT
+                    })
+                    .bg_gradient(hero_surface_gradient(&t))
+                    .border(1, hero_stroke(&t))
+                    .rounded(OVERVIEW_HERO_RADIUS)
+                    .shadow(
+                        OVERVIEW_HERO_SHADOW_BLUR,
+                        OVERVIEW_HERO_SHADOW_OFFSET,
+                        hero_shadow(&t),
+                    );
+                if wide {
+                    style.min_h(OVERVIEW_HERO_MIN_H)
+                } else {
+                    style
+                }
+            },
             |ui| {
                 if wide {
                     ui.row()
@@ -559,15 +741,18 @@ impl UiApp {
                         .items_start()
                         .gap(OVERVIEW_HERO_COLUMN_GAP)
                         .children(|ui| {
-                            ui.column().w_fill().gap(12).children(|ui| {
+                            ui.column().w_fill().gap(OVERVIEW_HERO_GAP).children(|ui| {
                                 ui.column().gap(4).children(|ui| {
                                     self.overview_engine_status_title(
                                         ui,
-                                        lang,
-                                        &phase,
-                                        phase_tone,
-                                        &phase_label,
-                                        mode,
+                                        OverviewStatusTitle {
+                                            lang,
+                                            phase: &phase,
+                                            phase_tone,
+                                            phase_label: &phase_label,
+                                            mode,
+                                            wide,
+                                        },
                                     );
                                     self.overview_engine_subinfo(ui, lang);
                                 });
@@ -577,27 +762,38 @@ impl UiApp {
                             ui.column()
                                 .w(OVERVIEW_SPEED_COLUMN_WIDTH)
                                 .items_end()
-                                .gap(8)
+                                .gap(10)
                                 .children(|ui| {
-                                    overview_speed_cells(ui, lang, &speed, 24.0);
+                                    overview_speed_cells(
+                                        ui,
+                                        lang,
+                                        &speed,
+                                        24.0,
+                                        OVERVIEW_SPEED_VALUE_SIZE,
+                                    );
                                     render_overview_speed_chart(
                                         ui,
                                         lang,
                                         &rate_chart,
                                         &speed,
-                                        OVERVIEW_SPEED_COLUMN_WIDTH,
+                                        OVERVIEW_SPEED_CHART_WIDTH,
+                                        OVERVIEW_SPEED_CHART_HEIGHT,
                                     );
                                 });
                         });
                 } else {
+                    // Narrow layout: stack status, speed band, controls and meta.
                     ui.column().gap(4).children(|ui| {
                         self.overview_engine_status_title(
                             ui,
-                            lang,
-                            &phase,
-                            phase_tone,
-                            &phase_label,
-                            mode,
+                            OverviewStatusTitle {
+                                lang,
+                                phase: &phase,
+                                phase_tone,
+                                phase_label: &phase_label,
+                                mode,
+                                wide,
+                            },
                         );
                         self.overview_engine_subinfo(ui, lang);
                     });
@@ -607,13 +803,20 @@ impl UiApp {
                         .justify_between()
                         .gap(16)
                         .children(|ui| {
-                            overview_speed_cells(ui, lang, &speed, 20.0);
+                            overview_speed_cells(
+                                ui,
+                                lang,
+                                &speed,
+                                20.0,
+                                OVERVIEW_SPEED_VALUE_SIZE_COMPACT,
+                            );
                             render_overview_speed_chart(
                                 ui,
                                 lang,
                                 &rate_chart,
                                 &speed,
-                                OVERVIEW_SPEED_CHART_WIDTH,
+                                OVERVIEW_SPEED_CHART_WIDTH_COMPACT,
+                                OVERVIEW_SPEED_CHART_HEIGHT_COMPACT,
                             );
                         });
                     self.overview_engine_controls(ui, lang, &phase, mode);
@@ -660,15 +863,15 @@ impl UiApp {
         );
     }
 
-    fn overview_engine_status_title(
-        &self,
-        ui: &mut Ui<'_>,
-        lang: Lang,
-        phase: &str,
-        phase_tone: Tone,
-        phase_label: &str,
-        mode: &str,
-    ) {
+    fn overview_engine_status_title(&self, ui: &mut Ui<'_>, title: OverviewStatusTitle<'_>) {
+        let OverviewStatusTitle {
+            lang,
+            phase,
+            phase_tone,
+            phase_label,
+            mode,
+            wide,
+        } = title;
         let loading = self.engine.is_none() && self.engine_err.is_none();
         let t = ui.theme();
         let (tone, label, color) = if loading {
@@ -678,31 +881,39 @@ impl UiApp {
                 t.muted_foreground,
             )
         } else {
-            (
-                phase_tone,
-                phase_label.to_string(),
-                tone_color(&t, phase_tone),
-            )
+            let color = match phase_tone {
+                Tone::Neutral => t.foreground,
+                other => tone_color(&t, other),
+            };
+            (phase_tone, phase_label.to_string(), color)
         };
         let mode_copy = if mode == "proxy" {
             tr(lang, "· 系统代理", "· System Proxy")
         } else {
             tr(lang, "· TUN 模式", "· TUN mode")
         };
-        ui.row().gap(8).items_center().flex_wrap().children(|ui| {
-            status_dot(ui, tone);
+        ui.row().gap(10).items_center().flex_wrap().children(|ui| {
+            overview_status_ring(ui, tone);
             ui.text(label)
-                .text_size(OVERVIEW_STATUS_SIZE)
+                .text_size(if wide {
+                    OVERVIEW_STATUS_SIZE
+                } else {
+                    OVERVIEW_STATUS_SIZE_COMPACT
+                })
                 .font_semibold()
-                .line_height(26.0)
+                .line_height(if wide {
+                    OVERVIEW_STATUS_LINE_HEIGHT
+                } else {
+                    OVERVIEW_STATUS_LINE_HEIGHT_COMPACT
+                })
                 .text_color(color)
                 .when(!loading && !phase.trim().is_empty(), |title| {
                     title.tooltip(phase.to_string())
                 });
             ui.text(mode_copy.to_string())
-                .text_size(14.0)
+                .text_size(OVERVIEW_STATUS_MODE_SIZE)
                 .font_medium()
-                .muted();
+                .text_color(t.muted_foreground);
         });
     }
 
@@ -860,26 +1071,25 @@ impl UiApp {
 
     fn overview_engine_meta(&self, ui: &mut Ui<'_>, lang: Lang, strategy: &str) {
         if let Some(engine) = &self.engine {
+            let raw_strategy = engine.strategy.as_deref().unwrap_or(strategy);
+            let strategy_label = overview_strategy_label(lang, raw_strategy);
+            let tcp_profile = engine.tcp_profile.as_deref().unwrap_or("—");
             ui.row()
                 .w_fill()
-                .gap(16)
+                .gap(8)
                 .items_center()
                 .flex_wrap()
                 .children(|ui| {
-                    meta_pair(
+                    overview_meta_chip(
                         ui,
                         tr(lang, "策略", "Strategy"),
-                        engine.strategy.as_deref().unwrap_or(strategy),
+                        &strategy_label,
+                        Some(raw_strategy),
                     );
-                    meta_pair(
-                        ui,
-                        tr(lang, "TCP 配置", "TCP profile"),
-                        engine.tcp_profile.as_deref().unwrap_or("—"),
-                    );
+                    overview_meta_chip(ui, tr(lang, "TCP 配置", "TCP profile"), tcp_profile, None);
                     if engine.ipv4_only_fallback {
-                        status_text(
+                        overview_meta_warning(
                             ui,
-                            Tone::Warning,
                             tr(lang, "IPv4-only 回退已启用", "IPv4-only fallback active"),
                         );
                     }
@@ -923,21 +1133,26 @@ impl UiApp {
             ),
         ];
         // Full-width quick metrics card: four compact items in one horizontal
-        // row, separated by subtle vertical hairlines.
-        group_surface_with(
-            ui,
-            |style| style.p(0),
-            |ui| {
-                ui.row().w_fill().items_stretch().children(|ui| {
-                    for (index, (label, value)) in stat_items.into_iter().enumerate() {
-                        if index > 0 {
-                            stat_strip_divider(ui);
-                        }
-                        stat_tile(ui, label, value);
+        // row on a quiet flat inset track, separated by subtle vertical hairlines.
+        let t = ui.theme();
+        ui.container(
+            Style::column()
+                .w_fill()
+                .p(0)
+                .bg(metric_strip_bg(&t))
+                .border(1, metric_strip_stroke(&t))
+                .rounded(OVERVIEW_METRIC_RADIUS),
+        )
+        .children(|ui| {
+            ui.row().w_fill().items_stretch().children(|ui| {
+                for (index, (label, value)) in stat_items.into_iter().enumerate() {
+                    if index > 0 {
+                        stat_strip_divider(ui);
                     }
-                });
-            },
-        );
+                    stat_tile(ui, label, value);
+                }
+            });
+        });
     }
 
     fn overview_scheduling_surface(
@@ -948,8 +1163,25 @@ impl UiApp {
         strategy: &str,
     ) {
         let columns = overview_columns(ui.available_width());
+        let wide = columns >= 2;
         let adapter_slider_width = overview_adapter_slider_width(columns);
-        group_surface(ui, |ui| {
+        let t = ui.theme();
+        ui.container(
+            Style::column()
+                .w_fill()
+                .p(OVERVIEW_SCHEDULING_PADDING)
+                .gap(OVERVIEW_SCHEDULING_GAP)
+                .bg(t.surface)
+                .bg_gradient(surface_gradient(&t))
+                .border(1, surface_stroke(&t))
+                .rounded(OVERVIEW_SCHEDULING_RADIUS)
+                .shadow(
+                    OVERVIEW_SCHEDULING_SHADOW_BLUR,
+                    OVERVIEW_SCHEDULING_SHADOW_OFFSET,
+                    scheduling_shadow(&t),
+                ),
+        )
+        .children(|ui| {
             let mut selected_strategy =
                 overview_strategy_selection(strategy, self.scheduling_strategy_draft.as_deref())
                     .to_string();
@@ -968,7 +1200,11 @@ impl UiApp {
                 .flex_wrap()
                 .children(|ui| {
                     ui.row().items_center().gap(8).flex_wrap().children(|ui| {
-                        ui.heading(tr(lang, "调度与网卡", "Scheduling & adapters"));
+                        ui.text(tr(lang, "调度与网卡", "Scheduling & adapters"))
+                            .text_size(OVERVIEW_CARD_TITLE_SIZE)
+                            .font_semibold()
+                            .line_height(OVERVIEW_CARD_TITLE_LINE_HEIGHT)
+                            .text_color(t.foreground);
                         info_tip(
                             ui,
                             tr(lang, "调度说明", "Scheduling details"),
@@ -979,33 +1215,37 @@ impl UiApp {
                             ),
                         );
                     });
-                    ui.with_theme(form_control_theme(&ui.theme()), |ui| {
-                        ui.row().items_center().gap(8).flex_wrap().children(|ui| {
-                            field_label(
-                                ui,
-                                tr(lang, "负载均衡策略", "Scheduling strategy"),
-                            );
-                            if ui
-                                .select(&mut strategy_index, &strategy_options)
-                                .w(OVERVIEW_STRATEGY_SELECT_WIDTH)
-                                .tooltip(tr(
-                                    lang,
-                                    "选择调度策略；加权策略按当前活跃网卡的权重分配流量。",
-                                    "Choose the scheduling strategy; weighted distributes traffic by the weights of active adapters.",
-                                ))
-                                .changed()
-                            {
-                                selected_strategy = STRATEGIES[strategy_index].0.to_string();
-                                self.scheduling_strategy_draft = Some(selected_strategy.clone());
-                            }
-                            if ui
-                                .button(tr(lang, "刷新网卡", "Refresh adapters"))
-                                .ghost()
-                                .icon(IconName::Refresh)
-                                .clicked()
-                            {
-                                self.start_op(OpTag::AdapterRefresh);
-                            }
+                    // Take the remaining width so the control group stays right
+                    // aligned both on the title line and on its own wrapped line.
+                    ui.row().w_fill().justify_end().children(|ui| {
+                        ui.with_theme(form_control_theme(&ui.theme()), |ui| {
+                            ui.row().items_center().gap(8).flex_wrap().children(|ui| {
+                                field_label(
+                                    ui,
+                                    tr(lang, "负载均衡策略", "Scheduling strategy"),
+                                );
+                                if ui
+                                    .select(&mut strategy_index, &strategy_options)
+                                    .w(OVERVIEW_STRATEGY_SELECT_WIDTH)
+                                    .tooltip(tr(
+                                        lang,
+                                        "选择调度策略；加权策略按当前活跃网卡的权重分配流量。",
+                                        "Choose the scheduling strategy; weighted distributes traffic by the weights of active adapters.",
+                                    ))
+                                    .changed()
+                                {
+                                    selected_strategy = STRATEGIES[strategy_index].0.to_string();
+                                    self.scheduling_strategy_draft = Some(selected_strategy.clone());
+                                }
+                                if ui
+                                    .button(tr(lang, "刷新网卡", "Refresh adapters"))
+                                    .ghost()
+                                    .icon(IconName::Refresh)
+                                    .clicked()
+                                {
+                                    self.start_op(OpTag::AdapterRefresh);
+                                }
+                            });
                         });
                     });
                 });
@@ -1015,29 +1255,34 @@ impl UiApp {
                 if let Some(error) = self.adapters_err.clone() {
                     alert_error(ui, lang, "网卡列表读取失败", "Adapter list failed", &error);
                 } else {
-                    empty_state(
-                        ui,
-                        IconName::Wifi,
-                        tr(lang, "没有可用网卡", "No adapters found"),
-                        tr(
-                            lang,
-                            "点击“刷新网卡”重新枚举系统网络适配器。",
-                            "Use Refresh adapters to enumerate system interfaces.",
-                        ),
-                    );
+                    overview_adapter_empty(ui, lang, wide);
                 }
             } else {
                 let mut weight_updates: Vec<(usize, i32)> = Vec::new();
-                ui.column().w_fill().gap(0).children(|ui| {
-                    for (index, adapter) in self.adapters.iter_mut().enumerate() {
-                        if index > 0 {
-                            ui.separator();
-                        }
-                        ui.row()
-                            .w_fill()
-                            .gap(12)
-                            .py(OVERVIEW_ADAPTER_ROW_PADDING_Y)
-                            .items_center()
+                ui.column()
+                    .w_fill()
+                    .gap(OVERVIEW_ADAPTER_ROW_GAP)
+                    .min_h(if wide {
+                        OVERVIEW_SCHEDULING_LIST_MIN_H
+                    } else {
+                        0.0
+                    })
+                    .children(|ui| {
+                        for (index, adapter) in self.adapters.iter_mut().enumerate() {
+                            let selected = adapter.selected;
+                            let row_bg = adapter_row_bg(&t, selected);
+                            let row_border = adapter_row_border(&t, selected);
+                            ui.container(
+                                Style::row()
+                                    .w_fill()
+                                    .items_center()
+                                    .gap(12)
+                                    .px(OVERVIEW_ADAPTER_ROW_PADDING_X)
+                                    .py(OVERVIEW_ADAPTER_ROW_PADDING_Y)
+                                    .rounded(OVERVIEW_ADAPTER_ROW_RADIUS)
+                                    .bg(row_bg)
+                                    .border(1, row_border),
+                            )
                             .children(|ui| {
                                 let mut selected = adapter.selected;
                                 if ui.checkbox(&mut selected, "").changed() {
@@ -1062,7 +1307,9 @@ impl UiApp {
                                 ui.column().w_fill().gap(2).children(|ui| {
                                     ui.row().items_center().gap(8).flex_wrap().children(|ui| {
                                         ui.text(adapter.name.clone())
+                                            .text_size(OVERVIEW_ADAPTER_NAME_SIZE)
                                             .font_medium()
+                                            .line_height(OVERVIEW_ADAPTER_NAME_LINE_HEIGHT)
                                             .truncate()
                                             .layout_priority(2.0);
                                         if adapter.is_virtual {
@@ -1078,15 +1325,17 @@ impl UiApp {
                                     });
                                     ui.text(ip_info)
                                         .w_fill()
-                                        .text_sm()
+                                        .text_size(OVERVIEW_ADAPTER_META_SIZE)
                                         .mono()
-                                        .muted()
+                                        .text_color(t.muted_foreground)
+                                        .line_height(OVERVIEW_ADAPTER_META_LINE_HEIGHT)
                                         .truncate()
                                         .tooltip(ip_tooltip);
                                     ui.text(meta_line.clone())
                                         .w_fill()
-                                        .text_sm()
-                                        .muted()
+                                        .text_size(OVERVIEW_ADAPTER_META_SIZE)
+                                        .text_color(t.muted_foreground)
+                                        .line_height(OVERVIEW_ADAPTER_META_LINE_HEIGHT)
                                         .truncate()
                                         .tooltip(meta_line);
                                 });
@@ -1104,15 +1353,24 @@ impl UiApp {
                                     if slider.changed() && weight != adapter.weight {
                                         weight_updates.push((index, weight));
                                     }
-                                    ui.text(weight.to_string())
-                                        .w(32)
-                                        .text_sm()
-                                        .tabular_nums(true)
-                                        .muted();
+                                    ui.column()
+                                        .w(OVERVIEW_WEIGHT_VALUE_WIDTH)
+                                        .items_end()
+                                        .children(|ui| {
+                                            ui.text(weight.to_string())
+                                                .text_size(OVERVIEW_WEIGHT_VALUE_SIZE)
+                                                .font_semibold()
+                                                .tabular_nums(true)
+                                                .text_color(if weighted && adapter.selected {
+                                                    t.accent
+                                                } else {
+                                                    t.muted_foreground
+                                                });
+                                        });
                                 });
                             });
-                    }
-                });
+                        }
+                    });
                 for (index, weight) in weight_updates {
                     if let Some(adapter) = self.adapters.get_mut(index) {
                         adapter.weight = weight;
@@ -1122,7 +1380,7 @@ impl UiApp {
                 action_row_end(ui, |ui| {
                     if ui
                         .button(tr(lang, "保存网卡选择", "Save adapter selection"))
-                        .ghost()
+                        .variant(ButtonVariant::Secondary)
                         .clicked()
                     {
                         let strategy_id = selected_strategy.clone();

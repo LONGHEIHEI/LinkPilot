@@ -331,7 +331,7 @@ pub(crate) fn appearance_form_from_base(
         get("material", "mica"),
         get("panelMaterial", "blur"),
         get("accentPreset", "linkpilot"),
-        get("customAccent", "#1677D2"),
+        get("customAccent", "#0F6FD1"),
         get("backgroundSource", "system"),
     )
 }

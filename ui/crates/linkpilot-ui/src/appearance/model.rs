@@ -6,7 +6,7 @@ use crate::dwm::WindowMaterial;
 
 pub const APPEARANCE_PRESETS: [(&str, u32); 6] = [
     ("system", 0x0F6CBD),
-    ("linkpilot", 0x1677D2),
+    ("linkpilot", 0x0F6FD1),
     ("cyan", 0x087E8B),
     ("purple", 0x7455C3),
     ("orange", 0xB95C18),
@@ -225,13 +225,13 @@ pub fn parse_hex_color(value: &str) -> Option<u32> {
 pub fn resolve_accent_rgb(preset: &str, custom: &str) -> u32 {
     let key = preset.trim().to_ascii_lowercase();
     if key == "custom" {
-        return parse_hex_color(custom).unwrap_or(0x1677D2);
+        return parse_hex_color(custom).unwrap_or(0x0F6FD1);
     }
     APPEARANCE_PRESETS
         .iter()
         .find(|(name, _)| *name == key)
         .map(|(_, rgb)| *rgb)
-        .unwrap_or(0x1677D2)
+        .unwrap_or(0x0F6FD1)
 }
 
 /// Extracts every `#RRGGBB` color token from a CSS gradient string.
@@ -261,7 +261,7 @@ impl AppearanceVisual {
     pub fn from_value(value: &Value, background_sha: Option<&str>) -> Self {
         let accent_preset =
             json_string(value, "accentPreset").unwrap_or_else(|| "linkpilot".into());
-        let custom_accent = json_string(value, "customAccent").unwrap_or_else(|| "#1677D2".into());
+        let custom_accent = json_string(value, "customAccent").unwrap_or_else(|| "#0F6FD1".into());
         let accent_rgb = resolve_accent_rgb(&accent_preset, &custom_accent);
         let material =
             WindowMaterial::parse(&json_string(value, "material").unwrap_or_else(|| "mica".into()));

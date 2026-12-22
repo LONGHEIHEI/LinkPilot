@@ -101,6 +101,102 @@ pub(crate) fn surface_gradient(theme: &Theme) -> Gradient {
     Gradient::linear(180.0, top, bottom)
 }
 
+/// Focal Overview hero surface: an accent-tinted top glow fading through a
+/// lighter midpoint into the plain card surface, preserving surface alpha for
+/// translucent blur panels.
+pub(crate) fn hero_surface_gradient(theme: &Theme) -> Gradient {
+    let dark = theme.is_dark();
+    let top = surface_tint(theme, theme.accent, if dark { 0.16 } else { 0.085 });
+    let mid = surface_tint(theme, theme.accent, if dark { 0.07 } else { 0.035 });
+    Gradient::linear(180.0, top, theme.surface)
+        .via(mid)
+        .via_at(0.50)
+}
+
+/// Accent-tinted hairline border around the Overview hero.
+pub(crate) fn hero_stroke(theme: &Theme) -> Color {
+    theme
+        .accent
+        .alpha(if theme.is_dark() { 0.42 } else { 0.24 })
+}
+
+/// Strongest ambient shadow in the page hierarchy, reserved for the hero.
+pub(crate) fn hero_shadow(theme: &Theme) -> Color {
+    theme
+        .shadow
+        .alpha(if theme.is_dark() { 0.36 } else { 0.10 })
+}
+
+/// Quiet flat inset track used by the Overview metrics strip.
+pub(crate) fn metric_strip_bg(theme: &Theme) -> Color {
+    theme
+        .surface
+        .mix(theme.background, if theme.is_dark() { 0.35 } else { 0.55 })
+        .alpha(theme.surface.a)
+}
+
+/// Hairline stroke around the Overview metrics strip.
+pub(crate) fn metric_strip_stroke(theme: &Theme) -> Color {
+    theme
+        .border
+        .alpha(if theme.is_dark() { 0.45 } else { 0.55 })
+}
+
+/// Vertical divider between metrics inside the Overview strip.
+pub(crate) fn metric_divider(theme: &Theme) -> Color {
+    theme
+        .border_strong
+        .alpha(if theme.is_dark() { 0.55 } else { 0.60 })
+}
+
+/// Restrained neutral work-surface shadow for the Overview scheduling card.
+pub(crate) fn scheduling_shadow(theme: &Theme) -> Color {
+    theme
+        .shadow
+        .alpha(if theme.is_dark() { 0.20 } else { 0.05 })
+}
+
+/// Adapter row fill: selected rows pick up a light accent tint while
+/// unselected rows stay quietly translucent over the card surface.
+pub(crate) fn adapter_row_bg(theme: &Theme, selected: bool) -> Color {
+    let dark = theme.is_dark();
+    if selected {
+        theme
+            .surface
+            .mix(theme.accent, if dark { 0.16 } else { 0.055 })
+            .alpha(theme.surface.a)
+    } else {
+        theme.background.alpha(if dark { 0.40 } else { 0.45 })
+    }
+}
+
+/// Adapter row hairline: accent-tinted when selected, quiet hairline otherwise.
+pub(crate) fn adapter_row_border(theme: &Theme, selected: bool) -> Color {
+    let dark = theme.is_dark();
+    if selected {
+        theme.accent.alpha(if dark { 0.42 } else { 0.22 })
+    } else {
+        theme.border.alpha(if dark { 0.55 } else { 0.50 })
+    }
+}
+
+/// Quiet translucent chip background for Overview hero metadata.
+pub(crate) fn chip_bg(theme: &Theme) -> Color {
+    theme
+        .background
+        .alpha(if theme.is_dark() { 0.55 } else { 0.70 })
+}
+
+/// Soft semantic halo painted behind the hero status dot.
+pub(crate) fn status_halo(theme: &Theme, tone: Tone) -> Color {
+    let color = if tone == Tone::Neutral {
+        theme.muted_foreground
+    } else {
+        tone_color(theme, tone)
+    };
+    color.alpha(if theme.is_dark() { 0.22 } else { 0.16 })
+}
+
 /// Scoped theme for toolbar/in-group destructive actions. Danger stays
 /// restrained (light red tint + readable red text); the final confirmation
 /// dialog keeps the default solid danger theme.

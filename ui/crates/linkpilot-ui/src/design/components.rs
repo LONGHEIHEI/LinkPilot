@@ -264,41 +264,71 @@ pub(crate) fn meta_pair(ui: &mut Ui<'_>, label: &str, value: &str) {
     });
 }
 
+/// Splits an Overview metric value into its emphasized number and a quieter
+/// unit or denominator suffix. Em-dashes and plain numbers stay whole.
+pub(crate) fn split_stat_value(value: &str) -> (&str, Option<String>) {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed == "—" {
+        return (value, None);
+    }
+    if let Some((number, denominator)) = trimmed.split_once('/') {
+        if !number.is_empty() && !denominator.is_empty() {
+            return (number, Some(format!("/{denominator}")));
+        }
+    }
+    if let Some((number, unit)) = trimmed.rsplit_once(' ') {
+        if !number.is_empty() && unit.ends_with('B') {
+            return (number, Some(unit.to_string()));
+        }
+    }
+    (value, None)
+}
+
 /// Flat compact metric inside an Overview grouped strip: left-aligned label
-/// above a 24 px semibold tabular value. Fills an equal share of its row and
-/// never nests another card.
+/// above a 30 px semibold tabular value with a quieter unit/denominator
+/// suffix. Fills an equal share of its row and never nests another card.
 pub(crate) fn stat_tile(ui: &mut Ui<'_>, label: &str, value: String) {
     let t = ui.theme();
+    let (number, suffix) = split_stat_value(&value);
     ui.column()
         .w_fill()
         .items_start()
         .px(OVERVIEW_METRIC_PADDING_X)
         .py(OVERVIEW_METRIC_PADDING_Y)
-        .gap(2)
+        .gap(4)
         .children(|ui| {
             ui.text(label.to_string())
-                .text_sm()
-                .muted()
-                .line_height(16.0)
+                .text_size(OVERVIEW_METRIC_LABEL_SIZE)
+                .font_medium()
+                .text_color(t.muted_foreground)
+                .line_height(OVERVIEW_METRIC_LABEL_LINE_HEIGHT)
                 .truncate();
-            ui.text(value)
-                .w_fill()
-                .text_size(STAT_VALUE_SIZE)
-                .font_semibold()
-                .tabular_nums(true)
-                .text_color(t.foreground)
-                .line_height(30.0)
-                .truncate();
+            ui.row().w_fill().items_baseline().gap(3).children(|ui| {
+                ui.text(number.to_string())
+                    .text_size(OVERVIEW_METRIC_VALUE_SIZE)
+                    .font_semibold()
+                    .tabular_nums(true)
+                    .text_color(t.foreground)
+                    .line_height(OVERVIEW_METRIC_VALUE_LINE_HEIGHT)
+                    .truncate();
+                if let Some(suffix) = suffix {
+                    ui.text(suffix)
+                        .text_size(OVERVIEW_METRIC_SUFFIX_SIZE)
+                        .font_medium()
+                        .text_color(t.muted_foreground)
+                        .line_height(OVERVIEW_METRIC_VALUE_LINE_HEIGHT);
+                }
+            });
         });
 }
 
 /// Subtle vertical hairline between adjacent compact metrics in a horizontal
 /// Overview strip.
 pub(crate) fn stat_strip_divider(ui: &mut Ui<'_>) {
-    let color = chrome_hairline(&ui.theme());
+    let color = metric_divider(&ui.theme());
     ui.column()
         .w(1)
-        .h(32)
+        .h(OVERVIEW_METRIC_DIVIDER_H)
         .rounded_full()
         .bg(color)
         .self_center();
