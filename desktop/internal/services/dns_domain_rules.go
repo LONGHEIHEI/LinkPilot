@@ -25,9 +25,10 @@ const (
 	defaultDNSDomainRuleDoHP = "/dns-query"
 )
 
-// DNSDomainRule binds a domain (or suffix) to an explicit IP-literal DNS
-// upstream. The server is canonicalized when settings are saved; an empty
-// rule list preserves the existing DNS policy and pool behavior.
+// DNSDomainRule binds a domain (or suffix) to an explicit DNS upstream. The
+// server is canonicalized when settings are saved; an empty rule list preserves
+// the existing DNS policy and pool behavior. Only https:// DoH accepts a
+// domain hostname; its address is bootstrapped at TUN startup.
 type DNSDomainRule struct {
 	Domain string `json:"domain"`
 	Server string `json:"server"`
@@ -44,7 +45,7 @@ type normalizedDNSDomainRule struct {
 
 type parsedDNSDomainRuleServer struct {
 	Transport string // udp, tcp, tls, https
-	Host      string // canonical IP literal
+	Host      string // canonical IP literal, or lowercase hostname for https DoH
 	Port      int
 	Path      string // DoH only
 }
@@ -230,12 +231,19 @@ func parseDNSDomainRuleServer(value string) (parsedDNSDomainRuleServer, error) {
 		}
 		scheme := strings.ToLower(parsedURL.Scheme)
 		if scheme != "udp" && scheme != "tcp" && scheme != "tls" && scheme != "https" {
-			return parsedDNSDomainRuleServer{}, fmt.Errorf("DNS 服务器仅支持 IP、tcp://、tls://、https://：%s", original)
+			return parsedDNSDomainRuleServer{}, fmt.Errorf("DNS 服务器仅支持 IP、udp://、tcp://、tls://、https://（https:// DoH 支持域名）：%s", original)
 		}
 		hostText := parsedURL.Hostname()
-		host, err := canonicalDNSRuleIP(hostText)
-		if err != nil {
-			return parsedDNSDomainRuleServer{}, fmt.Errorf("DNS 服务器仅支持 IP 字面量（不支持域名上游）：%s", original)
+		host, ipErr := canonicalDNSRuleIP(hostText)
+		if ipErr != nil {
+			bracketed := strings.HasPrefix(parsedURL.Host, "[")
+			if scheme != "https" || bracketed {
+				return parsedDNSDomainRuleServer{}, fmt.Errorf("%s:// 服务器仅支持 IP 字面量：%s", scheme, original)
+			}
+			host, err = canonicalDNSRuleDoHHost(hostText)
+			if err != nil {
+				return parsedDNSDomainRuleServer{}, fmt.Errorf("DoH 服务器域名无效（仅 https:// 支持域名，不能使用纯数字地址或非法标签）：%s", original)
+			}
 		}
 		defaultPort := defaultDNSDomainRuleUDP
 		switch scheme {
@@ -285,17 +293,17 @@ func parseDNSDomainRuleServer(value string) (parsedDNSDomainRuleServer, error) {
 	if strings.HasPrefix(original, "[") && strings.HasSuffix(original, "]") {
 		host, err := canonicalDNSRuleIP(original[1 : len(original)-1])
 		if err != nil {
-			return parsedDNSDomainRuleServer{}, fmt.Errorf("DNS 服务器仅支持 IP 字面量（不支持域名上游）：%s", original)
+			return parsedDNSDomainRuleServer{}, fmt.Errorf("DNS 服务器仅支持 IP 字面量：%s", original)
 		}
 		return parsedDNSDomainRuleServer{Transport: "udp", Host: host, Port: defaultDNSDomainRuleUDP}, nil
 	}
 	hostText, portText, err := net.SplitHostPort(original)
 	if err != nil {
-		return parsedDNSDomainRuleServer{}, fmt.Errorf("DNS 服务器仅支持 IP 字面量（不支持域名上游）：%s", original)
+		return parsedDNSDomainRuleServer{}, fmt.Errorf("DNS 服务器仅支持 IP 字面量（https:// DoH 可填写域名）：%s", original)
 	}
 	host, err := canonicalDNSRuleIP(hostText)
 	if err != nil {
-		return parsedDNSDomainRuleServer{}, fmt.Errorf("DNS 服务器仅支持 IP 字面量（不支持域名上游）：%s", original)
+		return parsedDNSDomainRuleServer{}, fmt.Errorf("DNS 服务器仅支持 IP 字面量（https:// DoH 可填写域名）：%s", original)
 	}
 	port, err := strconv.Atoi(portText)
 	if err != nil || port < 1 || port > 65535 {
@@ -313,6 +321,19 @@ func canonicalDNSRuleIP(value string) (string, error) {
 		return ipv4.String(), nil
 	}
 	return ip.String(), nil
+}
+
+func canonicalDNSRuleDoHHost(value string) (string, error) {
+	host := strings.ToLower(strings.TrimSpace(value))
+	if host == "" {
+		return "", fmt.Errorf("DoH 服务器域名无效")
+	}
+	host = strings.TrimSuffix(host, ".")
+	if host == "" || strings.HasSuffix(host, ".") ||
+		strings.Trim(host, "0123456789.") == "" || !validDoHHostname(host) {
+		return "", fmt.Errorf("DoH 服务器域名无效")
+	}
+	return host, nil
 }
 
 func dnsDomainRulesFingerprint(rules []DNSDomainRule) string {
@@ -344,7 +365,7 @@ type dnsDomainRouting struct {
 	Fingerprint string
 }
 
-func buildDNSDomainRouting(adapter AdapterView, rules []DNSDomainRule) (dnsDomainRouting, error) {
+func buildDNSDomainRouting(adapter AdapterView, rules []DNSDomainRule, resolvedHosts map[string][]string) (dnsDomainRouting, error) {
 	compiled, err := compileDNSDomainRules(rules)
 	if err != nil {
 		return dnsDomainRouting{}, err
@@ -360,18 +381,41 @@ func buildDNSDomainRouting(adapter AdapterView, rules []DNSDomainRule) (dnsDomai
 	for _, rule := range compiled {
 		tag, exists := tagByServer[rule.Server]
 		if !exists {
-			if (strings.TrimSpace(adapter.Address) != "" || strings.TrimSpace(adapter.SourceIPv6) != "") &&
-				!usableTUNDNSAddress(adapter, rule.Parsed.Host) {
+			connectHost := rule.Parsed.Host
+			ruleExclusions := []string{rule.Parsed.Host}
+			if net.ParseIP(connectHost) == nil {
+				resolved := resolvedTUNDNSHostAddresses(rule.Parsed.Host, resolvedHosts)
+				if len(resolved) == 0 {
+					return dnsDomainRouting{}, fmt.Errorf("域名 %s 指定的 DoH 服务器 %s 缺少引导解析地址", rule.Domain, rule.Server)
+				}
+				connectHost = ""
+				for _, address := range resolved {
+					if usableTUNDNSAddress(adapter, address) {
+						connectHost = address
+						break
+					}
+				}
+				if connectHost == "" {
+					if strings.TrimSpace(adapter.Address) != "" || strings.TrimSpace(adapter.SourceIPv6) != "" {
+						return dnsDomainRouting{}, fmt.Errorf("域名 %s 指定的 DoH 服务器 %s 解析地址不支持当前网卡地址族", rule.Domain, rule.Server)
+					}
+					connectHost = resolved[0]
+				}
+				ruleExclusions = resolved
+			} else if (strings.TrimSpace(adapter.Address) != "" || strings.TrimSpace(adapter.SourceIPv6) != "") &&
+				!usableTUNDNSAddress(adapter, connectHost) {
 				return dnsDomainRouting{}, fmt.Errorf("域名 %s 指定的 DNS 服务器 %s 不支持当前网卡地址族", rule.Domain, rule.Server)
 			}
 			tag = fmt.Sprintf("dns-rule-%d", len(routing.Servers)+1)
-			upstream, err := buildDNSDomainRuleUpstream(adapter, rule.Parsed, tag)
+			upstream, err := buildDNSDomainRuleUpstream(adapter, rule.Parsed, connectHost, tag)
 			if err != nil {
 				return dnsDomainRouting{}, fmt.Errorf("生成域名 %s 的 DNS 服务器失败：%w", rule.Domain, err)
 			}
 			routing.Servers = append(routing.Servers, upstream)
 			tagByServer[rule.Server] = tag
-			exclusions = append(exclusions, dnsBootstrapRouteExclusions(dnsResolveResult{Server: rule.Parsed.Host})...)
+			for _, address := range ruleExclusions {
+				exclusions = append(exclusions, dnsBootstrapRouteExclusions(dnsResolveResult{Server: address})...)
+			}
 		}
 		entry := map[string]any{"server": tag}
 		if rule.SuffixOnly {
@@ -386,8 +430,21 @@ func buildDNSDomainRouting(adapter AdapterView, rules []DNSDomainRule) (dnsDomai
 	return routing, nil
 }
 
-func buildDNSDomainRuleUpstream(adapter AdapterView, server parsedDNSDomainRuleServer, tag string) (map[string]any, error) {
-	endpoint := net.JoinHostPort(server.Host, strconv.Itoa(server.Port))
+func resolvedTUNDNSHostAddresses(host string, resolvedHosts map[string][]string) []string {
+	result := make([]string, 0, len(resolvedHosts[host]))
+	for _, value := range resolvedHosts[host] {
+		if address, err := canonicalDNSRuleIP(value); err == nil {
+			result = append(result, address)
+		}
+	}
+	return uniqueNonEmpty(result)
+}
+
+func buildDNSDomainRuleUpstream(adapter AdapterView, server parsedDNSDomainRuleServer, connectHost, tag string) (map[string]any, error) {
+	if connectHost == "" {
+		connectHost = server.Host
+	}
+	endpoint := net.JoinHostPort(connectHost, strconv.Itoa(server.Port))
 	result := dnsResolveResult{}
 	switch server.Transport {
 	case "udp", "tcp":

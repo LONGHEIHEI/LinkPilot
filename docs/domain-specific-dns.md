@@ -49,11 +49,12 @@
 - 纯 IP（UDP，默认 53，可带 `:port`），例如 `1.1.1.1`、`1.1.1.1:5353`、`[2606:4700:4700::1111]:53`。
 - `tcp://IP[:port]`（默认 53）。
 - `tls://IP[:port]`（DoT，默认 853）。
-- `https://IP[:port][/path]`（DoH-IP，默认 443、默认路径 `/dns-query`）。
-- 仅支持 IP 字面量主机，域名上游（如 `https://dns.google/dns-query`、`tls://dns.google`）会明确报错拒绝。
-- 拒绝未指定地址（`0.0.0.0`/`::`）、组播、链路本地、非法端口（范围外/空端口/非数字）、用户名信息、查询参数、片段、`tcp/tls` 路径，以及超过 512 字符的输入；不引入新依赖。
-- 规范化：IPv6 使用裸地址存储/连接时按需加方括号；IPv4-mapped IPv6 归一化为 IPv4；UDP 省略协议前缀与默认端口，TCP/TLS/HTTPS 保留协议并省略默认端口，HTTPS 补全默认路径。规范化后的服务器用于去重、manifest 指纹与 `dns-rule-N` 标签分配。
+- `https://IP[:port][/path]` 或 `https://域名[:port][/path]`（DoH，默认 443、默认路径 `/dns-query`）。
+- 仅 `https://` DoH 支持域名主机（如 `https://dns.google/dns-query`），保存时统一小写、去掉末尾点并校验标签/拒绝空标签与纯数字伪 IP；`udp://`、`tcp://`、`tls://` 与裸主机仅支持 IP 字面量，域名上游（如 `tls://dns.google`、`dns.google`）会明确报错拒绝。
+- 拒绝未指定地址（`0.0.0.0`/`::`）、组播、链路本地、非法端口（范围外/空端口/非数字）、用户名信息、片段、DoH 非 `/` 开头路径、`tcp/tls` 路径或查询参数，以及超过 512 字符的输入；不引入新依赖。
+- 规范化：IPv6 使用裸地址存储/连接时按需加方括号；IPv4-mapped IPv6 归一化为 IPv4；UDP 省略协议前缀与默认端口，TCP/TLS/HTTPS 保留协议并省略默认端口，HTTPS 补全默认路径；DoH 域名统一小写。规范化后的服务器用于去重、manifest 指纹与 `dns-rule-N` 标签分配，解析得到的 IP 不写入规则/指纹。
 - 每个唯一规范化服务器生成稳定 tag `dns-rule-N`（按规则顺序首次出现编号），沿用现有 DNS upstream 的网卡绑定（`bind_interface`/`inet4_bind_address`）、egress 语义与解析服务器路由排除（`route_exclude_address`），不绕过既有防泄漏/防回环逻辑。
+- 域名 `https://` 规则在 TUN 启动生成配置前通过 Core 的 `dns.resolve`（`bootstrap: true`）按所选网卡地址族（A/AAAA）做源绑定传统 DNS 引导解析，复用 Core 的缓存/TTL/同查合并与策略绕过机制并避免递归 DoH；只解析相关 hostname 一次。sing-box 的 `server` 使用解析后的 IP，`tls.server_name` 保留原域名，所有解析出的可用 IP 都加入 `route_exclude_address`；IPv4-only 回退配置从解析结果中选择 IPv4 地址。引导失败或当前网卡地址族无可用地址时启动会给出明确错误并回滚。
 
 ## TUN/DNS 配置生成与模式差异
 
@@ -75,7 +76,7 @@
 ## 限制
 
 - 每个域名规则只在当前 sing-box DNS 配置内匹配；不支持正则/地理规则/进程条件。
-- 上游必须是 IP 字面量；不支持 DoH/DoT 域名上游（避免额外的 bootstrap DNS 循环）。
+- 域名上游仅支持 `https://` DoH；仍需通过 Core 传统 DNS 引导解析域名（不递归调用 DoH，缓存/TTL 与全局 DoH 主机引导一致）；DoT/TCP/UDP 域名上游仍不支持。
 - 最多 64 条规则；域名最大 253 字符、单标签最大 63 字符；服务器字符串最大 512 字符。
 - 规则无单独启用开关，删除即停止使用。
 - `off`/`system` 策略下不劫持系统 DNS，因此普通应用查询不会走指定 server。
@@ -85,7 +86,8 @@
 
 - Go 单元/兼容测试：`desktop/internal/services/dns_domain_rules_test.go` 覆盖默认值、旧配置/全量写入/部分更新/迁移/回滚/非法规则拒绝、域名与服务器归一化/校验、去重排序与指纹、DNS server/rule 生成、adapter 绑定、排除与可用性。
 - 重启提示测试：`desktop/internal/services/dns_domain_rules_restart_test.go` 覆盖 manifest 指纹、等价规则不误报、`dns_domain_rules_changed` 与 `enable_fakeip` 优先级、路由快照重启要求。
-- TUN 配置矩阵：`desktop/internal/services/dns_domain_rules_tun_config_windows_test.go` 覆盖 `FakeIP`/`Redir-Host` × `auto`/`custom`/`dot`/`off`/`system`/`alidns` × 单 upstream/pool × 有/无域名规则共 48 组，逐个使用 bundled `bin/sing-box.exe check` 校验生成的 JSON，并断言 DNS servers/rules 顺序、resolve 行为、路由排除、off/system 行为与 manifest 状态。
+- TUN 配置矩阵：`desktop/internal/services/dns_domain_rules_tun_config_windows_test.go` 覆盖 `FakeIP`/`Redir-Host` × `auto`/`custom`/`dot`/`off`/`system`/`alidns` × 单 upstream/pool × 有/无域名规则共 48 组，逐个使用 bundled `bin/sing-box.exe check` 校验生成的 JSON，并断言 DNS servers/rules 顺序、resolve 行为、路由排除、off/system 行为与 manifest 状态；另覆盖域名 DoH 规则的引导 IP 写入、TLS `server_name` 保留、路由排除与 IPv4-only 回退配置检查。
+- 域名 DoH 引导测试：`desktop/internal/services/dns_domain_rules_bootstrap_test.go` 使用假解析回调验证仅对去重后的 `https://` 域名主机按网卡地址族（A/AAAA）查询一次、过滤不兼容地址并汇总引导失败；`dns_domain_rules_test.go` 覆盖域名格式校验、规范化/指纹、引导地址选择/地址族错误与排除生成。
 - 回环行为测试：`desktop/internal/services/dns_domain_rules_live_windows_test.go` 使用 bundled `sing-box.exe` 与本地回环 mock DNS/SOCKS/HTTP，覆盖 Redir-Host/FakeIP × 单 upstream/pool 四种场景：Redir-Host 命中返回指定 server 真实结果、未命中走默认；FakeIP 拦截查询返回 FakeIP 且不查询上游、路由 resolve 命中域名走指定 DNS、未命中走默认 DNS。仅绑定 `127.0.0.1` 临时端口，不创建 TUN、不改路由/DNS/网卡/服务。
 - headless IPC：`desktop/internal/headless/dns_domain_rules_test.go` 覆盖 snapshot/update 归一化回写、非法规则拒绝不落盘、清空、`routingSettingsKey` 对 DNS 模式/域名规则/顺序敏感、更新触发 `routing.changed`。
 - Rust：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked --offline -- -D warnings`、`cargo test --workspace --locked --offline`（12 IPC 单元 + 14 IPC 集成 + 76 UI 单元）与 `cargo build --workspace --release --locked --offline` 通过；`linkpilot-ipc/tests/client.rs` 覆盖旧快照缺省/`null`、默认值与 mock backend 往返。

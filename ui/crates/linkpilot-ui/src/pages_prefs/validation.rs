@@ -380,6 +380,21 @@ fn canonical_dns_rule_ip(value: &str) -> Result<String, &'static str> {
     })
 }
 
+fn canonical_dns_rule_doh_host(value: &str) -> Result<String, &'static str> {
+    let lowered = value.trim().to_ascii_lowercase();
+    let host = lowered.strip_suffix('.').unwrap_or(&lowered);
+    if host.is_empty()
+        || host.ends_with('.')
+        || host
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'.')
+        || !valid_hostname(host)
+    {
+        return Err("server-doh-host");
+    }
+    Ok(host.to_string())
+}
+
 fn format_rule_url_host(host: &str) -> String {
     if host.contains(':') {
         format!("[{host}]")
@@ -456,8 +471,16 @@ pub(crate) fn parse_dns_domain_rule_server(value: &str) -> Result<String, &'stat
         }
         let split_at = rest.find(['/', '?']).unwrap_or(rest.len());
         let (authority, tail) = rest.split_at(split_at);
+        let bracketed = authority.starts_with('[');
         let (host_text, port_opt) = split_rule_authority(authority)?;
-        let host = canonical_dns_rule_ip(&host_text)?;
+        let host = if scheme == "https" && !bracketed {
+            match canonical_dns_rule_ip(&host_text) {
+                Ok(host) => host,
+                Err(_) => canonical_dns_rule_doh_host(&host_text)?,
+            }
+        } else {
+            canonical_dns_rule_ip(&host_text)?
+        };
         let default_port = match scheme.as_str() {
             "tcp" => 53,
             "tls" => 853,
@@ -551,8 +574,13 @@ fn server_rule_error_message(key: &str) -> &'static str {
     match key {
         "server-empty" => "DNS server is required",
         "server-too-long" => "DNS server is too long",
-        "server-scheme" => "use an IP, udp://, tcp://, tls:// or https:// server",
-        "server-host" => "DNS server must be a valid unicast IP literal",
+        "server-scheme" => {
+            "use an IP, udp://, tcp://, tls:// or https:// server (https:// supports DoH domains)"
+        }
+        "server-host" => {
+            "DNS server must be a valid unicast IP literal (https:// DoH also accepts domains)"
+        }
+        "server-doh-host" => "DoH server hostname is invalid (only https:// accepts domain names)",
         "server-port" => "DNS server port is invalid",
         "server-path" => "DNS server path or query is invalid",
         _ => "DNS server format is invalid",
@@ -577,13 +605,18 @@ pub(super) fn domain_rule_error_label(lang: Lang, key: &str) -> &'static str {
         "server-too-long" => tr(lang, "DNS 服务器地址过长", "DNS server is too long"),
         "server-scheme" => tr(
             lang,
-            "仅支持 IP、udp://、tcp://、tls://、https://",
-            "Use IP, udp://, tcp://, tls:// or https://",
+            "仅支持 IP、udp://、tcp://、tls://、https://（https:// 支持域名）",
+            "Use IP, udp://, tcp://, tls:// or https:// (https:// accepts domains)",
         ),
         "server-host" => tr(
             lang,
-            "DNS 服务器必须是有效 IP 地址",
-            "DNS server must be a valid unicast IP literal",
+            "DNS 服务器必须是有效 IP 地址（https:// DoH 可填写域名）",
+            "DNS server must be a valid unicast IP literal (https:// DoH also accepts domains)",
+        ),
+        "server-doh-host" => tr(
+            lang,
+            "DoH 服务器域名无效（仅 https:// 支持域名，不能使用纯数字地址）",
+            "DoH server hostname is invalid (only https:// accepts domains; numeric-only hosts are not allowed)",
         ),
         "server-port" => tr(lang, "DNS 服务器端口无效", "DNS server port is invalid"),
         "server-path" => tr(

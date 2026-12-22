@@ -1036,6 +1036,10 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 			"transport": dnsResult.Transport, "server": dnsResult.Server,
 			"force_start": settings.ForceTUNBypass, "egress_source": dnsEgress.Source,
 		})
+		domainRuleHosts, domainHostsErr := s.configuredTUNDNSDomainRuleHosts(ctx, dnsEgress.Adapter, settings.DNSDomainRules)
+		if domainHostsErr != nil {
+			return rollback(fmt.Errorf("准备域名指定 DNS 的 DoH 主机解析失败：%w", domainHostsErr))
+		}
 		tunAddress, addressErr := availableTunIPv4Address(settings.ForceTUNBypass)
 		if addressErr != nil {
 			return rollback(addressErr)
@@ -1054,6 +1058,7 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 			DNSPolicy:           effectiveDNSPolicy,
 			DNSMode:             settings.DNSMode,
 			DNSDomainRules:      settings.DNSDomainRules,
+			DNSDomainRuleHosts:  domainRuleHosts,
 			IPv6Available:       selectedAdaptersHaveIPv6(selected),
 			IPv4Unavailable:     !selectedAdaptersHaveIPv4(selected),
 			ConfigName:          "sing-box.json",

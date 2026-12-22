@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -61,6 +62,102 @@ func (s *EngineService) configuredTUNDNSPool(ctx context.Context, adapter Adapte
 		}
 	}
 	return orderTUNDNSPool(adapter, config, result)
+}
+
+// Domain-specific DoH rules keep their hostname in settings and sing-box TLS
+// server_name, while the sidecar needs a literal address. Resolve those hosts
+// through the Core's source-bound legacy bootstrap so cache/TTL/coalescing and
+// policy bypass stay identical to global DoH bootstrap.
+func (s *EngineService) configuredTUNDNSDomainRuleHosts(ctx context.Context, adapter AdapterView, rules []DNSDomainRule) (map[string][]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return resolveTUNDNSDomainRuleHosts(ctx, adapter, rules, func(ctx context.Context, host, recordType string) (dnsResolveResult, error) {
+		var answer dnsResolveResult
+		err := s.client.Request(ctx, "dns.resolve", map[string]any{
+			"domain": host, "adapter": adapter.Name, "record_type": recordType,
+			"bootstrap": true, "timeout_ms": 1200,
+		}, &answer)
+		return answer, err
+	})
+}
+
+func resolveTUNDNSDomainRuleHosts(
+	ctx context.Context,
+	adapter AdapterView,
+	rules []DNSDomainRule,
+	lookup func(context.Context, string, string) (dnsResolveResult, error),
+) (map[string][]string, error) {
+	hosts, err := dnsDomainRuleDoHHosts(rules)
+	if err != nil {
+		return nil, err
+	}
+	if len(hosts) == 0 {
+		return nil, nil
+	}
+	kinds := []string{}
+	if strings.TrimSpace(adapter.Address) != "" {
+		kinds = append(kinds, "A")
+	}
+	if strings.TrimSpace(adapter.SourceIPv6) != "" {
+		kinds = append(kinds, "AAAA")
+	}
+	if len(kinds) == 0 {
+		return nil, fmt.Errorf("当前网卡没有可用于解析域名指定 DNS 的地址族")
+	}
+	result := make(map[string][]string, len(hosts))
+	var failures []error
+	for _, host := range hosts {
+		var addresses []string
+		var hostFailures []error
+		for _, kind := range kinds {
+			answer, lookupErr := lookup(ctx, host, kind)
+			if lookupErr != nil {
+				hostFailures = append(hostFailures, fmt.Errorf("%s/%s: %w", host, kind, lookupErr))
+				continue
+			}
+			candidates := append([]string{answer.Address}, answer.Addresses...)
+			for _, candidate := range candidates {
+				address, err := canonicalDNSRuleIP(candidate)
+				if err != nil || !usableTUNDNSAddress(adapter, address) {
+					continue
+				}
+				addresses = append(addresses, address)
+			}
+		}
+		addresses = uniqueNonEmpty(addresses)
+		if len(addresses) == 0 {
+			if len(hostFailures) == 0 {
+				hostFailures = append(hostFailures, fmt.Errorf("%s 没有适合当前网卡的地址", host))
+			}
+			failures = append(failures, fmt.Errorf("DoH 主机 %s 引导解析失败：%w", host, errors.Join(hostFailures...)))
+			continue
+		}
+		result[host] = addresses
+	}
+	if len(failures) > 0 {
+		return nil, errors.Join(failures...)
+	}
+	return result, nil
+}
+
+func dnsDomainRuleDoHHosts(rules []DNSDomainRule) ([]string, error) {
+	compiled, err := compileDNSDomainRules(rules)
+	if err != nil {
+		return nil, err
+	}
+	hosts := []string{}
+	seen := map[string]bool{}
+	for _, rule := range compiled {
+		if rule.Parsed.Transport != "https" || net.ParseIP(rule.Parsed.Host) != nil {
+			continue
+		}
+		if seen[rule.Parsed.Host] {
+			continue
+		}
+		seen[rule.Parsed.Host] = true
+		hosts = append(hosts, rule.Parsed.Host)
+	}
+	return hosts, nil
 }
 
 func orderTUNDNSPool(adapter AdapterView, config tunDNSConfiguration, encrypted []dnsResolveResult) ([]dnsResolveResult, error) {

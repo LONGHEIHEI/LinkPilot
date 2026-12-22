@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -330,6 +331,111 @@ func TestDNSDomainRulesTunConfigMatrix(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestDNSDomainRulesDomainDoHConfigBootstrapsHost(t *testing.T) {
+	endpoints := map[string]string{
+		"nic_ethernet": "127.0.0.1:19901",
+		"nic_wifi":     "127.0.0.1:19902",
+		"aggregation":  "127.0.0.1:19903",
+		"direct":       "127.0.0.1:19904",
+	}
+	adapter := AdapterView{Name: "Ethernet", Address: "192.0.2.10", SourceIPv6: "2001:db8::10"}
+	rules := []DNSDomainRule{
+		{Domain: "example.com", Server: "https://DNS.Google./dns-query"},
+		{Domain: "sub.example.com", Server: "https://dns.google:8443/custom/query"},
+	}
+	resolved := map[string][]string{
+		"dns.google": {"8.8.8.8", "2001:4860:4860::8888"},
+	}
+	clashAPI := clashAPIConfig{Endpoint: "127.0.0.1:19999", Secret: "test-domain-doh"}
+	for _, ipv6Available := range []bool{true, false} {
+		t.Run(fmt.Sprintf("ipv6=%t", ipv6Available), func(t *testing.T) {
+			t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
+			configName := fmt.Sprintf("domain-doh-ipv6-%t.json", ipv6Available)
+			executable, path, _, err := writeSingBoxConfigWithOptions(
+				endpoints, adapter, dnsResolveResult{Transport: "udp", Server: "1.1.1.1"},
+				[]RoutingRule{{MatchType: MatchProcess, Value: "game.exe", Outbound: "direct"}},
+				compatibilityPlan{}, true,
+				tunConfigOptions{
+					IPv4Address:        "172.19.0.1/30",
+					DNSPolicy:          "auto",
+					DNSMode:            DNSModeFakeIP,
+					DNSDomainRules:     rules,
+					DNSDomainRuleHosts: resolved,
+					IPv6Available:      ipv6Available,
+					ConfigName:         configName,
+					ClashAPI:           &clashAPI,
+				},
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkSingBoxConfig(t, executable, path)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var config struct {
+				DNS struct {
+					Servers []map[string]any `json:"servers"`
+					Rules   []map[string]any `json:"rules"`
+				} `json:"dns"`
+				Inbounds []struct {
+					RouteExcludes []string `json:"route_exclude_address"`
+				} `json:"inbounds"`
+			}
+			if err := json.Unmarshal(data, &config); err != nil {
+				t.Fatal(err)
+			}
+			byTag := map[string]map[string]any{}
+			for _, server := range config.DNS.Servers {
+				byTag[fmt.Sprint(server["tag"])] = server
+			}
+			for index, port := range []float64{8443, 443} {
+				tag := fmt.Sprintf("dns-rule-%d", index+1)
+				server := byTag[tag]
+				if server == nil || server["type"] != "https" || server["server"] != "8.8.8.8" ||
+					server["server_port"] != port || server["bind_interface"] != "Ethernet" ||
+					server["inet4_bind_address"] != "192.0.2.10" ||
+					(ipv6Available && server["inet6_bind_address"] != "2001:db8::10") {
+					t.Fatalf("%s = %#v", tag, server)
+				}
+				tlsConfig, _ := server["tls"].(map[string]any)
+				if tlsConfig == nil || tlsConfig["enabled"] != true || tlsConfig["server_name"] != "dns.google" {
+					t.Fatalf("%s tls = %#v", tag, server["tls"])
+				}
+			}
+			if byTag["dns-rule-1"]["path"] != "/custom/query" || byTag["dns-rule-2"]["path"] != "/dns-query" {
+				t.Fatalf("domain DoH paths = %#v / %#v", byTag["dns-rule-1"], byTag["dns-rule-2"])
+			}
+			domainServers := map[string]string{}
+			for _, rule := range config.DNS.Rules {
+				if domains := stringSliceValues(rule["domain"]); len(domains) == 1 {
+					domainServers[domains[0]] = fmt.Sprint(rule["server"])
+				}
+			}
+			if domainServers["sub.example.com"] != "dns-rule-1" || domainServers["example.com"] != "dns-rule-2" {
+				t.Fatalf("domain DNS rules = %#v", config.DNS.Rules)
+			}
+			excludes := config.Inbounds[0].RouteExcludes
+			for _, want := range []string{"8.8.8.8/32", "2001:4860:4860::8888/128"} {
+				if !slices.Contains(excludes, want) {
+					t.Fatalf("route exclusions = %#v, missing %s", excludes, want)
+				}
+			}
+			if strings.Contains(string(data), `"server": "dns.google"`) {
+				t.Fatalf("sing-box server must use bootstrapped IP, not hostname: %s", data)
+			}
+			manifest, err := readSingBoxRuleSetManifest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if manifest.DNSDomainRulesHash != dnsDomainRulesFingerprint(rules) {
+				t.Fatalf("manifest domain rules hash = %q, want %q", manifest.DNSDomainRulesHash, dnsDomainRulesFingerprint(rules))
+			}
+		})
 	}
 }
 

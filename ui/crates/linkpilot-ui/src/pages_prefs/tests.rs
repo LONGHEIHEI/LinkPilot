@@ -302,6 +302,20 @@ fn settings_validator_checks_dns_mode_and_domain_rules() {
         ("example.com", "0.0.0.0"),
         ("example.com", "1.1.1.1:99999"),
         ("example.com", "https://1.1.1.1:bad/dns-query"),
+        ("example.com", "https://123.456/dns-query"),
+        ("example.com", "https://1.2.3.4.5/dns-query"),
+        ("example.com", "https://-bad.example/dns-query"),
+        ("example.com", "https://bad-.example/dns-query"),
+        ("example.com", "https://bad_host.example/dns-query"),
+        ("example.com", "https://dns..google/dns-query"),
+        ("example.com", "https://dns.google../dns-query"),
+        ("example.com", "https://[dns.google]/dns-query"),
+        ("example.com", "https://dns.google/dns-query#frag"),
+        ("example.com", "https://user@dns.google/dns-query"),
+        ("example.com", "https://dns.google/dns-query with space"),
+        ("example.com", "udp://dns.google"),
+        ("example.com", "tcp://dns.google"),
+        ("example.com", "tls://dns.google"),
         ("example.com", "tls://1.1.1.1/path"),
         ("example.com", "ftp://1.1.1.1"),
     ] {
@@ -323,6 +337,19 @@ fn settings_validator_checks_dns_mode_and_domain_rules() {
         ("tls://1.1.1.1:853", "tls://1.1.1.1"),
         ("https://1.1.1.1:443/dns-query", "https://1.1.1.1/dns-query"),
         ("https://1.1.1.1/query?x=1", "https://1.1.1.1/query?x=1"),
+        (
+            "https://DNS.Google.:443/dns-query",
+            "https://dns.google/dns-query",
+        ),
+        (
+            "https://dns.google/dns-query",
+            "https://dns.google/dns-query",
+        ),
+        ("https://dns.google", "https://dns.google/dns-query"),
+        (
+            "https://DoH.Example.com:8443/custom?x=1",
+            "https://doh.example.com:8443/custom?x=1",
+        ),
         ("udp://1.1.1.1", "1.1.1.1"),
     ] {
         assert_eq!(
@@ -331,6 +358,16 @@ fn settings_validator_checks_dns_mode_and_domain_rules() {
             "{input}"
         );
     }
+    assert_eq!(
+        parse_dns_domain_rule_server("tls://dns.google"),
+        Err("server-host")
+    );
+    assert_eq!(
+        parse_dns_domain_rule_server("https://123.456/dns-query"),
+        Err("server-doh-host")
+    );
+    assert!(domain_rule_error_label(Lang::Zh, "server-doh-host").contains("DoH"));
+    assert!(domain_rule_error_label(Lang::En, "server-host").contains("https:// DoH"));
 
     let mut too_many: Vec<DnsDomainRule> = (0..MAX_DNS_DOMAIN_RULES)
         .map(|i| DnsDomainRule {

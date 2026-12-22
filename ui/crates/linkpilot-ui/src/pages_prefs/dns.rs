@@ -386,8 +386,8 @@ impl UiApp {
                         tr(lang, "匹配顺序", "Match order"),
                         tr(
                             lang,
-                            "示例：example.com 匹配自身及子域名；*.example.com 或 .cn 仅匹配子域名；单标签按后缀处理。更具体的域名优先，同长度按添加顺序；未命中域名使用上方 DNS 策略。上游仅支持 IP、tcp://、tls://、https://（IP 字面量）。修改后需重启 TUN 生效；解析策略为关闭或系统 DNS 时仅影响内部解析。",
-                            "Example: example.com matches itself and subdomains; *.example.com or .cn matches subdomains only; a single label is treated as a suffix. More specific domains match first, ties keep input order; unmatched domains use the DNS policy above. Upstreams accept only IP literals via IP, tcp://, tls:// or https://. Restart TUN after changes; with DNS policy Off or System these rules only affect internal resolution.",
+                            "示例：example.com 匹配自身及子域名；*.example.com 或 .cn 仅匹配子域名；单标签按后缀处理。更具体的域名优先，同长度按添加顺序；未命中域名使用上方 DNS 策略。上游支持 IP、tcp://、tls://、https://；其中 https:// DoH 也支持域名（如 https://dns.google/dns-query）。修改后需重启 TUN 生效；解析策略为关闭或系统 DNS 时仅影响内部解析。",
+                            "Example: example.com matches itself and subdomains; *.example.com or .cn matches subdomains only; a single label is treated as a suffix. More specific domains match first, ties keep input order; unmatched domains use the DNS policy above. Upstreams accept IP literals via IP, tcp://, tls:// or https://; https:// DoH also accepts domain hostnames (for example https://dns.google/dns-query). Restart TUN after changes; with DNS policy Off or System these rules only affect internal resolution.",
                         ),
                     );
                 });
@@ -440,7 +440,7 @@ impl UiApp {
                         .changed();
                     let server_changed = ui
                         .text_input(&mut domain_rule_server)
-                        .placeholder("1.1.1.1 / tls://1.1.1.1 / https://1.1.1.1/dns-query")
+                        .placeholder("1.1.1.1 / tls://1.1.1.1 / https://dns.google/dns-query")
                         .mono()
                         .clearable()
                         .aria_label(tr(lang, "DNS 服务器", "DNS server"))
