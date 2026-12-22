@@ -1,0 +1,747 @@
+//! Settings and DNS validation helpers.
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+use linkpilot_ipc::{AppSettings, DnsDomainRule};
+
+use crate::util::*;
+
+pub(super) const ALLOWED_TUN_STACKS: [&str; 3] = ["system", "mixed", "gvisor"];
+pub(super) const ALLOWED_DNS_POLICIES: [&str; 8] = [
+    "auto", "off", "system", "alidns", "dnspod", "google", "custom", "dot",
+];
+pub(super) const ALLOWED_EGRESS_MODES: [&str; 3] = ["auto", "system", "adapter"];
+pub(super) const ALLOWED_DNS_MODES: [&str; 2] = ["fakeip", "redir-host"];
+pub(crate) const MAX_DNS_DOMAIN_RULES: usize = 64;
+pub(super) const ALLOWED_LANGUAGES: [&str; 2] = ["zh", "en"];
+pub(super) const ALLOWED_UPDATE_CHANNELS: [&str; 2] = ["stable", "preview"];
+
+pub(super) const LANGUAGE_OPTIONS: [(&str, &str, &str); 2] =
+    [("zh", "简体中文", "简体中文"), ("en", "English", "English")];
+pub(super) const UPDATE_CHANNEL_OPTIONS: [(&str, &str, &str); 2] = [
+    ("stable", "稳定版", "Stable"),
+    ("preview", "预览版", "Preview"),
+];
+pub(super) const TUN_STACK_OPTIONS: [(&str, &str, &str); 3] = [
+    ("system", "System", "System"),
+    ("mixed", "Mixed", "Mixed"),
+    ("gvisor", "gVisor", "gVisor"),
+];
+pub(super) const DNS_POLICY_OPTIONS: [(&str, &str, &str); 8] = [
+    ("auto", "自动", "Auto"),
+    ("off", "关闭", "Off"),
+    ("system", "系统 DNS", "System DNS"),
+    ("alidns", "阿里 DNS", "AliDNS"),
+    ("dnspod", "DNSPod", "DNSPod"),
+    ("google", "Google DNS", "Google DNS"),
+    ("custom", "自定义 DoH", "Custom DoH"),
+    ("dot", "DoT", "DoT"),
+];
+pub(super) const DNS_EGRESS_OPTIONS: [(&str, &str, &str); 3] = [
+    ("auto", "自动", "Auto"),
+    ("system", "系统路由", "System routing"),
+    ("adapter", "指定网卡", "Specific adapter"),
+];
+pub(super) const DNS_MODE_OPTIONS: [(&str, &str, &str); 2] = [
+    ("fakeip", "FakeIP", "FakeIP"),
+    (
+        "redir-host",
+        "Redir-Host（真实 IP）",
+        "Redir-Host (real IP)",
+    ),
+];
+
+pub(super) fn select_options(
+    items: &[(&str, &'static str, &'static str)],
+    lang: Lang,
+) -> Vec<(String, String)> {
+    items
+        .iter()
+        .map(|(value, zh, en)| ((*value).to_string(), tr(lang, zh, en).to_string()))
+        .collect()
+}
+
+fn allowed_or_err(value: &str, allowed: &[&str], label: &str) -> Result<(), String> {
+    if allowed.contains(&value) {
+        Ok(())
+    } else {
+        Err(format!("unsupported {label}: {value}"))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Settings validation
+// ---------------------------------------------------------------------------
+
+fn is_valid_outbound(value: &str) -> bool {
+    matches!(
+        value,
+        "aggregation" | "direct" | "reject" | "nic_ethernet" | "nic_wifi"
+    ) || (value.starts_with("nic_") && value.len() > 4)
+}
+
+fn normalize_default_outbound(value: &str) -> Result<&str, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok("aggregation");
+    }
+    if !is_valid_outbound(trimmed)
+        || trimmed.len() > 260
+        || trimmed.contains(['\0', '\r', '\n', '\t'])
+    {
+        return Err(format!("invalid default outbound: {trimmed:?}"));
+    }
+    Ok(trimmed)
+}
+
+fn valid_unicast_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4 != Ipv4Addr::UNSPECIFIED && !v4.is_multicast() && !v4.is_link_local(),
+        IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            v6 != Ipv6Addr::UNSPECIFIED && !v6.is_multicast() && (first & 0xffc0) != 0xfe80
+        }
+    }
+}
+
+fn valid_hostname(host: &str) -> bool {
+    if host.is_empty() || host.len() > 253 {
+        return false;
+    }
+    let trimmed = host.strip_suffix('.').unwrap_or(host);
+    if trimmed.is_empty() {
+        return false;
+    }
+    trimmed.split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    })
+}
+
+fn parse_port_text(text: &str, label: &str) -> Result<u16, String> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(format!("{label} port must be a number between 1 and 65535"));
+    }
+    let port: u32 = text
+        .parse()
+        .map_err(|_| format!("{label} port must be a number between 1 and 65535"))?;
+    if !(1..=65535).contains(&port) {
+        return Err(format!("{label} port must be between 1 and 65535"));
+    }
+    Ok(port as u16)
+}
+
+/// Splits a URL authority into `(host, optional port)`. Bracketed IPv6 hosts
+/// keep their brackets stripped; malformed brackets/trailing colons fail.
+fn split_authority(authority: &str, label: &str) -> Result<(String, Option<u16>), String> {
+    if let Some(rest) = authority.strip_prefix('[') {
+        let Some((host, after)) = rest.split_once(']') else {
+            return Err(format!("{label} address has an invalid IPv6 host"));
+        };
+        if host.parse::<Ipv6Addr>().is_err() {
+            return Err(format!("{label} address has an invalid IPv6 host"));
+        }
+        if after.is_empty() {
+            return Ok((host.to_string(), None));
+        }
+        let Some(port_text) = after.strip_prefix(':') else {
+            return Err(format!("{label} address has an invalid host suffix"));
+        };
+        if port_text.is_empty() {
+            return Err(format!("{label} port must be between 1 and 65535"));
+        }
+        return Ok((host.to_string(), Some(parse_port_text(port_text, label)?)));
+    }
+    if authority.matches(':').count() > 1 {
+        return Err(format!("{label} address must bracket IPv6 hosts"));
+    }
+    if let Some((host, port_text)) = authority.rsplit_once(':') {
+        if host.is_empty() {
+            return Err(format!("{label} address is missing a host"));
+        }
+        if port_text.is_empty() {
+            return Err(format!("{label} port must be between 1 and 65535"));
+        }
+        return Ok((host.to_string(), Some(parse_port_text(port_text, label)?)));
+    }
+    if authority.is_empty() {
+        return Err(format!("{label} address is missing a host"));
+    }
+    Ok((authority.to_string(), None))
+}
+
+fn validate_host_address(host: &str, label: &str, reject_numeric_host: bool) -> Result<(), String> {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        if !valid_unicast_ip(ip) {
+            return Err(format!("{label} IP address is not a valid unicast address"));
+        }
+        return Ok(());
+    }
+    if reject_numeric_host
+        && host
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'.')
+    {
+        return Err(format!("{label} host is not a valid hostname"));
+    }
+    if !valid_hostname(host) {
+        return Err(format!("{label} hostname is invalid"));
+    }
+    Ok(())
+}
+
+fn strip_prefix_ci<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = value.get(..prefix.len())?;
+    if head.eq_ignore_ascii_case(prefix) {
+        value.get(prefix.len()..)
+    } else {
+        None
+    }
+}
+
+fn validate_doh_url(value: &str) -> Result<(), String> {
+    if value.len() > 2048 {
+        return Err("DoH URL is longer than 2048 bytes".into());
+    }
+    if value
+        .chars()
+        .any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        return Err("DoH URL contains invalid characters".into());
+    }
+    if value.contains('#') {
+        return Err("DoH URL must not contain a fragment".into());
+    }
+    let Some(rest) = strip_prefix_ci(value, "https://") else {
+        return Err("DoH URL must use https://".into());
+    };
+    let authority = rest.split(['/', '?']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return Err("DoH URL must not contain credentials".into());
+    }
+    let (host, _port) = split_authority(authority, "DoH")?;
+    validate_host_address(&host, "DoH", false)
+}
+
+fn validate_dot_url(value: &str) -> Result<(), String> {
+    if value.len() > 2048 {
+        return Err("DoT address is longer than 2048 bytes".into());
+    }
+    if value
+        .chars()
+        .any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        return Err("DoT address contains invalid characters".into());
+    }
+    if value.contains(['?', '#']) {
+        return Err("DoT address must not contain a query or fragment".into());
+    }
+    let Some(rest) = strip_prefix_ci(value, "tls://") else {
+        return Err("DoT address must use tls://".into());
+    };
+    if rest.is_empty() {
+        return Err("DoT address is missing a host".into());
+    }
+    if rest.contains('/') {
+        return Err("DoT address must not contain a path".into());
+    }
+    if rest.contains('@') {
+        return Err("DoT address must not contain credentials".into());
+    }
+    let (host, _port) = split_authority(rest, "DoT")?;
+    validate_host_address(&host, "DoT", true)
+}
+
+pub(super) fn normalize_dns_domain_pattern(
+    value: &str,
+) -> Result<(String, bool, String), &'static str> {
+    let mut rest = value.trim();
+    if rest.is_empty() {
+        return Err("domain-empty");
+    }
+    let mut suffix_only = false;
+    if let Some(after) = rest.strip_prefix("*.") {
+        suffix_only = true;
+        rest = after;
+    } else if rest.starts_with('*') {
+        return Err("domain-wildcard");
+    }
+    if let Some(after) = rest.strip_prefix('.') {
+        suffix_only = true;
+        rest = after;
+    }
+    let rest = rest.trim_matches('.');
+    if rest.is_empty() {
+        return Err("domain-empty");
+    }
+    if rest.contains('*') {
+        return Err("domain-wildcard");
+    }
+    if rest.chars().any(|ch| {
+        ch.is_whitespace()
+            || ch.is_control()
+            || matches!(ch, '/' | '\\' | ':' | '@' | '?' | '#' | '%')
+    }) || !rest.is_ascii()
+    {
+        return Err("domain-invalid");
+    }
+    if rest.parse::<IpAddr>().is_ok() {
+        return Err("domain-ip");
+    }
+    let ascii = rest.to_ascii_lowercase();
+    if ascii.len() > 253 {
+        return Err("domain-too-long");
+    }
+    let labels: Vec<&str> = ascii.split('.').collect();
+    for label in &labels {
+        if label.is_empty()
+            || label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        {
+            return Err("domain-invalid");
+        }
+    }
+    if labels.len() == 1 {
+        suffix_only = true;
+    }
+    let canonical = if suffix_only {
+        format!("*.{ascii}")
+    } else {
+        ascii.clone()
+    };
+    Ok((ascii, suffix_only, canonical))
+}
+
+fn canonical_dns_rule_ip(value: &str) -> Result<String, &'static str> {
+    let ip: IpAddr = value.trim().parse().map_err(|_| "server-host")?;
+    if !valid_unicast_ip(ip) {
+        return Err("server-host");
+    }
+    Ok(match ip {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => v6.to_string(),
+        },
+    })
+}
+
+fn format_rule_url_host(host: &str) -> String {
+    if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_string()
+    }
+}
+
+fn join_rule_host_port(host: &str, port: u16) -> String {
+    if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
+fn split_rule_authority(authority: &str) -> Result<(String, Option<u16>), &'static str> {
+    if authority.is_empty() {
+        return Err("server-host");
+    }
+    if let Some(rest) = authority.strip_prefix('[') {
+        let Some((host, after)) = rest.split_once(']') else {
+            return Err("server-host");
+        };
+        if after.is_empty() {
+            return Ok((host.to_string(), None));
+        }
+        let Some(port_text) = after.strip_prefix(':') else {
+            return Err("server-invalid");
+        };
+        let port: u32 = port_text.parse().map_err(|_| "server-port")?;
+        if !(1..=65535).contains(&port) {
+            return Err("server-port");
+        }
+        return Ok((host.to_string(), Some(port as u16)));
+    }
+    if authority.matches(':').count() > 1 {
+        return Err("server-invalid");
+    }
+    if let Some((host, port_text)) = authority.rsplit_once(':') {
+        if host.is_empty() {
+            return Err("server-host");
+        }
+        let port: u32 = port_text.parse().map_err(|_| "server-port")?;
+        if !(1..=65535).contains(&port) {
+            return Err("server-port");
+        }
+        return Ok((host.to_string(), Some(port as u16)));
+    }
+    Ok((authority.to_string(), None))
+}
+
+pub(crate) fn parse_dns_domain_rule_server(value: &str) -> Result<String, &'static str> {
+    let original = value.trim();
+    if original.is_empty() {
+        return Err("server-empty");
+    }
+    if original.len() > 512 {
+        return Err("server-too-long");
+    }
+    if original
+        .chars()
+        .any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        return Err("server-invalid");
+    }
+    if let Some((scheme_raw, rest)) = original.split_once("://") {
+        let scheme = scheme_raw.to_ascii_lowercase();
+        if !matches!(scheme.as_str(), "udp" | "tcp" | "tls" | "https") {
+            return Err("server-scheme");
+        }
+        if rest.is_empty() || rest.contains('@') || rest.contains('#') {
+            return Err("server-invalid");
+        }
+        let split_at = rest.find(['/', '?']).unwrap_or(rest.len());
+        let (authority, tail) = rest.split_at(split_at);
+        let (host_text, port_opt) = split_rule_authority(authority)?;
+        let host = canonical_dns_rule_ip(&host_text)?;
+        let default_port = match scheme.as_str() {
+            "tcp" => 53,
+            "tls" => 853,
+            "https" => 443,
+            _ => 53,
+        };
+        let port = port_opt.unwrap_or(default_port);
+        if scheme == "https" {
+            let (path, query) = match tail.split_once('?') {
+                Some((path, query)) => (path, Some(query)),
+                None => (tail, None),
+            };
+            let path = if path.is_empty() {
+                "/dns-query"
+            } else if path.starts_with('/') {
+                path
+            } else {
+                return Err("server-path");
+            };
+            let authority_out = if port == 443 {
+                format_rule_url_host(&host)
+            } else {
+                join_rule_host_port(&host, port)
+            };
+            let mut canonical = format!("https://{authority_out}{path}");
+            if let Some(query) = query {
+                canonical.push('?');
+                canonical.push_str(query);
+            } else if tail == "?" {
+                canonical.push('?');
+            }
+            return Ok(canonical);
+        }
+        if !tail.is_empty() {
+            return Err("server-path");
+        }
+        if scheme == "udp" {
+            if port == 53 {
+                return Ok(host);
+            }
+            return Ok(join_rule_host_port(&host, port));
+        }
+        let authority_out = if port == default_port {
+            format_rule_url_host(&host)
+        } else {
+            join_rule_host_port(&host, port)
+        };
+        return Ok(format!("{scheme}://{authority_out}"));
+    }
+    if let Ok(ip) = original.parse::<IpAddr>() {
+        if !valid_unicast_ip(ip) {
+            return Err("server-host");
+        }
+        return canonical_dns_rule_ip(original);
+    }
+    if let Some(inner) = original
+        .strip_prefix('[')
+        .and_then(|value| value.strip_suffix(']'))
+    {
+        return canonical_dns_rule_ip(inner);
+    }
+    let Some((host_text, port_text)) = original.rsplit_once(':') else {
+        return Err("server-host");
+    };
+    if host_text.is_empty() || host_text.contains(':') {
+        return Err("server-host");
+    }
+    let host = canonical_dns_rule_ip(host_text)?;
+    let port: u32 = port_text.parse().map_err(|_| "server-port")?;
+    if !(1..=65535).contains(&port) {
+        return Err("server-port");
+    }
+    if port == 53 {
+        Ok(host)
+    } else {
+        Ok(join_rule_host_port(&host, port as u16))
+    }
+}
+
+fn domain_rule_error_message(key: &str) -> &'static str {
+    match key {
+        "domain-empty" => "domain is required",
+        "domain-wildcard" => "only *.example.com wildcards are supported",
+        "domain-ip" => "enter a domain, not an IP address",
+        "domain-too-long" => "domain is too long",
+        _ => "domain format is invalid",
+    }
+}
+
+fn server_rule_error_message(key: &str) -> &'static str {
+    match key {
+        "server-empty" => "DNS server is required",
+        "server-too-long" => "DNS server is too long",
+        "server-scheme" => "use an IP, udp://, tcp://, tls:// or https:// server",
+        "server-host" => "DNS server must be a valid unicast IP literal",
+        "server-port" => "DNS server port is invalid",
+        "server-path" => "DNS server path or query is invalid",
+        _ => "DNS server format is invalid",
+    }
+}
+
+pub(super) fn domain_rule_error_label(lang: Lang, key: &str) -> &'static str {
+    match key {
+        "domain-empty" => tr(lang, "域名不能为空", "Domain is required"),
+        "domain-wildcard" => tr(
+            lang,
+            "通配符仅支持 *.example.com",
+            "Only *.example.com wildcards are supported",
+        ),
+        "domain-ip" => tr(
+            lang,
+            "请输入域名而不是 IP",
+            "Enter a domain, not an IP address",
+        ),
+        "domain-too-long" => tr(lang, "域名过长", "Domain is too long"),
+        "server-empty" => tr(lang, "DNS 服务器不能为空", "DNS server is required"),
+        "server-too-long" => tr(lang, "DNS 服务器地址过长", "DNS server is too long"),
+        "server-scheme" => tr(
+            lang,
+            "仅支持 IP、udp://、tcp://、tls://、https://",
+            "Use IP, udp://, tcp://, tls:// or https://",
+        ),
+        "server-host" => tr(
+            lang,
+            "DNS 服务器必须是有效 IP 地址",
+            "DNS server must be a valid unicast IP literal",
+        ),
+        "server-port" => tr(lang, "DNS 服务器端口无效", "DNS server port is invalid"),
+        "server-path" => tr(
+            lang,
+            "DNS 服务器路径或查询参数无效",
+            "DNS server path or query is invalid",
+        ),
+        "domain-invalid" => tr(lang, "域名格式无效", "Domain format is invalid"),
+        _ => tr(lang, "DNS 服务器格式无效", "DNS server format is invalid"),
+    }
+}
+
+/// Validates, canonicalizes, de-duplicates and orders per-domain DNS rules
+/// the same way as the backend: most specific suffix first, later duplicate
+/// domains replace the server while keeping their first slot.
+pub(crate) fn normalize_dns_domain_rules(
+    rules: &[DnsDomainRule],
+) -> Result<Vec<DnsDomainRule>, String> {
+    if rules.len() > MAX_DNS_DOMAIN_RULES {
+        return Err(format!(
+            "at most {MAX_DNS_DOMAIN_RULES} domain-specific DNS rules are supported"
+        ));
+    }
+    let mut compiled: Vec<(String, String, bool, usize)> = Vec::new();
+    for (index, rule) in rules.iter().enumerate() {
+        let (base, suffix_only, canonical) =
+            normalize_dns_domain_pattern(&rule.domain).map_err(|key| {
+                format!(
+                    "DNS domain rule #{}: {}",
+                    index + 1,
+                    domain_rule_error_message(key)
+                )
+            })?;
+        let server = parse_dns_domain_rule_server(&rule.server).map_err(|key| {
+            format!(
+                "DNS domain rule #{}: {}",
+                index + 1,
+                server_rule_error_message(key)
+            )
+        })?;
+        let labels = base.split('.').count();
+        if let Some(existing) = compiled.iter_mut().find(|entry| entry.0 == canonical) {
+            existing.1 = server;
+        } else {
+            compiled.push((canonical, server, suffix_only, labels));
+        }
+    }
+    compiled.sort_by(|left, right| right.3.cmp(&left.3).then_with(|| left.2.cmp(&right.2)));
+    Ok(compiled
+        .into_iter()
+        .map(|(domain, server, _, _)| DnsDomainRule { domain, server })
+        .collect())
+}
+
+pub(crate) fn canonical_dns_domain_rules_for_compare(
+    rules: &[DnsDomainRule],
+) -> Vec<(String, String)> {
+    match normalize_dns_domain_rules(rules) {
+        Ok(normalized) => normalized
+            .into_iter()
+            .map(|rule| (rule.domain, rule.server))
+            .collect(),
+        Err(_) => {
+            let mut raw: Vec<(String, String)> = rules
+                .iter()
+                .map(|rule| {
+                    (
+                        rule.domain.trim().to_ascii_lowercase(),
+                        rule.server.trim().to_string(),
+                    )
+                })
+                .collect();
+            raw.sort();
+            raw
+        }
+    }
+}
+
+pub(crate) fn format_dns_cache_clear_result(
+    lang: Lang,
+    result: &crate::models::DNSCacheClearResult,
+) -> String {
+    if result.persistent_pending {
+        return tr(
+            lang,
+            "内存缓存已清除；持久缓存将在停止 TUN 后清理",
+            "Memory cache cleared; persistent cache will be removed after TUN stops",
+        )
+        .to_string();
+    }
+    if result.persistent_cleared {
+        return match lang {
+            Lang::Zh => format!(
+                "已清除 {} 条内存缓存，持久缓存已清理",
+                result.memory_cleared.max(0)
+            ),
+            Lang::En => format!(
+                "Cleared {} memory entries; persistent cache deleted",
+                result.memory_cleared.max(0)
+            ),
+        };
+    }
+    match lang {
+        Lang::Zh => format!("已清除 {} 条内存缓存", result.memory_cleared.max(0)),
+        Lang::En => format!(
+            "Cleared {} memory cache entries",
+            result.memory_cleared.max(0)
+        ),
+    }
+}
+
+fn validate_dns_settings(settings: &AppSettings) -> Result<(), String> {
+    let dns_servers: Vec<String> = match &settings.dns_servers {
+        Some(list) => list.clone(),
+        None => vec![settings.dns_server.clone()],
+    };
+    if dns_servers.is_empty() || dns_servers.len() > 16 {
+        return Err("configure between 1 and 16 classic DNS servers".into());
+    }
+    for (index, value) in dns_servers.iter().enumerate() {
+        let trimmed = value.trim();
+        let ip: IpAddr = trimmed.parse().map_err(|_| {
+            format!(
+                "DNS server #{} is not a valid IPv4 or IPv6 address",
+                index + 1
+            )
+        })?;
+        if !valid_unicast_ip(ip) {
+            return Err(format!(
+                "DNS server #{} must be a unicast address (not unspecified, multicast or link-local)",
+                index + 1
+            ));
+        }
+    }
+    let doh = settings.doh_servers.clone().unwrap_or_default();
+    if doh.len() > 16 {
+        return Err("at most 16 DoH servers are supported".into());
+    }
+    for (index, value) in doh.iter().enumerate() {
+        validate_doh_url(value.trim())
+            .map_err(|error| format!("DoH server #{}: {error}", index + 1))?;
+    }
+    if settings.dns_policy == "custom" && doh.is_empty() {
+        return Err("custom DoH policy requires at least one HTTPS server".into());
+    }
+    let dot = settings.dot_servers.clone().unwrap_or_default();
+    if dot.len() > 16 {
+        return Err("at most 16 DoT servers are supported".into());
+    }
+    for (index, value) in dot.iter().enumerate() {
+        validate_dot_url(value.trim())
+            .map_err(|error| format!("DoT server #{}: {error}", index + 1))?;
+    }
+    if settings.dns_policy == "dot" && dot.is_empty() {
+        return Err("DoT policy requires at least one tls:// server".into());
+    }
+    Ok(())
+}
+
+/// Mirrors the backend `validateSettings` + `normalizeDNSSettings` checks for
+/// the fields the Settings page can edit.
+pub(crate) fn validate_settings_draft(draft: &AppSettings) -> Result<(), String> {
+    normalize_default_outbound(&draft.default_outbound)?;
+    if let Some(channel) = draft.update_channel.as_deref() {
+        if !channel.is_empty() {
+            allowed_or_err(channel, &ALLOWED_UPDATE_CHANNELS, "update channel")?;
+        }
+    }
+    let stack = draft.tun_stack.trim().to_ascii_lowercase();
+    if !stack.is_empty() {
+        allowed_or_err(&stack, &ALLOWED_TUN_STACKS, "TUN stack")?;
+    }
+    allowed_or_err(&draft.mode, &["proxy", "tun"], "run mode")?;
+    allowed_or_err(&draft.language, &ALLOWED_LANGUAGES, "language")?;
+    if draft.auto_start_engine && !draft.autostart {
+        return Err("auto-starting the engine requires system autostart to be enabled".into());
+    }
+    if !(1..=65534).contains(&draft.socks_port) {
+        return Err("SOCKS5 port must be between 1 and 65534".into());
+    }
+    if !(1..=65534).contains(&draft.http_port) {
+        return Err("HTTP port must be between 1 and 65534".into());
+    }
+    if draft.socks_port == draft.http_port {
+        return Err("SOCKS5 and HTTP ports must be different".into());
+    }
+    validate_dns_settings(draft)?;
+    allowed_or_err(&draft.dns_policy, &ALLOWED_DNS_POLICIES, "DNS policy")?;
+    if !draft.dns_mode.is_empty() {
+        allowed_or_err(&draft.dns_mode, &ALLOWED_DNS_MODES, "DNS mode")?;
+    }
+    normalize_dns_domain_rules(&draft.dns_domain_rules)?;
+    allowed_or_err(
+        &draft.dns_egress_mode,
+        &ALLOWED_EGRESS_MODES,
+        "DNS egress mode",
+    )?;
+    let adapter = draft.dns_adapter_id.as_deref().unwrap_or("");
+    if draft.dns_egress_mode == "adapter" && adapter.trim().is_empty() {
+        return Err("DNS egress mode 'adapter' requires selecting an adapter id".into());
+    }
+    if adapter.len() > 256 || adapter.contains('\0') {
+        return Err("DNS adapter id is invalid".into());
+    }
+    Ok(())
+}

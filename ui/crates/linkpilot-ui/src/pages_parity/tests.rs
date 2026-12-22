@@ -1,0 +1,247 @@
+//! Unit tests for parity renderers and source guards.
+
+use super::connections::*;
+
+#[test]
+fn routing_tabs_and_match_order_share_one_wrapping_row() {
+    let src = crate::test_sources::pages_parity_source();
+    let routing = src
+        .split("pub(crate) fn page_routing(")
+        .nth(1)
+        .expect("page_routing exists")
+        .split("let outbound_options = routing_outbound_options")
+        .next()
+        .expect("add-rule form follows tabs/order row");
+    let header = routing
+        .split("let mut type_tab_changed = false;")
+        .nth(1)
+        .expect("combined tab/order row exists")
+        .split("if match_order != self.routing_ui.match_order")
+        .next()
+        .expect("match order wiring follows row");
+    let normalized = header.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Type tabs stay on the left and the match-order group (label,
+    // select, tooltip) sits on the right of the same wrapping row.
+    assert!(normalized.contains(
+            "ui.row() .w_fill() .items_center() .justify_between() .gap(12) .flex_wrap() .children(|ui| { if ui.tabs(&mut active_type, &type_tabs).line().changed() { type_tab_changed = true; } ui.row().items_center().gap(8).flex_wrap().children(|ui| {"
+        ));
+    assert_eq!(header.matches("ui.tabs(").count(), 1);
+    let tabs = header
+        .find("ui.tabs(&mut active_type, &type_tabs).line()")
+        .expect("type tabs");
+    let order_label = header
+        .find("field_label(ui, tr(lang, \"匹配顺序\", \"Match order\"))")
+        .expect("match order label");
+    let order_select = header
+        .find("ui.select(&mut match_order, &options)")
+        .expect("match order select");
+    let order_tooltip = header
+        .find("同时命中多类规则时，按从左到右的顺序优先匹配。")
+        .expect("match order tooltip");
+    assert!(tabs < order_label && order_label < order_select && order_select < order_tooltip);
+    assert!(!header.contains("tr(lang, \"从左到右优先\", \"Leftmost first\")"));
+    assert_eq!(
+        header
+            .matches("field_label(ui, tr(lang, \"匹配顺序\", \"Match order\"))")
+            .count(),
+        1
+    );
+    // Accessibility label and disabled state are preserved before the tooltip.
+    assert!(normalized.contains(
+            "ui.select(&mut match_order, &options) .aria_label(tr(lang, \"匹配顺序\", \"Match order\")) .disabled(loading || saving || batch_applying) .tooltip(tr("
+        ));
+    assert!(normalized.contains("\"When multiple rule types match, the leftmost type wins.\""));
+    assert!(normalized.contains(".changed();"));
+    // Tab switching still updates the active type and clears selection.
+    assert!(normalized.contains(
+            "if type_tab_changed && active_type != self.routing_ui.active_type { self.routing_ui.active_type = active_type.clone(); self.routing_ui.selected.clear(); }"
+        ));
+    // Match-order changes still flow through the existing setter.
+    let tail = routing
+        .split("if match_order != self.routing_ui.match_order")
+        .nth(1)
+        .expect("match order wiring exists");
+    assert!(tail.contains("self.routing_set_match_order(&match_order);"));
+}
+
+#[test]
+fn connections_group_children_indent_below_flush_header() {
+    let src = crate::test_sources::pages_parity_source();
+    assert!((12.0..=28.0).contains(&CONNECTION_CHILD_INDENT));
+    let row = src
+        .split("fn connection_row(")
+        .nth(1)
+        .expect("connection_row exists")
+        .split("#[allow(clippy::too_many_arguments)]")
+        .next()
+        .expect("process group renderer follows connection row");
+    assert!(row.contains(".px(8)"));
+    assert!(row.contains(".pl(8.0 + indent)"));
+    assert!(!row.contains("connection_row("));
+    let render = src
+        .split("fn render_process_group(")
+        .nth(1)
+        .expect("render_process_group exists")
+        .split("fn routing_outbound_options(")
+        .next()
+        .expect("routing outbound helper follows process group");
+    let header = render
+        .split("if response.clicked() {")
+        .next()
+        .expect("group header precedes toggle");
+    assert!(header.contains(".px(8)"));
+    assert!(!header.contains(".pl("));
+    assert!(!header.contains("CONNECTION_CHILD_INDENT"));
+    let expanded = render
+        .rsplit("if is_expanded {")
+        .next()
+        .expect("expanded branch exists");
+    assert!(expanded.contains("CONNECTION_CHILD_INDENT"));
+    let connections = src
+        .split("pub(crate) fn page_connections(")
+        .nth(1)
+        .expect("page_connections exists")
+        .split("fn connections_quick_rule_dialog(")
+        .next()
+        .expect("quick rule dialog follows connections page");
+    let adapter_children = connections
+        .split("for connection in &group.connections {")
+        .nth(1)
+        .expect("adapter group child rows exist");
+    assert!(adapter_children.contains("CONNECTION_CHILD_INDENT"));
+    // Ungrouped top-level connection rows stay flush.
+    assert!(connections.contains("connection_row(ui, lang, connection, now, &mut quick_add, 0.0);"));
+}
+
+#[test]
+fn connections_use_up_down_labels_and_distinct_direction_colors() {
+    let src = crate::test_sources::pages_parity_source();
+    assert!(!src.contains("tr(lang, \"上传\", \"uploaded\")"));
+    assert!(!src.contains("tr(lang, \"下载\", \"downloaded\")"));
+    assert!(src.contains("tr(lang, \"上行\", \"Up\")"));
+    assert!(src.contains("tr(lang, \"下行\", \"Down\")"));
+    assert!(src.contains("traffic_up_color(&t)"));
+    assert!(src.contains("traffic_down_color(&t)"));
+    let connections = src
+        .split("pub(crate) fn page_connections(")
+        .nth(1)
+        .expect("page_connections exists")
+        .split("fn connections_quick_rule_dialog(")
+        .next()
+        .expect("quick rule dialog follows connections page");
+    assert!(connections.contains("let up_color = traffic_up_color(&t);"));
+    assert!(connections.contains("let down_color = traffic_down_color(&t);"));
+    let summary = connections
+        .split("let mut total_up: i64 = 0;")
+        .nth(1)
+        .expect("connections summary totals exist")
+        .split("if load_error {")
+        .next()
+        .expect("summary precedes load error");
+    assert_eq!(summary.matches("text_color(up_color)").count(), 3);
+    assert_eq!(summary.matches("text_color(down_color)").count(), 3);
+    let up_value = summary
+        .split("format_connection_bytes(total_up))")
+        .nth(1)
+        .expect("summary up total text exists")
+        .split(';')
+        .next()
+        .expect("summary up total text chain ends");
+    assert!(up_value.contains(".text_color(up_color)"));
+    let down_value = summary
+        .split("format_connection_bytes(total_down))")
+        .nth(1)
+        .expect("summary down total text exists")
+        .split(';')
+        .next()
+        .expect("summary down total text chain ends");
+    assert!(down_value.contains(".text_color(down_color)"));
+    let adapter_group = connections
+        .split("for group in group_connections_by_adapter(&page_items, &[]) {")
+        .nth(1)
+        .expect("adapter-grouped connections exist")
+        .split("if group_processes {")
+        .next()
+        .expect("adapter group speeds precede children");
+    assert_eq!(adapter_group.matches("text_color(up_color)").count(), 2);
+    assert_eq!(adapter_group.matches("text_color(down_color)").count(), 2);
+    let row = src
+        .split("fn connection_row(")
+        .nth(1)
+        .expect("connection_row exists")
+        .split("#[allow(clippy::too_many_arguments)]")
+        .next()
+        .expect("process group renderer follows connection row");
+    assert!(row.contains("let up_color = traffic_up_color(&t);"));
+    assert!(row.contains("let down_color = traffic_down_color(&t);"));
+    assert_eq!(row.matches("text_color(up_color)").count(), 2);
+    assert_eq!(row.matches("text_color(down_color)").count(), 2);
+    let render = src
+        .split("fn render_process_group(")
+        .nth(1)
+        .expect("render_process_group exists")
+        .split("fn routing_outbound_options(")
+        .next()
+        .expect("routing outbound helper follows process group");
+    assert!(render.contains("let up_color = traffic_up_color(&t);"));
+    assert!(render.contains("let down_color = traffic_down_color(&t);"));
+    assert_eq!(render.matches("text_color(up_color)").count(), 2);
+    assert_eq!(render.matches("text_color(down_color)").count(), 2);
+}
+
+#[test]
+fn parity_pages_keep_main_titles_without_explanatory_copy() {
+    let src = crate::test_sources::pages_parity_source();
+    let production = src.split("#[cfg(test)]").next().expect("production code");
+    assert!(!production.contains("page_header_with_copy"));
+    for removed in [
+            "当前加速会话的实时网络流",
+            "Live network flows in this acceleration session",
+            "按进程查看目标域名、远端 IP、实际出口网卡、分流策略与会话流量。",
+            "Inspect destination domains, remote IPs, actual egress adapters, routing policy, and session traffic by process.",
+            "高级分流规则",
+            "Advanced Split Rules",
+            "决定每类流量从哪条链路离开",
+            "Choose the exit path for each type of traffic",
+            "按进程、域名或 IP 指定出口；同时命中多类规则时，按所选匹配顺序处理。",
+            "Choose an egress by process, domain or IP. When multiple types match, the selected order decides which takes precedence.",
+            "规则保存后会自动热更新；已有连接保持当前路径，新连接使用新规则。",
+            "Saved rules are hot-reloaded automatically. Existing connections keep their current path; new connections use the updated rules.",
+            "订阅类似 Clash / sing-box 的域名分类列表，把一整类网络一键指定到某个出口，无需逐条填写域名。",
+            "Subscribe to Clash / sing-box style domain category lists and route a whole category through one outbound without typing domains one by one.",
+            "已下载并解析的条目；实际出口还受手动规则和优先级影响。",
+            "Downloaded entries; manual rules and priorities also affect routing.",
+            "tr(lang, \"从左到右优先\", \"Leftmost first\")",
+            "来自当前活动连接",
+            "From the active connection",
+            "保存后自动热更新；已有连接保持当前路径，新连接使用新规则。",
+            "Rules hot-reload after saving; existing connections keep their path and new connections use the new rule.",
+            "每行输入一个进程名，名称中的空格与标点会完整保留。",
+            "Enter one process per line; spaces and punctuation are preserved.",
+            "每行输入一项，也支持逗号、分号或空格分隔。",
+            "Enter one value per line, or separate values with commas, semicolons, or spaces.",
+            "进程名中的空格和标点会保留；请使用换行或 Tab 分隔。",
+            "Spaces and punctuation in process names are preserved; use line breaks or tabs as separators.",
+            "域名和 IP 也可使用空格或 Tab 分隔；单次最多 2000 条。",
+            "Domains and IPs may also be separated by spaces or tabs; up to 2,000 values per batch.",
+            "还没有规则集；在下方添加订阅地址即可按类别分流。",
+            "No rule sets yet; add a subscription below to route by category.",
+            "订阅地址已保存，尚无本地规则内容。点击「立即更新」下载后即可查看。",
+            "Subscription saved, but no local rules are available. Choose Update now to download them.",
+        ] {
+            assert!(
+                !production.contains(removed),
+                "pages_parity.rs still renders {removed}"
+            );
+        }
+    assert!(production.contains("page_header_with(ui, lang, Page::Connections"));
+    assert!(production.contains("page_header_with(ui, lang, Page::Routing"));
+    assert!(production.contains("page_header_with(ui, lang, Page::RuleSets"));
+    assert!(production
+        .contains("section_header(ui, tr(lang, \"订阅管理\", \"Subscription management\"));"));
+    assert!(production.contains("保存后热更新；已有连接保持原路径，新连接使用新规则。"));
+    assert!(production.contains("Rules hot-reload on save; existing connections keep their path, new connections use the new rule."));
+    assert!(production.contains("每行一个进程名；空格与标点完整保留，也可用 Tab 分隔。"));
+    assert!(production.contains("尚无本地规则"));
+    assert!(production.contains("No local rules yet"));
+}

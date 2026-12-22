@@ -1,0 +1,520 @@
+//! Write-queue completion and operation result handling.
+
+use super::*;
+
+impl UiApp {
+    pub(crate) fn finish_queue_key(&mut self) {
+        if let Some(next) = self.queue.complete() {
+            self.start_queued_save(&next);
+        }
+    }
+
+    pub(crate) fn handle_done(&mut self, tag: OpTag, result: Result<Value, IpcError>) {
+        match tag {
+            OpTag::SettingsUpdate { .. } => {
+                match decode_reply::<SettingsSnapshot>(result) {
+                    Ok(snapshot) => {
+                        self.apply_settings_snapshot(snapshot);
+                        self.ok_toast("设置已保存", "Settings saved");
+                    }
+                    Err(error) => self.toast_error(error),
+                }
+                self.finish_queue_key();
+            }
+            OpTag::SettingsSetAutostart(enabled) => {
+                match decode_reply::<SettingsSnapshot>(result) {
+                    Ok(snapshot) => {
+                        self.apply_settings_snapshot(snapshot);
+                        self.ok_toast("开机自启动设置已保存", "Autostart setting saved");
+                        self.start_load(LoadKind::Autostart);
+                    }
+                    Err(error) => self.toast_error(error),
+                }
+                let _ = enabled;
+            }
+            OpTag::SettingsSetAutoStartEngine(enabled) => {
+                match decode_reply::<SettingsSnapshot>(result) {
+                    Ok(snapshot) => {
+                        self.apply_settings_snapshot(snapshot);
+                        self.ok_toast("引擎自启动设置已保存", "Engine autostart setting saved");
+                        self.start_load(LoadKind::Autostart);
+                    }
+                    Err(error) => self.toast_error(error),
+                }
+                let _ = enabled;
+            }
+            OpTag::EngineStart { .. } => match decode_reply::<EngineSnapshot>(result) {
+                Ok(snapshot) => {
+                    let phase = snapshot.phase.clone();
+                    self.engine = Some(snapshot);
+                    self.engine_err = None;
+                    self.engine_unavailable = false;
+                    self.ok_toast("引擎启动请求已提交", "Engine start requested");
+                    self.push_toast(format!("engine phase: {phase}"), ToastKind::Success);
+                    self.start_load(LoadKind::Tray);
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::EngineStop => match decode_reply::<EngineSnapshot>(result) {
+                Ok(snapshot) => {
+                    let phase = snapshot.phase.clone();
+                    self.engine = Some(snapshot);
+                    self.engine_err = None;
+                    self.engine_unavailable = false;
+                    self.ok_toast("引擎已停止", "Engine stopped");
+                    self.push_toast(format!("engine phase: {phase}"), ToastKind::Success);
+                    self.start_load(LoadKind::Tray);
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::EngineRestart => match decode_reply::<EngineSnapshot>(result) {
+                Ok(snapshot) => {
+                    let phase = snapshot.phase.clone();
+                    self.engine = Some(snapshot);
+                    self.engine_err = None;
+                    self.engine_unavailable = false;
+                    self.ok_toast("引擎已重启", "Engine restarted");
+                    self.push_toast(format!("engine phase: {phase}"), ToastKind::Success);
+                    self.start_load(LoadKind::Tray);
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::EngineSaveScheduling { .. } => match decode_reply::<Vec<AdapterView>>(result) {
+                Ok(adapters) => {
+                    self.adapters = adapters;
+                    self.adapters_err = None;
+                    self.ok_toast("调度设置已保存", "Scheduling settings saved");
+                    self.start_load(LoadKind::Engine);
+                    self.start_load(LoadKind::Settings);
+                    self.start_load(LoadKind::Tray);
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::AdapterRefresh => match decode_reply::<Vec<AdapterView>>(result) {
+                Ok(adapters) => {
+                    self.adapters = adapters;
+                    self.adapters_err = None;
+                    self.ok_toast("网卡列表已刷新", "Adapters refreshed");
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::AdapterSaveSelection { .. } => match decode_reply::<Vec<AdapterView>>(result) {
+                Ok(adapters) => {
+                    self.adapters = adapters;
+                    self.adapters_err = None;
+                    self.ok_toast("网卡选择已保存", "Adapter selection saved");
+                    self.start_load(LoadKind::Settings);
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::BlockedAdd { adapter, domain } => match result {
+                Ok(_) => {
+                    self.ok_toast("已添加拦截域名", "Blocked domain added");
+                    self.push_toast(format!("{adapter} · {domain}"), ToastKind::Success);
+                    self.start_load(LoadKind::Blocked);
+                }
+                Err(error) => self.toast_error(describe_error(&error)),
+            },
+            OpTag::BlockedRemove { adapter, domain } => match result {
+                Ok(_) => {
+                    self.ok_toast("已移除拦截域名", "Blocked domain removed");
+                    self.push_toast(format!("{adapter} · {domain}"), ToastKind::Success);
+                    self.start_load(LoadKind::Blocked);
+                }
+                Err(error) => self.toast_error(describe_error(&error)),
+            },
+            OpTag::BlockedClear => match result {
+                Ok(_) => {
+                    self.ok_toast("已清空全部拦截域名", "All blocked domains cleared");
+                    self.start_load(LoadKind::Blocked);
+                }
+                Err(error) => self.toast_error(describe_error(&error)),
+            },
+            OpTag::RoutingSave { .. } => self.routing_finish_save(result),
+            OpTag::RoutingValidate {
+                draft_id,
+                sequence,
+                is_new,
+                ..
+            } => self.routing_validation_done(draft_id, sequence, is_new, result),
+            OpTag::RoutingListProcessChoices => self.routing_processes_done(result),
+            OpTag::RoutingMeta { request, quiet } => self.routing_meta_done(request, quiet, result),
+            OpTag::RoutingPreviewBatch { request, .. } => {
+                if request == self.routing_ui.batch_request {
+                    self.routing_ui.batch_checking = false;
+                    match decode_reply::<RoutingBatchPreview>(result) {
+                        Ok(preview) => {
+                            self.routing_ui.batch_preview = Some(preview);
+                            self.routing_ui.replace_batch_conflicts = false;
+                        }
+                        Err(error) => {
+                            self.routing_ui.batch_preview = None;
+                            let lang = self.lang;
+                            self.push_toast(
+                                format!(
+                                    "{} · {}",
+                                    tr(lang, "批量检查失败", "Batch check failed"),
+                                    error,
+                                ),
+                                ToastKind::Error,
+                            );
+                        }
+                    }
+                }
+            }
+            OpTag::RoutingImport { .. } => match decode_reply::<RoutingSnapshot>(result) {
+                Ok(snapshot) => {
+                    self.routing_ui.import_pending = false;
+                    self.routing_ui.import_path_open = false;
+                    self.routing_ui.import_preview = Some(snapshot);
+                    self.routing_ui.import_preview_open = true;
+                }
+                Err(error) => {
+                    self.routing_ui.import_pending = false;
+                    self.routing_ui.import_preview = None;
+                    self.routing_ui.import_preview_open = false;
+                    let lang = self.lang;
+                    self.push_toast(
+                        format!("{} · {}", tr(lang, "导入失败", "Import failed"), error,),
+                        ToastKind::Error,
+                    );
+                }
+            },
+            OpTag::RoutingExport { .. } => match decode_reply::<String>(result) {
+                Ok(path) => {
+                    self.routing_ui.export_pending = false;
+                    self.routing_ui.export_path_open = false;
+                    let lang = self.lang;
+                    self.push_toast(
+                        format!("{} · {}", tr(lang, "导出完成", "Export complete"), path,),
+                        ToastKind::Success,
+                    );
+                }
+                Err(error) => {
+                    self.routing_ui.export_pending = false;
+                    let lang = self.lang;
+                    self.push_toast(
+                        format!("{} · {}", tr(lang, "导出失败", "Export failed"), error,),
+                        ToastKind::Error,
+                    );
+                }
+            },
+            OpTag::RoutingCheckOutbounds => self.routing_check_outbounds_done(result),
+            OpTag::ConnectionsQuickOpen { request, .. } => {
+                self.connections_quick_open_done(request, result)
+            }
+            OpTag::ConnectionsQuickPreview { request, .. } => {
+                self.connections_quick_preview_done(request, result)
+            }
+            OpTag::ConnectionsQuickSave {
+                selection,
+                outbound,
+                phase,
+                mode,
+                ..
+            } => self.connections_quick_save_done(selection, outbound, phase, mode, result),
+            OpTag::RuleSetsEntries { id, seq, .. } => self.rulesets_entries_done(id, seq, result),
+            OpTag::RuleSetsSave { kind, .. } => self.rulesets_save_done(kind, result),
+            OpTag::RuleSetsUpdate { id } => self.rulesets_update_done(id, result),
+            OpTag::DiagnosticsRun { .. } => match decode_reply::<DiagnosticSnapshot>(result) {
+                Ok(snapshot) => {
+                    self.diagnostics = Some(snapshot);
+                    self.diagnostics_err = None;
+                    self.ok_toast("网络诊断已完成", "Diagnostics completed");
+                    self.start_load(LoadKind::Logs);
+                }
+                Err(error) => {
+                    self.diagnostics_err = Some(error.clone());
+                    self.toast_error(error);
+                    self.start_load(LoadKind::Diagnostics);
+                }
+            },
+            OpTag::DiagnosticsCancel => {
+                match decode_reply::<DiagnosticSnapshot>(result.clone()) {
+                    Ok(snapshot) => {
+                        self.diagnostics = Some(snapshot);
+                        self.diagnostics_err = None;
+                    }
+                    Err(error) => self.toast_error(error),
+                }
+                if result.is_ok() {
+                    self.ok_toast("诊断已取消", "Diagnostics cancelled");
+                }
+            }
+            OpTag::DiagnosticsExportLogs { .. } => match decode_reply::<String>(result) {
+                Ok(path) => {
+                    self.ok_toast("日志已导出", "Logs exported");
+                    self.push_toast(path, ToastKind::Success);
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::DiagnosticsOpenLogDir => match result {
+                Ok(_) => self.ok_toast("已打开日志目录", "Log directory opened"),
+                Err(error) => self.toast_error(describe_error(&error)),
+            },
+            OpTag::MtuCurrent { .. } => match decode_reply::<MTUInfo>(result) {
+                Ok(info) => {
+                    self.mtu_current = Some(info);
+                    self.mtu_err = None;
+                }
+                Err(error) => {
+                    self.mtu_err = Some(error.clone());
+                    self.toast_error(error);
+                }
+            },
+            OpTag::MtuDetect { .. } => match decode_reply::<MTUResult>(result) {
+                Ok(mtu) => {
+                    self.mtu_current = Some(mtu.info.clone());
+                    self.mtu_result = Some(mtu);
+                    self.mtu_err = None;
+                    self.ok_toast("MTU 探测已完成", "MTU detection completed");
+                }
+                Err(error) => {
+                    self.mtu_err = Some(error.clone());
+                    self.toast_error(error);
+                }
+            },
+            OpTag::MtuCancel => match result {
+                Ok(_) => self.ok_toast("MTU 探测已取消", "MTU detection cancelled"),
+                Err(error) => self.toast_error(describe_error(&error)),
+            },
+            OpTag::MtuApply { .. } => match decode_reply::<MTUInfo>(result) {
+                Ok(info) => {
+                    self.mtu_current = Some(info.clone());
+                    self.mtu_apply_msg = Some(format!("MTU applied: {}", info.current));
+                    self.mtu_err = None;
+                    self.ok_toast("MTU 已应用", "MTU applied");
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::MtuRestore { .. } => match decode_reply::<MTUInfo>(result) {
+                Ok(info) => {
+                    self.mtu_current = Some(info.clone());
+                    self.mtu_apply_msg = Some(format!("MTU restored: {}", info.current));
+                    self.mtu_err = None;
+                    self.ok_toast("MTU 已恢复", "MTU restored");
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::TunPreflight { .. } => match decode_reply::<TunPreflightSnapshot>(result) {
+                Ok(snapshot) => {
+                    self.tun = Some(snapshot);
+                    self.tun_err = None;
+                }
+                Err(error) => {
+                    self.tun_err = Some(error.clone());
+                }
+            },
+            OpTag::WfpRepair => match decode_reply::<WFPRepairResult>(result) {
+                Ok(repair) => {
+                    let repaired = repair.repaired;
+                    self.wfp_result = Some(repair);
+                    self.wfp_err = None;
+                    if repaired {
+                        self.ok_toast("WFP 修复成功", "WFP repaired");
+                    } else {
+                        self.info_toast("WFP 修复未完成", "WFP repair did not complete");
+                    }
+                }
+                Err(error) => {
+                    self.wfp_err = Some(error.clone());
+                    self.toast_error(error);
+                }
+            },
+            OpTag::DnsClearCache => {
+                self.dns_cache_busy = false;
+                match decode_reply::<DNSCacheClearResult>(result) {
+                    Ok(cleared) => {
+                        let pending = cleared.persistent_pending;
+                        self.dns_cache_result = Some(cleared);
+                        self.dns_cache_err = None;
+                        if pending {
+                            self.info_toast(
+                                "DNS 缓存已清除；持久缓存将在 TUN 停止后清理",
+                                "DNS cache cleared; persistent cache will be removed after TUN stops",
+                            );
+                        } else {
+                            self.ok_toast("DNS 缓存已清除", "DNS cache cleared");
+                        }
+                    }
+                    Err(error) => {
+                        self.dns_cache_err = Some(error.clone());
+                        self.dns_cache_result = None;
+                        self.toast_error(error);
+                    }
+                }
+            }
+            OpTag::DnsClearRecords => {
+                self.dns_records_ui.clearing = false;
+                match decode_reply::<DNSClearRecordsResult>(result) {
+                    Ok(cleared) => {
+                        self.dns_records_ui.clear_error = None;
+                        self.dns_records_ui.snapshot.records.clear();
+                        if self.inflight.contains(&LoadKind::DnsRecords) {
+                            self.dns_records_ui.discard_next_reply = true;
+                        } else {
+                            self.load_dns_records(false);
+                        }
+                        if cleared.cleared_records > 0 {
+                            let message = match self.lang {
+                                Lang::Zh => {
+                                    format!("已清空 {} 条解析记录", cleared.cleared_records)
+                                }
+                                Lang::En => {
+                                    format!("Cleared {} DNS records", cleared.cleared_records)
+                                }
+                            };
+                            self.push_toast(message, ToastKind::Success);
+                        } else {
+                            self.info_toast("没有可清空的解析记录", "No DNS records to clear");
+                        }
+                    }
+                    Err(error) => {
+                        self.dns_records_ui.clear_error = Some(error.clone());
+                        self.dns_records_schedule_poll();
+                        self.toast_error(error);
+                    }
+                }
+            }
+            OpTag::AppearanceUpdate { .. } => {
+                match decode_reply::<String>(result) {
+                    Ok(payload) => match self.apply_appearance_payload(&payload) {
+                        Ok(()) => {
+                            self.appearance_err = None;
+                            self.ok_toast("外观设置已保存", "Appearance saved");
+                        }
+                        Err(error) => self.toast_error(error),
+                    },
+                    Err(error) => self.toast_error(error),
+                }
+                self.finish_queue_key();
+            }
+            OpTag::AppearanceImportWallpaper { .. } => match decode_reply::<String>(result) {
+                Ok(payload) => match self.apply_appearance_payload(&payload) {
+                    Ok(()) => {
+                        self.appearance_err = None;
+                        self.ok_toast("壁纸已导入", "Wallpaper imported");
+                    }
+                    Err(error) => self.toast_error(error),
+                },
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::UpdaterCheck => {
+                let release_raw = result
+                    .as_ref()
+                    .ok()
+                    .and_then(|value| value.get("release").cloned());
+                match decode_reply::<UpdateCheckResult>(result) {
+                    Ok(check) => {
+                        let available = check.available;
+                        self.update_result = Some(check);
+                        self.update_release_raw = release_raw;
+                        self.update_err = None;
+                        if available {
+                            self.ok_toast("发现新版本", "Update available");
+                        } else {
+                            self.info_toast("当前已是最新版本", "Already up to date");
+                        }
+                    }
+                    Err(error) => {
+                        self.update_err = Some(error.clone());
+                        self.toast_error(error);
+                    }
+                }
+            }
+            OpTag::UpdaterDownload { .. } => match decode_reply::<String>(result) {
+                Ok(path) => {
+                    self.update_downloaded_path = Some(path.clone());
+                    self.ok_toast("CPUI 安装包已下载", "CPUI installer downloaded");
+                    self.push_toast(path, ToastKind::Success);
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::UpdaterLaunchInstaller { .. } => match result {
+                Ok(_) => self.ok_toast("正在启动 CPUI 安装程序", "Launching CPUI installer"),
+                Err(error) => self.toast_error(describe_error(&error)),
+            },
+            OpTag::HostOpenDirectory { .. } | OpTag::HostOpenUrl { .. } => match result {
+                Ok(_) => self.ok_toast("已打开", "Opened"),
+                Err(error) => self.toast_error(describe_error(&error)),
+            },
+            OpTag::McpStatus => match decode_reply::<MCPStatus>(result) {
+                Ok(status) => {
+                    self.mcp_status = Some(status);
+                    self.mcp_err = None;
+                }
+                Err(error) => {
+                    self.mcp_err = Some(error);
+                }
+            },
+            OpTag::McpEnable { .. } => match decode_reply::<MCPConnection>(result) {
+                Ok(connection) => {
+                    self.mcp_status = Some(connection.status);
+                    self.mcp_token = Some(connection.token);
+                    self.mcp_err = None;
+                    self.ok_toast("MCP 服务已启用", "MCP server enabled");
+                    self.start_op(OpTag::McpPending);
+                }
+                Err(error) => {
+                    self.mcp_err = Some(error.clone());
+                    self.toast_error(error);
+                }
+            },
+            OpTag::McpDisable => match result {
+                Ok(_) => {
+                    if let Some(status) = self.mcp_status.as_mut() {
+                        status.enabled = false;
+                        status.url.clear();
+                    }
+                    self.mcp_token = None;
+                    self.mcp_pending.clear();
+                    self.mcp_pending_loaded = false;
+                    self.mcp_pending_err = None;
+                    self.ok_toast("MCP 服务已停用", "MCP server disabled");
+                    self.start_op(OpTag::McpStatus);
+                    self.start_op(OpTag::McpPending);
+                }
+                Err(error) => {
+                    let text = describe_error(&error);
+                    self.mcp_err = Some(text.clone());
+                    self.toast_error(text);
+                }
+            },
+            OpTag::McpPending => match decode_reply::<MCPPendingSnapshot>(result) {
+                Ok(snapshot) => {
+                    self.mcp_pending = snapshot.pending;
+                    self.mcp_pending_loaded = true;
+                    self.mcp_pending_err = None;
+                }
+                Err(error) => {
+                    self.mcp_pending_err = Some(error);
+                }
+            },
+            OpTag::McpDecide { id, allow } => match result {
+                Ok(_) => {
+                    self.ok_toast(
+                        if allow {
+                            "已允许 MCP 操作"
+                        } else {
+                            "已拒绝 MCP 操作"
+                        },
+                        if allow {
+                            "MCP operation approved"
+                        } else {
+                            "MCP operation denied"
+                        },
+                    );
+                    self.push_toast(format!("{id}: {allow}"), ToastKind::Success);
+                    self.start_op(OpTag::McpPending);
+                    self.start_op(OpTag::McpStatus);
+                }
+                Err(error) => {
+                    let text = describe_error(&error);
+                    self.mcp_pending_err = Some(text.clone());
+                    self.toast_error(text);
+                    self.start_op(OpTag::McpPending);
+                }
+            },
+        }
+    }
+}

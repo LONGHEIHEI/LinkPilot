@@ -1,0 +1,531 @@
+//! Connections/DNS-history loading, polling and quick rule handlers.
+
+use super::*;
+
+impl UiApp {
+    // ---- Connections -----------------------------------------------------
+
+    pub(crate) fn load_connections(&mut self, manual: bool) {
+        if !self.connected() || self.connections_ui.request_active {
+            return;
+        }
+        if self.inflight.contains(&LoadKind::Connections) {
+            return;
+        }
+        self.connections_ui.request_active = true;
+        if manual {
+            self.connections_ui.refreshing = true;
+        } else if !self.connections_ui.has_snapshot {
+            self.connections_ui.loading = true;
+        }
+        self.start_load(LoadKind::Connections);
+    }
+
+    pub(crate) fn connections_schedule_poll(&mut self) {
+        let generation = {
+            let ui = &mut self.connections_ui;
+            ui.poll_generation += 1;
+            ui.poll_generation
+        };
+        if self.page != Page::Connections || !self.connections_ui.live || !self.connected() {
+            return;
+        }
+        self.start_timer(
+            format!("connections-poll|{generation}"),
+            Duration::from_millis(1500),
+        );
+    }
+
+    pub(crate) fn connections_on_page_enter(&mut self) {
+        let ui = &mut self.connections_ui;
+        ui.poll_generation += 1;
+        ui.loading = !ui.has_snapshot;
+        if ui.outbound_filter == "adapter"
+            && !ui
+                .snapshot
+                .connections
+                .iter()
+                .any(|item| item.outbound == "adapter")
+        {
+            ui.outbound_filter = "all".into();
+        }
+        self.load_connections(false);
+    }
+
+    pub(crate) fn connections_on_page_leave(&mut self) {
+        self.connections_ui.poll_generation += 1;
+        self.connections_ui.context_menu_id = None;
+    }
+
+    // ---- DNS resolution history -----------------------------------------
+
+    pub(crate) fn load_dns_records(&mut self, manual: bool) {
+        if !self.connected()
+            || self.dns_records_ui.request_active
+            || self.dns_records_ui.clearing
+            || self.inflight.contains(&LoadKind::DnsRecords)
+        {
+            return;
+        }
+        self.dns_records_ui.request_active = true;
+        if manual {
+            self.dns_records_ui.refreshing = true;
+        } else if !self.dns_records_ui.has_snapshot {
+            self.dns_records_ui.loading = true;
+        }
+        self.start_load(LoadKind::DnsRecords);
+    }
+
+    pub(crate) fn dns_records_schedule_poll(&mut self) {
+        let generation = {
+            let ui = &mut self.dns_records_ui;
+            ui.poll_generation += 1;
+            ui.poll_generation
+        };
+        if self.page != Page::Dns || !self.connected() {
+            return;
+        }
+        self.start_timer(
+            format!("dns-records-poll|{generation}"),
+            Duration::from_millis(1500),
+        );
+    }
+
+    pub(crate) fn dns_records_on_page_enter(&mut self) {
+        let ui = &mut self.dns_records_ui;
+        ui.poll_generation += 1;
+        ui.loading = !ui.has_snapshot;
+        self.load_dns_records(false);
+    }
+
+    pub(crate) fn dns_records_on_page_leave(&mut self) {
+        self.dns_records_ui.poll_generation += 1;
+    }
+
+    pub(crate) fn clear_dns_records(&mut self) {
+        if !self.connected() || self.dns_records_ui.clearing {
+            return;
+        }
+        self.dns_records_ui.clearing = true;
+        self.dns_records_ui.clear_error = None;
+        self.start_op(OpTag::DnsClearRecords);
+    }
+
+    pub(crate) fn connections_sort_by(&mut self, key: ConnectionSortKey) {
+        let default_ascending = match key {
+            ConnectionSortKey::Process => true,
+            ConnectionSortKey::Destination => true,
+            ConnectionSortKey::Policy => true,
+            ConnectionSortKey::Traffic => false,
+            ConnectionSortKey::Duration => false,
+        };
+        let ui = &mut self.connections_ui;
+        if ui.sort.key == key {
+            ui.sort.ascending = !ui.sort.ascending;
+        } else {
+            ui.sort.key = key;
+            ui.sort.ascending = default_ascending;
+        }
+    }
+
+    pub(crate) fn open_quick_rule(
+        &mut self,
+        connection: ConnectionView,
+        match_type: &str,
+        value: &str,
+    ) {
+        if value.trim().is_empty() {
+            return;
+        }
+        let selection = QuickRuleSelection {
+            connection_id: connection.id,
+            connection,
+            match_type: match_type.to_string(),
+            value: value.trim().to_string(),
+        };
+        let request = {
+            let ui = &mut self.connections_ui;
+            ui.quick_rule_request += 1;
+            ui.context_menu_id = None;
+            ui.quick_rule_open = true;
+            ui.quick_rule = Some(QuickRuleUi {
+                selection: selection.clone(),
+                snapshot: RoutingSnapshot::default(),
+                outbound: String::new(),
+                preview: None,
+                loading: true,
+                saving: false,
+                save_error: String::new(),
+                request: ui.quick_rule_request,
+            });
+            ui.quick_rule_request
+        };
+        self.start_op(OpTag::ConnectionsQuickOpen { selection, request });
+    }
+
+    pub(crate) fn request_quick_preview(
+        &mut self,
+        selection: QuickRuleSelection,
+        outbound: String,
+        existing: Vec<RoutingRule>,
+        request: u64,
+    ) {
+        self.start_op(OpTag::ConnectionsQuickPreview {
+            selection,
+            outbound,
+            existing,
+            request,
+        });
+    }
+
+    pub(crate) fn open_quick_rule_preview(&mut self, outbound: &str) {
+        let Some(quick) = self.connections_ui.quick_rule.clone() else {
+            return;
+        };
+        let request = {
+            let ui = &mut self.connections_ui;
+            ui.quick_rule_request += 1;
+            ui.quick_rule_request
+        };
+        if let Some(current) = self.connections_ui.quick_rule.as_mut() {
+            current.request = request;
+            current.outbound = outbound.to_string();
+            current.preview = None;
+            current.loading = true;
+            current.save_error.clear();
+        }
+        let existing = quick.snapshot.rules.clone();
+        self.request_quick_preview(quick.selection, outbound.to_string(), existing, request);
+    }
+
+    pub(crate) fn close_quick_rule(&mut self) {
+        let ui = &mut self.connections_ui;
+        ui.quick_rule_request += 1;
+        ui.quick_rule_open = false;
+        ui.quick_rule = None;
+    }
+
+    pub(crate) fn save_quick_rule(&mut self) {
+        let Some(quick) = self.connections_ui.quick_rule.clone() else {
+            return;
+        };
+        if quick.outbound.is_empty()
+            || quick.loading
+            || quick.saving
+            || quick.request != self.connections_ui.quick_rule_request
+        {
+            return;
+        }
+        let confirmed = quick
+            .preview
+            .as_ref()
+            .and_then(|preview| preview.items.first())
+            .filter(|item| item.status == "conflict")
+            .map(|item| item.existing_outbound.clone());
+        if let Some(current) = self.connections_ui.quick_rule.as_mut() {
+            current.saving = true;
+            current.save_error.clear();
+        }
+        let phase = self.connections_ui.snapshot.phase.clone();
+        let mode = self.connections_ui.snapshot.mode.clone();
+        self.start_op(OpTag::ConnectionsQuickSave {
+            selection: quick.selection,
+            outbound: quick.outbound,
+            confirmed_existing: confirmed,
+            phase,
+            mode,
+        });
+    }
+
+    pub(crate) fn connections_quick_open_done(
+        &mut self,
+        request: u64,
+        result: Result<Value, IpcError>,
+    ) {
+        if request != self.connections_ui.quick_rule_request {
+            return;
+        }
+        let lang = self.lang;
+        match decode_reply::<RoutingSnapshot>(result) {
+            Ok(snapshot) => {
+                let Some(selection) = self
+                    .connections_ui
+                    .quick_rule
+                    .as_ref()
+                    .map(|quick| quick.selection.clone())
+                else {
+                    return;
+                };
+                let outbound = pages::preferred_connection_rule_outbound(
+                    &selection.connection,
+                    &snapshot.outbounds,
+                );
+                let existing = snapshot.rules.clone();
+                if let Some(quick) = self.connections_ui.quick_rule.as_mut() {
+                    quick.snapshot = snapshot;
+                    quick.outbound = outbound.clone();
+                    if outbound.is_empty() {
+                        quick.loading = false;
+                    }
+                }
+                if !outbound.is_empty() {
+                    self.request_quick_preview(selection, outbound, existing, request);
+                }
+            }
+            Err(error) => {
+                if let Some(quick) = self.connections_ui.quick_rule.as_mut() {
+                    quick.loading = false;
+                }
+                self.connections_ui.quick_rule_open = false;
+                self.push_toast(
+                    format!(
+                        "{} · {}",
+                        tr(lang, "无法读取分流规则", "Unable to load routing rules"),
+                        error
+                    ),
+                    ToastKind::Error,
+                );
+            }
+        }
+    }
+
+    pub(crate) fn connections_quick_preview_done(
+        &mut self,
+        request: u64,
+        result: Result<Value, IpcError>,
+    ) {
+        if request != self.connections_ui.quick_rule_request {
+            return;
+        }
+        let lang = self.lang;
+        match decode_reply::<RoutingBatchPreview>(result) {
+            Ok(preview) => {
+                if let Some(quick) = self.connections_ui.quick_rule.as_mut() {
+                    quick.preview = Some(preview);
+                    quick.loading = false;
+                }
+            }
+            Err(error) => {
+                if let Some(quick) = self.connections_ui.quick_rule.as_mut() {
+                    quick.preview = None;
+                    quick.loading = false;
+                }
+                self.push_toast(
+                    format!(
+                        "{} · {}",
+                        tr(lang, "无法检查分流规则", "Unable to check routing rule"),
+                        error
+                    ),
+                    ToastKind::Error,
+                );
+            }
+        }
+    }
+
+    pub(crate) fn connections_quick_save_done(
+        &mut self,
+        selection: QuickRuleSelection,
+        _outbound: String,
+        phase: String,
+        mode: String,
+        result: Result<Value, IpcError>,
+    ) {
+        let lang = self.lang;
+        let matches = self
+            .connections_ui
+            .quick_rule
+            .as_ref()
+            .map(|quick| quick.selection.same(&selection))
+            .unwrap_or(false);
+        match result {
+            Ok(value) => {
+                let kind = value
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                match kind.as_str() {
+                    "saved" => {
+                        self.connections_ui.quick_rule_open = false;
+                        self.connections_ui.quick_rule = None;
+                        let saved: RoutingSnapshot = serde_json::from_value(
+                            value.get("saved").cloned().unwrap_or(Value::Null),
+                        )
+                        .unwrap_or_default();
+                        let was_conflict = value
+                            .get("was_conflict")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        let outbound = value
+                            .get("outbound")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
+                        let match_type = value
+                            .get("match_type")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
+                        let rule_value = value
+                            .get("value")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
+                        let type_label = pages::routing_short_type_label(lang, &match_type);
+                        let outbound_label =
+                            pages::quick_outbound_label(lang, &outbound, &saved.outbounds);
+                        let saved_rule = if lang == Lang::Zh {
+                            format!("{} {} 已指向{}", type_label, rule_value, outbound_label)
+                        } else {
+                            format!("{} {} now uses {}", type_label, rule_value, outbound_label)
+                        };
+                        let state = pages::routing_apply_state(&saved, &phase, &mode);
+                        let apply_message = match state {
+                            "hot_reloaded" => tr(
+                                lang,
+                                "{saved}；新连接立即生效。",
+                                "{saved}; new connections take effect immediately.",
+                            )
+                            .replace("{saved}", &saved_rule),
+                            "restart_required" => {
+                                if saved.restart_reason.as_deref() == Some("enable_fakeip") {
+                                    tr(
+                                        lang,
+                                        "{saved}；请重启聚合以启用域名分流所需的 DNS 配置。",
+                                        "{saved}; restart aggregation to enable the DNS configuration required for domain routing.",
+                                    )
+                                    .replace("{saved}", &saved_rule)
+                                } else {
+                                    tr(
+                                        lang,
+                                        "{saved}；请重启聚合以完整加载这项更改。",
+                                        "{saved}; restart aggregation to load this change completely.",
+                                    )
+                                    .replace("{saved}", &saved_rule)
+                                }
+                            }
+                            "inactive_mode" => tr(
+                                lang,
+                                "{saved}；分流规则仅由 TUN 模式加载，当前系统代理流量不会切换出口。",
+                                "{saved}; routing rules are loaded only in TUN mode, so current system-proxy traffic will not switch egress.",
+                            )
+                            .replace("{saved}", &saved_rule),
+                            _ => tr(
+                                lang,
+                                "{saved}；将在下次启动 TUN 模式时生效。",
+                                "{saved}; it will take effect the next time TUN mode starts.",
+                            )
+                            .replace("{saved}", &saved_rule),
+                        };
+                        let title = if was_conflict {
+                            tr(lang, "分流规则已更新", "Routing rule updated")
+                        } else {
+                            tr(lang, "分流规则已添加", "Routing rule added")
+                        };
+                        let tone = if state == "hot_reloaded" {
+                            ToastKind::Success
+                        } else {
+                            ToastKind::Warning
+                        };
+                        self.push_toast(format!("{} · {}", title, apply_message), tone);
+                    }
+                    "duplicate" => {
+                        self.connections_ui.quick_rule_open = false;
+                        self.connections_ui.quick_rule = None;
+                        self.push_toast(
+                            format!(
+                                "{} · {}",
+                                tr(lang, "规则已经存在", "Rule already exists"),
+                                tr(
+                                    lang,
+                                    "没有修改现有规则。",
+                                    "Existing rules were left unchanged."
+                                )
+                            ),
+                            ToastKind::Warning,
+                        );
+                    }
+                    "changed" => {
+                        let snapshot: RoutingSnapshot = serde_json::from_value(
+                            value.get("snapshot").cloned().unwrap_or(Value::Null),
+                        )
+                        .unwrap_or_default();
+                        let preview: RoutingBatchPreview = serde_json::from_value(
+                            value.get("preview").cloned().unwrap_or(Value::Null),
+                        )
+                        .unwrap_or_default();
+                        if let Some(quick) = self.connections_ui.quick_rule.as_mut() {
+                            quick.snapshot = snapshot;
+                            quick.preview = Some(preview);
+                            quick.saving = false;
+                        }
+                        self.push_toast(
+                            format!(
+                                "{} · {}",
+                                tr(lang, "现有规则已变化", "Existing rule changed"),
+                                tr(
+                                    lang,
+                                    "请查看最新冲突后再次确认更新。",
+                                    "Review the latest conflict before confirming the update."
+                                )
+                            ),
+                            ToastKind::Warning,
+                        );
+                    }
+                    "invalid" => {
+                        let raw = value
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
+                        let detail = if raw.is_empty() {
+                            tr(lang, "规则内容无效", "The rule value is invalid").to_string()
+                        } else {
+                            raw
+                        };
+                        let preview = value.get("preview").cloned().and_then(|value| {
+                            serde_json::from_value::<RoutingBatchPreview>(value).ok()
+                        });
+                        if matches {
+                            if let Some(quick) = self.connections_ui.quick_rule.as_mut() {
+                                quick.preview = preview;
+                                quick.saving = false;
+                                quick.save_error = detail.clone();
+                            }
+                        }
+                        self.push_toast(
+                            format!(
+                                "{} · {}",
+                                tr(lang, "无法保存分流规则", "Unable to save routing rule"),
+                                detail
+                            ),
+                            ToastKind::Error,
+                        );
+                    }
+                    _ => {
+                        if let Some(quick) = self.connections_ui.quick_rule.as_mut() {
+                            quick.saving = false;
+                        }
+                    }
+                }
+            }
+            Err(error) => {
+                let detail = describe_error(&error);
+                if matches {
+                    if let Some(quick) = self.connections_ui.quick_rule.as_mut() {
+                        quick.saving = false;
+                        quick.save_error = detail.clone();
+                    }
+                }
+                self.push_toast(
+                    format!(
+                        "{} · {}",
+                        tr(lang, "无法保存分流规则", "Unable to save routing rule"),
+                        detail
+                    ),
+                    ToastKind::Error,
+                );
+            }
+        }
+    }
+}

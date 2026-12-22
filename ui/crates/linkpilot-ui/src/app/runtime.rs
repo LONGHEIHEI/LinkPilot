@@ -1,0 +1,621 @@
+//! UiApp construction, backend lifecycle, page loading and shared operation plumbing.
+
+use super::*;
+
+impl UiApp {
+    pub(crate) fn new(instance: Option<SingleInstance>, instance_error: Option<String>) -> Self {
+        let page = linkpilot_ipc::env_var_string("UI_PAGE")
+            .and_then(|value| Page::parse(&value))
+            .unwrap_or(Page::Overview);
+        let dark = linkpilot_ipc::env_var_string("UI_DARK")
+            .map(|value| parse_dark_env(&value))
+            .unwrap_or(false);
+        let (lang, lang_user_set) = linkpilot_ipc::env_var_string("UI_LANG")
+            .map(|value| parse_lang_env(&value))
+            .unwrap_or((Lang::Zh, false));
+        let (tx, rx) = mpsc::channel();
+        Self {
+            lang,
+            lang_user_set,
+            dark,
+            applied_lang: None,
+            applied_theme_key: None,
+            applied_dwm_key: None,
+            dwm_report: None,
+            background_cache_key: None,
+            background_bitmap: None,
+            background_notice: None,
+            appearance_visual_cache: None,
+            page,
+            last_loaded_page: None,
+            overview_poll: OverviewPollState::default(),
+            compact_nav: false,
+            started: false,
+            waker: None,
+            tx,
+            rx,
+            client: None,
+            handshake: None,
+            backend_pid: None,
+            backend_error: None,
+            backend_not_found: None,
+            backend_closed: None,
+            connect_ms: None,
+            inflight: HashSet::new(),
+            last_error: None,
+            mutating: 0,
+            engine_busy: None,
+            queue: WriteQueue::new(),
+            instance,
+            instance_error,
+            tray: None,
+            tray_tried: false,
+            tray_error: None,
+            tray_menu_sig: 0,
+            quitting: false,
+            hide_pending: false,
+            tray_status: None,
+            settings: None,
+            settings_err: None,
+            settings_draft: None,
+            socks_port_text: String::new(),
+            http_port_text: String::new(),
+            update_channel_text: String::new(),
+            dns_servers_text: String::new(),
+            doh_servers_text: String::new(),
+            dot_servers_text: String::new(),
+            dns_adapter_id_text: String::new(),
+            autostart: None,
+            autostart_err: None,
+            engine: None,
+            engine_err: None,
+            engine_unavailable: false,
+            adapters: Vec::new(),
+            adapters_err: None,
+            connections_ui: ConnectionsUi::default(),
+            dns_records_ui: DnsRecordsUi::default(),
+            blocked: None,
+            blocked_err: None,
+            blocked_filter: String::new(),
+            blocked_adapter_draft: String::new(),
+            blocked_domain_draft: String::new(),
+            blocked_page: 0,
+            routing_ui: RoutingUi::default(),
+            rulesets_ui: RulesetsUi::default(),
+            diagnostics: None,
+            diagnostics_err: None,
+            diag_selected: HashSet::new(),
+            logs: None,
+            logs_err: None,
+            logs_export_path: String::new(),
+            logs_open_err: None,
+            mtu_current: None,
+            mtu_result: None,
+            mtu_err: None,
+            mtu_adapter_id: String::new(),
+            mtu_target: "1.1.1.1".into(),
+            mtu_apply_msg: None,
+            tun: None,
+            tun_err: None,
+            wfp_result: None,
+            wfp_err: None,
+            dns_cache_result: None,
+            dns_cache_err: None,
+            dns_cache_busy: false,
+            dns_domain_rule_domain: String::new(),
+            dns_domain_rule_server: String::new(),
+            dns_domain_rule_err: None,
+            appearance: None,
+            appearance_err: None,
+            appearance_base: json!({}),
+            appearance_editor: String::new(),
+            appearance_editor_dirty: false,
+            appearance_local_error: None,
+            appearance_dirty: false,
+            appearance_preset: "windows-mica".into(),
+            appearance_material: "mica".into(),
+            appearance_panel_material: "blur".into(),
+            appearance_accent: "linkpilot".into(),
+            appearance_custom_accent: "#1677D2".into(),
+            appearance_background: "system".into(),
+            appearance_wallpaper_path: String::new(),
+            appearance_preview: None,
+            mcp_status: None,
+            mcp_err: None,
+            mcp_port: "17653".into(),
+            mcp_read_only: true,
+            mcp_token: None,
+            mcp_pending: Vec::new(),
+            mcp_pending_loaded: false,
+            mcp_pending_err: None,
+            about: None,
+            about_err: None,
+            update_result: None,
+            update_release_raw: None,
+            update_err: None,
+            update_progress: None,
+            update_downloaded_path: None,
+            events: VecDeque::new(),
+            toasts: Vec::new(),
+        }
+    }
+
+    pub(crate) fn connected(&self) -> bool {
+        self.client.is_some() && self.backend_error.is_none() && self.backend_closed.is_none()
+    }
+
+    pub(crate) fn push_toast(&mut self, message: impl Into<String>, kind: ToastKind) {
+        self.toasts.push((message.into(), kind));
+    }
+
+    pub(crate) fn ok_toast(&mut self, zh: &'static str, en: &'static str) {
+        let message = tr(self.lang, zh, en).to_string();
+        self.push_toast(message, ToastKind::Success);
+    }
+
+    pub(crate) fn info_toast(&mut self, zh: &'static str, en: &'static str) {
+        let message = tr(self.lang, zh, en).to_string();
+        self.push_toast(message, ToastKind::Warning);
+    }
+
+    pub(crate) fn toast_error(&mut self, message: impl Into<String>) {
+        let text = message.into();
+        self.last_error = Some(text.clone());
+        self.push_toast(text, ToastKind::Error);
+    }
+
+    pub(crate) fn reset_backend_state(&mut self) {
+        self.handshake = None;
+        self.backend_pid = None;
+        self.backend_error = None;
+        self.backend_not_found = None;
+        self.backend_closed = None;
+        self.connect_ms = None;
+        self.inflight.clear();
+        self.last_error = None;
+        self.mutating = 0;
+        self.engine_busy = None;
+        self.queue.clear();
+        self.tray_status = None;
+        self.settings = None;
+        self.settings_err = None;
+        self.settings_draft = None;
+        self.autostart = None;
+        self.autostart_err = None;
+        self.engine = None;
+        self.engine_err = None;
+        self.engine_unavailable = false;
+        self.adapters.clear();
+        self.adapters_err = None;
+        self.connections_ui = ConnectionsUi::default();
+        self.dns_records_ui = DnsRecordsUi::default();
+        self.blocked = None;
+        self.blocked_err = None;
+        self.routing_ui = RoutingUi::default();
+        self.rulesets_ui = RulesetsUi::default();
+        self.diagnostics = None;
+        self.diagnostics_err = None;
+        self.logs = None;
+        self.logs_err = None;
+        self.mtu_current = None;
+        self.mtu_result = None;
+        self.mtu_err = None;
+        self.tun = None;
+        self.tun_err = None;
+        self.wfp_result = None;
+        self.wfp_err = None;
+        self.dns_cache_result = None;
+        self.dns_cache_err = None;
+        self.dns_cache_busy = false;
+        self.dns_domain_rule_domain.clear();
+        self.dns_domain_rule_server.clear();
+        self.dns_domain_rule_err = None;
+        self.appearance = None;
+        self.appearance_err = None;
+        self.appearance_preview = None;
+        self.clear_appearance_render_cache();
+        self.mcp_status = None;
+        self.mcp_err = None;
+        self.mcp_token = None;
+        self.mcp_pending.clear();
+        self.mcp_pending_loaded = false;
+        self.mcp_pending_err = None;
+        self.about = None;
+        self.about_err = None;
+        self.update_result = None;
+        self.update_release_raw = None;
+        self.update_err = None;
+        self.update_progress = None;
+        self.update_downloaded_path = None;
+        self.last_loaded_page = None;
+        self.overview_poll.cancel();
+    }
+
+    pub(crate) fn spawn_backend(&mut self, waker: Waker) {
+        let config = match BackendConfig::from_env() {
+            Ok(config) => config,
+            Err(error) => {
+                self.backend_not_found = match &error {
+                    IpcError::BackendNotFound { searched } => Some(searched.clone()),
+                    _ => None,
+                };
+                self.backend_error = Some(describe_error(&error));
+                return;
+            }
+        };
+        let started = Instant::now();
+        match BackendClient::spawn(config) {
+            Ok((client, events)) => {
+                self.waker = Some(waker.clone());
+                self.connect_ms = Some(started.elapsed().as_millis() as u64);
+                self.handshake = Some(client.handshake().clone());
+                self.backend_pid = Some(client.pid());
+                self.backend_error = None;
+                self.backend_not_found = None;
+                self.backend_closed = None;
+                self.client = Some(client);
+                let tx = self.tx.clone();
+                let event_waker = waker.clone();
+                let _ = thread::Builder::new()
+                    .name("linkpilot-backend-events".into())
+                    .spawn(move || {
+                        for event in events {
+                            let (message, closed) = match event {
+                                BackendEvent::Event(event) => (Msg::Event(event), false),
+                                BackendEvent::Closed { code, stderr_tail } => {
+                                    (Msg::Closed { code, stderr_tail }, true)
+                                }
+                            };
+                            let _ = tx.send(message);
+                            event_waker.wake();
+                            if closed {
+                                break;
+                            }
+                        }
+                    });
+                self.refresh_all();
+            }
+            Err(error) => {
+                self.backend_not_found = match &error {
+                    IpcError::BackendNotFound { searched } => Some(searched.clone()),
+                    _ => None,
+                };
+                self.backend_error = Some(describe_error(&error));
+            }
+        }
+    }
+
+    pub(crate) fn shutdown_backend_sync(&mut self) {
+        self.queue.clear();
+        if let Some(client) = self.client.take() {
+            client.shutdown();
+        }
+    }
+
+    pub(crate) fn restart_backend(&mut self) {
+        let Some(waker) = self.waker.clone() else {
+            return;
+        };
+        self.quit_backend_async();
+        self.reset_backend_state();
+        self.spawn_backend(waker);
+    }
+
+    pub(crate) fn quit_backend_async(&mut self) {
+        if let Some(old) = self.client.take() {
+            let _ = thread::Builder::new()
+                .name("linkpilot-backend-stop".into())
+                .spawn(move || old.shutdown());
+        }
+    }
+
+    pub(crate) fn refresh_all(&mut self) {
+        // Load only the data shared by every page at startup. Page-specific
+        // snapshots (autostart, blocked domains, routing, rule sets, ...) are
+        // requested lazily by `load_page` when the user opens that page.
+        for kind in STARTUP_LOADS {
+            self.start_load(kind);
+        }
+    }
+
+    pub(crate) fn load_page(&mut self, page: Page) {
+        match page {
+            Page::Overview => {
+                self.overview_on_page_enter();
+                self.start_load(LoadKind::Engine);
+                self.start_load(LoadKind::Tray);
+                self.start_load(LoadKind::Adapters);
+            }
+            Page::Connections => {
+                self.connections_on_page_enter();
+            }
+            Page::Blocked => self.start_load(LoadKind::Blocked),
+            Page::Routing => {
+                self.load_routing(false);
+                self.load_rulesets();
+            }
+            Page::RuleSets => {
+                self.load_rulesets();
+                self.rulesets_refresh_meta();
+                self.start_load(LoadKind::Engine);
+            }
+            Page::Dns => {
+                self.start_load(LoadKind::Settings);
+                self.dns_records_on_page_enter();
+            }
+            Page::Diagnostics => {
+                self.start_load(LoadKind::Diagnostics);
+                self.start_load(LoadKind::Logs);
+            }
+            Page::Health => {
+                self.start_load(LoadKind::Adapters);
+                self.start_load(LoadKind::Engine);
+                self.start_load(LoadKind::Tun);
+            }
+            Page::Mtu => self.start_load(LoadKind::Adapters),
+            Page::Mcp => {
+                self.start_op(OpTag::McpStatus);
+                self.start_op(OpTag::McpPending);
+            }
+            Page::Settings => {
+                self.start_load(LoadKind::Settings);
+                self.start_load(LoadKind::Autostart);
+            }
+            Page::Appearance => self.start_load(LoadKind::Appearance),
+            Page::About => {
+                self.start_load(LoadKind::About);
+                self.start_load(LoadKind::Updater);
+            }
+        }
+    }
+
+    pub(crate) fn overview_poll_active(&self) -> bool {
+        overview_poll_allowed(self.page, self.connected())
+    }
+
+    pub(crate) fn overview_on_page_enter(&mut self) {
+        // The initial LoadKind::Engine load kicked off by `load_page` schedules
+        // the first refresh timer when its reply arrives.
+        self.overview_poll.cancel();
+    }
+
+    pub(crate) fn overview_on_page_leave(&mut self) {
+        self.overview_poll.cancel();
+    }
+
+    pub(crate) fn overview_schedule_poll(&mut self) {
+        if !self.overview_poll_active() {
+            self.overview_poll.cancel();
+            return;
+        }
+        let Some(generation) = self.overview_poll.schedule() else {
+            return;
+        };
+        self.start_timer(
+            format!("overview-poll|{generation}"),
+            OVERVIEW_SPEED_POLL_INTERVAL,
+        );
+    }
+
+    pub(crate) fn overview_poll_tick(&mut self, generation: u64) -> bool {
+        if !self.overview_poll.timer_fired(generation) {
+            return false;
+        }
+        if !self.overview_poll_active() {
+            self.overview_poll.cancel();
+            return false;
+        }
+        if self.inflight.contains(&LoadKind::Engine) {
+            // The in-flight Engine reply schedules the next timer.
+            return false;
+        }
+        self.start_load(LoadKind::Engine);
+        if !self.inflight.contains(&LoadKind::Engine) {
+            self.overview_schedule_poll();
+            return false;
+        }
+        true
+    }
+
+    pub(crate) fn start_load(&mut self, kind: LoadKind) {
+        if !self.connected() {
+            return;
+        }
+        let (Some(client), Some(waker)) = (self.client.clone(), self.waker.clone()) else {
+            return;
+        };
+        if !self.inflight.insert(kind) {
+            return;
+        }
+        let tx = self.tx.clone();
+        let _ = thread::Builder::new()
+            .name(format!("linkpilot-ipc-{}", kind.label()))
+            .spawn(move || {
+                let started = Instant::now();
+                let result = fetch(&client, kind);
+                let elapsed_ms = started.elapsed().as_millis() as u64;
+                let _ = tx.send(Msg::Reply {
+                    kind,
+                    elapsed_ms,
+                    result,
+                });
+                waker.wake();
+            });
+    }
+
+    pub(crate) fn start_timer(&mut self, key: String, delay: Duration) {
+        let Some(waker) = self.waker.clone() else {
+            return;
+        };
+        let tx = self.tx.clone();
+        let _ = thread::Builder::new()
+            .name("linkpilot-ui-timer".into())
+            .spawn(move || {
+                thread::sleep(delay);
+                let _ = tx.send(Msg::Timer(key));
+                waker.wake();
+            });
+    }
+
+    pub(crate) fn start_op(&mut self, tag: OpTag) {
+        if !self.connected() {
+            return;
+        }
+        let (Some(client), Some(waker)) = (self.client.clone(), self.waker.clone()) else {
+            return;
+        };
+        let engine_busy = tag.engine_busy();
+        if engine_busy.is_some() {
+            if self.engine_busy.is_some() {
+                return;
+            }
+            self.engine_busy = engine_busy;
+        }
+        self.mutating += 1;
+        let label = tag.label();
+        let tx = self.tx.clone();
+        let _ = thread::Builder::new()
+            .name(format!("linkpilot-op-{label}"))
+            .spawn(move || {
+                let started = Instant::now();
+                let result = run_op(&client, &tag);
+                let elapsed_ms = started.elapsed().as_millis() as u64;
+                let _ = tx.send(Msg::Done {
+                    tag,
+                    elapsed_ms,
+                    result,
+                });
+                waker.wake();
+            });
+    }
+
+    pub(crate) fn sync_texts_from_draft(&mut self) {
+        let Some(draft) = self.settings_draft.clone() else {
+            return;
+        };
+        self.socks_port_text = draft.socks_port.to_string();
+        self.http_port_text = draft.http_port.to_string();
+        self.update_channel_text = draft.update_channel.clone().unwrap_or_default();
+        self.dns_servers_text = normalize_list(&draft.dns_servers).join(", ");
+        self.doh_servers_text = normalize_list(&draft.doh_servers).join(", ");
+        self.dot_servers_text = normalize_list(&draft.dot_servers).join(", ");
+        self.dns_adapter_id_text = draft.dns_adapter_id.clone().unwrap_or_default();
+        self.dns_domain_rule_domain.clear();
+        self.dns_domain_rule_server.clear();
+        self.dns_domain_rule_err = None;
+    }
+
+    pub(crate) fn sync_settings_texts_to_draft(&mut self) -> Result<(), String> {
+        let Some(draft) = self.settings_draft.as_mut() else {
+            return Err("settings snapshot is not loaded".into());
+        };
+        let socks: u16 = self
+            .socks_port_text
+            .trim()
+            .parse()
+            .map_err(|_| "SOCKS port must be a number between 1 and 65534".to_string())?;
+        let http: u16 = self
+            .http_port_text
+            .trim()
+            .parse()
+            .map_err(|_| "HTTP port must be a number between 1 and 65534".to_string())?;
+        if !(1..=65534).contains(&socks) {
+            return Err("SOCKS port must be between 1 and 65534".into());
+        }
+        if !(1..=65534).contains(&http) {
+            return Err("HTTP port must be between 1 and 65534".into());
+        }
+        if socks == http {
+            return Err("SOCKS and HTTP ports must be different".into());
+        }
+        let channel = self.update_channel_text.trim();
+        let update_channel = if channel.is_empty() {
+            None
+        } else {
+            Some(channel.to_string())
+        };
+        let list = |text: &str| -> Option<Vec<String>> {
+            let items = parse_csv(text);
+            if items.is_empty() {
+                None
+            } else {
+                Some(items)
+            }
+        };
+        let dns_servers = list(&self.dns_servers_text);
+        let doh_servers = list(&self.doh_servers_text);
+        let dot_servers = list(&self.dot_servers_text);
+        let adapter = self.dns_adapter_id_text.trim();
+        let dns_adapter_id = if adapter.is_empty() {
+            None
+        } else {
+            Some(adapter.to_string())
+        };
+        draft.socks_port = socks;
+        draft.http_port = http;
+        draft.update_channel = update_channel;
+        draft.dns_servers = dns_servers;
+        draft.doh_servers = doh_servers;
+        draft.dot_servers = dot_servers;
+        draft.dns_adapter_id = dns_adapter_id;
+        crate::pages_prefs::validate_settings_draft(draft)
+    }
+
+    pub(crate) fn apply_settings_snapshot(&mut self, snapshot: SettingsSnapshot) {
+        if !self.lang_user_set {
+            let language = snapshot.settings.language.to_ascii_lowercase();
+            if language.starts_with("zh") {
+                self.lang = Lang::Zh;
+            } else if language.starts_with("en") {
+                self.lang = Lang::En;
+            }
+        }
+        let old_settings = self
+            .settings
+            .as_ref()
+            .map(|current| current.settings.clone());
+        let incoming = snapshot.settings.clone();
+        let dirty = match (&old_settings, &self.settings_draft) {
+            (Some(old), Some(draft)) => settings_dirty_fields(old, draft),
+            _ => Vec::new(),
+        };
+        if old_settings.is_none() {
+            self.settings_draft = Some(incoming.clone());
+            self.sync_texts_from_draft();
+        } else if let Some(draft) = self.settings_draft.as_mut() {
+            for field in SETTINGS_FIELDS {
+                if !dirty.iter().any(|entry| entry == field) {
+                    copy_settings_field(draft, &incoming, field);
+                }
+            }
+            let merged = draft.clone();
+            let has = |field: &'static str| dirty.contains(&field);
+            if !has("socks_port") {
+                self.socks_port_text = merged.socks_port.to_string();
+            }
+            if !has("http_port") {
+                self.http_port_text = merged.http_port.to_string();
+            }
+            if !has("update_channel") {
+                self.update_channel_text = merged.update_channel.clone().unwrap_or_default();
+            }
+            if !has("dns_servers") {
+                self.dns_servers_text = normalize_list(&merged.dns_servers).join(", ");
+            }
+            if !has("doh_servers") {
+                self.doh_servers_text = normalize_list(&merged.doh_servers).join(", ");
+            }
+            if !has("dot_servers") {
+                self.dot_servers_text = normalize_list(&merged.dot_servers).join(", ");
+            }
+            if !has("dns_adapter_id") {
+                self.dns_adapter_id_text = merged.dns_adapter_id.clone().unwrap_or_default();
+            }
+        } else {
+            self.settings_draft = Some(incoming.clone());
+            self.sync_texts_from_draft();
+        }
+        self.settings = Some(snapshot);
+        self.settings_err = None;
+    }
+}

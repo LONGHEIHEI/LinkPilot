@@ -1,0 +1,736 @@
+//! Shared shell state types, load/operation tags and IPC messages.
+
+use super::*;
+
+// ---------------------------------------------------------------------------
+// Load / operation plumbing
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum LoadKind {
+    Settings,
+    Autostart,
+    Engine,
+    Tray,
+    Adapters,
+    Connections,
+    DnsRecords,
+    Blocked,
+    /// Routing snapshots load lazily through `OpTag::RoutingMeta`; kept so the
+    /// deferred load kind stays aligned with the other pages.
+    #[allow(dead_code)]
+    Routing,
+    RuleSets,
+    Diagnostics,
+    Tun,
+    Logs,
+    About,
+    Updater,
+    Appearance,
+}
+
+/// Requests shared by every page when connecting or pressing Refresh.
+/// Page-specific snapshots are loaded lazily in `load_page`.
+pub(crate) const STARTUP_LOADS: [LoadKind; 5] = [
+    LoadKind::Settings,
+    LoadKind::Engine,
+    LoadKind::Tray,
+    LoadKind::Adapters,
+    LoadKind::Appearance,
+];
+
+/// Live speed refresh cadence while the Overview page is visible.
+pub(crate) const OVERVIEW_SPEED_POLL_INTERVAL: Duration = Duration::from_millis(1000);
+
+/// Timer bookkeeping for the Overview engine-snapshot poll. Only one poll
+/// timer is scheduled at a time; generation bumps invalidate stale timers after
+/// page changes or backend disconnects.
+#[derive(Debug, Default)]
+pub(crate) struct OverviewPollState {
+    generation: u64,
+    scheduled: bool,
+}
+
+impl OverviewPollState {
+    pub(crate) fn cancel(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.scheduled = false;
+    }
+
+    pub(crate) fn schedule(&mut self) -> Option<u64> {
+        if self.scheduled {
+            return None;
+        }
+        self.generation = self.generation.wrapping_add(1);
+        self.scheduled = true;
+        Some(self.generation)
+    }
+
+    pub(crate) fn timer_fired(&mut self, generation: u64) -> bool {
+        if generation != self.generation {
+            return false;
+        }
+        self.scheduled = false;
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_scheduled(&self) -> bool {
+        self.scheduled
+    }
+
+    #[cfg(test)]
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+}
+
+pub(crate) fn overview_poll_allowed(page: Page, connected: bool) -> bool {
+    page == Page::Overview && connected
+}
+
+pub(crate) fn connected_status_text(lang: Lang) -> &'static str {
+    tr(lang, "已连接", "connected")
+}
+
+impl LoadKind {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            LoadKind::Settings => "settings",
+            LoadKind::Autostart => "autostart",
+            LoadKind::Engine => "engine",
+            LoadKind::Tray => "tray",
+            LoadKind::Adapters => "adapters",
+            LoadKind::Connections => "connections",
+            LoadKind::DnsRecords => "dns-records",
+            LoadKind::Blocked => "blocked",
+            LoadKind::Routing => "routing",
+            LoadKind::RuleSets => "rulesets",
+            LoadKind::Diagnostics => "diagnostics",
+            LoadKind::Tun => "tun",
+            LoadKind::Logs => "logs",
+            LoadKind::About => "about",
+            LoadKind::Updater => "updater",
+            LoadKind::Appearance => "appearance",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct DraftRoutingRule {
+    pub id: String,
+    pub rule: RoutingRule,
+    pub validating: bool,
+    pub error: Option<String>,
+    pub dirty: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConnectionSortKey {
+    Process,
+    Destination,
+    Policy,
+    Traffic,
+    Duration,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ConnectionSort {
+    pub key: ConnectionSortKey,
+    pub ascending: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct QuickRuleSelection {
+    pub connection_id: u64,
+    pub connection: ConnectionView,
+    pub match_type: String,
+    pub value: String,
+}
+
+impl QuickRuleSelection {
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        self.connection_id == other.connection_id
+            && self.match_type == other.match_type
+            && self.value == other.value
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct QuickRuleUi {
+    pub selection: QuickRuleSelection,
+    pub snapshot: RoutingSnapshot,
+    pub outbound: String,
+    pub preview: Option<RoutingBatchPreview>,
+    pub loading: bool,
+    pub saving: bool,
+    pub save_error: String,
+    pub request: u64,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum RoutingSaveKind {
+    Manual {
+        show_toast: bool,
+    },
+    Import {
+        previous: Vec<DraftRoutingRule>,
+        previous_order: String,
+    },
+    Batch {
+        previous: Vec<DraftRoutingRule>,
+        previous_order: String,
+        batch_type: String,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum RulesetSaveKind {
+    Add,
+    Toggle,
+    Delete,
+}
+
+pub(crate) struct RoutingSaveJob {
+    pub rules: Vec<RoutingRule>,
+    pub order: Vec<String>,
+    pub submitted: Vec<DraftRoutingRule>,
+    pub submitted_edit_revision: u64,
+    pub revision: u64,
+    pub kind: RoutingSaveKind,
+    pub show_toast: bool,
+}
+
+pub(crate) struct RoutingUi {
+    pub view_sets: bool,
+    pub match_order: String,
+    pub rules: Vec<DraftRoutingRule>,
+    pub outbounds: Vec<Outbound>,
+    pub active_type: String,
+    pub filter: String,
+    pub selected: HashSet<String>,
+    pub new_value: String,
+    pub new_outbound: String,
+    pub loading: bool,
+    pub saving: bool,
+    pub checking_outbounds: bool,
+    pub saved_at: String,
+    pub pending_save: bool,
+    pub engine_phase: String,
+    pub engine_mode: String,
+    pub restart_required: bool,
+    pub restart_reason: String,
+    pub delete_open: bool,
+    pub process_open: bool,
+    pub processes: Vec<RunningProcess>,
+    pub process_search: String,
+    pub process_loading: bool,
+    pub import_preview: Option<RoutingSnapshot>,
+    pub import_preview_open: bool,
+    pub batch_open: bool,
+    pub batch_type: String,
+    pub batch_outbound: String,
+    pub batch_text: String,
+    pub batch_preview: Option<RoutingBatchPreview>,
+    pub batch_checking: bool,
+    pub batch_applying: bool,
+    pub replace_batch_conflicts: bool,
+    pub backend_revision: Option<String>,
+    pub edit_revision: u64,
+    pub submitted_revision: u64,
+    pub loaded: bool,
+    pub load_request: u64,
+    pub load_revision: u64,
+    pub load_quiet: bool,
+    pub validation_sequences: HashMap<String, u64>,
+    pub validation_tokens: HashMap<String, u64>,
+    pub autosave_generation: u64,
+    pub add_pending: bool,
+    pub add_sequence: u64,
+    pub add_id: String,
+    pub add_value: String,
+    pub add_candidate: Option<DraftRoutingRule>,
+    pub add_outbound: String,
+    pub save_counter: u64,
+    pub save_active: Option<RoutingSaveJob>,
+    pub save_pending: Option<RoutingSaveJob>,
+    pub reload_open: bool,
+    pub routing_engine_request: Option<u64>,
+    pub import_path: String,
+    pub export_path: String,
+    pub import_path_open: bool,
+    pub export_path_open: bool,
+    pub import_pending: bool,
+    pub export_pending: bool,
+    pub batch_request: u64,
+}
+
+impl Default for RoutingUi {
+    fn default() -> Self {
+        Self {
+            view_sets: false,
+            match_order: "process,domain,ip".into(),
+            rules: Vec::new(),
+            outbounds: Vec::new(),
+            active_type: "process".into(),
+            filter: String::new(),
+            selected: HashSet::new(),
+            new_value: String::new(),
+            new_outbound: "aggregation".into(),
+            loading: true,
+            saving: false,
+            checking_outbounds: false,
+            saved_at: String::new(),
+            pending_save: false,
+            engine_phase: "stopped".into(),
+            engine_mode: "tun".into(),
+            restart_required: false,
+            restart_reason: String::new(),
+            delete_open: false,
+            process_open: false,
+            processes: Vec::new(),
+            process_search: String::new(),
+            process_loading: false,
+            import_preview: None,
+            import_preview_open: false,
+            batch_open: false,
+            batch_type: "domain".into(),
+            batch_outbound: "aggregation".into(),
+            batch_text: String::new(),
+            batch_preview: None,
+            batch_checking: false,
+            batch_applying: false,
+            replace_batch_conflicts: false,
+            backend_revision: None,
+            edit_revision: 0,
+            submitted_revision: u64::MAX,
+            loaded: false,
+            load_request: 0,
+            load_revision: 0,
+            load_quiet: false,
+            validation_sequences: HashMap::new(),
+            validation_tokens: HashMap::new(),
+            autosave_generation: 0,
+            add_pending: false,
+            add_sequence: 0,
+            add_id: String::new(),
+            add_value: String::new(),
+            add_candidate: None,
+            add_outbound: String::new(),
+            save_counter: 0,
+            save_active: None,
+            save_pending: None,
+            reload_open: false,
+            routing_engine_request: None,
+            import_path: String::new(),
+            export_path: String::new(),
+            import_path_open: false,
+            export_path_open: false,
+            import_pending: false,
+            export_pending: false,
+            batch_request: 0,
+        }
+    }
+}
+
+pub(crate) struct RulesetsUi {
+    pub sets: Vec<RuleSet>,
+    pub loading: bool,
+    pub load_failed: bool,
+    pub load_error: String,
+    pub loaded_once: bool,
+    pub busy_id: String,
+    pub notice: Option<(bool, String)>,
+    pub draft_name: String,
+    pub draft_url: String,
+    pub draft_outbound: String,
+    pub draft_priority: String,
+    pub selected_id: String,
+    pub query: String,
+    pub page: usize,
+    pub content: Option<RuleSetEntries>,
+    pub content_error: String,
+    pub content_loading: bool,
+    pub entries_seq: u64,
+    pub delete_target: Option<RuleSet>,
+    pub delete_error: String,
+}
+
+impl Default for RulesetsUi {
+    fn default() -> Self {
+        Self {
+            sets: Vec::new(),
+            loading: true,
+            load_failed: false,
+            load_error: String::new(),
+            loaded_once: false,
+            busy_id: String::new(),
+            notice: None,
+            draft_name: String::new(),
+            draft_url: String::new(),
+            draft_outbound: "direct".into(),
+            draft_priority: "0".into(),
+            selected_id: String::new(),
+            query: String::new(),
+            page: 0,
+            content: None,
+            content_error: String::new(),
+            content_loading: false,
+            entries_seq: 0,
+            delete_target: None,
+            delete_error: String::new(),
+        }
+    }
+}
+
+pub(crate) struct ConnectionsUi {
+    pub snapshot: ConnectionListSnapshot,
+    pub has_snapshot: bool,
+    pub load_error: bool,
+    pub load_error_detail: String,
+    pub load_error_announced: bool,
+    pub loading: bool,
+    pub refreshing: bool,
+    pub live: bool,
+    pub query: String,
+    pub page: usize,
+    pub group_processes: bool,
+    pub expanded_processes: HashSet<String>,
+    pub outbound_filter: String,
+    pub adapter_filter: String,
+    pub sort: ConnectionSort,
+    pub request_active: bool,
+    pub poll_generation: u64,
+    pub context_menu_id: Option<u64>,
+    pub quick_rule: Option<QuickRuleUi>,
+    pub quick_rule_open: bool,
+    pub quick_rule_request: u64,
+}
+
+impl Default for ConnectionsUi {
+    fn default() -> Self {
+        Self {
+            snapshot: ConnectionListSnapshot {
+                phase: "stopped".into(),
+                mode: "tun".into(),
+                sampled_at: String::new(),
+                connections: Vec::new(),
+            },
+            has_snapshot: false,
+            load_error: false,
+            load_error_detail: String::new(),
+            load_error_announced: false,
+            loading: true,
+            refreshing: false,
+            live: true,
+            query: String::new(),
+            page: 0,
+            group_processes: true,
+            expanded_processes: HashSet::new(),
+            outbound_filter: "all".into(),
+            adapter_filter: String::new(),
+            sort: ConnectionSort {
+                key: ConnectionSortKey::Duration,
+                ascending: false,
+            },
+            request_active: false,
+            poll_generation: 0,
+            context_menu_id: None,
+            quick_rule: None,
+            quick_rule_open: false,
+            quick_rule_request: 0,
+        }
+    }
+}
+
+pub(crate) struct DnsRecordsUi {
+    pub snapshot: DNSRecordsSnapshot,
+    pub has_snapshot: bool,
+    pub load_error: String,
+    pub load_error_announced: bool,
+    pub loading: bool,
+    pub refreshing: bool,
+    pub clearing: bool,
+    pub clear_error: Option<String>,
+    pub request_active: bool,
+    pub poll_generation: u64,
+    pub discard_next_reply: bool,
+}
+
+impl Default for DnsRecordsUi {
+    fn default() -> Self {
+        Self {
+            snapshot: DNSRecordsSnapshot::default(),
+            has_snapshot: false,
+            load_error: String::new(),
+            load_error_announced: false,
+            loading: true,
+            refreshing: false,
+            clearing: false,
+            clear_error: None,
+            request_active: false,
+            poll_generation: 0,
+            discard_next_reply: false,
+        }
+    }
+}
+
+static NEXT_UI_ID: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn new_ui_id() -> String {
+    format!("ui-{}", NEXT_UI_ID.fetch_add(1, Ordering::Relaxed))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EngineBusy {
+    Start,
+    Stop,
+    Restart,
+}
+
+#[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)]
+pub(crate) enum OpTag {
+    SettingsUpdate {
+        settings: AppSettings,
+        fields: Vec<String>,
+    },
+    SettingsSetAutostart(bool),
+    SettingsSetAutoStartEngine(bool),
+    EngineStart {
+        mode: Option<String>,
+    },
+    EngineStop,
+    EngineRestart,
+    EngineSaveScheduling {
+        mode: String,
+        strategy: Option<String>,
+        adapters: Vec<AdapterView>,
+    },
+    AdapterRefresh,
+    AdapterSaveSelection {
+        mode: String,
+        weighted: bool,
+        strategy: Option<String>,
+        adapters: Vec<AdapterView>,
+    },
+    BlockedAdd {
+        adapter: String,
+        domain: String,
+    },
+    BlockedRemove {
+        adapter: String,
+        domain: String,
+    },
+    BlockedClear,
+    RoutingSave {
+        rules: Vec<RoutingRule>,
+        order: Vec<String>,
+        revision: Option<String>,
+    },
+    RoutingValidate {
+        rule: RoutingRule,
+        existing: Vec<RoutingRule>,
+        draft_id: String,
+        sequence: u64,
+        is_new: bool,
+    },
+    RoutingListProcessChoices,
+    RoutingMeta {
+        request: Option<u64>,
+        quiet: bool,
+    },
+    RoutingPreviewBatch {
+        match_type: String,
+        values: Vec<String>,
+        outbound: String,
+        existing: Vec<RoutingRule>,
+        request: u64,
+    },
+    RoutingImport {
+        path: String,
+    },
+    RoutingExport {
+        rules: Vec<RoutingRule>,
+        order: Vec<String>,
+        path: String,
+    },
+    RoutingCheckOutbounds,
+    ConnectionsQuickOpen {
+        selection: QuickRuleSelection,
+        request: u64,
+    },
+    ConnectionsQuickPreview {
+        selection: QuickRuleSelection,
+        outbound: String,
+        existing: Vec<RoutingRule>,
+        request: u64,
+    },
+    ConnectionsQuickSave {
+        selection: QuickRuleSelection,
+        outbound: String,
+        confirmed_existing: Option<String>,
+        phase: String,
+        mode: String,
+    },
+    RuleSetsEntries {
+        id: String,
+        query: String,
+        offset: usize,
+        limit: usize,
+        seq: u64,
+    },
+    RuleSetsSave {
+        sets: Vec<Value>,
+        kind: RulesetSaveKind,
+    },
+    RuleSetsUpdate {
+        id: String,
+    },
+    DiagnosticsRun {
+        adapter_ids: Vec<String>,
+    },
+    DiagnosticsCancel,
+    DiagnosticsExportLogs {
+        path: String,
+    },
+    DiagnosticsOpenLogDir,
+    MtuCurrent {
+        adapter_id: String,
+    },
+    MtuDetect {
+        adapter_id: String,
+        target: String,
+    },
+    MtuCancel,
+    MtuApply {
+        adapter_id: String,
+    },
+    MtuRestore {
+        adapter_id: String,
+    },
+    TunPreflight {
+        adapter_ids: Vec<String>,
+    },
+    WfpRepair,
+    DnsClearCache,
+    DnsClearRecords,
+    AppearanceUpdate {
+        payload: String,
+    },
+    AppearanceImportWallpaper {
+        path: String,
+        payload: Option<String>,
+    },
+    UpdaterCheck,
+    UpdaterDownload {
+        release: Value,
+    },
+    UpdaterLaunchInstaller {
+        path: String,
+    },
+    HostOpenDirectory {
+        path: String,
+    },
+    HostOpenUrl {
+        url: String,
+    },
+    McpStatus,
+    McpEnable {
+        port: i32,
+        read_only: bool,
+    },
+    McpDisable,
+    McpPending,
+    McpDecide {
+        id: String,
+        allow: bool,
+    },
+}
+
+impl OpTag {
+    pub(crate) fn engine_busy(&self) -> Option<EngineBusy> {
+        match self {
+            OpTag::EngineStart { .. } => Some(EngineBusy::Start),
+            OpTag::EngineStop => Some(EngineBusy::Stop),
+            OpTag::EngineRestart => Some(EngineBusy::Restart),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn label(&self) -> &'static str {
+        match self {
+            OpTag::SettingsUpdate { .. } => "settings.update",
+            OpTag::SettingsSetAutostart(_) => "settings.setAutostart",
+            OpTag::SettingsSetAutoStartEngine(_) => "settings.setAutoStartEngine",
+            OpTag::EngineStart { .. } => "engine.start",
+            OpTag::EngineStop => "engine.stop",
+            OpTag::EngineRestart => "engine.restart",
+            OpTag::EngineSaveScheduling { .. } => "engine.saveScheduling",
+            OpTag::AdapterRefresh => "adapter.refresh",
+            OpTag::AdapterSaveSelection { .. } => "adapter.saveSelection",
+            OpTag::BlockedAdd { .. } => "blockedDomains.add",
+            OpTag::BlockedRemove { .. } => "blockedDomains.remove",
+            OpTag::BlockedClear => "blockedDomains.clear",
+            OpTag::RoutingSave { .. } => "routing.save",
+            OpTag::RoutingValidate { .. } => "routing.validate",
+            OpTag::RoutingListProcessChoices => "routing.listProcessChoices",
+            OpTag::RoutingMeta { .. } => "routing.snapshot",
+            OpTag::RoutingPreviewBatch { .. } => "routing.previewBatch",
+            OpTag::RoutingImport { .. } => "routing.import",
+            OpTag::RoutingExport { .. } => "routing.export",
+            OpTag::RoutingCheckOutbounds => "routing.snapshot",
+            OpTag::ConnectionsQuickOpen { .. } => "routing.snapshot",
+            OpTag::ConnectionsQuickPreview { .. } => "routing.previewBatch",
+            OpTag::ConnectionsQuickSave { .. } => "routing.save",
+            OpTag::RuleSetsEntries { .. } => "ruleSets.entries",
+            OpTag::RuleSetsSave { .. } => "ruleSets.save",
+            OpTag::RuleSetsUpdate { .. } => "ruleSets.update",
+            OpTag::DiagnosticsRun { .. } => "diagnostics.run",
+            OpTag::DiagnosticsCancel => "diagnostics.cancel",
+            OpTag::DiagnosticsExportLogs { .. } => "diagnostics.exportLogs",
+            OpTag::DiagnosticsOpenLogDir => "diagnostics.openLogDirectory",
+            OpTag::MtuCurrent { .. } => "mtu.current",
+            OpTag::MtuDetect { .. } => "mtu.detect",
+            OpTag::MtuCancel => "mtu.cancel",
+            OpTag::MtuApply { .. } => "mtu.apply",
+            OpTag::MtuRestore { .. } => "mtu.restore",
+            OpTag::TunPreflight { .. } => "tun.preflight",
+            OpTag::WfpRepair => "wfp.repair",
+            OpTag::DnsClearCache => "dns.clearCache",
+            OpTag::DnsClearRecords => "dns.clearRecords",
+            OpTag::AppearanceUpdate { .. } => "appearance.update",
+            OpTag::AppearanceImportWallpaper { .. } => "appearance.importWallpaper",
+            OpTag::UpdaterCheck => "updater.check",
+            OpTag::UpdaterDownload { .. } => "updater.download",
+            OpTag::UpdaterLaunchInstaller { .. } => "updater.launchInstaller",
+            OpTag::HostOpenDirectory { .. } => "host.openDirectory",
+            OpTag::HostOpenUrl { .. } => "host.openURL",
+            OpTag::McpStatus => "mcp.status",
+            OpTag::McpEnable { .. } => "mcp.enable",
+            OpTag::McpDisable => "mcp.disable",
+            OpTag::McpPending => "mcp.pending",
+            OpTag::McpDecide { .. } => "mcp.decide",
+        }
+    }
+}
+
+#[allow(clippy::large_enum_variant)]
+pub(crate) enum Msg {
+    Reply {
+        kind: LoadKind,
+        elapsed_ms: u64,
+        result: Result<Value, IpcError>,
+    },
+    Done {
+        tag: OpTag,
+        elapsed_ms: u64,
+        result: Result<Value, IpcError>,
+    },
+    Event(EventNotification),
+    Timer(String),
+    Closed {
+        code: Option<i32>,
+        stderr_tail: String,
+    },
+}

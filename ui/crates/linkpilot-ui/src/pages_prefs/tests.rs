@@ -1,0 +1,753 @@
+//! Unit tests for preference validation, pages and source guards.
+
+use super::appearance_validation::*;
+use super::*;
+use crate::util::*;
+use linkpilot_ipc::{AppSettings, DnsDomainRule};
+use serde_json::json;
+
+fn valid_settings() -> AppSettings {
+    AppSettings {
+        default_outbound: "aggregation".into(),
+        mode: "tun".into(),
+        language: "zh".into(),
+        update_channel: Some("stable".into()),
+        socks_port: 10800,
+        http_port: 10801,
+        tun_stack: "system".into(),
+        dns_server: "1.1.1.1".into(),
+        dns_policy: "auto".into(),
+        dns_egress_mode: "auto".into(),
+        autostart: true,
+        auto_start_engine: true,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn settings_validator_accepts_baseline_and_rejects_bad_basics() {
+    assert!(validate_settings_draft(&valid_settings()).is_ok());
+
+    let mut outbound_empty = valid_settings();
+    outbound_empty.default_outbound.clear();
+    assert!(validate_settings_draft(&outbound_empty).is_ok());
+
+    let mut bad_outbound = valid_settings();
+    bad_outbound.default_outbound = "not-an-outbound".into();
+    assert!(validate_settings_draft(&bad_outbound).is_err());
+    bad_outbound.default_outbound = "nic_usb".into();
+    assert!(validate_settings_draft(&bad_outbound).is_ok());
+    bad_outbound.default_outbound = format!("nic_{}", "a".repeat(260));
+    assert!(validate_settings_draft(&bad_outbound).is_err());
+    bad_outbound.default_outbound = "di\nrect".into();
+    assert!(validate_settings_draft(&bad_outbound).is_err());
+
+    let mut bad_ports = valid_settings();
+    bad_ports.socks_port = 0;
+    assert!(validate_settings_draft(&bad_ports).is_err());
+    bad_ports = valid_settings();
+    bad_ports.http_port = 65535;
+    assert!(validate_settings_draft(&bad_ports).is_err());
+    bad_ports = valid_settings();
+    bad_ports.http_port = bad_ports.socks_port;
+    assert!(validate_settings_draft(&bad_ports).is_err());
+
+    let mut bad_stack = valid_settings();
+    bad_stack.tun_stack = "".into();
+    assert!(validate_settings_draft(&bad_stack).is_ok());
+    bad_stack.tun_stack = "bogus".into();
+    assert!(validate_settings_draft(&bad_stack).is_err());
+
+    let mut bad_lang = valid_settings();
+    bad_lang.language = "fr".into();
+    assert!(validate_settings_draft(&bad_lang).is_err());
+
+    let mut bad_channel = valid_settings();
+    bad_channel.update_channel = Some("beta".into());
+    assert!(validate_settings_draft(&bad_channel).is_err());
+    bad_channel.update_channel = Some("".into());
+    assert!(validate_settings_draft(&bad_channel).is_ok());
+    bad_channel.update_channel = None;
+    assert!(validate_settings_draft(&bad_channel).is_ok());
+
+    let mut bad_engine = valid_settings();
+    bad_engine.autostart = false;
+    bad_engine.auto_start_engine = true;
+    assert!(validate_settings_draft(&bad_engine).is_err());
+    bad_engine.auto_start_engine = false;
+    assert!(validate_settings_draft(&bad_engine).is_ok());
+}
+
+#[test]
+fn settings_validator_checks_dns_lists() {
+    let mut dns = valid_settings();
+    dns.dns_server = "not-an-ip".into();
+    assert!(validate_settings_draft(&dns).is_err());
+    dns.dns_servers = Some(vec!["1.1.1.1".into(), "2001:4860:4860::8888".into()]);
+    assert!(validate_settings_draft(&dns).is_ok());
+    dns.dns_servers = Some(vec!["0.0.0.0".into()]);
+    assert!(validate_settings_draft(&dns).is_err());
+    dns.dns_servers = Some(vec!["224.0.0.1".into()]);
+    assert!(validate_settings_draft(&dns).is_err());
+    dns.dns_servers = Some(vec!["169.254.1.1".into()]);
+    assert!(validate_settings_draft(&dns).is_err());
+    dns.dns_servers = Some(vec!["fe80::1".into()]);
+    assert!(validate_settings_draft(&dns).is_err());
+    dns.dns_servers = Some(vec!["127.0.0.1".into(), "::1".into()]);
+    assert!(validate_settings_draft(&dns).is_ok());
+    dns.dns_servers = Some(Vec::new());
+    assert!(validate_settings_draft(&dns).is_err());
+    dns.dns_servers = Some(
+        (0..17)
+            .map(|index| format!("10.0.0.{}", index + 1))
+            .collect(),
+    );
+    assert!(validate_settings_draft(&dns).is_err());
+
+    let mut doh = valid_settings();
+    doh.doh_servers = Some(vec![
+        "https://dns.google/dns-query".into(),
+        "https://1.1.1.1/dns-query".into(),
+        "https://[2606:4700:4700::1111]/dns-query".into(),
+    ]);
+    assert!(validate_settings_draft(&doh).is_ok());
+    for bad in [
+        "http://dns.google/dns-query",
+        "https://user@dns.google/dns-query",
+        "https://dns.google/dns-query#frag",
+        "https://dns.google:0/dns-query",
+        "https://dns.google:70000/dns-query",
+        "https://169.254.1.1/dns-query",
+        "https://-bad.example/dns-query",
+        "https://",
+    ] {
+        doh.doh_servers = Some(vec![bad.into()]);
+        assert!(
+            validate_settings_draft(&doh).is_err(),
+            "expected reject: {bad}"
+        );
+    }
+
+    let mut dot = valid_settings();
+    dot.dot_servers = Some(vec!["tls://dns.google".into(), "tls://1.1.1.1:853".into()]);
+    assert!(validate_settings_draft(&dot).is_ok());
+    for bad in [
+        "https://dns.google",
+        "tls://user@dns.google",
+        "tls://dns.google/",
+        "tls://dns.google?x=1",
+        "tls://dns.google#frag",
+        "tls://dns.google:0",
+        "tls://123.456",
+        "tls://",
+    ] {
+        dot.dot_servers = Some(vec![bad.into()]);
+        assert!(
+            validate_settings_draft(&dot).is_err(),
+            "expected reject: {bad}"
+        );
+    }
+
+    let mut custom = valid_settings();
+    custom.dns_policy = "custom".into();
+    assert!(validate_settings_draft(&custom).is_err());
+    custom.doh_servers = Some(vec!["https://dns.google/dns-query".into()]);
+    assert!(validate_settings_draft(&custom).is_ok());
+
+    let mut dot_policy = valid_settings();
+    dot_policy.dns_policy = "dot".into();
+    assert!(validate_settings_draft(&dot_policy).is_err());
+    dot_policy.dot_servers = Some(vec!["tls://dns.google".into()]);
+    assert!(validate_settings_draft(&dot_policy).is_ok());
+
+    let mut bad_policy = valid_settings();
+    bad_policy.dns_policy = "unknown".into();
+    assert!(validate_settings_draft(&bad_policy).is_err());
+}
+
+#[test]
+fn settings_validator_checks_dns_egress() {
+    let mut egress = valid_settings();
+    egress.dns_egress_mode = "adapter".into();
+    assert!(validate_settings_draft(&egress).is_err());
+    egress.dns_adapter_id = Some("  nic_ethernet ".into());
+    assert!(validate_settings_draft(&egress).is_ok());
+    egress.dns_adapter_id = Some(format!("a{}", "b".repeat(256)));
+    assert!(validate_settings_draft(&egress).is_err());
+    egress.dns_adapter_id = Some("nic\0bad".into());
+    assert!(validate_settings_draft(&egress).is_err());
+    egress.dns_egress_mode = "system".into();
+    assert!(validate_settings_draft(&egress).is_err());
+    egress.dns_adapter_id = None;
+    assert!(validate_settings_draft(&egress).is_ok());
+    egress.dns_egress_mode = "bogus".into();
+    assert!(validate_settings_draft(&egress).is_err());
+}
+
+#[test]
+fn settings_validator_checks_dns_mode_and_domain_rules() {
+    let mut settings = valid_settings();
+    assert!(validate_settings_draft(&settings).is_ok());
+    settings.dns_mode = "redir-host".into();
+    assert!(validate_settings_draft(&settings).is_ok());
+    settings.dns_mode = "bogus".into();
+    assert!(validate_settings_draft(&settings).is_err());
+    settings.dns_mode = "fakeip".into();
+
+    let raw = vec![
+        DnsDomainRule {
+            domain: "example.com".into(),
+            server: "1.1.1.1".into(),
+        },
+        DnsDomainRule {
+            domain: " cn ".into(),
+            server: "223.5.5.5".into(),
+        },
+        DnsDomainRule {
+            domain: "sub.example.com".into(),
+            server: "tls://1.1.1.1".into(),
+        },
+        DnsDomainRule {
+            domain: "EXAMPLE.com.".into(),
+            server: "8.8.8.8".into(),
+        },
+        DnsDomainRule {
+            domain: "*.example.com".into(),
+            server: "https://1.1.1.1".into(),
+        },
+        DnsDomainRule {
+            domain: "dot.example.com".into(),
+            server: "tcp://[2606:4700:4700::1111]:5353".into(),
+        },
+    ];
+    let normalized = normalize_dns_domain_rules(&raw).expect("valid rules");
+    let domains: Vec<&str> = normalized.iter().map(|r| r.domain.as_str()).collect();
+    assert_eq!(
+        domains,
+        vec![
+            "sub.example.com",
+            "dot.example.com",
+            "example.com",
+            "*.example.com",
+            "*.cn"
+        ]
+    );
+    assert_eq!(normalized[2].server, "8.8.8.8");
+    assert_eq!(normalized[0].server, "tls://1.1.1.1");
+    assert_eq!(normalized[3].server, "https://1.1.1.1/dns-query");
+    assert_eq!(normalized[1].server, "tcp://[2606:4700:4700::1111]:5353");
+
+    for (domain, server) in [
+        ("", "1.1.1.1"),
+        ("*example.com", "1.1.1.1"),
+        ("a.*.example.com", "1.1.1.1"),
+        ("2606:4700:4700::1111", "1.1.1.1"),
+        ("bad/domain", "1.1.1.1"),
+        ("example.com", ""),
+        ("example.com", "tls://dns.google"),
+        ("example.com", "0.0.0.0"),
+        ("example.com", "1.1.1.1:99999"),
+        ("example.com", "https://1.1.1.1:bad/dns-query"),
+        ("example.com", "tls://1.1.1.1/path"),
+        ("example.com", "ftp://1.1.1.1"),
+    ] {
+        let rules = vec![DnsDomainRule {
+            domain: domain.into(),
+            server: server.into(),
+        }];
+        assert!(
+            normalize_dns_domain_rules(&rules).is_err(),
+            "{domain} -> {server} should be rejected"
+        );
+    }
+    for (input, expected) in [
+        ("1.1.1.1", "1.1.1.1"),
+        ("1.1.1.1:53", "1.1.1.1"),
+        ("1.1.1.1:5353", "1.1.1.1:5353"),
+        ("[2606:4700:4700::1111]", "2606:4700:4700::1111"),
+        ("tcp://1.1.1.1:53", "tcp://1.1.1.1"),
+        ("tls://1.1.1.1:853", "tls://1.1.1.1"),
+        ("https://1.1.1.1:443/dns-query", "https://1.1.1.1/dns-query"),
+        ("https://1.1.1.1/query?x=1", "https://1.1.1.1/query?x=1"),
+        ("udp://1.1.1.1", "1.1.1.1"),
+    ] {
+        assert_eq!(
+            parse_dns_domain_rule_server(input).unwrap(),
+            expected,
+            "{input}"
+        );
+    }
+
+    let mut too_many: Vec<DnsDomainRule> = (0..MAX_DNS_DOMAIN_RULES)
+        .map(|i| DnsDomainRule {
+            domain: "d".to_string() + &i.to_string() + ".example.com",
+            server: "1.1.1.1".into(),
+        })
+        .collect();
+    assert!(normalize_dns_domain_rules(&too_many).is_ok());
+    too_many.push(DnsDomainRule {
+        domain: "extra.example.com".into(),
+        server: "1.1.1.1".into(),
+    });
+    assert!(normalize_dns_domain_rules(&too_many).is_err());
+    settings.dns_domain_rules = normalized;
+    assert!(validate_settings_draft(&settings).is_ok());
+    settings.dns_domain_rules = vec![DnsDomainRule {
+        domain: "bad/domain".into(),
+        server: "1.1.1.1".into(),
+    }];
+    assert!(validate_settings_draft(&settings).is_err());
+
+    let mut wrong_mode = valid_settings();
+    wrong_mode.dns_mode = "bogus".into();
+    assert!(crate::settings_dirty_fields(&valid_settings(), &wrong_mode).contains(&"dns_mode"));
+    let mut with_rules = valid_settings();
+    with_rules.dns_domain_rules = vec![DnsDomainRule {
+        domain: "example.com".into(),
+        server: "1.1.1.1:53".into(),
+    }];
+    let mut base_rules = valid_settings();
+    base_rules.dns_domain_rules = vec![DnsDomainRule {
+        domain: "example.com".into(),
+        server: "1.1.1.1".into(),
+    }];
+    assert!(crate::settings_dirty_fields(&base_rules, &with_rules).is_empty());
+    with_rules.dns_domain_rules[0].server = "8.8.8.8".into();
+    assert!(crate::settings_dirty_fields(&base_rules, &with_rules).contains(&"dns_domain_rules"));
+    let mut merged = valid_settings();
+    crate::copy_settings_field(&mut merged, &wrong_mode, "dns_mode");
+    assert_eq!(merged.dns_mode, "bogus");
+    let mut merged_rules = valid_settings();
+    crate::copy_settings_field(&mut merged_rules, &with_rules, "dns_domain_rules");
+    assert_eq!(merged_rules.dns_domain_rules[0].server, "8.8.8.8");
+}
+
+#[test]
+fn dns_cache_clear_result_formatting() {
+    use crate::models::DNSCacheClearResult;
+    let pending = DNSCacheClearResult {
+        memory_cleared: 3,
+        persistent_cleared: false,
+        persistent_pending: true,
+        tun_running: true,
+    };
+    assert_eq!(
+        format_dns_cache_clear_result(Lang::Zh, &pending),
+        "内存缓存已清除；持久缓存将在停止 TUN 后清理"
+    );
+    assert_eq!(
+        format_dns_cache_clear_result(Lang::En, &pending),
+        "Memory cache cleared; persistent cache will be removed after TUN stops"
+    );
+    let cleared = DNSCacheClearResult {
+        memory_cleared: 5,
+        persistent_cleared: true,
+        persistent_pending: false,
+        tun_running: false,
+    };
+    assert_eq!(
+        format_dns_cache_clear_result(Lang::Zh, &cleared),
+        "已清除 5 条内存缓存，持久缓存已清理"
+    );
+    assert_eq!(
+        format_dns_cache_clear_result(Lang::En, &cleared),
+        "Cleared 5 memory entries; persistent cache deleted"
+    );
+    let memory_only = DNSCacheClearResult {
+        memory_cleared: 2,
+        persistent_cleared: false,
+        persistent_pending: false,
+        tun_running: false,
+    };
+    assert_eq!(
+        format_dns_cache_clear_result(Lang::Zh, &memory_only),
+        "已清除 2 条内存缓存"
+    );
+    assert_eq!(
+        format_dns_cache_clear_result(Lang::En, &memory_only),
+        "Cleared 2 memory cache entries"
+    );
+}
+
+#[test]
+fn appearance_hex_color_and_presets() {
+    assert_eq!(validate_hex_color("#1677d2").unwrap(), "#1677D2");
+    assert!(validate_hex_color("1677D2").is_err());
+    assert!(validate_hex_color("#12345").is_err());
+    assert!(validate_hex_color("#GGGGGG").is_err());
+    assert_eq!(
+        appearance_preset_fields("windows-mica"),
+        Some(("mica", "blur", "system"))
+    );
+    assert_eq!(
+        appearance_preset_fields("fluent-solid"),
+        Some(("solid", "blur", "system"))
+    );
+    assert_eq!(
+        appearance_preset_fields("pure-performance"),
+        Some(("solid", "solid", "solid"))
+    );
+    assert_eq!(appearance_preset_fields("unknown"), None);
+}
+
+#[test]
+fn appearance_json_validation_preserves_unknown_keys() {
+    let parsed =
+        validate_appearance_json(r#"{"presetId":"fluent-solid","vendorUnknown":{"keep":true}}"#)
+            .unwrap();
+    assert_eq!(parsed["vendorUnknown"]["keep"], true);
+    assert!(validate_appearance_json("").is_err());
+    assert!(validate_appearance_json("{bad").is_err());
+    assert!(validate_appearance_json("[]").is_err());
+    assert!(validate_appearance_json("{}").is_err());
+}
+
+#[test]
+fn appearance_base_validates_enums_custom_accent_and_local_background() {
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+Y/hDwAEAwH/2y6fVwAAAABJRU5ErkJggg==";
+    let png_url = format!("data:image/png;base64,{png}");
+    let base = json!({
+        "presetId": "windows-mica",
+        "material": "mica",
+        "panelMaterial": "blur",
+        "accentPreset": "custom",
+        "customAccent": "#1677D2",
+        "backgroundSource": "local",
+        "localBackgroundUrl": png_url,
+        "unknownVendor": {"keep": true}
+    });
+    assert!(validate_appearance_base(&base, false).is_ok());
+    assert!(validate_background_data_url(&png_url).is_ok());
+    assert!(validate_background_data_url("data:image/jpeg;base64,/9j/4AAQ").is_ok());
+    assert!(validate_background_data_url("data:image/png;base64,AAAA").is_err());
+    assert!(validate_background_data_url("not-a-data-url").is_err());
+
+    let mut bad = base.clone();
+    bad["customAccent"] = json!("1677D2");
+    assert!(validate_appearance_base(&bad, false).is_err());
+    bad = base.clone();
+    bad["material"] = json!("glass");
+    assert!(validate_appearance_base(&bad, false).is_err());
+    bad = base.clone();
+    bad["panelMaterial"] = json!("glass");
+    assert!(validate_appearance_base(&bad, false).is_err());
+    bad = base.clone();
+    bad["accentPreset"] = json!("pink");
+    assert!(validate_appearance_base(&bad, false).is_err());
+    bad = base.clone();
+    bad["backgroundSource"] = json!("video");
+    assert!(validate_appearance_base(&bad, false).is_err());
+
+    // Local background without a data URL is only valid when the backend
+    // already has a stored background file.
+    let mut stored = base.clone();
+    stored["localBackgroundUrl"] = json!("/linkpilot/appearance/background?v=abc");
+    assert!(validate_appearance_base(&stored, false).is_err());
+    assert!(validate_appearance_base(&stored, true).is_ok());
+    let mut no_url = base.clone();
+    no_url.as_object_mut().unwrap().remove("localBackgroundUrl");
+    assert!(validate_appearance_base(&no_url, false).is_err());
+    assert!(validate_appearance_base(&no_url, true).is_ok());
+
+    let mut custom_missing = base.clone();
+    custom_missing
+        .as_object_mut()
+        .unwrap()
+        .remove("customAccent");
+    assert!(validate_appearance_base(&custom_missing, false).is_err());
+    assert!(validate_appearance_base(&json!({}), false).is_err());
+    assert!(validate_appearance_base(&json!({"presetId":"fluent-solid"}), false).is_ok());
+}
+
+#[test]
+fn appearance_materials_numeric_ranges_and_panel_helpers() {
+    for material in ["mica", "mica-alt", "acrylic", "transparent", "solid"] {
+        let base = json!({
+            "presetId": "windows-mica",
+            "material": material,
+            "panelMaterial": "blur",
+            "accentPreset": "cyan",
+            "backgroundSource": "system"
+        });
+        assert!(
+            validate_appearance_base(&base, false).is_ok(),
+            "material {material} should be accepted"
+        );
+    }
+    let base = json!({
+        "presetId": "windows-mica",
+        "material": "acrylic",
+        "panelMaterial": "blur",
+        "accentPreset": "cyan",
+        "backgroundSource": "system",
+        "panelOpacity": 93.5,
+        "panelBlur": 12,
+        "surfaceOpacity": 40,
+        "blurRadius": 8,
+        "backgroundOverlay": 25,
+        "backgroundBlur": 4,
+        "backgroundBrightness": 110,
+        "backgroundSaturation": 90,
+        "backgroundContrast": 105,
+        "radius": 10
+    });
+    assert!(validate_appearance_base(&base, false).is_ok());
+    assert_eq!(appearance_panel_opacity(&base), 93.5);
+    assert_eq!(appearance_panel_blur(&base), 12.0);
+    let aliased = json!({"surfaceOpacity": 0.75, "blurRadius": 6});
+    assert_eq!(appearance_panel_opacity(&aliased), 75.0);
+    assert_eq!(appearance_panel_blur(&aliased), 6.0);
+    assert_eq!(appearance_panel_opacity(&json!({})), 50.0);
+    assert_eq!(appearance_panel_blur(&json!({})), 20.0);
+
+    for (key, bad) in [
+        ("panelOpacity", json!(101)),
+        ("panelOpacity", json!("50")),
+        ("surfaceOpacity", json!(-1)),
+        ("panelBlur", json!(65)),
+        ("blurRadius", json!(-0.5)),
+        ("backgroundOverlay", json!(101)),
+        ("backgroundBlur", json!(65)),
+        ("backgroundBrightness", json!(49)),
+        ("backgroundBrightness", json!(151)),
+        ("backgroundSaturation", json!(201)),
+        ("backgroundContrast", json!(40)),
+        ("radius", json!(33)),
+    ] {
+        let mut invalid = json!({
+            "presetId": "windows-mica",
+            "material": "acrylic",
+            "panelMaterial": "blur",
+            "accentPreset": "cyan",
+            "backgroundSource": "system"
+        });
+        invalid[key] = bad;
+        assert!(
+            validate_appearance_base(&invalid, false).is_err(),
+            "{key} should reject out-of-range/non-number values"
+        );
+    }
+
+    let mut edited = json!({"surfaceOpacity": 40, "blurRadius": 8, "keep": true});
+    set_appearance_number(&mut edited, "panelOpacity", 77.0, Some("surfaceOpacity"));
+    set_appearance_number(&mut edited, "panelBlur", 14.0, Some("blurRadius"));
+    assert_eq!(edited["panelOpacity"], 77.0);
+    assert_eq!(edited["panelBlur"], 14.0);
+    assert!(edited.get("surfaceOpacity").is_none());
+    assert!(edited.get("blurRadius").is_none());
+    assert_eq!(edited["keep"], true);
+}
+
+#[test]
+fn settings_dirty_and_preset_edit_helpers() {
+    let mut base = json!({
+        "presetId": "windows-mica",
+        "backgroundSource": "local",
+        "localBackgroundUrl": "data:image/png;base64,abc",
+        "unknown": 1
+    });
+    let mut editor = String::new();
+    let mut dirty = false;
+    apply_form_edit(
+        &mut base,
+        "pure-performance",
+        "solid",
+        "solid",
+        "linkpilot",
+        "#1677D2",
+        "solid",
+        &mut editor,
+        false,
+        &mut dirty,
+    );
+    assert!(dirty);
+    assert_eq!(base["presetId"], "pure-performance");
+    assert_eq!(base["material"], "solid");
+    assert_eq!(base["unknown"], 1);
+    assert!(base.get("localBackgroundUrl").is_none());
+    assert!(editor.contains("pure-performance"));
+
+    let mut editor_dirty = "raw".to_string();
+    let mut dirty2 = false;
+    apply_form_edit(
+        &mut base,
+        "windows-mica",
+        "mica",
+        "blur",
+        "system",
+        "#1677D2",
+        "system",
+        &mut editor_dirty,
+        true,
+        &mut dirty2,
+    );
+    assert_eq!(editor_dirty, "raw");
+    assert!(dirty2);
+}
+
+#[test]
+fn dns_controls_live_on_dns_page_not_settings() {
+    let src = crate::test_sources::pages_prefs_source();
+    let settings_start = src.find("pub(crate) fn page_settings").unwrap();
+    let dns_section = src.find("// DNS page").unwrap();
+    let dns_start = src.find("pub(crate) fn page_dns").unwrap();
+    let appearance_start = src.find("pub(crate) fn page_appearance").unwrap();
+    let settings = &src[settings_start..dns_section];
+    let dns = &src[dns_start..appearance_start];
+
+    assert!(
+        !settings.to_ascii_lowercase().contains("dns"),
+        "Settings page still renders DNS controls"
+    );
+    for marker in [
+        "SOCKS5 端口",
+        "TUN 协议栈",
+        "开机自动启动 LinkPilot",
+        "拦截域名绕过规则",
+    ] {
+        assert!(settings.contains(marker), "Settings page lost {marker}");
+    }
+    assert!(settings.contains("begin_settings_save"));
+
+    for marker in [
+        "Proxy DNS mode",
+        "Redir-Host",
+        "Resolution policy",
+        "DNS egress mode",
+        "Domain-specific DNS",
+        "dns_domain_rules",
+        "normalize_dns_domain_rules",
+        "parse_dns_domain_rule_server",
+        "DNS cache",
+        "Clear DNS cache",
+        "OpTag::DnsClearCache",
+        "DNS resolution history",
+        "Clear records",
+        "dns_record_row",
+        "DnsAction::ClearRecords",
+        "DnsAction::RefreshRecords",
+        "self.clear_dns_records()",
+        "self.load_dns_records(true)",
+        "begin_settings_save",
+        "start_load(LoadKind::Settings)",
+        "sync_texts_from_draft",
+        "confirm-settings-discard",
+    ] {
+        assert!(dns.contains(marker), "DNS page is missing {marker}");
+    }
+}
+
+#[test]
+fn settings_layout_groups_switches_without_migration_ui() {
+    let src = crate::test_sources::pages_prefs_source();
+    let settings_start = src.find("pub(crate) fn page_settings").unwrap();
+    let dns_section = src.find("// DNS page").unwrap();
+    let settings = &src[settings_start..dns_section];
+
+    // Switches live in responsive multi-column grids instead of one-per-row
+    // vertical stacks.
+    assert_eq!(
+        settings.matches(".switch(").count(),
+        10,
+        "Settings should keep all ten switches"
+    );
+    assert!(
+        !settings.contains(".column().gap(6).w_fill()"),
+        "Settings still stacks controls in a vertical one-per-row column"
+    );
+    assert!(settings.contains("ui.grid_cols(2).w_fill().gap(10)"));
+    assert_eq!(
+        settings
+            .matches("settings_switch_columns(ui.available_width())")
+            .count(),
+        2,
+        "Startup and Network switches should both use the responsive switch grid"
+    );
+    assert_eq!(
+        settings.matches("ui.grid_cols(switch_columns)").count(),
+        2,
+        "Startup and Network switches should render through the grid"
+    );
+
+    assert!(
+        !settings.contains("migration"),
+        "Settings page must not expose legacy migration state or actions"
+    );
+    assert!(
+        !settings.contains("旧版配置迁移") && !settings.contains("旧版文件"),
+        "Settings page must not render legacy migration UI"
+    );
+    assert!(
+        !settings.contains("split_row(ui, |ui| {"),
+        "Settings should not keep the removed migration action row"
+    );
+    assert!(
+        !settings.contains("ui.column().gap(6)"),
+        "Settings should not keep any old vertical control stack"
+    );
+
+    // Header actions stay in one compact button group.
+    assert!(settings.contains("button_group(ui, |ui| {"));
+}
+
+#[test]
+fn prefs_pages_keep_main_titles_without_descriptive_copy() {
+    let src = crate::test_sources::pages_prefs_source();
+    let production = src.split("#[cfg(test)]").next().expect("production code");
+    for removed in [
+        "偏好、外观与网络",
+        "Preferences, appearance and network",
+        "解析策略、上游服务器、域名规则与缓存",
+        "Resolution policy, upstream servers, domain rules and cache",
+        "材质、强调色、壁纸与高级 JSON",
+        "Material, accent, wallpaper and advanced JSON",
+        "产品信息与更新",
+        "Product info and updates",
+        "语言、更新与默认出口",
+        "Language, updates and default outbound",
+        "登录自启、托盘与关闭行为",
+        "Sign-in autostart, tray and close behavior",
+        "本地代理端口与 TUN 协议栈",
+        "Local proxy ports and TUN stack",
+        "代理 DNS 模式、解析策略、服务器与出口网卡",
+        "Proxy DNS mode, resolution policy, servers and egress adapter",
+        "按域名或后缀覆盖解析服务器",
+        "Override upstream DNS per domain or suffix",
+        "清理 Core 内存与持久缓存",
+        "Clear Core in-memory and persistent cache",
+        "最近实际解析的域名、IP 与 DNS 来源",
+        "Recent domains, resolved IPs and the DNS source that answered",
+        "保存后生效。",
+        "Applies after saving.",
+        "多网卡聚合与分流桌面客户端",
+        "Multi-adapter aggregation and routing desktop client",
+        "点击“检查更新”获取最新版本。",
+        "Choose Check for updates to fetch the latest version.",
+        "暂无规则，未命中域名使用上方 DNS 策略。",
+        "No rules yet; unmatched domains use the DNS policy above.",
+    ] {
+        assert!(
+            !production.contains(removed),
+            "pages_prefs.rs still renders {removed}"
+        );
+    }
+    assert_eq!(production.matches("page_header_with(").count(), 5);
+    assert!(!production.contains("page_header_with_copy"));
+    for marker in [
+        "page_header_with(ui, lang, page, |ui| {",
+        "section_header(ui, tr(lang, \"通用\", \"General\"));",
+        "section_header(ui, tr(lang, \"启动\", \"Startup\"));",
+        "section_header(ui, tr(lang, \"网络\", \"Network\"));",
+        "section_header(ui, tr(lang, \"解析与上游\", \"Resolution & upstreams\"));",
+        "section_header(ui, tr(lang, \"域名指定 DNS\", \"Domain-specific DNS\"));",
+        "section_header(ui, tr(lang, \"缓存管理\", \"Cache management\"));",
+        "section_header(ui, tr(lang, \"解析记录\", \"DNS resolution history\"));",
+        "section_header(ui, tr(lang, \"外观与材质\", \"Appearance & materials\"));",
+        "更新通道说明",
+        "Wails installers are never downloaded.",
+        "未命中域名使用上方 DNS 策略。",
+        "unmatched domains use the DNS policy above.",
+    ] {
+        assert!(production.contains(marker), "pages_prefs.rs lost {marker}");
+    }
+}
