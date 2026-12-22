@@ -661,6 +661,32 @@ func (s *EngineService) Start(mode string) (snapshot EngineSnapshot, returnErr e
 	return s.startLocked(ctx, mode)
 }
 
+func (s *EngineService) Restart(mode string) (snapshot EngineSnapshot, returnErr error) {
+	if mode == "" {
+		mode = s.settings.Get().Mode
+	}
+	if mode != "proxy" && mode != "tun" {
+		return EngineSnapshot{}, fmt.Errorf("不支持的运行模式：%s", mode)
+	}
+	s.cancelRuntimeBindingRefresh()
+	s.cancelHotspotStart()
+	ctx, cancel := context.WithTimeout(context.Background(), 115*time.Second)
+	defer cancel()
+	if err := s.acquireLifecycle(ctx); err != nil {
+		return EngineSnapshot{}, err
+	}
+	defer s.releaseLifecycle()
+	if _, err := s.stopLocked(ctx); err != nil {
+		return EngineSnapshot{}, fmt.Errorf("重启前停止引擎失败：%w", err)
+	}
+	// Tear down the sidecar as well so the following start launches a fresh
+	// engine process rather than reusing the stopped one.
+	shutdownCtx, shutdownCancel := context.WithTimeout(ctx, 5*time.Second)
+	s.client.Shutdown(shutdownCtx)
+	shutdownCancel()
+	return s.startLocked(ctx, mode)
+}
+
 // The caller holds lifecycleGate across the whole stop/start transaction.
 func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot EngineSnapshot, returnErr error) {
 	if err := ctx.Err(); err != nil {

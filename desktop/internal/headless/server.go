@@ -181,6 +181,7 @@ func (s *Server) SupportedMethods() []string {
 		"engine.hotspot.start",
 		"engine.hotspot.status",
 		"engine.hotspot.stop",
+		"engine.restart",
 		"engine.saveScheduling",
 		"engine.snapshot",
 		"engine.steamCdn.setEnabled",
