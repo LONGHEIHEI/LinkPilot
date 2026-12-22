@@ -197,7 +197,7 @@ fn overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940() {
     assert_eq!(OVERVIEW_HERO_GAP, 16.0);
     assert_eq!(OVERVIEW_HERO_GAP_COMPACT, 12.0);
     assert_eq!(OVERVIEW_HERO_COLUMN_GAP, 28.0);
-    assert_eq!(OVERVIEW_HERO_MIN_H, 190.0);
+    assert_eq!(OVERVIEW_HERO_MIN_H, 170.0);
     assert_eq!(OVERVIEW_HERO_RADIUS, 18.0);
     assert_eq!(OVERVIEW_HERO_SHADOW_BLUR, 24.0);
     assert_eq!(OVERVIEW_HERO_SHADOW_OFFSET, 8.0);
@@ -228,7 +228,7 @@ fn overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940() {
     assert_eq!(OVERVIEW_SCHEDULING_PADDING, 22.0);
     assert_eq!(OVERVIEW_SCHEDULING_GAP, 12.0);
     assert_eq!(OVERVIEW_SCHEDULING_RADIUS, 16.0);
-    assert_eq!(OVERVIEW_SCHEDULING_LIST_MIN_H, 176.0);
+    assert_eq!(OVERVIEW_SCHEDULING_LIST_MIN_H, 196.0);
     assert_eq!(OVERVIEW_ADAPTER_ROW_PADDING_X, 14.0);
     assert_eq!(OVERVIEW_ADAPTER_ROW_PADDING_Y, 12.0);
     assert_eq!(OVERVIEW_ADAPTER_ROW_RADIUS, 12.0);
