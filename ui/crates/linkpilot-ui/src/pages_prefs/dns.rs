@@ -420,10 +420,11 @@ impl UiApp {
     fn dns_cache_dialog(&mut self, ui: &mut Ui<'_>) {
         const KEY: &str = "dns-cache";
         if !self.dns_cache_ui.open {
-            ui.close_dialog(KEY);
             return;
         }
         let lang = self.lang;
+        let (_, window_height) = ui.window_size();
+        let list_max_height = dns_cache_list_max_height(window_height);
         let snapshot = self.dns_cache_ui.snapshot.clone();
         let has_snapshot = self.dns_cache_ui.has_snapshot;
         let loading = self.dns_cache_ui.loading;
@@ -457,11 +458,12 @@ impl UiApp {
                 needle.is_empty() || entry.domain.trim().to_ascii_lowercase().contains(&needle)
             })
             .collect();
-        ui.open_dialog(KEY);
-        let _ = ui
-            .dialog(KEY)
-            .title(tr(lang, "DNS 缓存", "DNS cache"))
-            .children(|ui| {
+        let ((), dismissed) = wide_dialog(
+            ui,
+            KEY,
+            tr(lang, "DNS 缓存", "DNS cache"),
+            tr(lang, "关闭", "Close"),
+            |ui| {
                 ui.row()
                     .w_fill()
                     .items_center()
@@ -565,7 +567,7 @@ impl UiApp {
                         ),
                     );
                 } else if !filtered.is_empty() {
-                    ui.scroll().w_fill().max_h(300.0).children(|ui| {
+                    ui.scroll().w_fill().max_h(list_max_height).children(|ui| {
                         ui.column().w_fill().gap(2).children(|ui| {
                             let t = ui.theme();
                             for entry in &filtered {
@@ -617,7 +619,8 @@ impl UiApp {
                                             ui.text(secondary.clone())
                                                 .text_sm()
                                                 .muted()
-                                                .truncate();
+                                                .truncate()
+                                                .tooltip(secondary.clone());
                                         });
                                         ui.column().w_fill().gap(1).children(|ui| {
                                             ui.text(ips.clone())
@@ -629,31 +632,32 @@ impl UiApp {
                                             ui.text(source_secondary.clone())
                                                 .text_sm()
                                                 .muted()
-                                                .truncate();
-                                        });
-                                        ui.column().w(150.0).gap(1).children(|ui| {
-                                            ui.text(source_primary.clone())
-                                                .text_sm()
-                                                .font_medium()
                                                 .truncate()
-                                                .tooltip(source_primary.clone());
-                                            ui.text(expiry.clone())
-                                                .text_sm()
-                                                .muted()
-                                                .tabular_nums(true)
-                                                .truncate();
+                                                .tooltip(source_secondary.clone());
                                         });
-                                        ui.column().w(58.0).gap(1).children(|ui| {
+                                        ui.column().w(DNS_CACHE_SOURCE_WIDTH).gap(1).children(
+                                            |ui| {
+                                                ui.text(source_primary.clone())
+                                                    .text_sm()
+                                                    .font_medium()
+                                                    .truncate()
+                                                    .tooltip(source_primary.clone());
+                                                ui.text(expiry.clone())
+                                                    .text_sm()
+                                                    .muted()
+                                                    .tabular_nums(true)
+                                                    .truncate()
+                                                    .tooltip(expiry.clone());
+                                            },
+                                        );
+                                        ui.column().w(DNS_CACHE_TTL_WIDTH).gap(1).children(|ui| {
                                             ui.text(ttl.clone())
                                                 .text_sm()
                                                 .font_medium()
                                                 .tabular_nums(true);
                                         });
-                                        let remove_label = tr(
-                                            lang,
-                                            "删除缓存条目",
-                                            "Remove cache entry",
-                                        );
+                                        let remove_label =
+                                            tr(lang, "删除缓存条目", "Remove cache entry");
                                         let clicked = if is_deleting {
                                             ui.button(remove_label)
                                                 .ghost()
@@ -696,15 +700,14 @@ impl UiApp {
                         close = true;
                     }
                 });
-            });
+            },
+        );
         self.dns_cache_ui.query = query;
-        if ui.dialog_dismissed(KEY) {
+        if dismissed || close {
             self.close_dns_cache();
             return;
         }
-        if close {
-            self.close_dns_cache();
-        } else if refresh {
+        if refresh {
             self.load_dns_cache(true);
         } else if let Some(id) = delete_id {
             self.delete_dns_cache_entry(&id);
@@ -714,7 +717,6 @@ impl UiApp {
     fn dns_export_dialog(&mut self, ui: &mut Ui<'_>) {
         const KEY: &str = "dns-export";
         if !self.dns_export_ui.open {
-            ui.close_dialog(KEY);
             return;
         }
         let lang = self.lang;
@@ -743,11 +745,12 @@ impl UiApp {
             tr(lang, "当前筛选", "Filtered").to_string() + " (" + &filtered_count.to_string() + ")";
         let all_label =
             tr(lang, "全部记录", "All records").to_string() + " (" + &total.to_string() + ")";
-        ui.open_dialog(KEY);
-        let _ = ui
-            .dialog(KEY)
-            .title(tr(lang, "导出解析记录", "Export DNS history"))
-            .children(|ui| {
+        let ((), dismissed) = wide_dialog(
+            ui,
+            KEY,
+            tr(lang, "导出解析记录", "Export DNS history"),
+            tr(lang, "关闭", "Close"),
+            |ui| {
                 ui.grid_cols(2).w_fill().gap(8).children(|ui| {
                     ui.column().gap(4).children(|ui| {
                         field_label(ui, format_label);
@@ -814,7 +817,8 @@ impl UiApp {
                         submit = true;
                     }
                 });
-            });
+            },
+        );
         if format != "json" && format != "csv" {
             format = "json".into();
         }
@@ -827,13 +831,11 @@ impl UiApp {
         self.dns_export_ui.format = format;
         self.dns_export_ui.scope = scope;
         self.dns_export_ui.path = path;
-        if ui.dialog_dismissed(KEY) {
+        if dismissed || close {
             self.close_dns_export();
             return;
         }
-        if close {
-            self.close_dns_export();
-        } else if submit {
+        if submit {
             self.start_dns_export();
         }
     }

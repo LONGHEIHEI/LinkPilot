@@ -1348,6 +1348,70 @@ fn dns_page_shows_takeover_summary_and_test_resolution() {
 }
 
 #[test]
+fn dns_cache_and_export_dialogs_use_wide_responsive_modal() {
+    let src = crate::test_sources::pages_prefs_source();
+    let dns_start = src.find("// DNS page").unwrap();
+    let dns_end = src.find("pub(crate) fn page_appearance").unwrap();
+    let dns = &src[dns_start..dns_end];
+    let cache = dns
+        .split("fn dns_cache_dialog(")
+        .nth(1)
+        .expect("dns_cache_dialog exists")
+        .split("fn dns_export_dialog(")
+        .next()
+        .expect("dns_cache_dialog body");
+    let export = dns
+        .split("fn dns_export_dialog(")
+        .nth(1)
+        .expect("dns_export_dialog exists")
+        .split("pub(crate) fn page_dns(")
+        .next()
+        .expect("dns_export_dialog body");
+    for (name, body) in [("cache", cache), ("export", export)] {
+        assert!(
+            body.contains("wide_dialog("),
+            "DNS {name} dialog should use the shared wide modal"
+        );
+        assert!(
+            body.contains("tr(lang, \"关闭\", \"Close\")"),
+            "DNS {name} dialog should expose the localized close label"
+        );
+        assert!(
+            body.contains("dismissed || close"),
+            "DNS {name} dialog should close on chrome dismissal or its Close action"
+        );
+        for removed in [".dialog(KEY)", "open_dialog(KEY)", "dialog_dismissed(KEY)"] {
+            assert!(
+                !body.contains(removed),
+                "DNS {name} dialog should not use the fixed-width native dialog: {removed}"
+            );
+        }
+    }
+    for marker in [
+        "dns_cache_list_max_height(window_height)",
+        "max_h(list_max_height)",
+        "DNS_CACHE_SOURCE_WIDTH",
+        "DNS_CACHE_TTL_WIDTH",
+        ".tooltip(domain.clone())",
+        ".tooltip(secondary.clone())",
+        ".tooltip(ips.clone())",
+        ".tooltip(source_secondary.clone())",
+        ".tooltip(source_primary.clone())",
+        ".tooltip(expiry.clone())",
+        "Search DNS cache by domain",
+        "Remove cache entry",
+        "delete_dns_cache_entry",
+        "close_dns_cache",
+    ] {
+        assert!(cache.contains(marker), "DNS cache dialog missing {marker}");
+    }
+    assert!(!cache.contains(".max_h(300.0)"));
+    assert!(!cache.contains(".w(150.0)"));
+    assert!(!cache.contains(".w(58.0)"));
+    assert!(export.contains("grid_cols(2)"));
+}
+
+#[test]
 fn appearance_page_keeps_preview_wallpaper_and_theme_without_preview_details() {
     let src = crate::test_sources::pages_prefs_source();
     let appearance_start = src.find("pub(crate) fn page_appearance").unwrap();

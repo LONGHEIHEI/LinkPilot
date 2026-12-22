@@ -101,8 +101,11 @@ Settings no longer contains DNS controls.
   test section.
 - **DNS cache inspection and clear** — compact row at the bottom of the DNS
   group with a `Clear DNS cache` button (busy/spinner while the RPC runs),
-  `View cache` (opens a compact dialog listing bounded entries with expiry/TTL
-  and per-entry delete) and clear-all behavior. Details live in an `info_tip`.
+  `View cache` (opens the shared wide modal, 820 px centered and capped to the
+  window margins, with header count/refresh, domain search, a scrollable list
+  up to 500 px tall that shrinks on the compact 940×620 layout, fixed source/TTL
+  columns and per-entry delete; truncated values carry tooltips) and clear-all
+  behavior. Details live in an `info_tip`.
   Success shows one short status line (memory entries cleared, persistent cache
   deleted, or deferred until TUN stops); failures show the error below the row.
   Invokes `dns.clearCache`, `dns.cacheEntries` and `dns.deleteCacheEntry` via
@@ -112,9 +115,9 @@ Settings no longer contains DNS controls.
   500 (max 1000).
 - **DNS history filters and export** — lookup records can be filtered by domain
   substring, record type (All/A/AAAA/Other) and success/cache-hit state, with a
-  friendly no-match state. Export writes the filtered or full list as JSON or
-  CSV through a validated absolute path with a timestamped default filename,
-  bounded to 300 records. JSON format is
+  friendly no-match state. Export uses the same shared wide modal width and
+  writes the filtered or full list as JSON or CSV through a validated absolute
+  path with a timestamped default filename, bounded to 300 records. JSON format is
   `{format:"linkpilot-dns-records", exported_at, count, records}`; CSV has 18
   columns (including `rewrite_rule`, `rewrite_mode`, `rewrite_targets`).
   Success/failure toasts are bilingual and reuse the diagnostics export pattern.
@@ -134,7 +137,7 @@ Settings.
 
 - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets
   --offline -- -D warnings`, and `cargo test -p linkpilot-ui --offline
-  --bin linkpilot-ui` pass (152 UI tests at the last full UI run).
+  --bin linkpilot-ui` pass (154 UI tests at the last full UI run).
 - Go targeted tests cover DNS rewrite validation/normalization, exact/wildcard
   matching and priority, multi-target family filtering, NODATA, uncached
   history attribution, legacy Hosts merge/migration, per-rule address-family

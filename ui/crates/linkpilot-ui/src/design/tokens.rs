@@ -42,6 +42,19 @@ pub(crate) const CONNECTIONS_STATS_CLOSED_PAGE_SIZE: usize = 15;
 pub(crate) const CONNECTIONS_STATS_CLOSED_PROCESS_WIDTH: f32 = 160.0;
 pub(crate) const CONNECTIONS_STATS_CLOSED_BYTES_WIDTH: f32 = 140.0;
 pub(crate) const CONNECTIONS_STATS_CLOSED_TIME_WIDTH: f32 = 130.0;
+/// Shared centered modal width for data-heavy dialogs, capped to the window
+/// minus safe margins on narrow sizes.
+pub(crate) const WIDE_DIALOG_WIDTH: f32 = 820.0;
+pub(crate) const WIDE_DIALOG_MARGIN: f32 = 24.0;
+pub(crate) const WIDE_DIALOG_PADDING: f32 = 20.0;
+pub(crate) const WIDE_DIALOG_GAP: f32 = 16.0;
+/// DNS cache list viewport: tall enough for several entries without pushing
+/// the dialog past the window safe height on the compact layout.
+pub(crate) const DNS_CACHE_LIST_MAX_HEIGHT: f32 = 500.0;
+pub(crate) const DNS_CACHE_LIST_MIN_HEIGHT: f32 = 180.0;
+pub(crate) const DNS_CACHE_DIALOG_CHROME_HEIGHT: f32 = 230.0;
+pub(crate) const DNS_CACHE_SOURCE_WIDTH: f32 = 170.0;
+pub(crate) const DNS_CACHE_TTL_WIDTH: f32 = 64.0;
 
 /// High-contrast QR modules stay fixed so codes scan reliably on every theme.
 pub(crate) const QR_LIGHT: u32 = 0xffffff;
