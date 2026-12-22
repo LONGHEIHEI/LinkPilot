@@ -209,7 +209,7 @@ func TestWindowsCleanupKeepsUnknownFilesAndCurrentInstall(t *testing.T) {
 	mustText(t, filepath.Join(current, "linkpilot.exe"), "desktop")
 }
 
-func TestWindowsCleanupHandlesLegacyHypoMuxLayout(t *testing.T) {
+func TestWindowsCleanupPreservesHypoMuxAndUnknownFiles(t *testing.T) {
 	root := t.TempDir()
 	old := filepath.Join(root, "old")
 	current := filepath.Join(root, "current")
@@ -220,43 +220,40 @@ func TestWindowsCleanupHandlesLegacyHypoMuxLayout(t *testing.T) {
 		mustWrite(t, filepath.Join(dir, "linkpilot.exe"), "desktop")
 		mustWrite(t, filepath.Join(dir, "bin", "linkpilot-engine.exe"), "engine")
 	}
-	for _, name := range []string{"hypomux.exe", "hypomux-ui.exe", "hypomux-backend.exe", "hypomux.lnk"} {
-		mustWrite(t, filepath.Join(old, name), "legacy")
+	otherFiles := []string{"hypomux.exe", "hypomux-ui.exe", "hypomux-backend.exe", "hypomux.lnk", "bin/hypomux-engine.exe"}
+	for _, name := range otherFiles {
+		mustWrite(t, filepath.Join(old, filepath.FromSlash(name)), "other-program")
 	}
-	mustWrite(t, filepath.Join(old, "bin", "hypomux-engine.exe"), "legacy-engine")
 	mustWrite(t, filepath.Join(old, "user.txt"), "keep")
 	if err := cleanupPrevious(old, current, windowsPlatform{coreBin: filepath.Join(root, "protected")}); err != nil {
 		t.Fatal(err)
 	}
 	mustText(t, filepath.Join(old, "user.txt"), "keep")
 	mustText(t, filepath.Join(current, "linkpilot.exe"), "desktop")
-	for _, name := range []string{"hypomux.exe", "hypomux-ui.exe", "hypomux-backend.exe", "hypomux.lnk", "bin/hypomux-engine.exe"} {
-		if _, err := os.Stat(filepath.Join(old, filepath.FromSlash(name))); !os.IsNotExist(err) {
-			t.Fatalf("old HypoMux file %s remains: %v", name, err)
-		}
+	for _, name := range otherFiles {
+		mustText(t, filepath.Join(old, filepath.FromSlash(name)), "other-program")
+	}
+	if _, err := os.Stat(filepath.Join(old, "linkpilot.exe")); !os.IsNotExist(err) {
+		t.Fatal("old LinkPilot desktop remains")
 	}
 }
 
-func TestValidateTargetAllowsLegacyHypoMuxNames(t *testing.T) {
+func TestValidateTargetRejectsHypoMuxNames(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"hypomux.exe", "hypomux-ui.exe", "hypomux-backend.exe", "hypomux-engine.exe", "hypomux.lnk"} {
 		path := filepath.Join(dir, name)
-		mustWrite(t, path, "fixture")
-		if err := (windowsPlatform{layout: LayoutCPUI}).ValidateTarget(path); err != nil {
-			t.Fatalf("owned legacy target %s rejected: %v", name, err)
+		mustWrite(t, path, "other-program")
+		if err := (windowsPlatform{layout: LayoutCPUI}).ValidateTarget(path); err == nil {
+			t.Fatalf("non-owned HypoMux target %s accepted", name)
 		}
 	}
 }
 
-func TestRecoveryRegistryKeyAllowsCanonicalAndLegacyKeys(t *testing.T) {
+func TestRecoveryRegistryKeyAllowsOnlyCanonicalKeys(t *testing.T) {
 	for _, key := range []string{
 		`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LinkPilot`,
 		`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LinkPilotLinkPilot`,
-		`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\HypoMux`,
-		`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\HypoMuxHypoMux`,
-		`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7637d353-b9c0-4145-bc81-7a474e534d07}_is1`,
 		`HKLM\SOFTWARE\LinkPilot\CoreServicePolicy`,
-		`HKLM\SOFTWARE\HypoMux\CoreServicePolicy`,
 	} {
 		if !allowedRecoveryRegistryKey(key, true, uninstallNames) {
 			t.Fatalf("machine recovery key %q rejected", key)
@@ -264,8 +261,7 @@ func TestRecoveryRegistryKeyAllowsCanonicalAndLegacyKeys(t *testing.T) {
 	}
 	for _, key := range []string{
 		`HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LinkPilot`,
-		`HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\HypoMux`,
-		`HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\HypoMuxHypoMux`,
+		`HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LinkPilotLinkPilot`,
 	} {
 		if !allowedRecoveryRegistryKey(key, false, uninstallNames) {
 			t.Fatalf("user recovery key %q rejected", key)
@@ -275,12 +271,23 @@ func TestRecoveryRegistryKeyAllowsCanonicalAndLegacyKeys(t *testing.T) {
 		}
 	}
 	for _, key := range []string{
+		`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\HypoMux`,
+		`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\HypoMuxHypoMux`,
+		`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7637d353-b9c0-4145-bc81-7a474e534d07}_is1`,
+		`HKLM\SOFTWARE\HypoMux\CoreServicePolicy`,
+		`HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\HypoMux`,
+		`HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\HypoMuxHypoMux`,
 		`HKCU\SOFTWARE\LinkPilot\CoreServicePolicy`,
 		`HKLM\SOFTWARE\Unrelated\CoreServicePolicy`,
 		`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Unrelated`,
 	} {
 		if allowedRecoveryRegistryKey(key, true, uninstallNames) {
 			t.Fatalf("unexpected recovery key %q accepted", key)
+		}
+	}
+	for _, name := range uninstallNames {
+		if strings.Contains(strings.ToLower(name), "hypomux") || strings.Contains(name, "7637d353") {
+			t.Fatalf("uninstall allowlist includes non-LinkPilot key %q", name)
 		}
 	}
 }

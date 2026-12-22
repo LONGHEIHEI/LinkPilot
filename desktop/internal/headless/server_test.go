@@ -226,12 +226,15 @@ func TestRealServiceSnapshots(t *testing.T) {
 		t.Fatalf("settings.snapshot: %+v", settingsMsg.Error)
 	}
 	var settingsResult struct {
-		ConfigPath string                         `json:"config_path"`
-		Settings   services.AppSettings           `json:"settings"`
-		Migration  services.ConfigMigrationStatus `json:"migration"`
+		ConfigPath string               `json:"config_path"`
+		Settings   services.AppSettings `json:"settings"`
+		Migration  json.RawMessage      `json:"migration"`
 	}
 	if err := json.Unmarshal(settingsMsg.Result, &settingsResult); err != nil {
 		t.Fatal(err)
+	}
+	if len(settingsResult.Migration) != 0 {
+		t.Fatalf("settings.snapshot must not expose legacy migration state: %s", settingsResult.Migration)
 	}
 	if settingsResult.Settings.Language != "en" || settingsResult.Settings.Mode != "proxy" || settingsResult.Settings.SOCKSPort != 12345 {
 		t.Fatalf("settings not read from real file: %+v", settingsResult.Settings)

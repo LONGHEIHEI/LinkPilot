@@ -46,26 +46,21 @@ func TestInstallerDirectoryInitializationWiring(t *testing.T) {
 			if nestedCanonical <= view || resolve <= nestedCanonical {
 				t.Fatal("canonical nested uninstall key must feed LinkPilotPreviousInstallDir before resolving the destination")
 			}
-			legacyKeys := []string{"${LINKPILOT_LEGACY_UNINST_KEY}", "${LINKPILOT_LEGACY_NESTED_UNINST_KEY}", "${LINKPILOT_LEGACY_INNO_KEY}"}
-			lastLegacyRead := -1
-			for _, key := range legacyKeys {
-				forbidden := `ReadRegStr $LinkPilotPreviousInstallDir SHELL_CONTEXT "` + key + `"`
-				if strings.Contains(init, forbidden) {
-					t.Fatalf("legacy key %s must not feed the default-directory variable", key)
-				}
-				read := `ReadRegStr $LinkPilotLegacyPreviousInstallDir SHELL_CONTEXT "` + key + `" "InstallLocation"`
-				at := strings.Index(init, read)
-				if at < 0 || resolve <= at {
-					t.Fatalf("legacy key %s must still be read into LinkPilotLegacyPreviousInstallDir for cleanup", key)
-				}
-				if at > lastLegacyRead {
-					lastLegacyRead = at
-				}
+			cleanup := strings.Index(init, `StrCpy $LinkPilotPreviousCleanupDir "$LinkPilotPreviousInstallDir"`)
+			if cleanup <= view || resolve <= cleanup {
+				t.Fatal("cleanup directory must come from the canonical LinkPilot directory before resolving $INSTDIR")
 			}
-			cleanupBase := strings.Index(init, `StrCpy $LinkPilotPreviousCleanupDir "$LinkPilotPreviousInstallDir"`)
-			cleanupLegacy := strings.Index(init, `StrCpy $LinkPilotPreviousCleanupDir "$LinkPilotLegacyPreviousInstallDir"`)
-			if cleanupBase <= lastLegacyRead || cleanupLegacy <= cleanupBase || resolve <= cleanupLegacy {
-				t.Fatal("cleanup directory must prefer canonical LinkPilot, fall back to legacy, and resolve before prefilling $INSTDIR")
+			for _, forbidden := range []string{
+				"LinkPilotLegacyPreviousInstallDir",
+				"LINKPILOT_LEGACY_",
+				"HypoMux",
+				"hypomux",
+				".hypomux",
+				"7637d353-b9c0-4145-bc81-7a474e534d07",
+			} {
+				if strings.Contains(s, forbidden) {
+					t.Fatalf("installer must keep only the LinkPilot namespace; found %q", forbidden)
+				}
 			}
 		})
 	}
@@ -95,18 +90,13 @@ func TestInstallerDirectoryResolutionNSIS(t *testing.T) {
 			defaultDir = `$LOCALAPPDATA\Programs\LinkPilot`
 		}
 		for _, tc := range []struct {
-			name, previous, legacy, override, expected, expectedCleanup string
+			name, previous, override, expected, expectedCleanup string
 		}{
-			{"fresh", "", "", "", defaultDir, ""},
-			{"upgrade", `D:\我的应用\LinkPilot`, "", "", `D:\我的应用\LinkPilot`, `D:\我的应用\LinkPilot`},
-			{"trailing-separator", `D:\Apps\LinkPilot\`, "", "", `D:\Apps\LinkPilot`, `D:\Apps\LinkPilot\`},
-			{"canonical-plus-legacy", `D:\Apps\LinkPilot`, `D:\Apps\HypoMux`, "", `D:\Apps\LinkPilot`, `D:\Apps\LinkPilot`},
-			{"legacy-hypomux-ignored", "", `D:\Apps\HypoMux`, "", defaultDir, `D:\Apps\HypoMux`},
-			{"legacy-nested-ignored", "", `D:\Apps\HypoMux\HypoMux`, "", defaultDir, `D:\Apps\HypoMux\HypoMux`},
-			{"legacy-inno-ignored", "", `D:\Apps\LegacyInno`, "", defaultDir, `D:\Apps\LegacyInno`},
-			{"explicit-custom", `D:\Old\LinkPilot`, "", `C:\New Apps\LinkPilot`, `C:\New Apps\LinkPilot`, `D:\Old\LinkPilot`},
-			{"legacy-explicit-custom", "", `D:\Apps\HypoMux`, `C:\New Apps\LinkPilot`, `C:\New Apps\LinkPilot`, `D:\Apps\HypoMux`},
-			{"explicit-default", `D:\Old\LinkPilot`, "", `C:\Program Files\LinkPilot`, `C:\Program Files\LinkPilot`, `D:\Old\LinkPilot`},
+			{"fresh", "", "", defaultDir, ""},
+			{"upgrade", `D:\我的应用\LinkPilot`, "", `D:\我的应用\LinkPilot`, `D:\我的应用\LinkPilot`},
+			{"trailing-separator", `D:\Apps\LinkPilot\`, "", `D:\Apps\LinkPilot`, `D:\Apps\LinkPilot\`},
+			{"explicit-custom", `D:\Old\LinkPilot`, `C:\New Apps\LinkPilot`, `C:\New Apps\LinkPilot`, `D:\Old\LinkPilot`},
+			{"explicit-default", `D:\Old\LinkPilot`, `C:\Program Files\LinkPilot`, `C:\Program Files\LinkPilot`, `D:\Old\LinkPilot`},
 		} {
 			t.Run(scope+"/"+tc.name, func(t *testing.T) {
 				dir := t.TempDir()
@@ -122,16 +112,11 @@ RequestExecutionLevel user
 SilentInstall silent
 InstallDir ""
 Var LinkPilotPreviousInstallDir
-Var LinkPilotLegacyPreviousInstallDir
 Var LinkPilotPreviousCleanupDir
 !include "%s"
 Function .onInit
     StrCpy $LinkPilotPreviousInstallDir "%s"
-    StrCpy $LinkPilotLegacyPreviousInstallDir "%s"
     StrCpy $LinkPilotPreviousCleanupDir "$LinkPilotPreviousInstallDir"
-    ${If} $LinkPilotPreviousCleanupDir == ""
-        StrCpy $LinkPilotPreviousCleanupDir "$LinkPilotLegacyPreviousInstallDir"
-    ${EndIf}
     Call LinkPilotInitializeInstallDir
 FunctionEnd
 Section
@@ -145,7 +130,7 @@ Section
     passed:
     SetErrorLevel 0
 SectionEnd
-`, scope, exe, include, tc.previous, tc.legacy, tc.expected, tc.expectedCleanup)
+`, scope, exe, include, tc.previous, tc.expected, tc.expectedCleanup)
 				if err := os.WriteFile(probe, []byte(source), 0600); err != nil {
 					t.Fatal(err)
 				}

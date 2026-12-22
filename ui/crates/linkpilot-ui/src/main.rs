@@ -494,8 +494,6 @@ enum OpTag {
     },
     SettingsSetAutostart(bool),
     SettingsSetAutoStartEngine(bool),
-    SettingsMigrateLegacy,
-    SettingsRollbackLegacy,
     EngineStart {
         mode: Option<String>,
     },
@@ -651,8 +649,6 @@ impl OpTag {
             OpTag::SettingsUpdate { .. } => "settings.update",
             OpTag::SettingsSetAutostart(_) => "settings.setAutostart",
             OpTag::SettingsSetAutoStartEngine(_) => "settings.setAutoStartEngine",
-            OpTag::SettingsMigrateLegacy => "settings.migrateLegacy",
-            OpTag::SettingsRollbackLegacy => "settings.rollbackLegacy",
             OpTag::EngineStart { .. } => "engine.start",
             OpTag::EngineStop => "engine.stop",
             OpTag::EngineSaveScheduling { .. } => "engine.saveScheduling",
@@ -786,12 +782,6 @@ fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcError> {
             "settings.setAutoStartEngine",
             client.settings_set_auto_start_engine(*enabled),
         ),
-        OpTag::SettingsMigrateLegacy => {
-            enc("settings.migrateLegacy", client.settings_migrate_legacy())
-        }
-        OpTag::SettingsRollbackLegacy => {
-            enc("settings.rollbackLegacy", client.settings_rollback_legacy())
-        }
         OpTag::EngineStart { mode } => enc("engine.start", client.engine_start(mode.as_deref())),
         OpTag::EngineStop => enc("engine.stop", client.engine_stop()),
         OpTag::EngineSaveScheduling {
@@ -4576,20 +4566,6 @@ impl UiApp {
                 }
                 let _ = enabled;
             }
-            OpTag::SettingsMigrateLegacy => match decode_reply::<SettingsSnapshot>(result) {
-                Ok(snapshot) => {
-                    self.apply_settings_snapshot(snapshot);
-                    self.ok_toast("已迁移旧版配置", "Legacy configuration migrated");
-                }
-                Err(error) => self.toast_error(error),
-            },
-            OpTag::SettingsRollbackLegacy => match decode_reply::<SettingsSnapshot>(result) {
-                Ok(snapshot) => {
-                    self.apply_settings_snapshot(snapshot);
-                    self.ok_toast("已回滚旧版配置迁移", "Legacy migration rolled back");
-                }
-                Err(error) => self.toast_error(error),
-            },
             OpTag::EngineStart { .. } => match decode_reply::<EngineSnapshot>(result) {
                 Ok(snapshot) => {
                     let phase = snapshot.phase.clone();

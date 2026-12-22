@@ -13,7 +13,7 @@ export function settingsCategories(text: Translate) {
     { id: "network", label: text("网络与 DNS", "Network & DNS"), description: text("代理端口与解析服务", "Proxy ports & resolvers"), icon: <Globe20Regular /> },
     { id: "ai", label: text("AI 助手", "AI Assistant"), description: text("功能开关与小 Mux", "Features & companion"), icon: <Bot20Regular /> },
     { id: "advanced", label: text("高级网络", "Advanced Network"), description: text("TUN、路由与兼容性", "TUN, routing & compatibility"), icon: <Shield20Regular /> },
-    { id: "configuration", label: text("配置文件", "Configuration"), description: text("存储位置与旧版迁移", "Location & legacy migration"), icon: <Document20Regular /> },
+    { id: "configuration", label: text("配置文件", "Configuration"), description: text("存储位置与配置维护", "Location & maintenance"), icon: <Document20Regular /> },
   ] satisfies Array<{ id: SettingsCategory; label: string; description: string; icon: React.ReactNode }>;
 }
 

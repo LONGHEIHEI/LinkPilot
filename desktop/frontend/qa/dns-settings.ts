@@ -22,7 +22,6 @@ Object.assign(appServices.settings, {
     return structuredClone(settings);
   },
   configPath: async () => "浏览器验收 · 配置仅保存在本页，未连接桌面服务",
-  migrationStatus: async () => ({ legacy_found: false, applied: false, message: "" }),
 });
 Object.assign(appServices.engine, {
   snapshot: async () => ({ running: false, mode: "tun", adapters: [] }),

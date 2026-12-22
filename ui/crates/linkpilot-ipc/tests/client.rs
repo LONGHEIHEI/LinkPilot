@@ -534,8 +534,6 @@ fn phase1_typed_helpers_round_trip_against_mock() {
         .expect("auto start engine")
         .config_path
         .contains("settings.json"));
-    assert!(client.settings_migrate_legacy().is_ok());
-    assert!(client.settings_rollback_legacy().is_ok());
     let autostart = client.autostart_get().expect("autostart.get");
     assert!(autostart.enabled);
     assert!(autostart.configured);

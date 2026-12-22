@@ -213,8 +213,6 @@ func (s *Server) SupportedMethods() []string {
 		"ruleSets.list",
 		"ruleSets.save",
 		"ruleSets.update",
-		"settings.migrateLegacy",
-		"settings.rollbackLegacy",
 		"settings.setAutoStartEngine",
 		"settings.setAutostart",
 		"settings.snapshot",
@@ -645,7 +643,6 @@ func (s *Server) handleSettingsSnapshot(params json.RawMessage) (any, *RPCError,
 	result := map[string]any{
 		"config_path": settings.ConfigPath(),
 		"settings":    settings.Get(),
-		"migration":   settings.MigrationStatus(),
 	}
 	if err := settings.StartupError(); err != nil {
 		result["startup_error"] = err.Error()

@@ -29,7 +29,6 @@ vi.mock("../platform/services", () => ({
       get: mocks.get,
       update: mocks.update,
       configPath: async () => "C:\\LinkPilot\\settings.json",
-      migrationStatus: async () => ({ legacy_found: false, applied: false, message: "" }),
     },
   },
 }));

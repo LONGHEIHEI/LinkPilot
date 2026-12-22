@@ -162,7 +162,6 @@ func cleanupPrevious(previous, current string, p windowsPlatform) error {
 	}
 	markers := []string{
 		filepath.Join(bin, "linkpilot-engine.exe"),
-		filepath.Join(bin, "hypomux-engine.exe"),
 	}
 	hasMarker := false
 	for _, marker := range markers {
@@ -176,22 +175,18 @@ func cleanupPrevious(previous, current string, p windowsPlatform) error {
 	if !hasMarker {
 		return nil
 	}
-	// Exact-file cleanup for a moved installation. The previous directory may
-	// belong to either layout (migration Wails <-> CPUI) or either product name
-	// (HypoMux -> LinkPilot), so remove only the known owned names rather than
-	// guessing from the current layout. Unknown files are preserved.
+	// Exact-file cleanup for a moved LinkPilot installation. The previous
+	// directory may belong to either LinkPilot layout (Wails <-> CPUI), so
+	// remove only the known LinkPilot-owned names rather than guessing from
+	// the current layout. Unknown files and other programs' files are
+	// preserved.
 	names := []string{
 		"uninstall.exe",
 		"linkpilot.exe",
 		"linkpilot-ui.exe",
 		"linkpilot-backend.exe",
-		"hypomux.exe",
-		"hypomux-ui.exe",
-		"hypomux-backend.exe",
 		"linkpilot.lnk",
-		"hypomux.lnk",
 		filepath.Join("bin", "linkpilot-engine.exe"),
-		filepath.Join("bin", "hypomux-engine.exe"),
 		filepath.Join("bin", "sing-box.exe"),
 		filepath.Join("bin", "wintun.dll"),
 		filepath.Join("bin", "libcronet.dll"),

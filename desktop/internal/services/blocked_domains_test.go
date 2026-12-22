@@ -11,6 +11,35 @@ import (
 	"time"
 )
 
+func TestBlockedDomainServiceDoesNotImportHypoMuxLegacyFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	dataDir := filepath.Join(home, ".linkpilot")
+	t.Setenv("LINKPILOT_DATA_DIR", dataDir)
+	legacyDir := filepath.Join(home, ".hypomux")
+	if err := os.MkdirAll(legacyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacyError := filepath.Join(legacyDir, "blocked_domains.json")
+	if err := os.WriteFile(legacyError, []byte(`{"WLAN":["legacy.example"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settings := NewSettingsService()
+	service := NewBlockedDomainService(settings)
+	snapshot, err := service.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Entries) != 0 {
+		t.Fatalf("HypoMux blocked domains were imported: %#v", snapshot.Entries)
+	}
+	after, err := os.ReadFile(legacyError)
+	if err != nil || string(after) != `{"WLAN":["legacy.example"]}` {
+		t.Fatal("HypoMux blocked domains file was modified")
+	}
+}
+
 func TestBlockedDomainServiceReadsLegacyListAndPersistsRemovals(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("LINKPILOT_DATA_DIR", dataDir)
@@ -59,7 +88,7 @@ func newBlockedDomainTestService(t *testing.T, useExpiry bool) *BlockedDomainSer
 	}, []string{"blocked_domain_bypass", "blocked_domain_expiry"}); err != nil {
 		t.Fatal(err)
 	}
-	// Seed the test's own file so load never falls back to real legacy data.
+	// Seed an empty own file so reload never depends on external state.
 	path := filepath.Join(settingsDirectory(), "blocked_domains.json")
 	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)

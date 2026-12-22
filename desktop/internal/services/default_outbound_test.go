@@ -52,14 +52,6 @@ func TestDefaultOutboundLegacySettings(t *testing.T) {
 	if s.StartupError() != nil || s.Get().DefaultOutbound != "aggregation" {
 		t.Fatal("old settings must keep aggregation")
 	}
-	backup := filepath.Join(settingsDirectory(), "backup.json")
-	if err := os.WriteFile(backup, []byte(`{}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	s.migration = ConfigMigrationStatus{Applied: true, BackupPath: backup}
-	if restored, err := s.RollbackLegacyMigration(); err != nil || restored.DefaultOutbound != "aggregation" {
-		t.Fatalf("legacy rollback lost default: %+v %v", restored, err)
-	}
 	if err := os.WriteFile(path, []byte(`{"default_outbound":"unknown"}`), 0600); err != nil {
 		t.Fatal(err)
 	}

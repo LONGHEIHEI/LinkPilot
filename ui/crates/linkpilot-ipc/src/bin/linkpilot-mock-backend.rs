@@ -116,8 +116,7 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
     match method {
         "settings.snapshot" => Ok(json!({
             "config_path": "/mock/settings.json",
-            "settings": {"language": "en", "mode": "rule", "socks_port": 7890, "http_port": 7891, "dns_mode": "fakeip", "dns_domain_rules": []},
-            "migration": {"legacy_found": false, "applied": false}
+            "settings": {"language": "en", "mode": "rule", "socks_port": 7890, "http_port": 7891, "dns_mode": "fakeip", "dns_domain_rules": []}
         })),
         "settings.update" => {
             let fields = params
@@ -138,8 +137,7 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
             }
             Ok(json!({
                 "config_path": "/mock/settings.json",
-                "settings": settings,
-                "migration": {"legacy_found": false, "applied": false}
+                "settings": settings
             }))
         }
         "settings.setAutostart" | "settings.setAutoStartEngine" | "autostart.set" => {
@@ -154,15 +152,9 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
                     "dns_mode": "fakeip",
                     "dns_domain_rules": [],
                     "autostart": params.get("enabled").and_then(Value::as_bool).unwrap_or(false)
-                },
-                "migration": {"legacy_found": false, "applied": false}
+                }
             }))
         }
-        "settings.migrateLegacy" | "settings.rollbackLegacy" => Ok(json!({
-            "config_path": "/mock/settings.json",
-            "settings": {"language": "en", "mode": "rule", "dns_mode": "fakeip", "dns_domain_rules": []},
-            "migration": {"legacy_found": false, "applied": false}
-        })),
         "autostart.get" => {
             Ok(json!({"enabled": true, "configured": true, "auto_start_engine": false}))
         }
@@ -203,8 +195,7 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
         "engine.steamCdn.status" => Ok(json!({"enabled": false})),
         "engine.steamCdn.setEnabled" => Ok(json!({
             "config_path": "/mock/settings.json",
-            "settings": {"language": "en", "mode": "rule", "steam_cdn_enabled": params.get("enabled")},
-            "migration": {"legacy_found": false, "applied": false}
+            "settings": {"language": "en", "mode": "rule", "steam_cdn_enabled": params.get("enabled")}
         })),
         "adapter.list" | "adapter.refresh" | "adapter.saveSelection" => {
             if method == "adapter.saveSelection" && !field_ok(params, "mode") {
@@ -527,7 +518,7 @@ fn handle(
                         "system.handshake", "system.ping", "system.shutdown", "system.about",
                         "test.echo", "test.fail", "test.sleep", "test.emit", "test.crash",
                         "settings.snapshot", "settings.update", "settings.setAutostart",
-                        "settings.setAutoStartEngine", "settings.migrateLegacy", "settings.rollbackLegacy",
+                        "settings.setAutoStartEngine",
                         "autostart.get", "autostart.set",
                         "engine.snapshot", "engine.start", "engine.stop", "engine.connections",
                         "engine.trayStatus", "engine.saveScheduling",

@@ -126,7 +126,7 @@ describe("SettingsSaveQueue", () => {
     expect(h.current.dns_server).toBe("223.5.5.5");
   });
 
-  it("migration success applies the returned configuration", async () => {
+  it("full-replace operation applies its returned configuration", async () => {
     const h = harness();
     const pending = h.queue.enqueue(
       () => Promise.resolve(ok({ language: "en", close_to_tray: true })),

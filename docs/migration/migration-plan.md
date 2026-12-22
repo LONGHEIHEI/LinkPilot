@@ -115,7 +115,7 @@
 目标：
 
 - 合并 `config.json` 和 QSettings 的重复配置。
-- 提供 v2.2.0 一次性迁移和回滚备份。
+- 不自动迁移 v2.2.0/HypoMux 数据；LinkPilot 只使用自身 `.linkpilot` 数据目录。
 - 实现设置页与个性化。
 
 顺序：

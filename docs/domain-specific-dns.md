@@ -22,7 +22,7 @@
 - 加载、迁移、更新、提交都会归一化并校验规则；已保存配置中存在非法规则时加载失败并拒绝覆盖原文件。
 - 部分更新 `settings.update` / `UpdateFields(..., ["dns_domain_rules"])`：省略或 `null` 规则值会清空列表，显式 `[]` 同样清空。
 - 旧版全量写入（`Update`、旧 Wails 保存）缺少该字段（`nil`/`null`）时保留已保存规则，不会丢字段；显式 `[]` 才清空。
-- 旧版迁移、回滚兼容：迁移从旧配置解码并归一化规则，旧配置无字段则为空；回滚时旧存储无字段则重置为空。
+- LinkPilot 不再提供旧配置迁移或回滚；规则只来自并保存到当前 LinkPilot 设置，不会读取 HypoMux 的配置。
 - `cloneSettings`、headless IPC `settings.snapshot/update` 与 mock backend 均支持并保留该字段；`routing.changed` 的变化键同时包含 `dns_mode` 与 `dns_domain_rules`。
 
 ## 域名格式、去重与匹配顺序

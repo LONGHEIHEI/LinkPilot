@@ -1,7 +1,6 @@
 package services
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -63,39 +62,5 @@ func TestDNSModeSettingsDefaultsCompatibilityAndValidation(t *testing.T) {
 		if got := NewSettingsService().Get().DNSMode; got != DNSModeFakeIP {
 			t.Fatalf("settings %s loaded dns_mode %q, want fakeip", body, got)
 		}
-	}
-
-	migrated, err := migrateLegacySettings([]byte(`{"run_mode":"tun"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if migrated.DNSMode != DNSModeFakeIP {
-		t.Fatalf("legacy migration dns_mode = %q", migrated.DNSMode)
-	}
-}
-
-func TestDNSModeLegacyRollbackDefaultsToFakeIP(t *testing.T) {
-	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
-	fields := map[string]any{}
-	data, _ := json.Marshal(DefaultSettings())
-	if err := json.Unmarshal(data, &fields); err != nil {
-		t.Fatal(err)
-	}
-	delete(fields, "dns_mode")
-	legacy, _ := json.Marshal(fields)
-	backup := filepath.Join(settingsDirectory(), "backup.json")
-	if err := os.WriteFile(backup, legacy, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	service := NewSettingsService()
-	next := service.Get()
-	next.DNSMode = DNSModeRedirHost
-	if _, err := service.UpdateFields(next, []string{"dns_mode"}); err != nil {
-		t.Fatal(err)
-	}
-	service.migration = ConfigMigrationStatus{Applied: true, BackupPath: backup}
-	rolledBack, err := service.RollbackLegacyMigration()
-	if err != nil || rolledBack.DNSMode != DNSModeFakeIP {
-		t.Fatalf("legacy rollback = %#v, %v", rolledBack, err)
 	}
 }

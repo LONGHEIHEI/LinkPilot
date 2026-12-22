@@ -111,7 +111,6 @@ type SettingsService struct {
 	aiExecution      sync.RWMutex
 	path             string
 	settings         AppSettings
-	migration        ConfigMigrationStatus
 	loadErr          error
 	loadErrorPath    string
 	setAutostart     func(bool) error
@@ -127,14 +126,6 @@ type SettingsService struct {
 	aiEnabledChanged func(bool)
 }
 
-type ConfigMigrationStatus struct {
-	LegacyFound bool   `json:"legacy_found"`
-	Applied     bool   `json:"applied"`
-	LegacyPath  string `json:"legacy_path"`
-	BackupPath  string `json:"backup_path,omitempty"`
-	Message     string `json:"message"`
-}
-
 func NewSettingsService() *SettingsService {
 	directory := settingsDirectory()
 	service := &SettingsService{
@@ -146,7 +137,6 @@ func NewSettingsService() *SettingsService {
 	if err := service.reload(); err != nil {
 		service.loadErr = err
 	}
-	service.inspectLegacyConfig()
 	return service
 }
 
@@ -159,7 +149,7 @@ func (s *SettingsService) StartupError() error {
 	return s.loadErr
 }
 
-// StartupErrorPath identifies the input that actually failed, including legacy migration.
+// StartupErrorPath identifies the settings input that failed to load.
 func (s *SettingsService) StartupErrorPath() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -257,106 +247,6 @@ func (s *SettingsService) autostartState() (bool, error) {
 
 func (s *SettingsService) ConfigPath() string {
 	return s.path
-}
-
-func (s *SettingsService) MigrationStatus() ConfigMigrationStatus {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.migration
-}
-
-func (s *SettingsService) MigrateLegacy() (AppSettings, error) {
-	s.aiExecution.Lock()
-	defer s.aiExecution.Unlock()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	legacyPath, err := legacyConfigPath()
-	if err != nil {
-		return AppSettings{}, err
-	}
-	data, err := os.ReadFile(legacyPath)
-	if err != nil {
-		return AppSettings{}, fmt.Errorf("读取旧版配置失败：%w", err)
-	}
-	migrated, err := migrateLegacySettings(data)
-	if err != nil {
-		return AppSettings{}, err
-	}
-	// Network migration must not opt a user back into AI.
-	migrated.AIEnabled = s.settings.AIEnabled
-	backup := ""
-	if current, readErr := os.ReadFile(s.path); readErr == nil {
-		backup = filepath.Join(settingsDirectory(), "settings.before-legacy-migration.json")
-		if writeErr := os.WriteFile(backup, current, 0o600); writeErr != nil {
-			return AppSettings{}, fmt.Errorf("备份新版配置失败：%w", writeErr)
-		}
-		s.migration.BackupPath = backup
-	}
-	if err := s.commitLocked(migrated); err != nil {
-		// Applied stays false, so RollbackLegacyMigration would refuse this
-		// backup. Remove it instead of leaving an orphan, but never touch a
-		// backup that belongs to an earlier migration that did apply.
-		if backup != "" && !s.migration.Applied {
-			_ = os.Remove(backup)
-			s.migration.BackupPath = ""
-		}
-		return AppSettings{}, err
-	}
-	s.migration.LegacyFound = true
-	s.migration.Applied = true
-	s.migration.LegacyPath = legacyPath
-	s.migration.Message = "旧版网络配置与分流规则已迁移；界面偏好按设计恢复默认，原文件保持不变"
-	return cloneSettings(s.settings), nil
-}
-
-func (s *SettingsService) RollbackLegacyMigration() (AppSettings, error) {
-	s.aiExecution.Lock()
-	defer s.aiExecution.Unlock()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.migration.Applied {
-		return AppSettings{}, errors.New("当前没有可回滚的旧配置迁移")
-	}
-	var restored AppSettings
-	if s.migration.BackupPath != "" {
-		data, err := os.ReadFile(s.migration.BackupPath)
-		if err != nil {
-			return AppSettings{}, fmt.Errorf("读取迁移前备份失败：%w", err)
-		}
-		if err := json.Unmarshal(data, &restored); err != nil {
-			return AppSettings{}, fmt.Errorf("迁移前备份格式无效：%w", err)
-		}
-		var storedFields map[string]json.RawMessage
-		if err := json.Unmarshal(data, &storedFields); err != nil {
-			return AppSettings{}, fmt.Errorf("迁移前备份格式无效：%w", err)
-		}
-		if _, exists := storedFields["system_proxy_takeover"]; !exists {
-			restored.SystemProxyTakeover = DefaultSettings().SystemProxyTakeover
-		}
-		if _, exists := storedFields["hide_virtual_adapters"]; !exists {
-			restored.HideVirtualAdapters = true
-		}
-		if restored.DNSEgressMode == "" {
-			restored.DNSEgressMode = DNSEgressAuto
-		}
-		if mode, modeErr := normalizeDNSMode(restored.DNSMode); modeErr == nil {
-			restored.DNSMode = mode
-		} else {
-			restored.DNSMode = DefaultSettings().DNSMode
-		}
-		if _, exists := storedFields["dns_domain_rules"]; !exists {
-			restored.DNSDomainRules = []DNSDomainRule{}
-		}
-	} else {
-		restored = DefaultSettings()
-	}
-	restored.AIEnabled = s.settings.AIEnabled
-	if err := s.commitLocked(restored); err != nil {
-		return AppSettings{}, err
-	}
-	s.migration.Applied = false
-	s.migration.Message = "已回滚迁移结果；旧版配置文件未删除"
-	return cloneSettings(s.settings), nil
 }
 
 // Update is the legacy full-replacement interface. Interactive preference
@@ -623,26 +513,6 @@ func (s *SettingsService) reload() error {
 	defer s.mu.Unlock()
 	data, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
-		legacyPath, pathErr := legacyConfigPath()
-		if pathErr != nil {
-			return nil
-		}
-		legacyData, legacyErr := os.ReadFile(legacyPath)
-		if legacyErr != nil {
-			return nil
-		}
-		migrated, migrationErr := migrateLegacySettings(legacyData)
-		if migrationErr != nil {
-			s.loadErrorPath = legacyPath
-			return fmt.Errorf("旧配置迁移未完成，原文件未修改；可修复下述配置，或备份并重命名此旧文件后使用默认设置启动：%w", migrationErr)
-		}
-		if err := s.commitLocked(migrated); err != nil {
-			return err
-		}
-		s.migration = ConfigMigrationStatus{
-			LegacyFound: true, Applied: true, LegacyPath: legacyPath,
-			Message: "首次启动已迁移旧版网络配置与分流规则；界面偏好按设计恢复默认，原文件保持不变",
-		}
 		return nil
 	}
 	if err != nil {
@@ -749,79 +619,6 @@ func (s *SettingsService) reload() error {
 	s.settings = loaded
 	s.bumpRevision()
 	return nil
-}
-
-func (s *SettingsService) inspectLegacyConfig() {
-	legacyPath, err := legacyConfigPath()
-	if err != nil {
-		return
-	}
-	if info, statErr := os.Stat(legacyPath); statErr == nil && !info.IsDir() {
-		s.mu.Lock()
-		s.migration.LegacyFound = true
-		s.migration.LegacyPath = legacyPath
-		if s.migration.Message == "" {
-			s.migration.Message = "检测到旧版 LinkPilot 配置，可手动迁移"
-		}
-		s.mu.Unlock()
-	}
-}
-
-func legacyConfigPath() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".hypomux", "config.json"), nil
-}
-
-func migrateLegacySettings(data []byte) (AppSettings, error) {
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return AppSettings{}, fmt.Errorf("旧版配置格式无效：%w", err)
-	}
-	result := DefaultSettings()
-	decode := func(key string, target any) {
-		if payload := raw[key]; payload != nil {
-			_ = json.Unmarshal(payload, target)
-		}
-	}
-	decode("run_mode", &result.Mode)
-	decode("selected_adapters", &result.SelectedAdapterIDs)
-	decode("socks_port", &result.SOCKSPort)
-	decode("http_port", &result.HTTPPort)
-	decode("weighted_scheduler", &result.Weighted)
-	decode("wfp_strict_route", &result.StrictRoute)
-	decode("wfp_compatibility_state", &result.WFPCompatibility)
-	decode("force_tun_connectivity_bypass", &result.ForceTUNBypass)
-	decode("blocked_domain_bypass", &result.BlockedDomainBypass)
-	decode("blocked_domain_expiry", &result.BlockedDomainExpiry)
-	decode("dns_server", &result.DNSServer)
-	decode("doh_provider", &result.DNSPolicy)
-	decode("dns_mode", &result.DNSMode)
-	decode("dns_domain_rules", &result.DNSDomainRules)
-	if mode, modeErr := normalizeDNSMode(result.DNSMode); modeErr == nil {
-		result.DNSMode = mode
-	} else {
-		result.DNSMode = DefaultSettings().DNSMode
-	}
-	normalizedDNSRules, normalizeErr := normalizeDNSDomainRules(result.DNSDomainRules)
-	if normalizeErr != nil {
-		return AppSettings{}, fmt.Errorf("旧版配置校验失败：%w", normalizeErr)
-	}
-	result.DNSDomainRules = normalizedDNSRules
-	decode("nic_bandwidth_limits", &result.AdapterWeights)
-	if payload := raw["routing_rules"]; payload != nil {
-		rules, err := parseRoutingRulesJSON(payload)
-		if err != nil {
-			return AppSettings{}, fmt.Errorf("旧版分流规则迁移失败：%w", err)
-		}
-		result.RoutingRules = rules
-	}
-	if err := validateSettings(result); err != nil {
-		return AppSettings{}, fmt.Errorf("旧版配置校验失败：%w", err)
-	}
-	return result, nil
 }
 
 func (s *SettingsService) rememberedWFPCompatibilityFailure() (bool, string) {

@@ -65,9 +65,9 @@ Phase 2 在保持 Wails 入口、旧 React 前端、原有 Wails 安装器与 `e
 
 ### 4.2 CPUI 安装器（`desktop/build/cpui/installer.nsi`）
 
-- 独立 NSIS 脚本，`Unicode true`，复用 `${__FILEDIR__}\..\windows\nsis\` 下的 `version.nsh`、`install-directory.nsh`、`wails_tools.nsh`、图标以及共享安全脚本（`stop-core-for-upgrade.ps1`、`compare-install-directories.ps1`、`legacy-v22-recover.ps1`）。
+- 独立 NSIS 脚本，`Unicode true`，复用 `${__FILEDIR__}\..\windows\nsis\` 下的 `version.nsh`、`install-directory.nsh`、`wails_tools.nsh`、图标以及共享安全脚本（`stop-core-for-upgrade.ps1`、`compare-install-directories.ps1`）。
 - 编译期通过 `desktop/build/cpui/compute-payload-hashes.ps1 -StageDir "${LINKPILOT_CPUI_STAGE_DIR}" -OutFile ... -StageDir ...` 生成 `LINKPILOT_PAYLOAD_SHA256` 并传给提权 helper。
-- 安装流程顺序：暂存 helper → 打开向导时暂存并校验 payload → 判定安装目录变化 → `begin` 事务 → 关闭运行中的 LinkPilot → 停止/禁用升级前旧 `LinkPilotCore` 服务 → 恢复旧安装/旧 v2.2 网络/CPUI 旧安装的网络与引擎 → 停止 Core 进程 → `apply` 事务 → `commit` 事务 → 精确清理旧安装 → 移除旧 Wails 文件 → 恢复自启项。所有失败/中止路径经 `RollbackSetupTransaction`；中断恢复经 `RecoverInterruptedSetup`（`recover`）。
+- 安装流程顺序：暂存 helper → 打开向导时暂存并校验 payload → 判定安装目录变化 → `begin` 事务 → 关闭运行中的 LinkPilot → 停止/禁用升级前旧 `LinkPilotCore` 服务 → 恢复旧 LinkPilot/CPUI 安装的网络与引擎 → 停止 Core 进程 → `apply` 事务 → `commit` 事务 → 精确清理旧安装 → 移除旧 Wails 文件 → 恢复自启项。所有失败/中止路径经 `RollbackSetupTransaction`；中断恢复经 `RecoverInterruptedSetup`（`recover`）。
 - 不包含 WebView2 bootstrapper，不执行 `install-service` 或 `--core-service-self-test`（`engine/` 服务策略硬编码桌面可执行文件名 `linkpilot.exe`，无法在不修改 `engine/` 的前提下注册 `linkpilot-ui.exe`；CPUI 后端继续使用既有提权回退）；不再嵌入旧的 `wails.files`。
 - 卸载段：精确停止 `linkpilot-ui.exe`/`linkpilot-backend.exe`/旧 `linkpilot.exe` 进程，调用旧服务移除入口并按需停止/删除 `LinkPilotCore`，调用 `linkpilot-engine.exe recover`、`linkpilot-backend.exe --recover-network` 与旧 `linkpilot.exe --recover-network`，仅删除应用拥有的 `LinkPilot NAT Type Detection` 防火墙规则与旧 `\LinkPilotAutoStart` 计划任务，删除快捷方式/注册表项/精确拥有文件并仅在空目录时 `RMDir "$INSTDIR"`（无递归删除）。
 - 预留 `#!finalize`/`#!uninstfinalize` 的 `signtool` 注释钩子；本机未签名。

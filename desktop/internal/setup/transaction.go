@@ -1,5 +1,5 @@
 // Package setup owns the durable file transaction used by the Windows installer.
-// The UI and legacy migration code must not delete its journal or backups.
+// The UI and uninstallers must not delete its journal or backups.
 package setup
 
 import (

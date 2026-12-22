@@ -94,7 +94,6 @@
 | 设置 | 管理黑名单 | `settings_page.py:287-295` | 设置/管理页面 | Button | `BlockedDomainService.List` | Wired | 打开独立管理视图并读取真实持久化数据 |
 | 设置 | 开机自启 | `settings_page.py:299-312`、`autostart.py` | 设置 | Switch | `Platform.Autostart.*` | Wired | 当前普通权限架构使用 HKCU 启动项与 `--silent`，失败回滚 Toast；待登录实机验收 |
 | 设置 | 打开配置目录 | `settings_page.py:314-325` | 设置 | Button | `DesktopHost.OpenDirectory` | Wired | 读取真实配置路径并用 Explorer 打开已创建目录 |
-| 设置 | 旧配置迁移与回滚 | `utils/config_manager.py` | 设置 | Button、Dialog | `SettingsService.MigrateLegacy/RollbackLegacyMigration` | Wired | 兼容 v2.x 配置键，迁移前备份，新旧文件均不删除；单测通过，用户数据实机待验 |
 | 个性化 | 深/浅/系统 | `personalization_group.py:54-68` | 设置/外观 | TabList、FluentProvider | `Appearance.Theme` | Wired | 设置页即时应用并持久化；系统切换由 matchMedia 联动 |
 | 个性化 | 强调色 | `personalization_group.py:70-127` | 设置/外观 | 原生颜色输入、预设按钮 | `Appearance.Accent` | Implemented | 六种预设与自定义色即时生效并持久化；对比度全矩阵待验 |
 | 个性化 | Mica | `personalization_group.py:129-136` | 设置/外观 | Dropdown | `DesktopHost.SetWindowMaterial` | Wired | 发布界面仅保留 Mica 与纯色；旧版持久化的 Acrylic/Tabbed/Wallpaper 值自动归一为 Mica |
@@ -172,7 +171,7 @@
 | MTU | 当前 MTU、探测、取消、应用、恢复 | `mtu.current/detect/cancel/apply/restore` | Wired | UI 目标/网卡校验、确认与错误路径；真实探测/修改/恢复仅避免于本机破坏性实测，设备矩阵待实机复验 |
 | NAT | NAT 检测、STUN 服务器管理、防火墙放行 | `diagnostics.nat.*` | Wired | Go 服务/协议测试、UI 输入校验/服务器增删选/防火墙状态；真实 STUN/NAT 网络与防火墙提权矩阵待实机复验 |
 | AI | AI 配置、模型发现、会话、工具决定、MCP | `ai.config/saveConfig/models/snapshot/send/cancel/decide/clearHistory/testConnection/mcpStatus/enableMcp/disableMcp` | Wired | Go 服务/协议测试与 UI 配置/端口校验；真实模型提供方、AI 流式网络与 MCP 外部会话测试待实机复验 |
-| 设置 Settings | 设置常规/启动/网络/DNS/引擎/托盘、旧版迁移 | `settings.snapshot/update/setAutostart/setAutoStartEngine/migrateLegacy/rollbackLegacy`、`autostart.get`、`host.openDirectory` | Wired | 脏字段保存、校验器多组单测、真实 `settings.update` + `settings.changed` 已测；真实自启动写注册表/旧版迁移文件矩阵待实机复验 |
+| 设置 Settings | 设置常规/启动/网络/DNS/引擎/托盘 | `settings.snapshot/update/setAutostart/setAutoStartEngine`、`autostart.get`、`host.openDirectory` | Wired | 脏字段保存、校验器多组单测、真实 `settings.update` + `settings.changed` 已测；真实自启动写注册表矩阵待实机复验 |
 | 外观 Appearance | 外观预设、材质、强调色、本地壁纸 | `appearance.snapshot/update/importWallpaper` | Wired | 保留未知键、颜色/枚举/Data URL 校验与壁纸导入后端测试；CPUI 0.4.0 未实现原生 DWM Mica/全窗口壁纸合成，PNG 页内预览，JPEG/BMP/WebP 仅校验保存 |
 | 关于/更新 About | 版本信息、链接、更新检查/下载/安装、Live2D | `system.about`、`updater.check/download/launchInstaller/progress`、`host.openURL/openDirectory` | Wired | GFM 更新说明渲染、QR、产品元数据、更新进度/确认已实现；真实更新下载/安装器退出与 Live2D Option A 未验证，当前仅 Option C 明确标注回退 |
 

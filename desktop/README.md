@@ -28,7 +28,7 @@ LinkPilot/
 - `docs/migration/migration-plan.md`
 - `docs/rename-linkpilot.md`（产品重命名、旧数据/安装/服务清理、环境变量与更新渠道兼容边界）
 
-当前 Wails 与 CPUI 安装器、事务助手和设置服务均使用 LinkPilot 名称，并在覆盖安装/卸载时安全清理旧 HypoMux 服务、卸载项、自启动项与精确拥有的旧文件；旧用户数据只复制不删除。
+当前 Wails 与 CPUI 安装器、事务助手和设置服务均只管理 LinkPilot 自有名称、路径、服务、卸载项与自启动项；LinkPilot 与 HypoMux 是彼此独立的程序，LinkPilot 不会读取、迁移或清理 HypoMux 的任何进程、注册表项、文件或数据。
 
 ## 开发
 

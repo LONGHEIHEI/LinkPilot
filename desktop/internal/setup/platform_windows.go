@@ -21,21 +21,15 @@ import (
 )
 
 const serviceName = "LinkPilotCore"
-const legacyServiceName = "HypoMuxCore"
 const uninstallBase = `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\`
 const coreServicePolicyRegistryPath = `SOFTWARE\LinkPilot\CoreServicePolicy`
-const legacyCoreServicePolicyRegistryPath = `SOFTWARE\HypoMux\CoreServicePolicy`
 
-// uninstallNames contains the canonical LinkPilot uninstall entries plus the
-// legacy HypoMux entries and the shared Inno Setup key. Snapshot and rollback
-// validate exactly this set so recovery can restore either generation without
-// touching unrelated registry keys.
+// uninstallNames contains only the canonical LinkPilot uninstall entries.
+// Snapshot and rollback validate exactly this set so recovery can restore
+// LinkPilot registrations without touching unrelated or other-program keys.
 var uninstallNames = []string{
 	"LinkPilot",
 	"LinkPilotLinkPilot",
-	"HypoMux",
-	"HypoMuxHypoMux",
-	"{7637d353-b9c0-4145-bc81-7a474e534d07}_is1",
 }
 
 type registryBackup struct {
@@ -174,8 +168,7 @@ func secureDirectory(path string, machine, public bool) error {
 }
 func (p windowsPlatform) ValidateTarget(path string) error {
 	switch strings.ToLower(filepath.Base(path)) {
-	case "linkpilot.exe", "linkpilot-ui.exe", "linkpilot-backend.exe", "uninstall.exe", "linkpilot-engine.exe", "sing-box.exe", "wintun.dll", "libcronet.dll", "linkpilot.lnk",
-		"hypomux.exe", "hypomux-ui.exe", "hypomux-backend.exe", "hypomux-engine.exe", "hypomux.lnk":
+	case "linkpilot.exe", "linkpilot-ui.exe", "linkpilot-backend.exe", "uninstall.exe", "linkpilot-engine.exe", "sing-box.exe", "wintun.dll", "libcronet.dll", "linkpilot.lnk":
 	default:
 		return fmt.Errorf("unowned payload name: %s", path)
 	}
@@ -353,7 +346,7 @@ func (p windowsPlatform) Snapshot(root string) (json.RawMessage, error) {
 		keys = append(keys, uninstallBase+name)
 	}
 	if p.machine {
-		keys = append(keys, coreServicePolicyRegistryPath, legacyCoreServicePolicyRegistryPath)
+		keys = append(keys, coreServicePolicyRegistryPath)
 	}
 	for i, path := range keys {
 		b := registryBackup{Key: prefix + path, File: fmt.Sprintf("registry-%d.reg", i)}
@@ -438,7 +431,7 @@ func allowedRecoveryRegistryKey(key string, machine bool, uninstallEntryNames []
 			return true
 		}
 	}
-	if machine && (key == `HKLM\`+coreServicePolicyRegistryPath || key == `HKLM\`+legacyCoreServicePolicyRegistryPath) {
+	if machine && key == `HKLM\`+coreServicePolicyRegistryPath {
 		return true
 	}
 	return false

@@ -300,27 +300,28 @@ func TestAIDisableWaitsForNativeToolAndBlocksFurtherExecution(t *testing.T) {
 	}
 }
 
-func TestAINetworkMigrationDoesNotReenableAI(t *testing.T) {
+func TestAIEnabledPersistenceDoesNotMigrateHypoMuxData(t *testing.T) {
 	s := lifecycleAI(t)
 	profile := t.TempDir()
 	t.Setenv("USERPROFILE", profile)
+	t.Setenv("HOME", profile)
 	legacy := filepath.Join(profile, ".hypomux")
 	if err := os.MkdirAll(legacy, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(legacy, "config.json"), []byte(`{"run_mode":"tun"}`), 0600); err != nil {
+	legacyConfig := filepath.Join(legacy, "config.json")
+	if err := os.WriteFile(legacyConfig, []byte(`{"run_mode":"tun"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	setLifecycleAI(t, s, false)
-	if migrated, err := s.settings.MigrateLegacy(); err != nil || migrated.AIEnabled || !s.disabled {
-		t.Fatalf("migration changed opt-out: %+v %v", migrated, err)
+	if s.settings.Get().AIEnabled || !s.disabled {
+		t.Fatal("disabling AI did not take effect")
 	}
-	setLifecycleAI(t, s, true)
-	if _, err := s.settings.MigrateLegacy(); err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(filepath.Join(legacy, "legacy-data-migration.json")); !os.IsNotExist(err) {
+		t.Fatalf("LinkPilot wrote migration state into HypoMux data: %v", err)
 	}
-	setLifecycleAI(t, s, false)
-	if restored, err := s.settings.RollbackLegacyMigration(); err != nil || restored.AIEnabled || !s.disabled {
-		t.Fatalf("rollback changed opt-out: %+v %v", restored, err)
+	after, err := os.ReadFile(legacyConfig)
+	if err != nil || string(after) != `{"run_mode":"tun"}` {
+		t.Fatal("LinkPilot modified HypoMux config")
 	}
 }

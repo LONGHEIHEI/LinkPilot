@@ -7,13 +7,14 @@ import (
 	"testing"
 )
 
-func TestLegacyAutostartTaskCleanupCoversLegacyAndCanonicalTasks(t *testing.T) {
-	for _, want := range []string{`\LinkPilotAutoStart`, `\HypoMuxAutoStart`} {
-		if !slices.Contains(legacyAutostartTaskNames, want) {
-			t.Fatalf("legacy autostart task list %q is missing %q", legacyAutostartTaskNames, want)
-		}
+func TestAutostartTaskCleanupCoversOnlyCanonicalTask(t *testing.T) {
+	if !slices.Contains(autostartTaskNames, `\LinkPilotAutoStart`) {
+		t.Fatalf("autostart task list %q is missing LinkPilot task", autostartTaskNames)
 	}
-	if len(legacyAutostartTaskNames) != 2 {
-		t.Fatalf("unexpected legacy autostart task count: %q", legacyAutostartTaskNames)
+	if slices.Contains(autostartTaskNames, `\HypoMuxAutoStart`) {
+		t.Fatalf("autostart task list %q must not include HypoMux", autostartTaskNames)
+	}
+	if len(autostartTaskNames) != 1 {
+		t.Fatalf("unexpected autostart task count: %q", autostartTaskNames)
 	}
 }

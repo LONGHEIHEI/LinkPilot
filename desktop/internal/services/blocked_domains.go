@@ -262,12 +262,6 @@ func (s *BlockedDomainService) load() error {
 	defer s.mu.Unlock()
 	data, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
-		legacy, legacyErr := legacyBlockedDomainsPath()
-		if legacyErr == nil {
-			data, err = os.ReadFile(legacy)
-		}
-	}
-	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
@@ -377,12 +371,4 @@ func blockedDomainMapsEqual(left map[string]map[string]float64, right map[string
 		}
 	}
 	return true
-}
-
-func legacyBlockedDomainsPath() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".hypomux", "blocked_domains.json"), nil
 }

@@ -205,25 +205,12 @@ impl Default for AppSettings {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(default)]
-pub struct ConfigMigrationStatus {
-    pub legacy_found: bool,
-    pub applied: bool,
-    pub legacy_path: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub backup_path: Option<String>,
-    pub message: String,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SettingsSnapshot {
     #[serde(default)]
     pub config_path: String,
     #[serde(default)]
     pub settings: AppSettings,
-    #[serde(default)]
-    pub migration: ConfigMigrationStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub startup_error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -376,8 +363,6 @@ pub const PHASE1_METHODS: &[&str] = &[
     "settings.update",
     "settings.setAutostart",
     "settings.setAutoStartEngine",
-    "settings.migrateLegacy",
-    "settings.rollbackLegacy",
     "autostart.get",
     "autostart.set",
     "engine.start",

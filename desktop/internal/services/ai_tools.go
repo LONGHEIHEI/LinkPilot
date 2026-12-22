@@ -511,7 +511,7 @@ func aiManualFeatures() map[string]string {
 		"blocked_domains":             "工具箱的阻断域名列表：查看、移除和清空仍需界面操作",
 		"settings":                    "系统设置页：代理端口、开机启动、自动聚合、语言及其他设置仍需界面操作",
 		"appearance":                  "系统设置页：主题、材质、适中动画等外观偏好仍需界面操作",
-		"updates_migration":           "更新下载与安装、旧配置迁移及回滚仍需界面操作",
+		"updates":                     "更新下载与安装仍需界面操作",
 		"exports":                     "日志导出和打开日志目录仍需界面操作；脱敏诊断摘要已支持",
 		"hotspot_credentials":         "工具箱：热点名称、频段、密码需用户配置；可使用已保存配置启停",
 		"steam_reset":                 "工具箱：Steam 优选缓存重置仍需界面操作；状态查询及开关已支持",
