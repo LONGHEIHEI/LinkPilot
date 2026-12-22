@@ -71,6 +71,7 @@ impl UiApp {
             engine_err: None,
             engine_unavailable: false,
             scheduling_strategy_draft: None,
+            engine_start_mode_draft: None,
             adapters: Vec::new(),
             adapters_err: None,
             connections_ui: ConnectionsUi::default(),
@@ -185,6 +186,7 @@ impl UiApp {
         self.engine_err = None;
         self.engine_unavailable = false;
         self.scheduling_strategy_draft = None;
+        self.engine_start_mode_draft = None;
         self.adapters.clear();
         self.adapters_err = None;
         self.connections_ui = ConnectionsUi::default();

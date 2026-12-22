@@ -43,6 +43,21 @@ pub(crate) fn overview_strategy_index(strategy: &str) -> usize {
         .unwrap_or(0)
 }
 
+/// Resolves the Overview engine start mode from an optional local draft,
+/// falling back to the persisted value and finally to TUN when either value
+/// is not one of the engine-supported start modes.
+pub(crate) fn overview_start_mode_selection(mode: &str, draft: Option<&str>) -> &'static str {
+    let known = |value: &str| matches!(value, "tun" | "proxy");
+    if let Some(draft) = draft.filter(|value| known(value)) {
+        return if draft == "proxy" { "proxy" } else { "tun" };
+    }
+    if mode == "proxy" {
+        "proxy"
+    } else {
+        "tun"
+    }
+}
+
 /// Maps an Overview engine phase to its display tone and label. Internal or
 /// missing phases become a localized unavailable state instead of exposing the
 /// raw backend token; genuine phases keep their existing wording and tones.
@@ -116,27 +131,25 @@ fn overview_speed_strip(ui: &mut Ui<'_>, lang: Lang, speed: &OverviewSpeedDispla
     let t = ui.theme();
     let (down_color, up_color) = overview_speed_colors(&t, speed.available);
     ui.row()
-        .w_fill()
         .items_end()
-        .gap(20)
+        .justify_end()
+        .gap(28)
         .flex_wrap()
         .children(|ui| {
-            ui.row().items_end().gap(28).flex_wrap().children(|ui| {
-                overview_speed_metric(
-                    ui,
-                    IconName::ArrowDown,
-                    tr(lang, "下行", "Down"),
-                    &speed.download,
-                    down_color,
-                );
-                overview_speed_metric(
-                    ui,
-                    IconName::ArrowUp,
-                    tr(lang, "上行", "Up"),
-                    &speed.upload,
-                    up_color,
-                );
-            });
+            overview_speed_metric(
+                ui,
+                IconName::ArrowDown,
+                tr(lang, "下行", "Down"),
+                &speed.download,
+                down_color,
+            );
+            overview_speed_metric(
+                ui,
+                IconName::ArrowUp,
+                tr(lang, "上行", "Up"),
+                &speed.upload,
+                up_color,
+            );
         });
 }
 
@@ -243,7 +256,7 @@ impl UiApp {
             .unwrap_or_else(|| "round-robin".into());
         let speed = overview_speed_display(self.engine.as_ref());
 
-        // Hero surface: engine summary, actions and live speed.
+        // Hero surface: engine controls on the left, live speed on the right.
         group_surface_with(
             ui,
             |style| style.p(OVERVIEW_HERO_PADDING).gap(OVERVIEW_HERO_GAP),
@@ -252,10 +265,11 @@ impl UiApp {
                     .w_fill()
                     .items_center()
                     .justify_between()
-                    .gap(12)
+                    .gap(24)
                     .flex_wrap()
                     .children(|ui| {
-                        ui.column().gap(4).children(|ui| {
+                        // Left column: start-mode tags above the engine buttons.
+                        ui.column().gap(10).children(|ui| {
                             if let Some(engine) = &self.engine {
                                 ui.row().gap(10).items_center().flex_wrap().children(|ui| {
                                     status_text(
@@ -283,90 +297,95 @@ impl UiApp {
                                     }
                                 });
                             }
-                        });
-                        let engine_busy = self.engine_busy;
-                        let busy = engine_busy.is_some();
-                        let restart_available =
-                            matches!(phase.as_str(), "running" | "degraded") && !busy;
-                        let mut start_mode = if mode == "proxy" {
-                            "proxy".to_string()
-                        } else {
-                            "tun".to_string()
-                        };
-                        ui.row().gap(8).items_center().flex_wrap().children(|ui| {
-                            ui.row().items_center().gap(8).children(|ui| {
-                                field_label(ui, tr(lang, "启动模式", "Start mode"));
-                                let options = [
-                                    (
-                                        "tun".to_string(),
-                                        tr(lang, "TUN 模式", "TUN mode").to_string(),
-                                    ),
-                                    (
-                                        "proxy".to_string(),
-                                        tr(lang, "系统代理", "System Proxy").to_string(),
-                                    ),
-                                ];
-                                let _ = ui.select(&mut start_mode, &options).w(160);
+                            let engine_busy = self.engine_busy;
+                            let busy = engine_busy.is_some();
+                            let restart_available =
+                                matches!(phase.as_str(), "running" | "degraded") && !busy;
+                            let mut start_mode = overview_start_mode_selection(
+                                &mode,
+                                self.engine_start_mode_draft.as_deref(),
+                            );
+                            ui.row().items_center().gap(8).flex_wrap().children(|ui| {
+                                let mode_label = tr(lang, "启动模式", "Start mode");
+                                field_label(ui, mode_label);
+                                let mode_changed = ui
+                                    .segmented(&mut start_mode)
+                                    .aria_label(mode_label)
+                                    .children(|group| {
+                                        group.item("tun", tr(lang, "TUN 模式", "TUN mode"));
+                                        group.item("proxy", tr(lang, "系统代理", "System Proxy"));
+                                    });
+                                if mode_changed {
+                                    self.engine_start_mode_draft = Some(start_mode.to_string());
+                                }
                             });
-                            let start_label = tr(lang, "启动引擎", "Start engine");
-                            if ui
-                                .button(start_label)
-                                .primary()
-                                .icon(IconName::Play)
-                                .icon_only()
-                                .tooltip(start_label)
-                                .aria_label(start_label)
-                                .loading(engine_busy == Some(EngineBusy::Start))
-                                .disabled(busy)
-                                .clicked()
-                            {
-                                self.start_op(OpTag::EngineStart {
-                                    mode: Some(start_mode.clone()),
-                                });
-                            }
-                            let stop_label = tr(lang, "停止引擎", "Stop engine");
-                            let stop_clicked = if phase != "running" || busy {
-                                ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                                    ui.button(stop_label)
-                                        .primary()
-                                        .icon(IconName::Stop)
-                                        .icon_only()
-                                        .tooltip(stop_label)
-                                        .aria_label(stop_label)
-                                        .loading(engine_busy == Some(EngineBusy::Stop))
-                                        .disabled(true)
-                                        .clicked()
-                                })
-                            } else {
-                                ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
-                                    ui.button(stop_label)
-                                        .danger()
-                                        .icon(IconName::Stop)
-                                        .icon_only()
-                                        .tooltip(stop_label)
-                                        .aria_label(stop_label)
-                                        .clicked()
-                                })
-                            };
-                            if stop_clicked {
-                                ui.open_dialog("confirm-engine-stop");
-                            }
-                            let restart_label = tr(lang, "重启引擎", "Restart engine");
-                            if ui
-                                .button(restart_label)
-                                .icon(IconName::RotateCcw)
-                                .icon_only()
-                                .tooltip(restart_label)
-                                .aria_label(restart_label)
-                                .loading(engine_busy == Some(EngineBusy::Restart))
-                                .disabled(!restart_available)
-                                .clicked()
-                            {
-                                self.start_op(OpTag::EngineRestart);
-                            }
+                            // CPUI icon-only buttons lock their width to the control height, so
+                            // empty visible text plus a fixed width keeps these compact icon
+                            // buttons slightly wider while aria_label keeps their names.
+                            ui.row().gap(8).items_center().flex_wrap().children(|ui| {
+                                let start_label = tr(lang, "启动引擎", "Start engine");
+                                if ui
+                                    .button("")
+                                    .w(OVERVIEW_ENGINE_BUTTON_WIDTH)
+                                    .primary()
+                                    .icon(IconName::Play)
+                                    .tooltip(start_label)
+                                    .aria_label(start_label)
+                                    .loading(engine_busy == Some(EngineBusy::Start))
+                                    .disabled(busy)
+                                    .clicked()
+                                {
+                                    self.start_op(OpTag::EngineStart {
+                                        mode: Some(start_mode.to_string()),
+                                    });
+                                }
+                                let stop_label = tr(lang, "停止引擎", "Stop engine");
+                                let stop_clicked = if phase != "running" || busy {
+                                    ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                                        ui.button("")
+                                            .w(OVERVIEW_ENGINE_BUTTON_WIDTH)
+                                            .primary()
+                                            .icon(IconName::Stop)
+                                            .tooltip(stop_label)
+                                            .aria_label(stop_label)
+                                            .loading(engine_busy == Some(EngineBusy::Stop))
+                                            .disabled(true)
+                                            .clicked()
+                                    })
+                                } else {
+                                    ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
+                                        ui.button("")
+                                            .w(OVERVIEW_ENGINE_BUTTON_WIDTH)
+                                            .danger()
+                                            .icon(IconName::Stop)
+                                            .tooltip(stop_label)
+                                            .aria_label(stop_label)
+                                            .clicked()
+                                    })
+                                };
+                                if stop_clicked {
+                                    ui.open_dialog("confirm-engine-stop");
+                                }
+                                let restart_label = tr(lang, "重启引擎", "Restart engine");
+                                if ui
+                                    .button("")
+                                    .w(OVERVIEW_ENGINE_BUTTON_WIDTH)
+                                    .icon(IconName::RotateCcw)
+                                    .tooltip(restart_label)
+                                    .aria_label(restart_label)
+                                    .loading(engine_busy == Some(EngineBusy::Restart))
+                                    .disabled(!restart_available)
+                                    .clicked()
+                                {
+                                    self.start_op(OpTag::EngineRestart);
+                                }
+                            });
+                        });
+                        // Right column: live speed aligned to the right edge.
+                        ui.column().items_end().children(|ui| {
+                            overview_speed_strip(ui, lang, &speed);
                         });
                     });
-                overview_speed_strip(ui, lang, &speed);
                 if let Some(engine) = self.engine.clone() {
                     ui.row()
                         .w_fill()
