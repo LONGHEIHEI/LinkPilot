@@ -503,6 +503,29 @@ fn dns_domain_rules_round_trip_against_mock() {
 }
 
 #[test]
+fn dns_records_and_clear_round_trip_against_mock() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    client.handshake();
+    let snapshot = client.dns_records().expect("dns.records");
+    assert_eq!(snapshot.phase, "running");
+    assert_eq!(snapshot.mode, "rule");
+    assert_eq!(snapshot.records.len(), 1);
+    let record = &snapshot.records[0];
+    assert_eq!(record.domain, "example.com");
+    assert_eq!(record.record_type, "A");
+    assert_eq!(record.addresses, vec!["203.0.113.7".to_string()]);
+    assert_eq!(record.transport, "doh");
+    assert_eq!(record.provider, "AliDNS DoH");
+    assert_eq!(record.server, "dns.alidns.com@223.5.5.5:443");
+    assert!(!record.cached);
+    assert!(record.success);
+    assert!(record.duration_ms > 0.0);
+    let cleared = client.dns_clear_records().expect("dns.clearRecords");
+    assert_eq!(cleared.cleared_records, 1);
+    client.shutdown();
+}
+
+#[test]
 fn dns_clear_cache_returns_mock_result() {
     let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
     let result = client.dns_clear_cache().expect("dns.clearCache");

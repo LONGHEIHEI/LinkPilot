@@ -32,6 +32,8 @@ const (
 	MethodDNSResolve             = "dns.resolve"
 	MethodDNSStatus              = "dns.status"
 	MethodDNSClearCache          = "dns.clearCache"
+	MethodDNSRecords             = "dns.records"
+	MethodDNSClearRecords        = "dns.clearRecords"
 	MethodDNSDoHRelay            = "dns.dohRelay"
 	MethodHealthCheck            = "health.check"
 	MethodDiagnosticRun          = "diagnostic.run"
@@ -62,6 +64,8 @@ var capabilities = []string{
 	MethodDNSResolve,
 	MethodDNSStatus,
 	MethodDNSClearCache,
+	MethodDNSRecords,
+	MethodDNSClearRecords,
 	MethodDNSDoHRelay,
 	MethodHealthCheck,
 	MethodDiagnosticRun,
@@ -317,6 +321,14 @@ type DNSDoHRelayResult struct {
 
 type DNSClearCacheResult struct {
 	ClearedEntries int `json:"cleared_entries"`
+}
+
+type DNSRecordsResult struct {
+	Records []dns.Record `json:"records"`
+}
+
+type DNSClearRecordsResult struct {
+	ClearedRecords int `json:"cleared_records"`
 }
 
 type ShutdownResult struct {

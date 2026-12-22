@@ -11,7 +11,7 @@ use std::path::Path;
 
 use cpui::{IconName, Tone, Ui};
 use linkpilot_ipc::{
-    validate_directory_path, validate_path, validate_url, AppSettings, DnsDomainRule,
+    validate_directory_path, validate_path, validate_url, AppSettings, DNSRecord, DnsDomainRule,
     SettingsSnapshot,
 };
 use serde_json::{json, Value};
@@ -19,9 +19,9 @@ use serde_json::{json, Value};
 use crate::appearance::AppearanceVisual;
 use crate::design::{
     about_qr_text_width, action_row_end, appearance_material_columns, appearance_preview_card,
-    button_group, danger_button_theme, disabled_button_theme, excerpt, group_surface,
+    button_group, danger_button_theme, disabled_button_theme, empty_state, excerpt, group_surface,
     group_surface_with, info_tip, meta_pair, notice, notice_auto, notice_with_detail,
-    page_header_with, section_header, settings_switch_columns, status_text, ABOUT_QR_GAP,
+    page_header_with, section_header, settings_switch_columns, status_text, tag, ABOUT_QR_GAP,
     ABOUT_QR_SIZE, SUMMARY_MAX_CHARS,
 };
 use crate::dwm::WindowMaterial;
@@ -1088,53 +1088,43 @@ impl UiApp {
             .map(|snapshot| self.settings_texts_dirty(snapshot))
             .unwrap_or(false);
         let mut header_actions: Vec<SettingsAction> = Vec::new();
-        page_header_with(
-            ui,
-            lang,
-            page,
-            tr(
-                lang,
-                "偏好、外观与网络",
-                "Preferences, appearance and network",
-            ),
-            |ui| {
-                button_group(ui, |ui| {
-                    if ui
-                        .button(tr(lang, "保存设置", "Save settings"))
-                        .primary()
-                        .icon(IconName::Save)
-                        .clicked()
-                    {
-                        header_actions.push(SettingsAction::Save);
-                    }
-                    if ui
-                        .button(tr(lang, "重新加载", "Reload"))
+        page_header_with(ui, lang, page, |ui| {
+            button_group(ui, |ui| {
+                if ui
+                    .button(tr(lang, "保存设置", "Save settings"))
+                    .primary()
+                    .icon(IconName::Save)
+                    .clicked()
+                {
+                    header_actions.push(SettingsAction::Save);
+                }
+                if ui
+                    .button(tr(lang, "重新加载", "Reload"))
+                    .ghost()
+                    .icon(IconName::Refresh)
+                    .clicked()
+                {
+                    header_actions.push(SettingsAction::Reload);
+                }
+                let discard_clicked = if header_dirty {
+                    ui.button(tr(lang, "放弃更改", "Discard changes"))
                         .ghost()
-                        .icon(IconName::Refresh)
+                        .icon(IconName::RotateCcw)
                         .clicked()
-                    {
-                        header_actions.push(SettingsAction::Reload);
-                    }
-                    let discard_clicked = if header_dirty {
+                } else {
+                    ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
                         ui.button(tr(lang, "放弃更改", "Discard changes"))
                             .ghost()
                             .icon(IconName::RotateCcw)
+                            .disabled(true)
                             .clicked()
-                    } else {
-                        ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                            ui.button(tr(lang, "放弃更改", "Discard changes"))
-                                .ghost()
-                                .icon(IconName::RotateCcw)
-                                .disabled(true)
-                                .clicked()
-                        })
-                    };
-                    if discard_clicked {
-                        ui.open_dialog("confirm-settings-discard");
-                    }
-                });
-            },
-        );
+                    })
+                };
+                if discard_clicked {
+                    ui.open_dialog("confirm-settings-discard");
+                }
+            });
+        });
         let Some(snapshot) = self.settings.clone() else {
             if let Some(error) = self.settings_err.clone() {
                 alert_error(ui, lang, "设置读取失败", "Settings failed to load", &error);
@@ -1249,15 +1239,7 @@ impl UiApp {
         let mut channel_changed = false;
         let language_options = select_options(&LANGUAGE_OPTIONS, lang);
         let channel_options = select_options(&UPDATE_CHANNEL_OPTIONS, lang);
-        section_header(
-            ui,
-            tr(lang, "通用", "General"),
-            Some(tr(
-                lang,
-                "语言、更新与默认出口",
-                "Language, updates and default outbound",
-            )),
-        );
+        section_header(ui, tr(lang, "通用", "General"));
         group_surface(ui, |ui| {
             ui.grid_cols(3).w_fill().gap(10).children(|ui| {
                 ui.column().gap(4).children(|ui| {
@@ -1343,15 +1325,7 @@ impl UiApp {
         let mut auto_connect_wifi = draft.auto_connect_wifi;
         let mut autostart_toggle = autostart_configured;
         let mut engine_toggle = auto_start_engine;
-        section_header(
-            ui,
-            tr(lang, "启动", "Startup"),
-            Some(tr(
-                lang,
-                "登录自启、托盘与关闭行为",
-                "Sign-in autostart, tray and close behavior",
-            )),
-        );
+        section_header(ui, tr(lang, "启动", "Startup"));
         group_surface(ui, |ui| {
             if let Some(error) = autostart_err.clone() {
                 alert_error(ui, lang, "启动项读取失败", "Startup status failed", &error);
@@ -1458,15 +1432,7 @@ impl UiApp {
         let mut blocked_domain_bypass = draft.blocked_domain_bypass;
         let mut blocked_domain_expiry = draft.blocked_domain_expiry;
         let tun_options = select_options(&TUN_STACK_OPTIONS, lang);
-        section_header(
-            ui,
-            tr(lang, "网络", "Network"),
-            Some(tr(
-                lang,
-                "本地代理端口与 TUN 协议栈",
-                "Local proxy ports and TUN stack",
-            )),
-        );
+        section_header(ui, tr(lang, "网络", "Network"));
         group_surface(ui, |ui| {
             ui.grid_cols(3).w_fill().gap(10).children(|ui| {
                 ui.column().gap(4).children(|ui| {
@@ -1538,9 +1504,6 @@ impl UiApp {
                         )
                         .changed();
                 });
-            ui.text(tr(lang, "保存后生效。", "Applies after saving."))
-                .text_sm()
-                .muted();
         });
         draft.socks_port = socks_text.trim().parse().unwrap_or(draft.socks_port);
         draft.http_port = http_text.trim().parse().unwrap_or(draft.http_port);
@@ -1620,6 +1583,97 @@ enum DnsAction {
     Reload,
     Discard,
     ClearDnsCache,
+    RefreshRecords,
+    ClearRecords,
+}
+
+fn dns_record_row(ui: &mut Ui<'_>, lang: Lang, record: &DNSRecord) {
+    let t = ui.theme();
+    let time = format_dns_record_time(&record.timestamp, lang);
+    let record_type = if record.record_type.trim().is_empty() {
+        "—".to_string()
+    } else {
+        record.record_type.trim().to_string()
+    };
+    let domain = if record.domain.trim().is_empty() {
+        tr(lang, "未知域名", "Unknown domain").to_string()
+    } else {
+        record.domain.trim().to_string()
+    };
+    let mut secondary_parts: Vec<String> = Vec::new();
+    if !record.policy.trim().is_empty() {
+        secondary_parts.push(record.policy.trim().to_string());
+    }
+    if !record.adapter.trim().is_empty() {
+        secondary_parts.push(record.adapter.trim().to_string());
+    }
+    let secondary = if secondary_parts.is_empty() {
+        "—".to_string()
+    } else {
+        secondary_parts.join(" · ")
+    };
+    let ips = dns_record_ips(record);
+    let source_primary = dns_record_source_primary(record);
+    let source_secondary = dns_record_source_secondary(record);
+    let latency = format_dns_latency(record.duration_ms);
+    let status = dns_record_status_label(lang, record);
+    let details = format_dns_record_details(lang, record);
+    let error = record.error.trim().to_string();
+    let ip_secondary = if !record.success && !error.is_empty() {
+        error.clone()
+    } else if record.cached {
+        tr(lang, "复用缓存", "Served from cache").to_string()
+    } else {
+        tr(lang, "实时解析", "Fresh lookup").to_string()
+    };
+    let (_, response) = ui
+        .row()
+        .w_fill()
+        .items_center()
+        .gap(10)
+        .px(8)
+        .py(7)
+        .rounded(8.0)
+        .hover(move |style| style.bg(t.muted.alpha(0.55)))
+        .children_with_response(|ui| {
+            ui.column().w(86.0).gap(1).children(|ui| {
+                ui.text(time).text_sm().font_medium().tabular_nums(true);
+                ui.text(record_type).text_sm().muted();
+            });
+            ui.column().w_fill().gap(1).children(|ui| {
+                ui.text(domain).font_semibold().truncate();
+                ui.text(secondary).text_sm().muted().truncate();
+            });
+            ui.column().w_fill().gap(1).children(|ui| {
+                if record.success {
+                    ui.text(ips).text_sm().font_medium().truncate();
+                } else {
+                    ui.text(ips).text_sm().muted().truncate();
+                }
+                if !record.success && !error.is_empty() {
+                    ui.text(ip_secondary.clone())
+                        .text_sm()
+                        .text_color(t.danger)
+                        .truncate();
+                } else {
+                    ui.text(ip_secondary.clone()).text_sm().muted().truncate();
+                }
+            });
+            ui.column().w(240.0).gap(1).children(|ui| {
+                ui.text(source_primary).font_medium().truncate();
+                ui.text(source_secondary).text_sm().muted().truncate();
+            });
+            ui.column().w(110.0).gap(1).children(|ui| {
+                ui.text(latency).font_medium().tabular_nums(true);
+                let color = if record.success {
+                    t.muted_foreground
+                } else {
+                    t.danger
+                };
+                ui.text(status).text_sm().text_color(color);
+            });
+        });
+    ui.tooltip(&response, details);
 }
 
 impl UiApp {
@@ -1632,51 +1686,41 @@ impl UiApp {
             .map(|snapshot| self.settings_texts_dirty(snapshot))
             .unwrap_or(false);
         let mut header_actions: Vec<DnsAction> = Vec::new();
-        page_header_with(
-            ui,
-            lang,
-            page,
-            tr(
-                lang,
-                "解析策略、上游服务器、域名规则与缓存",
-                "Resolution policy, upstream servers, domain rules and cache",
-            ),
-            |ui| {
-                if ui
-                    .button(tr(lang, "保存设置", "Save settings"))
-                    .primary()
-                    .icon(IconName::Save)
-                    .clicked()
-                {
-                    header_actions.push(DnsAction::Save);
-                }
-                if ui
-                    .button(tr(lang, "重新加载", "Reload"))
+        page_header_with(ui, lang, page, |ui| {
+            if ui
+                .button(tr(lang, "保存设置", "Save settings"))
+                .primary()
+                .icon(IconName::Save)
+                .clicked()
+            {
+                header_actions.push(DnsAction::Save);
+            }
+            if ui
+                .button(tr(lang, "重新加载", "Reload"))
+                .ghost()
+                .icon(IconName::Refresh)
+                .clicked()
+            {
+                header_actions.push(DnsAction::Reload);
+            }
+            let discard_clicked = if header_dirty {
+                ui.button(tr(lang, "放弃更改", "Discard changes"))
                     .ghost()
-                    .icon(IconName::Refresh)
+                    .icon(IconName::RotateCcw)
                     .clicked()
-                {
-                    header_actions.push(DnsAction::Reload);
-                }
-                let discard_clicked = if header_dirty {
+            } else {
+                ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
                     ui.button(tr(lang, "放弃更改", "Discard changes"))
                         .ghost()
                         .icon(IconName::RotateCcw)
+                        .disabled(true)
                         .clicked()
-                } else {
-                    ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                        ui.button(tr(lang, "放弃更改", "Discard changes"))
-                            .ghost()
-                            .icon(IconName::RotateCcw)
-                            .disabled(true)
-                            .clicked()
-                    })
-                };
-                if discard_clicked {
-                    ui.open_dialog("confirm-settings-discard");
-                }
-            },
-        );
+                })
+            };
+            if discard_clicked {
+                ui.open_dialog("confirm-settings-discard");
+            }
+        });
         let Some(snapshot) = self.settings.clone() else {
             if let Some(error) = self.settings_err.clone() {
                 alert_error(
@@ -1739,19 +1783,18 @@ impl UiApp {
         let cache_busy = self.dns_cache_busy;
         let cache_result = self.dns_cache_result.clone();
         let cache_err = self.dns_cache_err.clone();
+        let records_snapshot = self.dns_records_ui.snapshot.clone();
+        let records_has_snapshot = self.dns_records_ui.has_snapshot;
+        let records_loading = self.dns_records_ui.loading;
+        let records_refreshing = self.dns_records_ui.refreshing;
+        let records_clearing = self.dns_records_ui.clearing;
+        let records_load_error = self.dns_records_ui.load_error.clone();
+        let records_clear_error = self.dns_records_ui.clear_error.clone();
         let policy_options = select_options(&DNS_POLICY_OPTIONS, lang);
         let mode_options = select_options(&DNS_MODE_OPTIONS, lang);
         let egress_options = select_options(&DNS_EGRESS_OPTIONS, lang);
 
-        section_header(
-            ui,
-            tr(lang, "解析与上游", "Resolution & upstreams"),
-            Some(tr(
-                lang,
-                "代理 DNS 模式、解析策略、服务器与出口网卡",
-                "Proxy DNS mode, resolution policy, servers and egress adapter",
-            )),
-        );
+        section_header(ui, tr(lang, "解析与上游", "Resolution & upstreams"));
         group_surface(ui, |ui| {
             ui.row()
                 .w_fill()
@@ -1881,15 +1924,7 @@ impl UiApp {
                 });
         });
 
-        section_header(
-            ui,
-            tr(lang, "域名指定 DNS", "Domain-specific DNS"),
-            Some(tr(
-                lang,
-                "按域名或后缀覆盖解析服务器",
-                "Override upstream DNS per domain or suffix",
-            )),
-        );
+        section_header(ui, tr(lang, "域名指定 DNS", "Domain-specific DNS"));
         group_surface(ui, |ui| {
             ui.row()
                 .w_fill()
@@ -2021,15 +2056,7 @@ impl UiApp {
             }
         });
 
-        section_header(
-            ui,
-            tr(lang, "缓存管理", "Cache management"),
-            Some(tr(
-                lang,
-                "清理 Core 内存与持久缓存",
-                "Clear Core in-memory and persistent cache",
-            )),
-        );
+        section_header(ui, tr(lang, "缓存管理", "Cache management"));
         group_surface(ui, |ui| {
             ui.column().gap(4).w_fill().children(|ui| {
                 ui.row()
@@ -2079,6 +2106,182 @@ impl UiApp {
                     status_text(ui, Tone::Success, &text);
                 }
             });
+        });
+
+        section_header(ui, tr(lang, "解析记录", "DNS resolution history"));
+        group_surface(ui, |ui| {
+            let record_count = records_snapshot.records.len();
+            let count_label = match lang {
+                Lang::Zh => format!("{record_count} 条记录"),
+                Lang::En => format!(
+                    "{record_count} {}",
+                    if record_count == 1 {
+                        "record"
+                    } else {
+                        "records"
+                    }
+                ),
+            };
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(8)
+                .flex_wrap()
+                .children(|ui| {
+                    ui.text(tr(lang, "最近解析", "Recent lookups")).font_semibold();
+                    info_tip(
+                        ui,
+                        tr(lang, "解析记录说明", "Resolution history details"),
+                        tr(
+                            lang,
+                            "仅保留最近 300 条解析记录；缓存命中保留原始 DNS 来源。悬停任意记录可查看完整域名、服务器、路径、策略、网卡与错误详情。",
+                            "Keeps the latest 300 lookups; cache hits keep the original DNS source. Hover any row for the full domain, server, path, policy, adapter and error details.",
+                        ),
+                    );
+                    if records_has_snapshot {
+                        ui.text(count_label).text_sm().muted();
+                        if records_snapshot.phase != "running" {
+                            tag(
+                                ui,
+                                tr(lang, "引擎未运行", "Engine stopped"),
+                                Tone::Neutral,
+                            );
+                        }
+                    }
+                    ui.spacer();
+                    let refresh_clicked = if records_refreshing || records_clearing {
+                        ui.button(tr(lang, "刷新", "Refresh"))
+                            .ghost()
+                            .icon(IconName::Refresh)
+                            .loading(records_refreshing)
+                            .disabled(true)
+                            .clicked()
+                    } else {
+                        ui.button(tr(lang, "刷新", "Refresh"))
+                            .ghost()
+                            .icon(IconName::Refresh)
+                            .clicked()
+                    };
+                    if refresh_clicked {
+                        actions.push(DnsAction::RefreshRecords);
+                    }
+                    let clear_disabled = records_clearing || record_count == 0;
+                    let clear_clicked = if clear_disabled {
+                        ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                            ui.button(tr(lang, "清空记录", "Clear records"))
+                                .ghost()
+                                .icon(IconName::Trash)
+                                .loading(records_clearing)
+                                .disabled(true)
+                                .clicked()
+                        })
+                    } else {
+                        ui.button(tr(lang, "清空记录", "Clear records"))
+                            .ghost()
+                            .icon(IconName::Trash)
+                            .loading(records_clearing)
+                            .clicked()
+                    };
+                    if clear_clicked {
+                        actions.push(DnsAction::ClearRecords);
+                    }
+                });
+            if let Some(error) = records_clear_error.clone() {
+                alert_error(
+                    ui,
+                    lang,
+                    "清空解析记录失败",
+                    "Failed to clear DNS records",
+                    &error,
+                );
+            }
+            if !records_load_error.is_empty() {
+                if records_has_snapshot {
+                    notice(
+                        ui,
+                        Tone::Warning,
+                        Some(tr(
+                            lang,
+                            "无法刷新解析记录；下方保留最近一次成功结果。",
+                            "Unable to refresh resolution history; showing the last successful sample.",
+                        )),
+                        &records_load_error,
+                    );
+                } else {
+                    alert_error(
+                        ui,
+                        lang,
+                        "解析记录读取失败",
+                        "DNS resolution history failed to load",
+                        &records_load_error,
+                    );
+                }
+            }
+            if !records_has_snapshot && records_loading {
+                ui.row().w_fill().items_center().gap(8).p(8).children(|ui| {
+                    ui.spinner();
+                    ui.text(tr(lang, "正在读取解析记录…", "Loading resolution history…"))
+                        .text_sm()
+                        .muted();
+                });
+            } else if record_count == 0 {
+                if records_load_error.is_empty() {
+                    let stopped = records_has_snapshot && records_snapshot.phase != "running";
+                    let title = if stopped {
+                        tr(lang, "引擎未运行", "Engine is not running")
+                    } else {
+                        tr(lang, "暂无解析记录", "No resolution history yet")
+                    };
+                    let description = if stopped {
+                        tr(
+                            lang,
+                            "启动引擎并通过代理访问域名后，这里会显示每次解析实际使用的 DNS 协议与服务器。",
+                            "Start the engine and visit domains through the proxy; each lookup will show the DNS protocol and server actually used.",
+                        )
+                    } else {
+                        tr(
+                            lang,
+                            "通过代理访问域名后，这里会显示解析结果、DNS 来源与耗时。",
+                            "Visit domains through the proxy to see resolved IPs, DNS sources and latency here.",
+                        )
+                    };
+                    empty_state(ui, IconName::Globe, title, description);
+                }
+            } else {
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .gap(10)
+                    .px(8)
+                    .pt(4)
+                    .pb(2)
+                    .children(|ui| {
+                        ui.column().w(86.0).children(|ui| {
+                            ui.text(tr(lang, "时间", "Time")).text_sm().muted();
+                        });
+                        ui.column().w_fill().children(|ui| {
+                            ui.text(tr(lang, "域名", "Domain")).text_sm().muted();
+                        });
+                        ui.column().w_fill().children(|ui| {
+                            ui.text(tr(lang, "解析结果", "Resolved IPs"))
+                                .text_sm()
+                                .muted();
+                        });
+                        ui.column().w(240.0).children(|ui| {
+                            ui.text(tr(lang, "DNS 来源", "DNS source"))
+                                .text_sm()
+                                .muted();
+                        });
+                        ui.column().w(110.0).children(|ui| {
+                            ui.text(tr(lang, "耗时/状态", "Latency / status"))
+                                .text_sm()
+                                .muted();
+                        });
+                    });
+                for record in &records_snapshot.records {
+                    dns_record_row(ui, lang, record);
+                }
+            }
         });
 
         draft.dns_mode = dns_mode;
@@ -2139,6 +2342,8 @@ impl UiApp {
                         self.start_op(OpTag::DnsClearCache);
                     }
                 }
+                DnsAction::RefreshRecords => self.load_dns_records(true),
+                DnsAction::ClearRecords => self.clear_dns_records(),
             }
         }
     }
@@ -2158,11 +2363,6 @@ impl UiApp {
     pub(crate) fn page_appearance(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
         let page = self.page;
-        let subtitle = tr(
-            lang,
-            "材质、强调色、壁纸与高级 JSON",
-            "Material, accent, wallpaper and advanced JSON",
-        );
         let loading = self.appearance.is_none()
             && self
                 .appearance_base
@@ -2170,7 +2370,7 @@ impl UiApp {
                 .map(|map| map.is_empty())
                 .unwrap_or(true);
         if loading {
-            page_header_with(ui, lang, page, subtitle, |ui| {
+            page_header_with(ui, lang, page, |ui| {
                 if ui
                     .button(tr(lang, "重新读取", "Retry"))
                     .ghost()
@@ -2255,7 +2455,7 @@ impl UiApp {
             let _ = original_url;
         }
 
-        page_header_with(ui, lang, page, subtitle, |ui| {
+        page_header_with(ui, lang, page, |ui| {
             if ui
                 .button(tr(lang, "保存外观", "Save appearance"))
                 .primary()
@@ -2428,7 +2628,7 @@ impl UiApp {
             background = "system".into();
         }
 
-        section_header(ui, tr(lang, "外观与材质", "Appearance & materials"), None);
+        section_header(ui, tr(lang, "外观与材质", "Appearance & materials"));
         group_surface(ui, |ui| {
             let columns = appearance_material_columns(ui.available_width());
             let slider_span = if columns >= 6 { 2 } else { 1 };
@@ -2785,7 +2985,6 @@ impl UiApp {
                 "DWM 材质与壁纸诊断",
                 "DWM material & wallpaper diagnostics",
             ),
-            None,
         );
         group_surface(ui, |ui| {
             let visual = AppearanceVisual::from_value(
@@ -3075,31 +3274,25 @@ impl UiApp {
             .as_ref()
             .map(|progress| progress.state == "downloading")
             .unwrap_or(false);
-        page_header_with(
-            ui,
-            lang,
-            page,
-            tr(lang, "产品信息与更新", "Product info and updates"),
-            |ui| {
-                let check_clicked = if downloading {
-                    ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                        ui.button(tr(lang, "检查更新", "Check for updates"))
-                            .primary()
-                            .icon(IconName::Refresh)
-                            .disabled(true)
-                            .clicked()
-                    })
-                } else {
+        page_header_with(ui, lang, page, |ui| {
+            let check_clicked = if downloading {
+                ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
                     ui.button(tr(lang, "检查更新", "Check for updates"))
                         .primary()
                         .icon(IconName::Refresh)
+                        .disabled(true)
                         .clicked()
-                };
-                if check_clicked {
-                    actions.push(AboutAction::Check);
-                }
-            },
-        );
+                })
+            } else {
+                ui.button(tr(lang, "检查更新", "Check for updates"))
+                    .primary()
+                    .icon(IconName::Refresh)
+                    .clicked()
+            };
+            if check_clicked {
+                actions.push(AboutAction::Check);
+            }
+        });
         let about = self.about.clone();
         let about_err = self.about_err.clone();
         let update_result = self.update_result.clone();
@@ -3114,13 +3307,6 @@ impl UiApp {
 
         group_surface(ui, |ui| {
             ui.heading(tr(lang, "LinkPilot", "LinkPilot"));
-            ui.text(tr(
-                lang,
-                "多网卡聚合与分流桌面客户端",
-                "Multi-adapter aggregation and routing desktop client",
-            ))
-            .text_sm()
-            .muted();
             ui.separator();
             match &about {
                 Some(about) => {
@@ -3286,8 +3472,8 @@ impl UiApp {
                     tr(lang, "更新通道说明", "Update channel details"),
                     tr(
                         lang,
-                        "仅检查 linkpilot-cpui-update-channel，并只下载 LinkPilot-CPUI-Setup-<版本>.exe 与 SHA-256 校验值。",
-                        "Checks only linkpilot-cpui-update-channel and downloads only LinkPilot-CPUI-Setup-<version>.exe with its SHA-256 digest.",
+                        "点击“检查更新”从 linkpilot-cpui-update-channel 读取最新版本，并只下载 LinkPilot-CPUI-Setup-<版本>.exe 与 SHA-256 校验值，不会下载 Wails 安装包。",
+                        "Choose Check for updates to query linkpilot-cpui-update-channel and download only LinkPilot-CPUI-Setup-<version>.exe with its SHA-256 digest. Wails installers are never downloaded.",
                     ),
                 );
             });
@@ -3369,19 +3555,6 @@ impl UiApp {
                             });
                         });
                 }
-            } else if update_err.is_none() {
-                ui.text(tr(
-                    lang,
-                    "点击“检查更新”获取最新版本。",
-                    "Choose Check for updates to fetch the latest version.",
-                ))
-                .text_sm()
-                .muted()
-                .tooltip(tr(
-                    lang,
-                    "点击“检查更新”从 CPUI 独立更新渠道读取最新版本与 LinkPilot-CPUI-Setup-<版本>.exe 安装包，不会下载 Wails 安装包。",
-                    "Choose Check for updates to query the CPUI channel for the latest version and LinkPilot-CPUI-Setup-<version>.exe installer. Wails installers are never downloaded.",
-                ));
             }
             if let Some(progress) = &progress {
                 if !progress.state.is_empty() && progress.state != "idle" {
@@ -4151,6 +4324,13 @@ mod tests {
             "DNS cache",
             "Clear DNS cache",
             "OpTag::DnsClearCache",
+            "DNS resolution history",
+            "Clear records",
+            "dns_record_row",
+            "DnsAction::ClearRecords",
+            "DnsAction::RefreshRecords",
+            "self.clear_dns_records()",
+            "self.load_dns_records(true)",
             "begin_settings_save",
             "start_load(LoadKind::Settings)",
             "sync_texts_from_draft",
@@ -4211,5 +4391,63 @@ mod tests {
 
         // Header actions stay in one compact button group.
         assert!(settings.contains("button_group(ui, |ui| {"));
+    }
+
+    #[test]
+    fn prefs_pages_keep_main_titles_without_descriptive_copy() {
+        let src = include_str!("pages_prefs.rs");
+        let production = src.split("#[cfg(test)]").next().expect("production code");
+        for removed in [
+            "偏好、外观与网络",
+            "Preferences, appearance and network",
+            "解析策略、上游服务器、域名规则与缓存",
+            "Resolution policy, upstream servers, domain rules and cache",
+            "材质、强调色、壁纸与高级 JSON",
+            "Material, accent, wallpaper and advanced JSON",
+            "产品信息与更新",
+            "Product info and updates",
+            "语言、更新与默认出口",
+            "Language, updates and default outbound",
+            "登录自启、托盘与关闭行为",
+            "Sign-in autostart, tray and close behavior",
+            "本地代理端口与 TUN 协议栈",
+            "Local proxy ports and TUN stack",
+            "代理 DNS 模式、解析策略、服务器与出口网卡",
+            "Proxy DNS mode, resolution policy, servers and egress adapter",
+            "按域名或后缀覆盖解析服务器",
+            "Override upstream DNS per domain or suffix",
+            "清理 Core 内存与持久缓存",
+            "Clear Core in-memory and persistent cache",
+            "最近实际解析的域名、IP 与 DNS 来源",
+            "Recent domains, resolved IPs and the DNS source that answered",
+            "保存后生效。",
+            "Applies after saving.",
+            "多网卡聚合与分流桌面客户端",
+            "Multi-adapter aggregation and routing desktop client",
+            "点击“检查更新”获取最新版本。",
+            "Choose Check for updates to fetch the latest version.",
+        ] {
+            assert!(
+                !production.contains(removed),
+                "pages_prefs.rs still renders {removed}"
+            );
+        }
+        assert_eq!(production.matches("page_header_with(").count(), 5);
+        assert!(!production.contains("page_header_with_copy"));
+        for marker in [
+            "page_header_with(ui, lang, page, |ui| {",
+            "section_header(ui, tr(lang, \"通用\", \"General\"));",
+            "section_header(ui, tr(lang, \"启动\", \"Startup\"));",
+            "section_header(ui, tr(lang, \"网络\", \"Network\"));",
+            "section_header(ui, tr(lang, \"解析与上游\", \"Resolution & upstreams\"));",
+            "section_header(ui, tr(lang, \"域名指定 DNS\", \"Domain-specific DNS\"));",
+            "section_header(ui, tr(lang, \"缓存管理\", \"Cache management\"));",
+            "section_header(ui, tr(lang, \"解析记录\", \"DNS resolution history\"));",
+            "section_header(ui, tr(lang, \"外观与材质\", \"Appearance & materials\"));",
+            "更新通道说明",
+            "Wails installers are never downloaded.",
+        ] {
+            assert!(production.contains(marker), "pages_prefs.rs lost {marker}");
+        }
     }
 }

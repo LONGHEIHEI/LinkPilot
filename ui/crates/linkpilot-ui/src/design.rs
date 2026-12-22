@@ -22,21 +22,14 @@ pub(crate) const SIDEBAR_PADDING: f32 = 8.0;
 pub(crate) const CONTENT_PADDING: f32 = 22.0;
 pub(crate) const CONTENT_GAP: f32 = 14.0;
 pub(crate) const PAGE_HEADER_TITLE: f32 = 28.0;
-pub(crate) const PAGE_HEADER_SUBTITLE: f32 = 13.0;
-pub(crate) const STAT_TILE_MIN_WIDTH: f32 = 156.0;
 pub(crate) const STAT_VALUE_SIZE: f32 = 24.0;
 pub(crate) const KV_LABEL_WIDTH: f32 = 190.0;
-pub(crate) const KV_COMPACT_LABEL_WIDTH: f32 = 96.0;
 pub(crate) const OVERVIEW_TWO_COLUMN_MIN_WIDTH: f32 = 900.0;
-pub(crate) const OVERVIEW_COLUMN_GAP: f32 = 12.0;
 pub(crate) const OVERVIEW_SLIDER_TWO_COL_WIDTH: f32 = 112.0;
 pub(crate) const OVERVIEW_SLIDER_SINGLE_COL_WIDTH: f32 = 180.0;
 pub(crate) const OVERVIEW_HERO_PADDING: f32 = 16.0;
 pub(crate) const OVERVIEW_HERO_GAP: f32 = 12.0;
 pub(crate) const OVERVIEW_SPEED_VALUE_SIZE: f32 = 30.0;
-pub(crate) const OVERVIEW_STATS_FIVE_COLUMN_MIN_WIDTH: f32 = 760.0;
-pub(crate) const OVERVIEW_STATS_THREE_COLUMN_MIN_WIDTH: f32 = 480.0;
-pub(crate) const OVERVIEW_SIDE_COLUMNS: u32 = 2;
 pub(crate) const NOTICE_RADIUS: f32 = 6.0;
 pub(crate) const GROUP_PADDING: f32 = 14.0;
 pub(crate) const CONTROL_HEIGHT: f32 = 30.0;
@@ -76,6 +69,22 @@ pub(crate) fn tone_color(theme: &Theme, tone: Tone) -> Color {
         Tone::Success => theme.success,
         Tone::Warning => theme.warning,
         Tone::Danger => theme.danger,
+    }
+}
+
+/// Theme-aware accent for upstream (上行 / Up) traffic values and labels.
+pub(crate) fn traffic_up_color(theme: &Theme) -> Color {
+    theme.accent
+}
+
+/// Theme-aware accent for downstream (下行 / Down) traffic values and labels.
+/// Falls back to the warning accent only if a custom accent collides with the
+/// success token so the two directions always stay visually distinct.
+pub(crate) fn traffic_down_color(theme: &Theme) -> Color {
+    if theme.accent == theme.success {
+        theme.warning
+    } else {
+        theme.success
     }
 }
 
@@ -190,20 +199,6 @@ pub(crate) fn disabled_button_theme(theme: &Theme) -> Theme {
     scoped
 }
 
-/// Navigation group label used as a restrained eyebrow above page titles and
-/// in the sidebar.
-pub(crate) fn page_group(page: Page, lang: Lang) -> &'static str {
-    match page {
-        Page::Overview | Page::Connections | Page::Blocked | Page::Routing | Page::RuleSets => {
-            tr(lang, "工作台", "Workspace")
-        }
-        Page::Dns | Page::Diagnostics | Page::Health | Page::Mtu | Page::Mcp => {
-            tr(lang, "网络与工具", "Network & Tools")
-        }
-        Page::Settings | Page::Appearance | Page::About => tr(lang, "应用", "Application"),
-    }
-}
-
 /// Equal column count for the Overview panel grid at an available page content
 /// width: two 50/50 columns when wide, one ordered stack when narrow.
 pub(crate) fn overview_columns(available_width: f32) -> u32 {
@@ -233,28 +228,6 @@ pub(crate) fn overview_adapter_slider_width(columns: u32) -> f32 {
         OVERVIEW_SLIDER_TWO_COL_WIDTH
     } else {
         OVERVIEW_SLIDER_SINGLE_COL_WIDTH
-    }
-}
-
-/// Tray + Runtime row column count below the full-width Scheduling panel: two
-/// balanced columns beside a wide window and a single stack when narrow.
-pub(crate) fn overview_side_columns(columns: u32) -> u32 {
-    if columns >= 2 {
-        OVERVIEW_SIDE_COLUMNS
-    } else {
-        1
-    }
-}
-
-/// Quick metric row column count inside the Overview hero surface: five across
-/// on a wide content area, three on a compact window and two at narrow widths.
-pub(crate) fn overview_stat_columns(available_width: f32) -> u32 {
-    if available_width >= OVERVIEW_STATS_FIVE_COLUMN_MIN_WIDTH {
-        5
-    } else if available_width >= OVERVIEW_STATS_THREE_COLUMN_MIN_WIDTH {
-        3
-    } else {
-        2
     }
 }
 
@@ -295,58 +268,11 @@ pub(crate) fn about_qr_text_width(content_width: f32) -> f32 {
     (content_width - ABOUT_QR_SIZE - ABOUT_QR_GAP).max(140.0)
 }
 
-/// Page header with explicit kicker/title copy. Used by pages whose Wails
-/// layout uses a descriptive kicker and title instead of the navigation label.
-pub(crate) fn page_header_with_copy(
-    ui: &mut Ui<'_>,
-    lang: Lang,
-    page: Page,
-    kicker: &str,
-    title: &str,
-    subtitle: &str,
-    actions: impl FnOnce(&mut Ui<'_>),
-) {
-    let t = ui.theme();
-    ui.row()
-        .w_fill()
-        .items_end()
-        .gap(16)
-        .flex_wrap()
-        .children(|ui| {
-            ui.column().w_fill().gap(1).children(|ui| {
-                ui.row().items_center().gap(5).children(|ui| {
-                    ui.icon(page.icon()).size(13).text_color(t.muted_foreground);
-                    ui.text(kicker.to_string())
-                        .text_size(11.0)
-                        .font_semibold()
-                        .letter_spacing(0.6)
-                        .text_color(t.muted_foreground);
-                });
-                ui.text(title.to_string())
-                    .text_size(PAGE_HEADER_TITLE)
-                    .font_semibold()
-                    .line_height(34.0)
-                    .text_color(t.foreground);
-                ui.text(subtitle.to_string())
-                    .text_size(PAGE_HEADER_SUBTITLE)
-                    .text_color(t.muted_foreground);
-            });
-            ui.row()
-                .min_h(CONTROL_HEIGHT)
-                .items_center()
-                .gap(8)
-                .flex_wrap()
-                .children(actions);
-        });
-    let _ = lang;
-}
-
-/// Page header with right-aligned primary page actions.
+/// Main-title-only page header with right-aligned page actions.
 pub(crate) fn page_header_with(
     ui: &mut Ui<'_>,
     lang: Lang,
     page: Page,
-    subtitle: &str,
     actions: impl FnOnce(&mut Ui<'_>),
 ) {
     let t = ui.theme();
@@ -356,23 +282,13 @@ pub(crate) fn page_header_with(
         .gap(16)
         .flex_wrap()
         .children(|ui| {
-            ui.column().w_fill().gap(1).children(|ui| {
-                ui.row().items_center().gap(5).children(|ui| {
-                    ui.icon(page.icon()).size(13).text_color(t.muted_foreground);
-                    ui.text(page_group(page, lang))
-                        .text_size(11.0)
-                        .font_semibold()
-                        .letter_spacing(0.6)
-                        .text_color(t.muted_foreground);
-                });
+            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                ui.icon(page.icon()).size(18).text_color(t.muted_foreground);
                 ui.text(page.label(lang))
                     .text_size(PAGE_HEADER_TITLE)
                     .font_semibold()
                     .line_height(34.0)
                     .text_color(t.foreground);
-                ui.text(subtitle.to_string())
-                    .text_size(PAGE_HEADER_SUBTITLE)
-                    .text_color(t.muted_foreground);
             });
             ui.row()
                 .min_h(CONTROL_HEIGHT)
@@ -482,18 +398,13 @@ pub(crate) fn info_tip(ui: &mut Ui<'_>, label: &str, detail: &str) {
 }
 
 /// Small spaced section title used above grouped inset surfaces.
-pub(crate) fn section_header(ui: &mut Ui<'_>, title: &str, hint: Option<&str>) {
+pub(crate) fn section_header(ui: &mut Ui<'_>, title: &str) {
     let t = ui.theme();
-    ui.column().w_fill().gap(1).children(|ui| {
-        ui.text(title.to_string())
-            .text_size(12.0)
-            .font_semibold()
-            .letter_spacing(0.3)
-            .text_color(t.muted_foreground);
-        if let Some(hint) = hint {
-            ui.text(hint.to_string()).text_sm().muted();
-        }
-    });
+    ui.text(title.to_string())
+        .text_size(12.0)
+        .font_semibold()
+        .letter_spacing(0.3)
+        .text_color(t.muted_foreground);
 }
 
 /// Grouped inset radius derived from the user's control radius, restrained to
@@ -595,35 +506,30 @@ pub(crate) fn meta_pair(ui: &mut Ui<'_>, label: &str, value: &str) {
     });
 }
 
-/// Flat metric inside an Overview grouped surface: tiny semantic dot + label,
-/// 24 px semibold tabular value, optional caption. No circular info icon or
-/// nested card.
-pub(crate) fn stat_tile(
-    ui: &mut Ui<'_>,
-    label: &str,
-    value: String,
-    tone: Tone,
-    hint: Option<&str>,
-) {
+/// Flat compact metric inside an Overview grouped strip: tiny semantic dot +
+/// label above a 24 px semibold tabular value. Fills an equal share of its row
+/// and never nests another card.
+pub(crate) fn stat_tile(ui: &mut Ui<'_>, label: &str, value: String, tone: Tone) {
     let t = ui.theme();
-    ui.column()
-        .p(1)
-        .gap(3)
-        .min_w(STAT_TILE_MIN_WIDTH)
-        .children(|ui| {
-            ui.row().items_center().gap(5).children(|ui| {
-                status_dot(ui, tone);
-                ui.text(label.to_string()).text_sm().muted();
-            });
-            ui.text(value)
-                .text_size(STAT_VALUE_SIZE)
-                .font_semibold()
-                .tabular_nums(true)
-                .text_color(t.foreground);
-            if let Some(hint) = hint {
-                ui.text(hint.to_string()).text_sm().muted().truncate();
-            }
+    ui.column().w_fill().p(1).gap(3).children(|ui| {
+        ui.row().w_fill().items_center().gap(5).children(|ui| {
+            status_dot(ui, tone);
+            ui.text(label.to_string()).text_sm().muted().truncate();
         });
+        ui.text(value)
+            .text_size(STAT_VALUE_SIZE)
+            .font_semibold()
+            .tabular_nums(true)
+            .text_color(t.foreground)
+            .truncate();
+    });
+}
+
+/// Subtle vertical hairline between adjacent compact metrics in a horizontal
+/// Overview strip.
+pub(crate) fn stat_strip_divider(ui: &mut Ui<'_>) {
+    let color = chrome_hairline(&ui.theme());
+    ui.column().w(1).h(32).rounded_full().bg(color);
 }
 
 /// Flat in-group notice row: semantic icon, thin left accent, light tint and
@@ -966,12 +872,8 @@ mod tests {
         assert_eq!(TITLE_BAR_BUTTON, 30.0);
         assert_eq!(CONTROL_HEIGHT, 30.0);
         assert!((28.0..=30.0).contains(&PAGE_HEADER_TITLE));
-        assert_eq!(PAGE_HEADER_SUBTITLE, 13.0);
         assert!((24.0..=26.0).contains(&STAT_VALUE_SIZE));
         assert_eq!(GROUP_PADDING, 14.0);
-        assert_eq!(STAT_TILE_MIN_WIDTH, 156.0);
-        assert_eq!(KV_COMPACT_LABEL_WIDTH, 96.0);
-        const { assert!(KV_COMPACT_LABEL_WIDTH < KV_LABEL_WIDTH) };
     }
 
     #[test]
@@ -1002,27 +904,6 @@ mod tests {
         );
         const { assert!(OVERVIEW_SLIDER_TWO_COL_WIDTH < OVERVIEW_SLIDER_SINGLE_COL_WIDTH) };
 
-        assert_eq!(overview_side_columns(2), OVERVIEW_SIDE_COLUMNS);
-        assert_eq!(overview_side_columns(1), 1);
-        const { assert!(OVERVIEW_SIDE_COLUMNS >= 2) };
-        assert_eq!(
-            overview_stat_columns(OVERVIEW_STATS_FIVE_COLUMN_MIN_WIDTH),
-            5
-        );
-        assert_eq!(
-            overview_stat_columns(OVERVIEW_STATS_FIVE_COLUMN_MIN_WIDTH - 0.01),
-            3
-        );
-        assert_eq!(
-            overview_stat_columns(OVERVIEW_STATS_THREE_COLUMN_MIN_WIDTH),
-            3
-        );
-        assert_eq!(
-            overview_stat_columns(OVERVIEW_STATS_THREE_COLUMN_MIN_WIDTH - 0.01),
-            2
-        );
-        const { assert!(OVERVIEW_STATS_THREE_COLUMN_MIN_WIDTH < OVERVIEW_STATS_FIVE_COLUMN_MIN_WIDTH) };
-
         let src = include_str!("pages.rs");
         let overview = src
             .split("fn page_overview(")
@@ -1032,45 +913,72 @@ mod tests {
             .next()
             .expect("page_blocked follows page_overview");
         assert!(overview.contains("overview_columns(ui.available_width())"));
-        assert!(overview.contains("overview_side_columns(columns)"));
-        assert!(overview.contains("overview_stat_columns(ui.available_width())"));
-        assert!(overview.contains("ui.grid_cols(side_columns)"));
-        assert!(overview.contains("ui.grid_cols(stat_columns)"));
-        assert!(!overview.contains("ui.grid_cols(columns)"));
-        assert!(overview.contains(".items_stretch()"));
+        assert!(!overview.contains("overview_side_columns("));
+        assert!(!overview.contains("overview_stat_columns("));
+        assert!(!overview.contains("ui.grid_cols("));
+        assert!(!overview.contains(".items_stretch()"));
         assert!(overview.contains("overview_adapter_slider_width(columns)"));
         assert!(!overview.contains(".col_span("));
-        let scheduling_row = overview
-            .find("\"调度与网卡\", \"Scheduling & adapters\"")
-            .expect("scheduling panel");
-        let side_grid = overview
-            .find("ui.grid_cols(side_columns)")
-            .expect("tray and runtime side grid");
-        let tray_panel = overview.find("\"托盘与关闭行为\"").expect("tray panel");
-        let runtime_panel = overview
-            .find("\"运行环境\", \"Runtime\"")
-            .expect("runtime panel");
-        assert!(
-            scheduling_row < side_grid && side_grid < tray_panel && tray_panel < runtime_panel,
-            "scheduling must own a full-width row above the tray/runtime grid"
-        );
+        // The tray/close-behavior and runtime cards are gone from Overview.
+        for removed in [
+            "\"托盘与关闭行为\"",
+            "\"Tray & close behavior\"",
+            "\"运行环境\"",
+            "\"Runtime\"",
+            "托盘行为说明",
+            "Tray behavior",
+            "LoadKind::Ping",
+            "truncate_chars(&handshake.config_path",
+        ] {
+            assert!(
+                !overview.contains(removed),
+                "removed Overview card token: {removed}"
+            );
+        }
+        assert!(!overview.contains("kv_compact("));
         assert!(overview.contains("overview_speed_strip(ui, lang, &speed)"));
-        assert!(overview.contains("kv_compact("));
         assert!(overview.contains(concat!("Engine unavailable", ".")));
         assert!(!overview.contains(concat!(".w(", "360.0)")));
         assert!(!overview.contains(concat!(".min_w(", "300.0)")));
         let engine = overview.find("\"引擎\", \"Engine\"").expect("engine panel");
+        let stats = overview
+            .find("// Full-width quick metrics card")
+            .expect("quick stats card");
         let scheduling = overview
             .find("\"调度与网卡\", \"Scheduling & adapters\"")
             .expect("scheduling panel");
-        let tray = overview.find("\"托盘与关闭行为\"").expect("tray panel");
-        let runtime = overview
-            .find("\"运行环境\", \"Runtime\"")
-            .expect("runtime panel");
         assert!(
-            engine < scheduling && scheduling < tray && tray < runtime,
-            "overview panels must stack in the agreed order"
+            engine < stats && stats < scheduling,
+            "overview stack must be engine, quick stats, then scheduling with no removed cards"
         );
+    }
+
+    #[test]
+    fn stat_strip_tiles_fill_equally_and_divider_uses_hairline() {
+        let src = include_str!("design.rs");
+        let tile = src
+            .split("pub(crate) fn stat_tile(")
+            .nth(1)
+            .expect("stat_tile exists")
+            .split("pub(crate) fn stat_strip_divider(")
+            .next()
+            .expect("divider follows stat_tile");
+        assert!(tile.contains("ui.column().w_fill()"));
+        assert!(!tile.contains(".min_w("));
+        assert!(!tile.contains(".rounded("));
+        assert!(tile.contains(".truncate()"));
+        let divider = src
+            .split("pub(crate) fn stat_strip_divider(")
+            .nth(1)
+            .expect("stat_strip_divider exists")
+            .split("pub(crate) fn notice(")
+            .next()
+            .expect("notice follows divider");
+        assert!(divider.contains("chrome_hairline(&ui.theme())"));
+        assert!(divider.contains(".w(1).h(32).rounded_full().bg(color)"));
+        let theme = base_theme(false);
+        let hairline = chrome_hairline(&theme);
+        assert!(hairline.a > 0.0 && hairline.a < theme.border.a);
     }
 
     #[test]
@@ -1481,16 +1389,56 @@ mod tests {
     }
 
     #[test]
-    fn page_groups_cover_every_page() {
+    fn pages_have_localized_labels() {
         for page in Page::ALL {
-            for lang in [Lang::Zh, Lang::En] {
-                assert!(!page_group(page, lang).is_empty());
-            }
             assert!(!page.label(Lang::Zh).is_empty());
             assert!(!page.label(Lang::En).is_empty());
         }
-        assert_eq!(page_group(Page::Dns, Lang::Zh), "网络与工具");
-        assert_eq!(page_group(Page::Dns, Lang::En), "Network & Tools");
+        assert_eq!(Page::Dns.label(Lang::Zh), "DNS");
+        assert_eq!(Page::Connections.label(Lang::En), "Connections");
+    }
+
+    #[test]
+    fn page_header_shows_only_main_title_and_actions() {
+        let src = include_str!("design.rs");
+        let header = src
+            .split("pub(crate) fn page_header_with(")
+            .nth(1)
+            .expect("page_header_with exists")
+            .split("/// Quiet text badge")
+            .next()
+            .expect("next helper follows page header");
+        assert!(header.contains("ui.icon(page.icon())"));
+        assert!(header.contains("ui.text(page.label(lang))"));
+        assert!(header.contains("PAGE_HEADER_TITLE"));
+        assert!(!header.contains("page_group"));
+        assert!(!header.contains("PAGE_HEADER_SUBTITLE"));
+        assert!(!header.contains("subtitle"));
+        let production = src.split("#[cfg(test)]").next().expect("production code");
+        assert!(!production.contains("page_header_with_copy"));
+        assert!(!production.contains("PAGE_HEADER_SUBTITLE"));
+        assert!(!production.contains("fn page_group"));
+    }
+
+    #[test]
+    fn traffic_direction_colors_are_theme_aware_and_distinct() {
+        for dark in [false, true] {
+            let theme = base_theme(dark);
+            let up = traffic_up_color(&theme);
+            let down = traffic_down_color(&theme);
+            assert_ne!(up, down);
+            assert_eq!(up, theme.accent);
+            assert_eq!(down, theme.success);
+        }
+        let light = base_theme(false);
+        let dark = base_theme(true);
+        assert_ne!(traffic_down_color(&light), traffic_down_color(&dark));
+        let mut custom = base_theme(false);
+        custom.accent = Color::hex(0xAA3377);
+        assert_eq!(traffic_up_color(&custom), Color::hex(0xAA3377));
+        assert_ne!(traffic_up_color(&custom), traffic_down_color(&custom));
+        custom.accent = custom.success;
+        assert_ne!(traffic_up_color(&custom), traffic_down_color(&custom));
     }
 
     #[test]

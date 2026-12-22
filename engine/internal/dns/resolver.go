@@ -107,6 +107,10 @@ type Resolver struct {
 	dial   DialFunc
 	now    func() time.Time
 
+	historyMu       sync.Mutex
+	historySequence uint64
+	history         []Record
+
 	mu              sync.Mutex
 	generation      uint64
 	cache           map[cacheKey]cacheEntry
@@ -198,6 +202,7 @@ func (r *Resolver) Resolve(ctx context.Context, query Query) (Result, error) {
 	}
 	r.queries.Add(1)
 
+	started := time.Now()
 	now := r.now().UTC()
 	r.mu.Lock()
 	if entry, ok := r.cache[key]; ok {
@@ -210,6 +215,7 @@ func (r *Resolver) Resolve(ctx context.Context, query Query) (Result, error) {
 			result.Cached = true
 			r.mu.Unlock()
 			r.cacheHits.Add(1)
+			r.recordResolution(resolutionRecord(result, binding, r.config.Policy, true, durationMilliseconds(started)))
 			return result, nil
 		}
 	}
@@ -287,6 +293,7 @@ func (r *Resolver) Status() Status {
 }
 
 func (r *Resolver) runLookup(key cacheKey, binding Binding, call *lookup) {
+	started := time.Now()
 	ctx := call.ctx
 	var result Result
 	var ttl time.Duration
@@ -331,6 +338,12 @@ func (r *Resolver) runLookup(key cacheKey, binding Binding, call *lookup) {
 	}
 	close(call.done)
 	r.mu.Unlock()
+	durationMS := durationMilliseconds(started)
+	if err == nil {
+		r.recordResolution(resolutionRecord(result, binding, r.config.Policy, false, durationMS))
+	} else {
+		r.recordResolution(failureResolutionRecord(key.domain, key.recordType, binding, r.config.Policy, durationMS, err))
+	}
 }
 
 func (r *Resolver) resolveUncached(

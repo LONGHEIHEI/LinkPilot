@@ -97,6 +97,18 @@
       "cancellation": "not_applicable"
     },
     {
+      "name": "dns.records",
+      "idempotency": "read_only",
+      "privilege": "none",
+      "cancellation": "not_applicable"
+    },
+    {
+      "name": "dns.clearRecords",
+      "idempotency": "idempotent",
+      "privilege": "none",
+      "cancellation": "not_applicable"
+    },
+    {
       "name": "dns.dohRelay",
       "idempotency": "reuse_bound_endpoint_relay",
       "privilege": "none",

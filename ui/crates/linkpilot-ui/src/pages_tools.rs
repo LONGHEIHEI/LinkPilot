@@ -61,28 +61,18 @@ impl UiApp {
     pub(crate) fn page_diagnostics(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
         let page = self.page;
-        page_header_with(
-            ui,
-            lang,
-            page,
-            tr(
-                lang,
-                "运行网络探测、查看结果与支持日志",
-                "Run network probes, inspect results and support logs",
-            ),
-            |ui| {
-                if ui
-                    .button(tr(lang, "刷新", "Refresh"))
-                    .ghost()
-                    .icon(IconName::Refresh)
-                    .clicked()
-                {
-                    self.start_load(LoadKind::Diagnostics);
-                    self.start_load(LoadKind::Logs);
-                    self.start_load(LoadKind::Adapters);
-                }
-            },
-        );
+        page_header_with(ui, lang, page, |ui| {
+            if ui
+                .button(tr(lang, "刷新", "Refresh"))
+                .ghost()
+                .icon(IconName::Refresh)
+                .clicked()
+            {
+                self.start_load(LoadKind::Diagnostics);
+                self.start_load(LoadKind::Logs);
+                self.start_load(LoadKind::Adapters);
+            }
+        });
 
         group_surface(ui, |ui| {
             ui.row()
@@ -681,30 +671,20 @@ impl UiApp {
             .collect();
         let page = self.page;
         let recheck_ids = selected_ids.clone();
-        page_header_with(
-            ui,
-            lang,
-            page,
-            tr(
-                lang,
-                "检查 TUN 预检、WFP 状态并执行修复",
-                "Inspect TUN preflight, WFP readiness and repairs",
-            ),
-            |ui| {
-                if ui
-                    .button(tr(lang, "重新预检", "Re-run preflight"))
-                    .primary()
-                    .icon(IconName::ShieldCheck)
-                    .clicked()
-                {
-                    self.start_load(LoadKind::Adapters);
-                    self.start_load(LoadKind::Engine);
-                    self.start_op(OpTag::TunPreflight {
-                        adapter_ids: recheck_ids.clone(),
-                    });
-                }
-            },
-        );
+        page_header_with(ui, lang, page, |ui| {
+            if ui
+                .button(tr(lang, "重新预检", "Re-run preflight"))
+                .primary()
+                .icon(IconName::ShieldCheck)
+                .clicked()
+            {
+                self.start_load(LoadKind::Adapters);
+                self.start_load(LoadKind::Engine);
+                self.start_op(OpTag::TunPreflight {
+                    adapter_ids: recheck_ids.clone(),
+                });
+            }
+        });
         if let Some(error) = self.engine_err.clone() {
             alert_error(
                 ui,
@@ -1015,26 +995,16 @@ impl UiApp {
     pub(crate) fn page_mtu(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
         let page = self.page;
-        page_header_with(
-            ui,
-            lang,
-            page,
-            tr(
-                lang,
-                "探测路径 MTU，应用到网卡或恢复原始值",
-                "Probe path MTU, apply it or restore the original value",
-            ),
-            |ui| {
-                if ui
-                    .button(tr(lang, "刷新网卡", "Refresh adapters"))
-                    .ghost()
-                    .icon(IconName::Refresh)
-                    .clicked()
-                {
-                    self.start_load(LoadKind::Adapters);
-                }
-            },
-        );
+        page_header_with(ui, lang, page, |ui| {
+            if ui
+                .button(tr(lang, "刷新网卡", "Refresh adapters"))
+                .ghost()
+                .icon(IconName::Refresh)
+                .clicked()
+            {
+                self.start_load(LoadKind::Adapters);
+            }
+        });
         let adapters = self.adapters.clone();
         if adapters.is_empty() {
             if let Some(error) = self.adapters_err.clone() {
@@ -1354,29 +1324,19 @@ impl UiApp {
     pub(crate) fn page_mcp(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
         let page = self.page;
-        page_header_with(
-            ui,
-            lang,
-            page,
-            tr(
-                lang,
-                "本机 MCP 服务与写入审批",
-                "Local MCP server and write approvals",
-            ),
-            |ui| {
-                if ui
-                    .button(tr(lang, "重新读取", "Reload"))
-                    .ghost()
-                    .icon(IconName::Refresh)
-                    .clicked()
-                {
-                    self.mcp_err = None;
-                    self.mcp_pending_err = None;
-                    self.start_op(OpTag::McpStatus);
-                    self.start_op(OpTag::McpPending);
-                }
-            },
-        );
+        page_header_with(ui, lang, page, |ui| {
+            if ui
+                .button(tr(lang, "重新读取", "Reload"))
+                .ghost()
+                .icon(IconName::Refresh)
+                .clicked()
+            {
+                self.mcp_err = None;
+                self.mcp_pending_err = None;
+                self.start_op(OpTag::McpStatus);
+                self.start_op(OpTag::McpPending);
+            }
+        });
 
         let status = self.mcp_status.clone();
         let enabled = status
@@ -1429,8 +1389,8 @@ impl UiApp {
                         tr(lang, "MCP 服务说明", "About the MCP server"),
                         tr(
                             lang,
-                            "接口仅监听本机回环地址，使用 Bearer 令牌鉴权；写入操作需在本页批准后才会执行。",
-                            "The endpoint listens on loopback only and requires a Bearer token; write operations run only after approval on this page.",
+                            "接口仅监听本机回环地址，使用 Bearer 令牌鉴权；写入操作需在本页批准后才会执行。停用会清除令牌、端口与待审批操作，重新启用会生成新令牌并让旧连接失效。",
+                            "The endpoint listens on loopback only and requires a Bearer token; write operations run only after approval on this page. Disabling clears the token, port and pending approvals; enabling again rotates the token and invalidates old connections.",
                         ),
                     );
                 });
@@ -1482,13 +1442,6 @@ impl UiApp {
                                 }
                             });
                         });
-                        ui.text(tr(
-                            lang,
-                            "令牌在停用后清除；重新启用会生成新令牌，旧连接随之失效。",
-                            "The token is cleared on disable; enabling again rotates it and invalidates old connections.",
-                        ))
-                        .text_sm()
-                        .muted();
                     }
                 }
                 None => {
@@ -1566,13 +1519,6 @@ impl UiApp {
                     self.start_op(OpTag::McpDisable);
                 }
             });
-            ui.text(tr(
-                lang,
-                "启用后令牌与连接配置显示在本页；停用会清除令牌、端口与待审批操作。",
-                "The token and connection configuration appear here when enabled; disabling clears them along with pending approvals.",
-            ))
-            .text_sm()
-            .muted();
         });
 
         // Pending MCP write approvals.
@@ -1728,6 +1674,37 @@ mod tests {
         assert!(validate_mtu_target("a\nb").is_err());
         assert!(validate_mtu_target(&"a".repeat(254)).is_err());
         assert!(validate_mtu_target(&"a".repeat(253)).is_ok());
+    }
+
+    #[test]
+    fn tools_pages_keep_main_titles_without_descriptive_copy() {
+        let src = include_str!("pages_tools.rs");
+        let production = src.split("#[cfg(test)]").next().expect("production code");
+        for removed in [
+            "运行网络探测、查看结果与支持日志",
+            "Run network probes, inspect results and support logs",
+            "检查 TUN 预检、WFP 状态并执行修复",
+            "Inspect TUN preflight, WFP readiness and repairs",
+            "探测路径 MTU，应用到网卡或恢复原始值",
+            "Probe path MTU, apply it or restore the original value",
+            "本机 MCP 服务与写入审批",
+            "Local MCP server and write approvals",
+            "令牌在停用后清除；重新启用会生成新令牌，旧连接随之失效。",
+            "The token is cleared on disable; enabling again rotates it and invalidates old connections.",
+            "启用后令牌与连接配置显示在本页；停用会清除令牌、端口与待审批操作。",
+            "The token and connection configuration appear here when enabled; disabling clears them along with pending approvals.",
+        ] {
+            assert!(
+                !production.contains(removed),
+                "pages_tools.rs still renders {removed}"
+            );
+        }
+        assert_eq!(production.matches("page_header_with(").count(), 4);
+        assert!(production.contains("page_header_with(ui, lang, page, |ui| {"));
+        // Useful MCP lifecycle details live in the existing tooltip.
+        assert!(production.contains("Disabling clears the token, port and pending approvals"));
+        assert!(production
+            .contains("enabling again rotates the token and invalidates old connections."));
     }
 
     #[test]

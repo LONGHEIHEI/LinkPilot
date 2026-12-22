@@ -237,6 +237,10 @@ func (s *Server) handle(ctx context.Context, line []byte) (protocol.Response, bo
 		return s.dnsStatus(request.ID), false
 	case api.MethodDNSClearCache:
 		return s.dnsClearCache(request.ID), false
+	case api.MethodDNSRecords:
+		return s.dnsRecords(request.ID), false
+	case api.MethodDNSClearRecords:
+		return s.dnsClearRecords(request.ID), false
 	case api.MethodDNSDoHRelay:
 		return s.dnsDoHRelay(request), false
 	case api.MethodHealthCheck:
@@ -615,6 +619,35 @@ func (s *Server) dnsClearCache(requestID string) protocol.Response {
 		return protocol.Failure(requestID, "invalid_state", "proxy engine is not running", nil)
 	}
 	return protocol.Result(requestID, api.DNSClearCacheResult{ClearedEntries: cleared})
+}
+
+func (s *Server) dnsRecords(requestID string) protocol.Response {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	if s.proxy == nil {
+		return protocol.Failure(requestID, "invalid_state", "proxy engine is not running", nil)
+	}
+	records, ok := s.proxy.DNSRecords()
+	if !ok {
+		return protocol.Failure(requestID, "invalid_state", "proxy engine is not running", nil)
+	}
+	if records == nil {
+		records = []dns.Record{}
+	}
+	return protocol.Result(requestID, api.DNSRecordsResult{Records: records})
+}
+
+func (s *Server) dnsClearRecords(requestID string) protocol.Response {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	if s.proxy == nil {
+		return protocol.Failure(requestID, "invalid_state", "proxy engine is not running", nil)
+	}
+	cleared, ok := s.proxy.ClearDNSRecords()
+	if !ok {
+		return protocol.Failure(requestID, "invalid_state", "proxy engine is not running", nil)
+	}
+	return protocol.Result(requestID, api.DNSClearRecordsResult{ClearedRecords: cleared})
 }
 
 func (s *Server) handleDNSFallback(event dns.FallbackEvent) {
