@@ -36,7 +36,8 @@ use linkpilot_ipc::{
     AdapterView, AppSettings, AppearanceDocument, AutostartStatus, BackendClient, BackendConfig,
     BackendEvent, BlockedDomainSnapshot, DNSClearRecordsResult, DNSRecordsSnapshot,
     DNSTestResolveResult, EngineSnapshot, EventNotification, HandshakeResult, IpcError, Outbound,
-    RoutingRule, RoutingSnapshot, SettingsSnapshot, SystemAbout, WriteQueue,
+    RoutingRule, RoutingSnapshot, RoutingTestMatchResult, SettingsSnapshot, SystemAbout,
+    WriteQueue,
 };
 use serde::Serialize;
 use serde_json::{json, Value};

@@ -84,6 +84,61 @@ pub fn validate_port(port: u16) -> Result<(), String> {
     Ok(())
 }
 
+/// Validates the optional connection context for `routing.testMatch`.
+///
+/// Mirrors `normalizeRoutingTestInput` in
+/// `desktop/internal/services/routing_test_match.go`: at least one of domain,
+/// IP or process name must be present; each supplied field must be valid on its
+/// own. The port is accepted only to report that routing rules ignore it.
+pub fn validate_routing_test_input(
+    domain: &str,
+    ip: &str,
+    process_name: &str,
+    port: Option<u16>,
+) -> Result<(), String> {
+    let domain = domain.trim();
+    let ip = ip.trim();
+    let process_name = process_name.trim();
+    if domain.is_empty() && ip.is_empty() && process_name.is_empty() {
+        return Err("at least one of domain, ip or process_name is required".into());
+    }
+    if !domain.is_empty() {
+        let value = domain.trim_end_matches('.').to_ascii_lowercase();
+        if value.is_empty()
+            || value.len() > 253
+            || value
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace() || "/\\:?#@*".contains(c))
+            || value.parse::<std::net::IpAddr>().is_ok()
+        {
+            return Err("domain is invalid".into());
+        }
+        for label in value.split('.') {
+            if label.is_empty()
+                || label.len() > 63
+                || label.starts_with('-')
+                || label.ends_with('-')
+            {
+                return Err("domain label is invalid".into());
+            }
+        }
+    }
+    if !ip.is_empty() && ip.parse::<std::net::IpAddr>().is_err() {
+        return Err("ip must be a single valid IP address".into());
+    }
+    if !process_name.is_empty()
+        && (process_name.len() > 260
+            || process_name.contains(['/', '\\', ':'])
+            || process_name.chars().any(|c| c.is_control()))
+    {
+        return Err("process_name must be a bare process name".into());
+    }
+    if let Some(port) = port {
+        validate_port(port)?;
+    }
+    Ok(())
+}
+
 /// Validates a non-empty name/label field.
 pub fn validate_required(field: &str, value: &str) -> Result<(), String> {
     if value.trim().is_empty() {
@@ -126,6 +181,21 @@ mod tests {
         assert!(validate_url("https://").is_err());
         assert!(validate_url("").is_err());
         assert!(validate_url(&format!("https://example.com/{}", "a".repeat(MAX_URL_LEN))).is_err());
+    }
+
+    #[test]
+    fn routing_test_input_requires_one_target_and_valid_fields() {
+        assert!(validate_routing_test_input("", "", "", None).is_err());
+        assert!(validate_routing_test_input("  ", " ", " ", None).is_err());
+        assert!(validate_routing_test_input("Example.COM.", "", "", Some(443)).is_ok());
+        assert!(validate_routing_test_input("", "203.0.113.7", "", None).is_ok());
+        assert!(validate_routing_test_input("", "", "chrome.exe", None).is_ok());
+        assert!(validate_routing_test_input("bad domain", "", "", None).is_err());
+        assert!(validate_routing_test_input("https://example.com", "", "", None).is_err());
+        assert!(validate_routing_test_input("", "203.0.113.0/24", "", None).is_err());
+        assert!(validate_routing_test_input("", "not-an-ip", "", None).is_err());
+        assert!(validate_routing_test_input("", "", "C:\\chrome.exe", None).is_err());
+        assert!(validate_routing_test_input("example.com", "", "", Some(0)).is_err());
     }
 
     #[test]

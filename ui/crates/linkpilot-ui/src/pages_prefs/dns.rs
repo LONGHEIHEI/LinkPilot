@@ -31,13 +31,7 @@ enum DnsAction {
 }
 
 fn dns_summary_cell(ui: &mut Ui<'_>, label: &str, value: &str, detail: &str) {
-    ui.column().gap(2).w_fill().children(|ui| {
-        ui.text(label.to_string()).text_sm().muted();
-        ui.text(value.to_string())
-            .font_medium()
-            .truncate()
-            .tooltip(detail.to_string());
-    });
+    summary_cell(ui, label, value, detail);
 }
 
 fn dns_test_result_view(ui: &mut Ui<'_>, lang: Lang, result: &DNSTestResolveResult) {

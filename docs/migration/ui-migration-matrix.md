@@ -164,7 +164,7 @@
 | 概览 Overview | 首页引擎启停、调度模式与网卡选择 | `engine.snapshot/start/stop/saveScheduling`、`adapter.list/refresh/saveSelection`、`settings.snapshot` | Wired | UI 校验/展示与真实 Go 后端读写已接；停止确认、启停/调度真实引擎设备矩阵待实机复验 |
 | 连接 Connections | 连接列表与过滤 | `engine.connections` | Wired | 分页/过滤/空错误态 UI 测试；真实引擎连接快照待有引擎环境验证 |
 | 拦截域名 BlockedDomains | 拦截域名查询、添加、删除、清空 | `blockedDomains.list/add/remove/clear` | Wired | Go 真实服务测试与 Rust 真实后端垂直切片覆盖增删清与事件；UI 域名校验/分页/清空确认已实现 |
-| 路由 Routing | 分流规则编辑、校验、进程选择、导入/导出 | `routing.snapshot/save/validate/listProcesses/import/export` | Wired | UI 草稿/校验/确认/分页与真实路径参数测试；导出/导入文件交互与异常矩阵待人工复验 |
+| 路由 Routing | 分流规则编辑、校验、进程选择、测试匹配、导入/导出 | `routing.snapshot/save/validate/testMatch/listProcesses/import/export` | Wired | UI 草稿/校验/确认/分页、测试匹配弹窗（已保存配置、引擎停止可用）与真实路径参数测试；导出/导入文件交互与异常矩阵待人工复验 |
 | 规则集 RuleSets | 规则集启停、条目查看、更新 | `ruleSets.list/entries/save/update` | Wired | UI 条目分页/过滤/保存/更新；真实订阅下载、规则集服务依赖与网络矩阵待实机复验 |
 | 诊断 Diagnostics | 网络诊断、支持日志、事件记录 | `diagnostics.latest/run/cancel/logs/exportLogs/openLogDirectory` | Wired | 真实 Go 服务读取/导出路径测试、UI 进度/错误态；真实网络探测/导出对话框与主机交互待实机复验 |
 | 健康 Health | TUN 预检、WFP 修复 | `tun.latest/preflight`、`wfp.repair` | Wired | `tun.latest` 快照读取与 `tun.preflight`/WFP 错误路径测试；真实第三方 TUN/网关风险/WFP 故障设备矩阵待实机复验 |

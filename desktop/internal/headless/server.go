@@ -212,6 +212,7 @@ func (s *Server) SupportedMethods() []string {
 		"routing.previewBatch",
 		"routing.save",
 		"routing.snapshot",
+		"routing.testMatch",
 		"routing.validate",
 		"ruleSets.entries",
 		"ruleSets.list",

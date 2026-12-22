@@ -54,7 +54,7 @@ Phase 1 把 Phase 0 的垂直切片扩展为可运行的 LinkPilot CPUI 桌面�
 | 设置 / 自启动 | `settings.update`、`settings.setAutostart`、`settings.setAutoStartEngine`；`autostart.get`、`autostart.set` | 设置页读写；`settings.setAutostart` 用于 UI 开关，`autostart.get` 用于读取状态；`autostart.set` 为镜像方法，协议/客户端/后端已测试，UI 不直接调用 |
 | 引擎 / 网卡 | `engine.start`、`engine.stop`、`engine.connections`、`engine.trayStatus`、`engine.saveScheduling`；`adapter.refresh`、`adapter.saveSelection` | 概览页启停与调度/网卡选择，连接页分页，托盘菜单与关闭行为读取 `engine.trayStatus` |
 | 拦截域名 | `blockedDomains.add`、`blockedDomains.replaceRuntime` | 拦截页增删清；`replaceRuntime` 已暴露并测试，UI 不直接调用（由运行时同步路径使用） |
-| 路由 / 规则集 | `routing.save`、`routing.validate`、`routing.listProcesses`、`routing.import`、`routing.export`；`ruleSets.list`、`ruleSets.entries`、`ruleSets.save`、`ruleSets.update` | 路由页草稿、校验、进程列表、导入/导出；规则集页分页查看条目、保存/更新与重新拉取 |
+| 路由 / 规则集 | `routing.save`、`routing.validate`、`routing.testMatch`、`routing.listProcesses`、`routing.import`、`routing.export`；`ruleSets.list`、`ruleSets.entries`、`ruleSets.save`、`ruleSets.update` | 路由页草稿、校验、测试匹配、进程列表、导入/导出；规则集页分页查看条目、保存/更新与重新拉取。`routing.testMatch` 基于已保存规则/规则集与匹配顺序评估连接，引擎未运行时也可用，并返回命中规则/规则集/默认出站、规则序号与未参与匹配的规则集原因 |
 | 诊断 / NAT | `diagnostics.latest/run/cancel/logs/exportLogs/openLogDirectory`；`diagnostics.nat.latest/run/cancel/servers/selectServer/addServer/removeServer/resetServers/firewallState/allowFirewall` | 诊断页显示最近诊断、支持日志与最近事件；NAT 页管理 STUN 服务器、检测/取消、防火墙状态与放行 |
 | MTU / TUN / WFP | `mtu.current/detect/cancel/apply/restore`；`tun.preflight`、`tun.latest`；`wfp.repair` | MTU 页检测/取消/应用/恢复；健康页加载时调用 `tun.latest`（最近快照），“重新预检”调用 `tun.preflight`，并支持 `wfp.repair` |
 | 外观 / 更新 | `appearance.snapshot`、`appearance.update`、`appearance.importWallpaper`；`updater.check`、`updater.download`、`updater.launchInstaller`、`updater.progress` | 外观页读取/校验/保存 JSON 与表单并导入本地壁纸；关于/更新页检查、下载、安装器确认与进度事件 |
@@ -93,7 +93,7 @@ Phase 1 把 Phase 0 的垂直切片扩展为可运行的 LinkPilot CPUI 桌面�
 
 - `types.rs` 补齐 Phase 1 请求/响应、路由、规则集、诊断/NAT、MTU、外观、更新、AI、事件与握手能力检测；`PHASE1_METHODS` 与后端 `phase1Handlers` 保持同步，`EVENT_TOPICS` 列出 11 个主题。
 - `client.rs` 为全部 72 个要求的 Phase 1 方法提供类型化封装，并保留 Phase 0 方法；`IpcError::Validation` 表示 Rust 端预检失败，与后端 `-32602 invalid_params`、服务错误、超时/取消、后端退出区分。
-- `validate.rs` 提供路径、目录路径、URL、端口、必填字段的统一校验；客户端在发请求前拦截空路径、NUL、相对目录、非 http(s) 或含凭据 URL 等明显错误。
+- `validate.rs` 提供路径、目录路径、URL、端口、必填字段与 `routing.testMatch` 输入（至少一个域名/IP/进程名、域名标签、单 IP、裸进程名）的统一校验；客户端在发请求前拦截空路径、NUL、相对目录、非 http(s) 或含凭据 URL 等明显错误。
 - `queue.rs` 的 `WriteQueue` 串行化写操作并按 key 合并待执行项：同一 key 的旧排队项被新草稿替换，不同 key 保持顺序；`clear()` 在后端重启时清空状态。
 - `linkpilot-mock-backend` 支持 Phase 1 握手能力、类型化方法往返、参数校验错误与事件顺序测试。
 - 集成测试 `real_backend_vertical_slice` 使用临时 `LINKPILOT_DATA_DIR` 启动真实 `desktop/bin/linkpilot-backend.exe`，验证握手公布全部 83 个 Phase 1 方法与 11 个事件、真实 Phase 0 读取、真实拦截域名删除/清空/添加与事件序号、`settings.update` 与 `settings.changed`、只读 Phase 1 表面（about/appearance/ruleSets/diagnostics/NAT/tun/AI/updater）、结构化校验错误和 `system.ping`，结束后发送 `system.shutdown` 并删除临时目录。
@@ -116,7 +116,7 @@ Phase 1 把 Phase 0 的垂直切片扩展为可运行的 LinkPilot CPUI 桌面�
 | 概览 Overview | `engine.snapshot`、`settings.snapshot`、`adapter.list`、`engine.trayStatus` | `engine.start/stop`、`adapter.refresh`、`adapter.saveSelection`、`engine.saveScheduling` | 启停（停止有确认对话框）、状态/流量/核心信息、调度模式与网卡权重、托盘与关闭行为摘要 |
 | 连接 Connections | `engine.connections` | 只读 | 搜索过滤、分页（25）、空/错误态 |
 | 拦截域名 BlockedDomains | `blockedDomains.list` | `blockedDomains.add`、`blockedDomains.remove`、`blockedDomains.clear` | 域名格式校验、网卡选择、过滤、分页（20）、清空确认 |
-| 路由 Routing | `routing.snapshot`、`routing.listProcesses` | `routing.save`、`routing.validate`、`routing.import`、`routing.export` | 草稿编辑、校验、增删改规则/匹配顺序、导入已有数据确认、导出路径校验、分页（12） |
+| 路由 Routing | `routing.snapshot`、`routing.listProcesses` | `routing.save`、`routing.validate`、`routing.testMatch`、`routing.import`、`routing.export` | 草稿编辑、校验、增删改规则/匹配顺序、导入已有数据确认、导出路径校验、分页（12）；“测试匹配”弹窗可填可选域名/IP/进程名/端口，显示最终出站、命中来源、默认回退、匹配顺序与不可用规则集原因（引擎停止时可用） |
 | 规则集 RuleSets | `ruleSets.list`、`ruleSets.entries` | `ruleSets.save`、`ruleSets.update` | 新建/编辑/启停规则集、条目分页（40）与过滤、保存/刷新 |
 | 诊断 Diagnostics | `diagnostics.latest`、`diagnostics.logs` | `diagnostics.run`、`diagnostics.cancel`、`diagnostics.exportLogs`、`diagnostics.openLogDirectory` | 诊断进度/结果、支持日志摘要、导出路径、最近后端事件列表与清空列表（本地） |
 | 健康 Health | `tun.latest`、`adapter.list` | `tun.preflight`、`wfp.repair` | 最近 TUN 预检、重新预检并选网卡、网络/网关风险展示、WFP 修复 |

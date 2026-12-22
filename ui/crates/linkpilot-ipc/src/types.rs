@@ -82,7 +82,7 @@ pub struct WfpCompatibilityState {
     pub detail: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(default)]
 pub struct RoutingRule {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -92,6 +92,45 @@ pub struct RoutingRule {
     pub match_type: String,
     pub value: String,
     pub outbound: String,
+}
+
+/// One configured rule set that could not participate in a routing test match.
+/// `reason` is a stable code: `disabled`, `not_downloaded`, `unreadable` or
+/// `invalid_payload`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct RoutingTestRuleSetIssue {
+    pub id: String,
+    pub name: String,
+    pub reason: String,
+}
+
+/// `routing.testMatch` result. Mirrors `services.RoutingTestMatchResult`: the
+/// first effective routing decision for a test connection using the saved
+/// configuration, independent of whether the engine is running.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+pub struct RoutingTestMatchResult {
+    pub matched: bool,
+    /// `rule`, `rule_set` or `default`.
+    pub matched_by: String,
+    pub outbound: String,
+    pub default_outbound: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub match_order: Vec<String>,
+    pub rule_index: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule: Option<RoutingRule>,
+    pub rule_set_id: String,
+    pub rule_set_name: String,
+    pub rule_set_entry_kind: String,
+    pub rule_set_entry_value: String,
+    /// `manual_rule`, `rule_set` or `default`.
+    pub reason_code: String,
+    pub reason: String,
+    pub port_ignored: bool,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub unavailable_rule_sets: Vec<RoutingTestRuleSetIssue>,
 }
 
 fn is_zero_i32(value: &i32) -> bool {
@@ -460,6 +499,7 @@ pub const PHASE1_METHODS: &[&str] = &[
     "blockedDomains.replaceRuntime",
     "routing.save",
     "routing.validate",
+    "routing.testMatch",
     "routing.previewBatch",
     "routing.listProcesses",
     "routing.listProcessChoices",

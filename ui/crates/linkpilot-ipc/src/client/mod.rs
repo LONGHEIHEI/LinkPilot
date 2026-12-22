@@ -16,7 +16,9 @@ use serde_json::{json, Value};
 
 use crate::error::{timeout_error, IpcError, RpcError};
 use crate::types::*;
-use crate::validate::{validate_directory_path, validate_path, validate_url};
+use crate::validate::{
+    validate_directory_path, validate_path, validate_routing_test_input, validate_url,
+};
 
 /// Default per-request deadline; mirrors the backend's `DefaultTimeout`.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);

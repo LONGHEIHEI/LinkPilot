@@ -122,6 +122,15 @@ pub(crate) fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcEr
             }
             Ok(value)
         }
+        OpTag::RoutingTestMatch {
+            domain,
+            ip,
+            process_name,
+            port,
+        } => enc(
+            "routing.testMatch",
+            client.routing_test_match(domain, ip, process_name, *port),
+        ),
         OpTag::RoutingListProcessChoices => client.routing_list_process_choices().map(Value::Array),
         OpTag::RoutingMeta { .. } => enc("routing.snapshot", client.routing_snapshot()),
         OpTag::RoutingPreviewBatch {

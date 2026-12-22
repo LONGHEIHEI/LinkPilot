@@ -333,6 +333,18 @@ impl Default for RoutingUi {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct RoutingTestUi {
+    pub open: bool,
+    pub domain: String,
+    pub ip: String,
+    pub process_name: String,
+    pub port: String,
+    pub loading: bool,
+    pub result: Option<RoutingTestMatchResult>,
+    pub error: String,
+}
+
 pub(crate) struct RulesetsUi {
     pub sets: Vec<RuleSet>,
     pub loading: bool,
@@ -553,6 +565,12 @@ pub(crate) enum OpTag {
         sequence: u64,
         is_new: bool,
     },
+    RoutingTestMatch {
+        domain: String,
+        ip: String,
+        process_name: String,
+        port: Option<u16>,
+    },
     RoutingListProcessChoices,
     RoutingMeta {
         request: Option<u64>,
@@ -695,6 +713,7 @@ impl OpTag {
             OpTag::BlockedClear => "blockedDomains.clear",
             OpTag::RoutingSave { .. } => "routing.save",
             OpTag::RoutingValidate { .. } => "routing.validate",
+            OpTag::RoutingTestMatch { .. } => "routing.testMatch",
             OpTag::RoutingListProcessChoices => "routing.listProcessChoices",
             OpTag::RoutingMeta { .. } => "routing.snapshot",
             OpTag::RoutingPreviewBatch { .. } => "routing.previewBatch",

@@ -25,6 +25,7 @@ pub(crate) fn util_source() -> String {
         include_str!("util/image.rs"),
         include_str!("util/time.rs"),
         include_str!("util/dns.rs"),
+        include_str!("util/routing_match.rs"),
     ])
 }
 

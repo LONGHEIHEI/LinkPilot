@@ -710,6 +710,97 @@ fn dns_test_resolve_state_validation_and_reply() {
 }
 
 #[test]
+fn routing_test_match_state_validation_and_reply() {
+    let mut app = UiApp::new(None, None);
+    assert!(!app.routing_test_ui.open);
+    assert!(app.routing_test_ui.result.is_none());
+    assert_eq!(app.routing_test_ui.domain, "");
+
+    app.start_routing_test_match();
+    assert!(!app.routing_test_ui.loading);
+    assert!(!app.routing_test_ui.error.is_empty());
+
+    app.routing_test_ui.domain = "bad domain".into();
+    app.start_routing_test_match();
+    assert!(!app.routing_test_ui.loading);
+    assert!(!app.routing_test_ui.error.is_empty());
+
+    app.routing_test_ui.domain = "example.com".into();
+    app.routing_test_ui.port = "443".into();
+    app.start_routing_test_match();
+    assert!(!app.routing_test_ui.loading);
+    assert!(app.routing_test_ui.error.is_empty());
+
+    app.routing_test_ui.loading = true;
+    app.handle_done(
+        OpTag::RoutingTestMatch {
+            domain: "example.com".into(),
+            ip: String::new(),
+            process_name: String::new(),
+            port: Some(443),
+        },
+        Ok(json!({
+            "matched": true,
+            "matched_by": "rule",
+            "outbound": "direct",
+            "default_outbound": "aggregation",
+            "match_order": ["process", "domain", "ip"],
+            "rule_index": 1,
+            "rule": {"match_type": "domain", "value": "example.com", "outbound": "direct"},
+            "reason_code": "manual_rule",
+            "reason": "manual rule #1 matched domain \"example.com\"",
+            "port_ignored": true,
+            "unavailable_rule_sets": []
+        })),
+    );
+    assert!(!app.routing_test_ui.loading);
+    assert!(app.routing_test_ui.error.is_empty());
+    let result = app.routing_test_ui.result.clone().expect("match result");
+    assert!(result.matched && result.port_ignored);
+    assert_eq!(result.outbound, "direct");
+    assert_eq!(
+        result.rule.as_ref().map(|rule| rule.value.as_str()),
+        Some("example.com")
+    );
+    assert_eq!(result.unavailable_rule_sets.len(), 0);
+
+    app.routing_test_ui.loading = true;
+    app.handle_done(
+        OpTag::RoutingTestMatch {
+            domain: "example.com".into(),
+            ip: String::new(),
+            process_name: String::new(),
+            port: None,
+        },
+        Err(IpcError::Protocol("boom".into())),
+    );
+    assert!(!app.routing_test_ui.loading);
+    assert!(app.routing_test_ui.result.is_none());
+    assert!(app.routing_test_ui.error.contains("boom"));
+    assert_eq!(
+        OpTag::RoutingTestMatch {
+            domain: "example.com".into(),
+            ip: String::new(),
+            process_name: String::new(),
+            port: None,
+        }
+        .label(),
+        "routing.testMatch"
+    );
+
+    app.routing_test_ui.open = true;
+    app.routing_test_ui.domain = "other.example".into();
+    app.routing_test_ui.result = Some(Default::default());
+    app.routing_test_ui.error = "old".into();
+    app.reset_backend_state();
+    assert!(!app.routing_test_ui.open);
+    assert_eq!(app.routing_test_ui.domain, "");
+    assert!(app.routing_test_ui.result.is_none());
+    assert!(app.routing_test_ui.error.is_empty());
+    assert!(!app.routing_test_ui.loading);
+}
+
+#[test]
 fn startup_loads_defer_page_specific_snapshots() {
     assert_eq!(STARTUP_LOADS.len(), 5);
     assert!(STARTUP_LOADS.contains(&LoadKind::Settings));

@@ -294,16 +294,7 @@ pub(crate) fn routing_short_type_label(lang: Lang, match_type: &str) -> &'static
 }
 
 pub(crate) fn routing_outbound_label(lang: Lang, id: &str, outbounds: &[Outbound]) -> String {
-    match id {
-        "aggregation" => return tr(lang, "多卡聚合叠加", "Multi-NIC Aggregation").to_string(),
-        "direct" => return tr(lang, "直连", "Direct").to_string(),
-        "reject" => return tr(lang, "拒绝连接", "Reject connection").to_string(),
-        _ => {}
-    }
-    if let Some(outbound) = outbounds.iter().find(|outbound| outbound.id == id) {
-        return outbound.label.clone();
-    }
-    id.strip_prefix("nic_").unwrap_or(id).to_string()
+    routing_outbound_display(lang, id, outbounds)
 }
 
 /// Outbound names used by the Connections quick-rule dialog.

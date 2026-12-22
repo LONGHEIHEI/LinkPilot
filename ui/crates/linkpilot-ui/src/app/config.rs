@@ -233,6 +233,7 @@ pub(crate) struct UiApp {
     pub(crate) blocked_domain_draft: String,
     pub(crate) blocked_page: usize,
     pub(crate) routing_ui: RoutingUi,
+    pub(crate) routing_test_ui: RoutingTestUi,
     pub(crate) rulesets_ui: RulesetsUi,
     pub(crate) diagnostics: Option<DiagnosticSnapshot>,
     pub(crate) diagnostics_err: Option<String>,

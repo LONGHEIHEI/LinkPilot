@@ -65,6 +65,64 @@ fn routing_tabs_and_match_order_share_one_wrapping_row() {
 }
 
 #[test]
+fn routing_page_exposes_test_match_dialog_and_entry() {
+    let src = crate::test_sources::pages_parity_source();
+    let routing = src
+        .split("pub(crate) fn page_routing(")
+        .nth(1)
+        .expect("page_routing exists")
+        .split("let outbound_options = routing_outbound_options")
+        .next()
+        .expect("page_routing body");
+    for marker in [
+        "tr(lang, \"测试匹配\", \"Test match\")",
+        "self.routing_test_ui.open = true;",
+        "self.routing_test_match_dialog(ui);",
+    ] {
+        assert!(routing.contains(marker), "routing page missing {marker}");
+    }
+    let dialogs = src
+        .split("pub(super) fn routing_test_match_dialog(")
+        .nth(1)
+        .expect("test match dialog exists")
+        .split("fn routing_test_match_result_view(")
+        .next()
+        .expect("dialog body");
+    for marker in [
+        "routing-test-match",
+        "Test Match",
+        "start_routing_test_match",
+        "routing_test_match_result_view",
+        "example.com",
+        "203.0.113.7",
+        "chrome.exe",
+        "443",
+        "Test match failed",
+    ] {
+        assert!(
+            dialogs.contains(marker),
+            "test match dialog missing {marker}"
+        );
+    }
+    let result = src
+        .split("fn routing_test_match_result_view(")
+        .nth(1)
+        .expect("result view exists");
+    for marker in [
+        "routing_outbound_display(",
+        "routing_test_source_label(",
+        "routing_test_reason_label(",
+        "routing_test_issue_reason_label(",
+        "unavailable_rule_sets",
+        "summary_cell(",
+        "tooltip(",
+    ] {
+        assert!(result.contains(marker), "result view missing {marker}");
+    }
+    assert!(!src.contains("\u{5b9e}\u{65f6}\u{901f}\u{7387}"));
+}
+
+#[test]
 fn connections_group_children_indent_below_flush_header() {
     let src = crate::test_sources::pages_parity_source();
     assert!((12.0..=28.0).contains(&CONNECTION_CHILD_INDENT));

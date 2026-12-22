@@ -227,6 +227,69 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
             Ok(routing_snapshot(params))
         }
         "routing.validate" => Ok(json!({"valid": true, "errors": []})),
+        "routing.testMatch" => {
+            let domain = params
+                .get("domain")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            let ip = params
+                .get("ip")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            let process = params
+                .get("process_name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            let port = params.get("port").and_then(Value::as_i64);
+            if domain.is_empty() && ip.is_empty() && process.is_empty() {
+                return Err(bad);
+            }
+            if let Some(port) = port {
+                if !(1..=65535).contains(&port) {
+                    return Err(bad);
+                }
+            }
+            if !ip.is_empty() && ip.parse::<std::net::IpAddr>().is_err() {
+                return Err(bad);
+            }
+            let port_ignored = port.is_some();
+            let lowered = domain.trim_end_matches('.').to_ascii_lowercase();
+            let matched = lowered == "example.com" || lowered.ends_with(".example.com");
+            if matched {
+                Ok(json!({
+                    "matched": true,
+                    "matched_by": "rule",
+                    "outbound": "direct",
+                    "default_outbound": "aggregation",
+                    "match_order": ["process", "domain", "ip"],
+                    "rule_index": 1,
+                    "rule": {
+                        "match_type": "domain",
+                        "value": "example.com",
+                        "outbound": "direct"
+                    },
+                    "reason_code": "manual_rule",
+                    "reason": "manual rule #1 matched domain \"example.com\"",
+                    "port_ignored": port_ignored,
+                    "unavailable_rule_sets": []
+                }))
+            } else {
+                Ok(json!({
+                    "matched": false,
+                    "matched_by": "default",
+                    "outbound": "aggregation",
+                    "default_outbound": "aggregation",
+                    "match_order": ["process", "domain", "ip"],
+                    "reason_code": "default",
+                    "reason": "no routing rule or rule set matched; using default outbound \"aggregation\"",
+                    "port_ignored": port_ignored,
+                    "unavailable_rule_sets": []
+                }))
+            }
+        }
         "routing.listProcesses" => Ok(json!(["mock.exe"])),
         "routing.listProcessChoices" => Ok(json!([{"name": "mock.exe"}])),
         "routing.previewBatch" => {
@@ -579,8 +642,8 @@ fn handle(
                         "adapter.list", "adapter.refresh", "adapter.saveSelection",
                         "blockedDomains.list", "blockedDomains.add", "blockedDomains.remove",
                         "blockedDomains.clear", "blockedDomains.replaceRuntime",
-                        "routing.snapshot", "routing.save", "routing.validate", "routing.listProcesses",
-                        "routing.listProcessChoices", "routing.previewBatch",
+                        "routing.snapshot", "routing.save", "routing.validate", "routing.testMatch",
+                        "routing.listProcesses", "routing.listProcessChoices", "routing.previewBatch",
                         "routing.import", "routing.export",
                         "ruleSets.list", "ruleSets.entries", "ruleSets.save", "ruleSets.update",
                         "diagnostics.latest", "diagnostics.run", "diagnostics.cancel",

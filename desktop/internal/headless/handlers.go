@@ -3,6 +3,7 @@ package headless
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -47,6 +48,7 @@ var phase1Handlers = map[string]func(*Server, context.Context, json.RawMessage) 
 	"blockedDomains.replaceRuntime":  (*Server).handleBlockedDomainsReplaceRuntime,
 	"routing.save":                   (*Server).handleRoutingSave,
 	"routing.validate":               (*Server).handleRoutingValidate,
+	"routing.testMatch":              (*Server).handleRoutingTestMatch,
 	"routing.previewBatch":           (*Server).handleRoutingPreviewBatch,
 	"routing.listProcesses":          (*Server).handleRoutingListProcesses,
 	"routing.listProcessChoices":     (*Server).handleRoutingListProcessChoices,
@@ -769,6 +771,29 @@ func (s *Server) handleRoutingListProcessChoices(ctx context.Context, params jso
 		choices = []services.RunningProcess{}
 	}
 	return choices, nil, nil
+}
+
+func (s *Server) handleRoutingTestMatch(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		Domain      string `json:"domain"`
+		IP          string `json:"ip"`
+		ProcessName string `json:"process_name"`
+		Port        *int   `json:"port"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	result, err := s.services.Routing.TestMatch(services.RoutingTestMatchInput{
+		Domain: payload.Domain, IP: payload.IP, ProcessName: payload.ProcessName, Port: payload.Port,
+	})
+	if err != nil {
+		var inputErr *services.RoutingTestMatchInputError
+		if errors.As(err, &inputErr) {
+			return nil, rpcError(CodeInvalidParams, "invalid_params", inputErr.Message, nil), nil
+		}
+		return nil, s.serviceError(ctx, err, "routing"), nil
+	}
+	return result, nil, nil
 }
 
 func (s *Server) handleRoutingImport(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {

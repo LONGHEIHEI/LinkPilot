@@ -144,6 +144,42 @@ impl UiApp {
         self.start_op(OpTag::DnsTestResolve { domain });
     }
 
+    /// Validates the routing test dialog fields and starts one saved-config
+    /// match evaluation. Works while the engine is stopped.
+    pub(crate) fn start_routing_test_match(&mut self) {
+        if self.routing_test_ui.loading {
+            return;
+        }
+        let parsed = parse_routing_test_fields(
+            self.lang,
+            &self.routing_test_ui.domain,
+            &self.routing_test_ui.ip,
+            &self.routing_test_ui.process_name,
+            &self.routing_test_ui.port,
+        );
+        let (domain, ip, process_name, port) = match parsed {
+            Ok(values) => values,
+            Err(message) => {
+                self.routing_test_ui.result = None;
+                self.routing_test_ui.error = message;
+                return;
+            }
+        };
+        self.routing_test_ui.error.clear();
+        if !self.connected() {
+            return;
+        }
+        self.routing_test_ui.loading = true;
+        self.routing_test_ui.result = None;
+        self.routing_test_ui.error.clear();
+        self.start_op(OpTag::RoutingTestMatch {
+            domain,
+            ip,
+            process_name,
+            port,
+        });
+    }
+
     pub(crate) fn connections_sort_by(&mut self, key: ConnectionSortKey) {
         let default_ascending = match key {
             ConnectionSortKey::Process => true,

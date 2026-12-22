@@ -580,6 +580,55 @@ fn dns_test_resolve_round_trips_and_validates_domain() {
 }
 
 #[test]
+fn routing_test_match_round_trips_and_validates_input() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    client.handshake();
+
+    let matched = client
+        .routing_test_match("  www.example.com  ", "", "", Some(443))
+        .expect("routing.testMatch matched");
+    assert!(matched.matched);
+    assert_eq!(matched.matched_by, "rule");
+    assert_eq!(matched.outbound, "direct");
+    assert_eq!(matched.default_outbound, "aggregation");
+    assert_eq!(matched.rule_index, 1);
+    assert_eq!(
+        matched.rule.as_ref().map(|rule| rule.value.as_str()),
+        Some("example.com")
+    );
+    assert_eq!(matched.reason_code, "manual_rule");
+    assert!(matched.port_ignored);
+    assert!(matched.unavailable_rule_sets.is_empty());
+
+    let fallback = client
+        .routing_test_match("", "203.0.113.9", "", None)
+        .expect("routing.testMatch fallback");
+    assert!(!fallback.matched);
+    assert_eq!(fallback.matched_by, "default");
+    assert_eq!(fallback.outbound, "aggregation");
+    assert_eq!(fallback.reason_code, "default");
+    assert!(fallback.rule.is_none());
+    assert!(!fallback.port_ignored);
+
+    for (domain, ip, process, port) in [
+        ("", "", "", None),
+        ("bad domain", "", "", None),
+        ("", "203.0.113.0/24", "", None),
+        ("", "", "C:\\tool.exe", None),
+        ("example.com", "", "", Some(0)),
+    ] {
+        assert!(
+            matches!(
+                client.routing_test_match(domain, ip, process, port),
+                Err(IpcError::Validation(_))
+            ),
+            "expected validation error for {domain:?}/{ip:?}/{process:?}/{port:?}"
+        );
+    }
+    client.shutdown();
+}
+
+#[test]
 fn dns_clear_cache_returns_mock_result() {
     let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
     let result = client.dns_clear_cache().expect("dns.clearCache");

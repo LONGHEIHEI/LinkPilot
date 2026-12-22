@@ -84,6 +84,7 @@ impl UiApp {
             blocked_domain_draft: String::new(),
             blocked_page: 0,
             routing_ui: RoutingUi::default(),
+            routing_test_ui: RoutingTestUi::default(),
             rulesets_ui: RulesetsUi::default(),
             diagnostics: None,
             diagnostics_err: None,
@@ -196,6 +197,7 @@ impl UiApp {
         self.blocked = None;
         self.blocked_err = None;
         self.routing_ui = RoutingUi::default();
+        self.routing_test_ui = RoutingTestUi::default();
         self.rulesets_ui = RulesetsUi::default();
         self.diagnostics = None;
         self.diagnostics_err = None;
