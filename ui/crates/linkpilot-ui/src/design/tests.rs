@@ -765,3 +765,16 @@ fn about_page_has_no_desktop_pet() {
         );
     }
 }
+
+#[test]
+fn about_page_removes_official_website_entry() {
+    let prefs = crate::test_sources::pages_prefs_source();
+    for banned in ["官方网站", "\"Website\"", "about.website"] {
+        assert!(
+            !prefs.contains(banned),
+            "pages_prefs.rs should not contain the official website entry: {banned}"
+        );
+    }
+    assert!(prefs.contains("about.repository"));
+    assert!(prefs.contains("about.releases"));
+}

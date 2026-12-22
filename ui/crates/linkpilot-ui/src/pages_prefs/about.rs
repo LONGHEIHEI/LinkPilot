@@ -90,7 +90,6 @@ impl UiApp {
                             .flex_wrap()
                             .children(|ui| {
                                 for (label, url) in [
-                                    (tr(lang, "官网", "Website"), about.website.clone()),
                                     (tr(lang, "代码仓库", "Repository"), about.repository.clone()),
                                     (tr(lang, "发布页面", "Releases"), about.releases.clone()),
                                 ] {
@@ -113,13 +112,10 @@ impl UiApp {
                                     }
                                 }
                             });
-                        let qr_links: Vec<(&str, String)> = [
-                            (tr(lang, "官方网站", "Website"), about.website.clone()),
-                            (
-                                tr(lang, "最新发布", "Latest release"),
-                                about.releases.clone(),
-                            ),
-                        ]
+                        let qr_links: Vec<(&str, String)> = [(
+                            tr(lang, "最新发布", "Latest release"),
+                            about.releases.clone(),
+                        )]
                         .into_iter()
                         .filter(|(_, url)| !url.is_empty() && validate_url(url).is_ok())
                         .collect();
