@@ -347,6 +347,8 @@ OutFile "%s"
 RequestExecutionLevel user
 SilentInstall silent
 Var LinkPilotPreviousInstallDir
+Var LinkPilotLegacyPreviousInstallDir
+Var LinkPilotPreviousCleanupDir
 Var LinkPilotInstallPathChanged
 Var LinkPilotCoreCheckTarget
 Var LinkPilotCoreCheckLog
@@ -355,6 +357,7 @@ Var LinkPilotCoreCheckLog
 Function .onInit
     StrCpy $INSTDIR "%s"
     StrCpy $LinkPilotPreviousInstallDir "%s"
+    StrCpy $LinkPilotPreviousCleanupDir "%s"
     StrCpy $LinkPilotInstallPathChanged "%s"
     System::Call 'kernel32::SetEnvironmentVariable(t "PSModulePath", p 0)'
 FunctionEnd
@@ -369,7 +372,7 @@ Section
     FileWrite $2 "passed"
     FileClose $2
 SectionEnd
-`, filepath.Dir(paths[2]), filepath.Join(dir, "probe.exe"), language.String(), functions.String(), filepath.Dir(filepath.Dir(paths[1])), filepath.Dir(filepath.Dir(paths[0])), changed)
+`, filepath.Dir(paths[2]), filepath.Join(dir, "probe.exe"), language.String(), functions.String(), filepath.Dir(filepath.Dir(paths[1])), filepath.Dir(filepath.Dir(paths[0])), filepath.Dir(filepath.Dir(paths[0])), changed)
 			nsi := filepath.Join(dir, "probe.nsi")
 			if err := os.WriteFile(nsi, append([]byte{0xef, 0xbb, 0xbf}, []byte(source)...), 0600); err != nil {
 				t.Fatal(err)
@@ -466,6 +469,7 @@ OutFile "%s"
 RequestExecutionLevel user
 SilentInstall silent
 Var LinkPilotPreviousInstallDir
+Var LinkPilotLegacyPreviousInstallDir
 LangString RunningAppClosing 1033 "Checking old UI"
 LangString RunningAppCloseFailed 1033 "UI check failed"
 %s

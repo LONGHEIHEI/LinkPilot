@@ -4,8 +4,44 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
+
+func TestInspectLegacyConfigUsesLinkPilotBranding(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows user profile migration")
+	}
+	home := t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	dataDir := filepath.Join(home, "new")
+	t.Setenv("LINKPILOT_DATA_DIR", dataDir)
+	legacyPath := filepath.Join(home, ".hypomux", "config.json")
+	if err := os.MkdirAll(filepath.Dir(legacyPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyPath, []byte(`{"socks_port":10800,"http_port":10801}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	current, err := json.Marshal(DefaultSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "settings.json"), current, 0600); err != nil {
+		t.Fatal(err)
+	}
+	status := NewSettingsService().MigrationStatus()
+	if !status.LegacyFound || status.LegacyPath != legacyPath {
+		t.Fatalf("legacy config was not detected: %+v", status)
+	}
+	if status.Message != "检测到旧版 LinkPilot 配置，可手动迁移" || strings.Contains(strings.ToLower(status.Message), "hypomux") {
+		t.Fatalf("legacy migration guidance still uses old branding: %q", status.Message)
+	}
+}
 
 func TestMigrateLegacySettingsPreservesSemantics(t *testing.T) {
 	payload, err := json.Marshal(map[string]any{

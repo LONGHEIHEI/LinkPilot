@@ -192,6 +192,8 @@ Var LinkPilotSetupLog
 Var LinkPilotSetupHelper
 
 Var LinkPilotPreviousInstallDir
+Var LinkPilotLegacyPreviousInstallDir
+Var LinkPilotPreviousCleanupDir
 Var LinkPilotInstallPathChanged
 Var LinkPilotAutostartEnabled
 Var LinkPilotCoreCheckTarget
@@ -297,6 +299,8 @@ Function .onInit
    !insertmacro wails.setShellContext
    Call RecoverInterruptedSetup
    StrCpy $LinkPilotPreviousInstallDir ""
+   StrCpy $LinkPilotLegacyPreviousInstallDir ""
+   StrCpy $LinkPilotPreviousCleanupDir ""
    StrCpy $LinkPilotInstallPathChanged "0"
    StrCpy $LinkPilotAutostartEnabled "0"
    ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LinkPilot"
@@ -318,14 +322,20 @@ Function .onInit
    ${If} $LinkPilotPreviousInstallDir == ""
        ReadRegStr $LinkPilotPreviousInstallDir SHELL_CONTEXT "${LINKPILOT_NESTED_UNINST_KEY}" "InstallLocation"
    ${EndIf}
-   ${If} $LinkPilotPreviousInstallDir == ""
-       ReadRegStr $LinkPilotPreviousInstallDir SHELL_CONTEXT "${LINKPILOT_LEGACY_UNINST_KEY}" "InstallLocation"
+   ${If} $LinkPilotLegacyPreviousInstallDir == ""
+       ReadRegStr $LinkPilotLegacyPreviousInstallDir SHELL_CONTEXT "${LINKPILOT_LEGACY_UNINST_KEY}" "InstallLocation"
    ${EndIf}
-   ${If} $LinkPilotPreviousInstallDir == ""
-       ReadRegStr $LinkPilotPreviousInstallDir SHELL_CONTEXT "${LINKPILOT_LEGACY_NESTED_UNINST_KEY}" "InstallLocation"
+   ${If} $LinkPilotLegacyPreviousInstallDir == ""
+       ReadRegStr $LinkPilotLegacyPreviousInstallDir SHELL_CONTEXT "${LINKPILOT_LEGACY_NESTED_UNINST_KEY}" "InstallLocation"
    ${EndIf}
-   ${If} $LinkPilotPreviousInstallDir == ""
-       ReadRegStr $LinkPilotPreviousInstallDir SHELL_CONTEXT "${LINKPILOT_LEGACY_INNO_KEY}" "InstallLocation"
+   ${If} $LinkPilotLegacyPreviousInstallDir == ""
+       ReadRegStr $LinkPilotLegacyPreviousInstallDir SHELL_CONTEXT "${LINKPILOT_LEGACY_INNO_KEY}" "InstallLocation"
+   ${EndIf}
+   ; Legacy keys still drive cleanup/recovery when no canonical LinkPilot
+   ; installation is registered, but they never prefill the default $INSTDIR.
+   StrCpy $LinkPilotPreviousCleanupDir "$LinkPilotPreviousInstallDir"
+   ${If} $LinkPilotPreviousCleanupDir == ""
+       StrCpy $LinkPilotPreviousCleanupDir "$LinkPilotLegacyPreviousInstallDir"
    ${EndIf}
    Call LinkPilotInitializeInstallDir
 FunctionEnd
@@ -399,6 +409,14 @@ Function CloseRunningLinkPilot
         IfFileExists "$LinkPilotPreviousInstallDir\hypomux-ui.exe" closeRetry
         IfFileExists "$LinkPilotPreviousInstallDir\hypomux-backend.exe" closeRetry
         IfFileExists "$LinkPilotPreviousInstallDir\hypomux.exe" closeRetry
+    ${EndIf}
+    ${If} $LinkPilotLegacyPreviousInstallDir != ""
+        IfFileExists "$LinkPilotLegacyPreviousInstallDir\${PRODUCT_EXECUTABLE}" closeRetry
+        IfFileExists "$LinkPilotLegacyPreviousInstallDir\linkpilot-backend.exe" closeRetry
+        IfFileExists "$LinkPilotLegacyPreviousInstallDir\linkpilot.exe" closeRetry
+        IfFileExists "$LinkPilotLegacyPreviousInstallDir\hypomux-ui.exe" closeRetry
+        IfFileExists "$LinkPilotLegacyPreviousInstallDir\hypomux-backend.exe" closeRetry
+        IfFileExists "$LinkPilotLegacyPreviousInstallDir\hypomux.exe" closeRetry
     ${EndIf}
     IfFileExists "$PROGRAMFILES64\LinkPilot\${PRODUCT_EXECUTABLE}" closeRetry
     IfFileExists "$PROGRAMFILES64\LinkPilot\linkpilot-backend.exe" closeRetry
@@ -540,10 +558,10 @@ FunctionEnd
 
 Function DetermineInstallPathChange
     StrCpy $LinkPilotInstallPathChanged "0"
-    ${If} $LinkPilotPreviousInstallDir == ""
+    ${If} $LinkPilotPreviousCleanupDir == ""
         Return
     ${EndIf}
-    GetFullPathName $2 "$LinkPilotPreviousInstallDir"
+    GetFullPathName $2 "$LinkPilotPreviousCleanupDir"
     GetFullPathName $3 "$INSTDIR"
     ${If} $2 == $3
         Return
@@ -556,7 +574,7 @@ Function DetermineInstallPathChange
     InitPluginsDir
     SetOutPath "$PLUGINSDIR"
     File /oname=compare-install-directories.ps1 "${__FILEDIR__}\..\windows\nsis\compare-install-directories.ps1"
-    nsExec::ExecToStack /TIMEOUT=30000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\compare-install-directories.ps1" -PreviousPath "$LinkPilotPreviousInstallDir" -RequestedPath "$INSTDIR"'
+    nsExec::ExecToStack /TIMEOUT=30000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\compare-install-directories.ps1" -PreviousPath "$LinkPilotPreviousCleanupDir" -RequestedPath "$INSTDIR"'
     Pop $0
     Pop $1
     ${If} $0 == 0
@@ -581,12 +599,12 @@ Function StopCoreProcessesForUpgrade
     ; registered Core still has to be unlocked before its exact owned files
     ; can be removed after the new installation commits.
     ${If} $LinkPilotInstallPathChanged == "1"
-        StrCpy $LinkPilotCoreCheckTarget "$LinkPilotPreviousInstallDir\bin\linkpilot-engine.exe"
+        StrCpy $LinkPilotCoreCheckTarget "$LinkPilotPreviousCleanupDir\bin\linkpilot-engine.exe"
         Call CheckExistingCoreForUpgrade
         ${If} $0 != 0
             Goto stopCoreProcessesFailed
         ${EndIf}
-        StrCpy $LinkPilotCoreCheckTarget "$LinkPilotPreviousInstallDir\bin\hypomux-engine.exe"
+        StrCpy $LinkPilotCoreCheckTarget "$LinkPilotPreviousCleanupDir\bin\hypomux-engine.exe"
         Call CheckExistingCoreForUpgrade
         ${If} $0 != 0
             Goto stopCoreProcessesFailed
@@ -876,8 +894,8 @@ Function RecoverPreviousInstallation
     ; A changed destination must still recover the registered build. Otherwise
     ; killing its UI can leave WinINet proxy state behind while all later
     ; recovery probes incorrectly inspect only the new, empty directory.
-    IfFileExists "$LinkPilotPreviousInstallDir\bin\linkpilot-engine.exe" 0 previousCPUIEngineDone
-        nsExec::ExecToStack /TIMEOUT=60000 '"$LinkPilotPreviousInstallDir\bin\linkpilot-engine.exe" recover'
+    IfFileExists "$LinkPilotPreviousCleanupDir\bin\linkpilot-engine.exe" 0 previousCPUIEngineDone
+        nsExec::ExecToStack /TIMEOUT=60000 '"$LinkPilotPreviousCleanupDir\bin\linkpilot-engine.exe" recover'
         Pop $0
         Pop $1
         ${If} $0 != 0
@@ -886,8 +904,8 @@ Function RecoverPreviousInstallation
     Abort "$(WailsNetworkRecoverFailed)"
         ${EndIf}
     previousCPUIEngineDone:
-    IfFileExists "$LinkPilotPreviousInstallDir\linkpilot-backend.exe" 0 previousCPUIBackendDone
-        nsExec::ExecToStack /TIMEOUT=60000 '"$LinkPilotPreviousInstallDir\linkpilot-backend.exe" --recover-network'
+    IfFileExists "$LinkPilotPreviousCleanupDir\linkpilot-backend.exe" 0 previousCPUIBackendDone
+        nsExec::ExecToStack /TIMEOUT=60000 '"$LinkPilotPreviousCleanupDir\linkpilot-backend.exe" --recover-network'
         Pop $0
         Pop $1
         ${If} $0 != 0
@@ -896,8 +914,8 @@ Function RecoverPreviousInstallation
     Abort "$(WailsNetworkRecoverFailed)"
         ${EndIf}
     previousCPUIBackendDone:
-    IfFileExists "$LinkPilotPreviousInstallDir\linkpilot.exe" 0 previousCPUIUiDone
-        nsExec::ExecToStack /TIMEOUT=60000 '"$LinkPilotPreviousInstallDir\linkpilot.exe" --recover-network'
+    IfFileExists "$LinkPilotPreviousCleanupDir\linkpilot.exe" 0 previousCPUIUiDone
+        nsExec::ExecToStack /TIMEOUT=60000 '"$LinkPilotPreviousCleanupDir\linkpilot.exe" --recover-network'
         Pop $0
         Pop $1
         ${If} $0 != 0
@@ -906,8 +924,8 @@ Function RecoverPreviousInstallation
     Abort "$(WailsNetworkRecoverFailed)"
         ${EndIf}
     previousCPUIUiDone:
-    IfFileExists "$LinkPilotPreviousInstallDir\bin\hypomux-engine.exe" 0 previousLegacyCPUIEngineDone
-        nsExec::ExecToStack /TIMEOUT=60000 '"$LinkPilotPreviousInstallDir\bin\hypomux-engine.exe" recover'
+    IfFileExists "$LinkPilotPreviousCleanupDir\bin\hypomux-engine.exe" 0 previousLegacyCPUIEngineDone
+        nsExec::ExecToStack /TIMEOUT=60000 '"$LinkPilotPreviousCleanupDir\bin\hypomux-engine.exe" recover'
         Pop $0
         Pop $1
         ${If} $0 != 0
@@ -916,8 +934,8 @@ Function RecoverPreviousInstallation
     Abort "$(WailsNetworkRecoverFailed)"
         ${EndIf}
     previousLegacyCPUIEngineDone:
-    IfFileExists "$LinkPilotPreviousInstallDir\hypomux-backend.exe" 0 previousLegacyCPUIBackendDone
-        nsExec::ExecToStack /TIMEOUT=60000 '"$LinkPilotPreviousInstallDir\hypomux-backend.exe" --recover-network'
+    IfFileExists "$LinkPilotPreviousCleanupDir\hypomux-backend.exe" 0 previousLegacyCPUIBackendDone
+        nsExec::ExecToStack /TIMEOUT=60000 '"$LinkPilotPreviousCleanupDir\hypomux-backend.exe" --recover-network'
         Pop $0
         Pop $1
         ${If} $0 != 0
@@ -926,8 +944,8 @@ Function RecoverPreviousInstallation
     Abort "$(WailsNetworkRecoverFailed)"
         ${EndIf}
     previousLegacyCPUIBackendDone:
-    IfFileExists "$LinkPilotPreviousInstallDir\hypomux.exe" 0 previousLegacyCPUIUiDone
-        nsExec::ExecToStack /TIMEOUT=60000 '"$LinkPilotPreviousInstallDir\hypomux.exe" --recover-network'
+    IfFileExists "$LinkPilotPreviousCleanupDir\hypomux.exe" 0 previousLegacyCPUIUiDone
+        nsExec::ExecToStack /TIMEOUT=60000 '"$LinkPilotPreviousCleanupDir\hypomux.exe" --recover-network'
         Pop $0
         Pop $1
         ${If} $0 != 0
@@ -944,7 +962,7 @@ Function RemovePreviousInstallation
     ${EndIf}
     ; Native cleanup validates links and directory identity before deleting
     ; exact old files. A cleanup failure cannot undo the committed new install.
-    nsExec::ExecToStack /TIMEOUT=60000 '"$LinkPilotSetupHelper" cleanup-previous --scope ${WAILS_INSTALL_SCOPE} --layout cpui --previous-dir "$LinkPilotPreviousInstallDir\." --install-dir "$INSTDIR\."'
+    nsExec::ExecToStack /TIMEOUT=60000 '"$LinkPilotSetupHelper" cleanup-previous --scope ${WAILS_INSTALL_SCOPE} --layout cpui --previous-dir "$LinkPilotPreviousCleanupDir\." --install-dir "$INSTDIR\."'
     Pop $0
     Pop $1
     DetailPrint "$1"

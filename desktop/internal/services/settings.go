@@ -761,7 +761,7 @@ func (s *SettingsService) inspectLegacyConfig() {
 		s.migration.LegacyFound = true
 		s.migration.LegacyPath = legacyPath
 		if s.migration.Message == "" {
-			s.migration.Message = "检测到 HypoMux v2.x 配置，可手动迁移"
+			s.migration.Message = "检测到旧版 LinkPilot 配置，可手动迁移"
 		}
 		s.mu.Unlock()
 	}
