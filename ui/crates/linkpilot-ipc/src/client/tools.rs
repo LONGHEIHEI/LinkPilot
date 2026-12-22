@@ -1,0 +1,159 @@
+//! Diagnostics, MTU, TUN/WFP and DNS RPC helpers.
+
+use super::*;
+
+impl BackendClient {
+    // Diagnostics.
+
+    pub fn diagnostics_latest(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("diagnostics.latest", json!({}), None)
+    }
+
+    pub fn diagnostics_run(&self, adapter_ids: &[String]) -> Result<Value, IpcError> {
+        self.request(
+            "diagnostics.run",
+            json!({"adapter_ids": adapter_ids}),
+            Some(Duration::from_secs(90)),
+        )
+    }
+
+    pub fn diagnostics_cancel(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("diagnostics.cancel", json!({}), None)
+    }
+
+    pub fn diagnostics_logs(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("diagnostics.logs", json!({}), None)
+    }
+
+    pub fn diagnostics_export_logs(&self, path: &str) -> Result<String, IpcError> {
+        validate_path(path).map_err(IpcError::Validation)?;
+        let result: Value =
+            self.request("diagnostics.exportLogs", json!({"path": path.trim()}), None)?;
+        result
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| IpcError::Protocol("diagnostics.exportLogs result missing path".into()))
+    }
+
+    pub fn diagnostics_open_log_directory(&self) -> Result<(), IpcError> {
+        let _: Value = self.request("diagnostics.openLogDirectory", json!({}), None)?;
+        Ok(())
+    }
+
+    // MTU / TUN / WFP.
+
+    pub fn mtu_current(&self, adapter_id: &str) -> Result<Value, IpcError> {
+        self.phase1_ok(
+            "mtu.current",
+            json!({"adapter_id": adapter_id}),
+            Some(Duration::from_secs(20)),
+        )
+    }
+
+    pub fn mtu_detect(&self, adapter_id: &str, target: &str) -> Result<Value, IpcError> {
+        self.request(
+            "mtu.detect",
+            json!({"adapter_id": adapter_id, "target": target}),
+            Some(Duration::from_secs(60)),
+        )
+    }
+
+    pub fn mtu_cancel(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("mtu.cancel", json!({}), None)
+    }
+
+    pub fn mtu_apply(&self, adapter_id: &str) -> Result<Value, IpcError> {
+        self.phase1_ok(
+            "mtu.apply",
+            json!({"adapter_id": adapter_id}),
+            Some(Duration::from_secs(20)),
+        )
+    }
+
+    pub fn mtu_restore(&self, adapter_id: &str) -> Result<Value, IpcError> {
+        self.phase1_ok(
+            "mtu.restore",
+            json!({"adapter_id": adapter_id}),
+            Some(Duration::from_secs(20)),
+        )
+    }
+
+    pub fn tun_preflight(&self, adapter_ids: &[String]) -> Result<Value, IpcError> {
+        self.phase1_ok(
+            "tun.preflight",
+            json!({"adapter_ids": adapter_ids}),
+            Some(Duration::from_secs(30)),
+        )
+    }
+
+    pub fn tun_latest(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("tun.latest", json!({}), None)
+    }
+
+    pub fn wfp_repair(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("wfp.repair", json!({}), Some(Duration::from_secs(30)))
+    }
+
+    pub fn dns_clear_cache(&self) -> Result<Value, IpcError> {
+        self.phase1_ok("dns.clearCache", json!({}), Some(Duration::from_secs(10)))
+    }
+
+    pub fn dns_records(&self) -> Result<DNSRecordsSnapshot, IpcError> {
+        self.phase1("dns.records", json!({}), Some(Duration::from_secs(20)))
+    }
+
+    pub fn dns_clear_records(&self) -> Result<DNSClearRecordsResult, IpcError> {
+        self.phase1("dns.clearRecords", json!({}), Some(Duration::from_secs(10)))
+    }
+
+    // Appearance.
+
+    pub fn appearance_snapshot(&self) -> Result<String, IpcError> {
+        let result: Value = self.request("appearance.snapshot", json!({}), None)?;
+        result
+            .get("payload")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| IpcError::Protocol("appearance.snapshot result missing payload".into()))
+    }
+
+    pub fn appearance_update(&self, payload: &str) -> Result<String, IpcError> {
+        let result: Value = self.request(
+            "appearance.update",
+            json!({"payload": payload}),
+            Some(Duration::from_secs(20)),
+        )?;
+        result
+            .get("payload")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| IpcError::Protocol("appearance.update result missing payload".into()))
+    }
+
+    pub fn appearance_import_wallpaper(
+        &self,
+        path: &str,
+        payload: Option<&str>,
+    ) -> Result<String, IpcError> {
+        validate_path(path).map_err(IpcError::Validation)?;
+        let mut params = json!({"path": path.trim()});
+        if let Some(payload) = payload {
+            params["payload"] = json!(payload);
+        }
+        let result: Value = self.request(
+            "appearance.importWallpaper",
+            params,
+            Some(Duration::from_secs(30)),
+        )?;
+        result
+            .get("payload")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| {
+                IpcError::Protocol("appearance.importWallpaper result missing payload".into())
+            })
+    }
+
+    // Updater.
+}

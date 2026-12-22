@@ -1,0 +1,79 @@
+//! LinkPilot desktop shell: application state, backend IPC and CPUI rendering.
+//!
+//! The shell runs a pure CPU-rendered CPUI window backed by the Go headless
+//! backend over newline-delimited JSON-RPC on stdin/stdout. State lives in
+//! `UiApp`; backend transactions are started as `LoadKind` fetches or `OpTag`
+//! operations and applied when their replies arrive on the message channel.
+
+mod appearance_ui;
+mod backend;
+mod config;
+mod connections;
+mod controls;
+mod messages;
+mod operations;
+mod routing;
+mod routing_actions;
+mod rulesets;
+mod runtime;
+mod shell;
+mod state;
+mod tray;
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use cpui::{
+    App, AppControl, Appearance, Bitmap, Color, IconName, Locale, Options, Style, Theme, Tone, Ui,
+    Waker, Window,
+};
+use cpui_desktop::{Acquired, SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu};
+use linkpilot_ipc::{
+    AdapterView, AppSettings, AppearanceDocument, AutostartStatus, BackendClient, BackendConfig,
+    BackendEvent, BlockedDomainSnapshot, DNSClearRecordsResult, DNSRecordsSnapshot, EngineSnapshot,
+    EventNotification, HandshakeResult, IpcError, Outbound, RoutingRule, RoutingSnapshot,
+    SettingsSnapshot, SystemAbout, WriteQueue,
+};
+use serde::Serialize;
+use serde_json::{json, Value};
+
+use crate::appearance::{self, AppearanceVisual, BackgroundSource};
+use crate::design;
+use crate::dwm::{self, DwmApplyReport, DwmPlan};
+use crate::models::*;
+use crate::pages;
+use crate::util::*;
+
+pub(crate) use backend::*;
+pub(crate) use config::*;
+pub(crate) use state::*;
+
+#[cfg(test)]
+mod tests;
+
+/// Builds CPUI options, acquires the single-instance lock and runs the shell.
+pub(crate) fn run() -> Result<(), cpui::Error> {
+    let silent = std::env::args().any(|arg| arg == "--silent");
+    let (instance, instance_error) = match SingleInstance::acquire(APP_ID) {
+        Ok(Acquired::Held(instance)) => (Some(instance), None),
+        Ok(Acquired::Forwarded) => return Ok(()),
+        Err(error) => (None, Some(format!("{error}"))),
+    };
+    let mut options = Options::new("LinkPilot")
+        .size(1280, 820)
+        .min_size(940, 620)
+        .centered()
+        .decorations(false)
+        .transparent(true)
+        .visible(!silent)
+        .themes(light_theme(), dark_theme())
+        .app_id(APP_ID);
+    if let Some(icon) = tray_icon() {
+        options = options.icon(icon);
+    }
+    cpui::run(options, UiApp::new(instance, instance_error))
+}

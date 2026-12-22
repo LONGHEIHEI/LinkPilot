@@ -1,0 +1,574 @@
+//! Reusable CPUI page/group/action components and feedback surfaces.
+
+use cpui::{Color, IconName, Style, Theme, Tone, Ui};
+
+use crate::appearance::{build_theme, AppearanceVisual};
+use crate::dwm::WindowMaterial;
+use crate::util::{tr, Lang, Page};
+
+use super::theme::*;
+use super::tokens::*;
+
+/// Main-title-only page header with right-aligned page actions.
+pub(crate) fn page_header_with(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    page: Page,
+    actions: impl FnOnce(&mut Ui<'_>),
+) {
+    let t = ui.theme();
+    ui.row()
+        .w_fill()
+        .items_end()
+        .gap(16)
+        .flex_wrap()
+        .children(|ui| {
+            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                ui.icon(page.icon()).size(18).text_color(t.muted_foreground);
+                ui.text(page.label(lang))
+                    .text_size(PAGE_HEADER_TITLE)
+                    .font_semibold()
+                    .line_height(34.0)
+                    .text_color(t.foreground);
+            });
+            ui.row()
+                .min_h(CONTROL_HEIGHT)
+                .items_center()
+                .gap(8)
+                .flex_wrap()
+                .children(actions);
+        });
+}
+
+/// Quiet text badge: muted capsule with secondary text (never a coloured pill
+/// alert). Used for status/type/egress tags in list rows.
+pub(crate) fn tag(ui: &mut Ui<'_>, label: &str, tone: Tone) {
+    let t = ui.theme();
+    let color = tone_color(&t, tone);
+    ui.row()
+        .items_center()
+        .gap(4)
+        .px(7)
+        .py(2)
+        .rounded_full()
+        .bg(color.alpha(if t.is_dark() { 0.18 } else { 0.12 }))
+        .children(|ui| {
+            ui.text(label.to_string())
+                .text_size(11.0)
+                .font_medium()
+                .text_color(color);
+        });
+}
+
+/// One-line excerpt for notices; full text belongs in a details popover.
+pub(crate) fn excerpt(text: &str, max_chars: usize) -> String {
+    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.chars().count() <= max_chars {
+        return normalized;
+    }
+    let mut out: String = normalized.chars().take(max_chars).collect();
+    out.push('…');
+    out
+}
+
+fn action_row_with<R>(ui: &mut Ui<'_>, end: bool, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    let mut row = ui
+        .row()
+        .w_fill()
+        .min_h(ACTION_HEIGHT)
+        .items_center()
+        .gap(ACTION_GAP)
+        .flex_wrap();
+    if end {
+        row = row.justify_end();
+    }
+    row.children(f)
+}
+
+/// Horizontal compact action group: 32 px controls, 8 px gap, wrapping only
+/// when narrow.
+pub(crate) fn action_row<R>(ui: &mut Ui<'_>, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    action_row_with(ui, false, f)
+}
+
+pub(crate) fn action_row_end<R>(ui: &mut Ui<'_>, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    action_row_with(ui, true, f)
+}
+
+/// Wrapping form row whose fields keep compact fixed widths and let flexible
+/// fields fill the line; wrapped fields stay left-aligned as whole columns.
+pub(crate) fn form_row<R>(ui: &mut Ui<'_>, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    ui.row()
+        .w_fill()
+        .gap(FORM_ROW_GAP)
+        .items_end()
+        .flex_wrap()
+        .children(f)
+}
+
+/// Compact horizontal action group that wraps as one unit only at the parent
+/// row boundary, never splitting individual buttons across lines.
+pub(crate) fn button_group<R>(ui: &mut Ui<'_>, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    ui.row().items_center().gap(BUTTON_GROUP_GAP).children(f)
+}
+
+/// Split row with a flexible leading note and a trailing compact action group
+/// held to the right edge; when it wraps, the group stays intact on its own
+/// right-aligned line.
+pub(crate) fn split_row<R>(ui: &mut Ui<'_>, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    ui.row()
+        .w_fill()
+        .gap(FORM_ROW_GAP)
+        .items_center()
+        .justify_end()
+        .flex_wrap()
+        .children(f)
+}
+
+/// Accessible icon-only help button. The explanation lives in the tooltip and
+/// assistive description instead of on the page.
+pub(crate) fn info_tip(ui: &mut Ui<'_>, label: &str, detail: &str) {
+    let _ = ui
+        .button("")
+        .icon(IconName::Info)
+        .icon_only()
+        .ghost()
+        .tooltip(detail)
+        .aria_label(label)
+        .aria_description(detail);
+}
+
+/// Small spaced section title used above grouped inset surfaces.
+pub(crate) fn section_header(ui: &mut Ui<'_>, title: &str) {
+    let t = ui.theme();
+    ui.text(title.to_string())
+        .text_size(12.0)
+        .font_semibold()
+        .letter_spacing(0.3)
+        .text_color(t.muted_foreground);
+}
+
+/// Grouped inset radius derived from the user's control radius, restrained to
+/// the Apple 12–16 px card range (~14.5 px for the default 10 px control radius).
+pub(crate) fn group_radius(radius: f32) -> f32 {
+    (radius * 1.45).clamp(12.0, 16.0)
+}
+
+/// Base grouped surface style shared by `group_surface_with`: one surface
+/// layer per page region with a subtle theme-derived gradient, a quiet
+/// hairline, a 12–16 px corner radius, 14 px padding and a single soft static
+/// ambient shadow.
+pub(crate) fn group_surface_style(theme: &Theme) -> Style {
+    Style::column()
+        .w_fill()
+        .p(GROUP_PADDING)
+        .gap(10)
+        .bg(theme.surface)
+        .bg_gradient(surface_gradient(theme))
+        .border(1, surface_stroke(theme))
+        .rounded(group_radius(theme.radius))
+        .shadow(
+            SURFACE_SHADOW_BLUR,
+            SURFACE_SHADOW_OFFSET,
+            surface_shadow(theme),
+        )
+}
+
+/// Apple-style grouped inset surface. One surface layer per page region with
+/// a subtle gradient, quiet hairline, 12–16 px corner radius, 14 px padding
+/// and one restrained static shadow.
+pub(crate) fn group_surface<R>(ui: &mut Ui<'_>, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    group_surface_with(ui, |style| style, f)
+}
+
+/// Grouped surface variant with extra width/layout constraints for split
+/// columns. The configured width overrides the default fill sizing.
+pub(crate) fn group_surface_with<R>(
+    ui: &mut Ui<'_>,
+    configure: impl FnOnce(Style) -> Style,
+    f: impl FnOnce(&mut Ui<'_>) -> R,
+) -> R {
+    let style = group_surface_style(&ui.theme());
+    ui.container(configure(style)).children(f)
+}
+
+/// Fraction of the surface alpha kept by the translucent sidebar and unified
+/// title bar.
+pub(crate) const CHROME_SURFACE_FACTOR: f32 = 0.78;
+
+/// Scoped theme for the translucent sidebar and unified title bar. The
+/// sidebar item style paints its hover/selected row with `muted`, so `muted`
+/// becomes an opaque accent-tinted capsule fill and `radius_sm` becomes half
+/// the row height. Both light/dark variants remain readable over wallpapers
+/// and DWM backdrops.
+pub(crate) fn sidebar_theme(theme: &Theme) -> Theme {
+    let dark = theme.is_dark();
+    let opaque_surface = if dark {
+        Color::hex(0x2C2C2E)
+    } else {
+        Color::hex(0xFFFFFF)
+    };
+    let mut chrome = *theme;
+    chrome.surface = theme
+        .surface
+        .alpha((theme.surface.a * CHROME_SURFACE_FACTOR).clamp(0.55, 0.86));
+    chrome.muted = opaque_surface.mix(theme.accent, if dark { 0.30 } else { 0.16 });
+    chrome.radius_sm = (theme.row_height * 0.5).round();
+    chrome
+}
+
+/// Small semantic dot used instead of a pill for in-row status.
+pub(crate) fn status_dot(ui: &mut Ui<'_>, tone: Tone) {
+    let color = tone_color(&ui.theme(), tone);
+    ui.column().w(7).h(7).rounded_full().bg(color);
+}
+
+/// Inline dot + short status text (plain text, no pill background).
+pub(crate) fn status_text(ui: &mut Ui<'_>, tone: Tone, text: &str) {
+    let t = ui.theme();
+    ui.row().items_center().gap(5).children(|ui| {
+        status_dot(ui, tone);
+        ui.text(text.to_string())
+            .text_sm()
+            .text_color(t.muted_foreground);
+    });
+}
+
+/// Plain secondary meta pair (`Label  Value`) for one-line metadata rows.
+pub(crate) fn meta_pair(ui: &mut Ui<'_>, label: &str, value: &str) {
+    let t = ui.theme();
+    ui.row().items_center().gap(4).children(|ui| {
+        ui.text(label.to_string()).text_sm().muted();
+        ui.text(value.to_string())
+            .text_sm()
+            .font_medium()
+            .tabular_nums(true)
+            .text_color(t.muted_foreground);
+    });
+}
+
+/// Flat compact metric inside an Overview grouped strip: tiny semantic dot +
+/// label above a 24 px semibold tabular value. Fills an equal share of its row
+/// and never nests another card.
+pub(crate) fn stat_tile(ui: &mut Ui<'_>, label: &str, value: String, tone: Tone) {
+    let t = ui.theme();
+    ui.column().w_fill().p(1).gap(3).children(|ui| {
+        ui.row().w_fill().items_center().gap(5).children(|ui| {
+            status_dot(ui, tone);
+            ui.text(label.to_string()).text_sm().muted().truncate();
+        });
+        ui.text(value)
+            .text_size(STAT_VALUE_SIZE)
+            .font_semibold()
+            .tabular_nums(true)
+            .text_color(t.foreground)
+            .truncate();
+    });
+}
+
+/// Subtle vertical hairline between adjacent compact metrics in a horizontal
+/// Overview strip.
+pub(crate) fn stat_strip_divider(ui: &mut Ui<'_>) {
+    let color = chrome_hairline(&ui.theme());
+    ui.column().w(1).h(32).rounded_full().bg(color);
+}
+
+/// Flat in-group notice row: semantic icon, thin left accent, light tint and
+/// secondary text; no rounded coloured alert card.
+pub(crate) fn notice(ui: &mut Ui<'_>, tone: Tone, title: Option<&str>, message: &str) {
+    let t = ui.theme();
+    let color = tone_color(&t, tone);
+    let tint = color.alpha(if t.is_dark() { 0.12 } else { 0.075 });
+    ui.row()
+        .w_fill()
+        .items_start()
+        .gap(8)
+        .p(8)
+        .rounded(NOTICE_RADIUS)
+        .bg(tint)
+        .children(|ui| {
+            ui.column().w(2).h(18).rounded_full().bg(color.alpha(0.9));
+            ui.icon(tone_icon(tone)).size(15).text_color(color);
+            ui.column().w_fill().gap(1).children(|ui| {
+                if let Some(title) = title {
+                    ui.text(title.to_string())
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(t.foreground);
+                }
+                ui.text(message.to_string())
+                    .text_sm()
+                    .text_color(if title.is_some() {
+                        t.muted_foreground
+                    } else {
+                        t.foreground
+                    });
+            });
+        });
+}
+
+/// Flat notice row with a short summary and a Details popover holding the full
+/// long text, keeping raw errors/logs off the page surface.
+pub(crate) fn notice_with_detail(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    tone: Tone,
+    title: Option<&str>,
+    summary: &str,
+    detail: &str,
+) {
+    let t = ui.theme();
+    let color = tone_color(&t, tone);
+    let tint = color.alpha(if t.is_dark() { 0.12 } else { 0.075 });
+    let details_label = tr(lang, "详情", "Details");
+    let details_tip = tr(lang, "查看完整详情", "View full details");
+    ui.row()
+        .w_fill()
+        .items_start()
+        .gap(8)
+        .p(8)
+        .rounded(NOTICE_RADIUS)
+        .bg(tint)
+        .children(|ui| {
+            ui.column().w(2).h(18).rounded_full().bg(color.alpha(0.9));
+            ui.icon(tone_icon(tone)).size(15).text_color(color);
+            ui.column().w_fill().gap(1).children(|ui| {
+                if let Some(title) = title {
+                    ui.text(title.to_string())
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(t.foreground);
+                }
+                ui.text(summary.to_string())
+                    .text_sm()
+                    .text_color(if title.is_some() {
+                        t.muted_foreground
+                    } else {
+                        t.foreground
+                    });
+            });
+            let trigger = ui
+                .button(details_label)
+                .ghost()
+                .tooltip(details_tip)
+                .aria_label(details_tip)
+                .response();
+            ui.popover(&trigger).w(DETAIL_POPOVER_WIDTH).children(|ui| {
+                ui.text(details_tip).text_sm().font_semibold();
+                ui.text(detail.to_string()).text_sm().selectable();
+            });
+        });
+}
+
+/// Uses a plain flat notice for short text and adds a Details popover only when
+/// the backend text is long.
+pub(crate) fn notice_auto(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    tone: Tone,
+    title: Option<&str>,
+    detail: &str,
+) {
+    if detail.chars().count() <= SUMMARY_MAX_CHARS {
+        notice(ui, tone, title, detail);
+    } else {
+        let summary = excerpt(detail, SUMMARY_MAX_CHARS);
+        notice_with_detail(ui, lang, tone, title, &summary, detail);
+    }
+}
+
+pub(crate) fn alert_error(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    title_zh: &'static str,
+    title_en: &'static str,
+    error: &str,
+) {
+    let title = tr(lang, title_zh, title_en);
+    let summary = tr(lang, "展开详情查看原因。", "Open Details for the cause.");
+    notice_with_detail(ui, lang, Tone::Danger, Some(title), summary, error);
+}
+
+pub(crate) fn loading_row(ui: &mut Ui<'_>, lang: Lang) {
+    ui.row().w_fill().gap(8).items_center().p(4).children(|ui| {
+        ui.spinner();
+        ui.text(tr(lang, "正在加载…", "Loading…")).text_sm().muted();
+    });
+}
+
+pub(crate) fn field_label(ui: &mut Ui<'_>, text: &str) {
+    ui.text(text.to_string()).text_sm().muted().font_medium();
+}
+
+/// Plain empty state without CPUI's rounded 40×40 icon tile: a quiet inline
+/// icon above the title. Any extra explanation stays behind the title tooltip
+/// so pages keep only their main title and functional data/controls visible.
+pub(crate) fn empty_state(ui: &mut Ui<'_>, icon: IconName, title: &str, description: &str) {
+    let t = ui.theme();
+    ui.column()
+        .w_fill()
+        .items_center()
+        .justify_center()
+        .gap(4)
+        .p(20)
+        .children(|ui| {
+            ui.icon(icon)
+                .size(24)
+                .text_color(t.muted_foreground.alpha(0.8));
+            ui.text(title.to_string())
+                .text_size(14.0)
+                .font_semibold()
+                .text_color(t.foreground)
+                .tooltip(description.to_string());
+        });
+}
+
+fn swatch(ui: &mut Ui<'_>, label: &str, color: Color, selected: bool) {
+    let t = ui.theme();
+    ui.column().items_center().gap(4).children(|ui| {
+        ui.row()
+            .w(34)
+            .h(34)
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .border(
+                if selected { 2.0 } else { 1.0 },
+                if selected {
+                    t.foreground
+                } else {
+                    t.border_strong.alpha(0.5)
+                },
+            )
+            .children(|ui| {
+                ui.column()
+                    .w(if selected { 24 } else { 26 })
+                    .h(if selected { 24 } else { 26 })
+                    .rounded_full()
+                    .bg(color);
+            });
+        ui.text(label.to_string())
+            .text_size(11.0)
+            .text_color(t.muted_foreground);
+    });
+}
+
+/// Approximate appearance preview driven by the unsaved draft settings.
+/// Native DWM compositing and wallpaper blur are not reproduced. The preview
+/// is a single-layer strip of control, status and swatch samples directly on
+/// the group surface; there is no nested mock card, and long notes or token
+/// values live behind the info tooltip and collapsible details.
+pub(crate) fn appearance_preview_card(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    visual: &AppearanceVisual,
+    dark: bool,
+) {
+    let t = build_theme(visual, dark, WindowMaterial::Opaque, false);
+    let preview_note = tr(
+        lang,
+        "近似预览：展示强调色、语义色、圆角与控件状态；DWM 材质合成与壁纸模糊仍以实际窗口为准。",
+        "Approximate preview of accent, semantic tones, radii and control states; native DWM compositing and wallpaper blur still follow the real window.",
+    );
+    let typography_sample = tr(
+        lang,
+        "界面字体 Aa · 正文与说明文字 · 等宽路径 C:\\LinkPilot",
+        "Interface Aa · body and caption text · mono path C:\\LinkPilot",
+    );
+    let radius_note = tr(lang, "圆角", "radius");
+    let spacing_note = tr(lang, "间距", "spacing");
+    let font_note = tr(lang, "字号", "font");
+    let primary_label = tr(lang, "主操作", "Primary");
+    let secondary_label = tr(lang, "次操作", "Secondary");
+    let details_label = tr(lang, "预览详情", "Preview details");
+    group_surface(ui, |ui| {
+        ui.row()
+            .w_fill()
+            .items_center()
+            .gap(8)
+            .flex_wrap()
+            .children(|ui| {
+                ui.text(tr(lang, "外观预览", "Appearance preview"))
+                    .text_size(15.0)
+                    .font_semibold()
+                    .text_color(t.foreground);
+                ui.text(format!(
+                    "{} · {}",
+                    if dark {
+                        tr(lang, "深色", "Dark")
+                    } else {
+                        tr(lang, "浅色", "Light")
+                    },
+                    visual.material.as_str()
+                ))
+                .text_sm()
+                .mono()
+                .muted();
+                info_tip(ui, details_label, preview_note);
+            });
+        // Single-layer strip: control samples sit directly on the group surface.
+        ui.row()
+            .w_fill()
+            .gap(10)
+            .items_center()
+            .flex_wrap()
+            .children(|ui| {
+                ui.row()
+                    .px(11)
+                    .py(5)
+                    .rounded_md()
+                    .bg(t.accent)
+                    .children(|ui| {
+                        ui.text(primary_label)
+                            .text_size(12.0)
+                            .font_medium()
+                            .text_color(t.accent_foreground);
+                    });
+                ui.row()
+                    .px(11)
+                    .py(5)
+                    .rounded_md()
+                    .bg(t.secondary)
+                    .children(|ui| {
+                        ui.text(secondary_label)
+                            .text_size(12.0)
+                            .text_color(t.secondary_foreground);
+                    });
+                status_text(ui, Tone::Success, tr(lang, "运行中", "Running"));
+                status_text(ui, Tone::Warning, tr(lang, "注意", "Warning"));
+                status_text(ui, Tone::Danger, tr(lang, "错误", "Error"));
+            });
+        ui.row()
+            .w_fill()
+            .gap(14)
+            .items_center()
+            .flex_wrap()
+            .children(|ui| {
+                swatch(ui, tr(lang, "强调色", "Accent"), t.accent, true);
+                swatch(ui, tr(lang, "成功", "Success"), t.success, false);
+                swatch(ui, tr(lang, "警告", "Warning"), t.warning, false);
+                swatch(ui, tr(lang, "危险", "Danger"), t.danger, false);
+                swatch(ui, tr(lang, "表面", "Surface"), t.surface, false);
+                swatch(ui, tr(lang, "边框", "Border"), t.border_strong, false);
+            });
+        ui.collapsible(details_label).children(|ui| {
+            ui.text(preview_note).text_sm().muted();
+            ui.text(typography_sample)
+                .text_sm()
+                .text_color(t.foreground);
+            ui.text(format!(
+                "{} {:.0} · {} {:.1} · {} {:.0} · #{:06X}",
+                radius_note,
+                t.radius,
+                spacing_note,
+                t.spacing,
+                font_note,
+                t.font_size,
+                visual.accent_rgb
+            ))
+            .text_sm()
+            .mono()
+            .muted();
+        });
+    });
+}

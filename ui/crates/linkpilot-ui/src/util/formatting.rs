@@ -1,0 +1,123 @@
+//! Generic text, byte, speed and timestamp formatting helpers.
+
+use linkpilot_ipc::BlockedDomainEntry;
+use serde_json::Value;
+
+use super::time::civil_from_days;
+use super::{tr, Lang};
+
+pub fn truncate_chars(text: &str, max: usize) -> String {
+    let mut out: String = text.chars().take(max).collect();
+    if text.chars().count() > max {
+        out.push('…');
+    }
+    out
+}
+
+/// Returns whether a backend timestamp is present and non-zero.
+pub fn has_timestamp(value: &str) -> bool {
+    let trimmed = value.trim();
+    !trimmed.is_empty() && !trimmed.starts_with("0001-01-01")
+}
+
+pub fn summarize_json(value: &Value, max: usize) -> String {
+    let compact = serde_json::to_string(value).unwrap_or_else(|_| "<unprintable>".into());
+    truncate_chars(&compact.replace('\n', " "), max)
+}
+
+pub const MCP_ARGUMENTS_SUMMARY_MAX: usize = 96;
+
+/// Collapses whitespace in MCP tool arguments and keeps the inline summary
+/// within `max` characters, including the trailing ellipsis when truncated.
+pub fn summarize_mcp_arguments(arguments: &str, max: usize) -> String {
+    let trimmed = arguments.trim();
+    if trimmed.is_empty() {
+        return "{}".into();
+    }
+    let cleaned = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+    if max == 0 {
+        return String::new();
+    }
+    if cleaned.chars().count() <= max {
+        return cleaned;
+    }
+    let mut out: String = cleaned.chars().take(max - 1).collect();
+    out.push('…');
+    out
+}
+
+/// Formats an MCP approval timestamp as `YYYY-MM-DD HH:MM:SS`, returning a
+/// dash when the backend has not recorded a usable time.
+pub fn format_mcp_timestamp(at: &str) -> String {
+    let trimmed = at.trim();
+    if !has_timestamp(trimmed) {
+        return "—".into();
+    }
+    let normalized = trimmed.replace('T', " ");
+    normalized.chars().take(19).collect()
+}
+
+pub fn format_bytes(bytes: i64) -> String {
+    if bytes <= 0 {
+        return "0 B".into();
+    }
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    const UNITS: [&str; 4] = ["KiB", "MiB", "GiB", "TiB"];
+    let mut value = bytes as f64 / 1024.0;
+    let mut unit = 0usize;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.2} {}", UNITS[unit])
+}
+
+pub fn format_bps(bps: f64) -> String {
+    if !bps.is_finite() || bps <= 0.0 {
+        return "0 B/s".into();
+    }
+    const UNITS: [&str; 5] = ["B/s", "KiB/s", "MiB/s", "GiB/s", "TiB/s"];
+    let mut value = bps;
+    let mut unit = 0usize;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
+}
+
+pub fn format_remaining(entry: &BlockedDomainEntry, lang: Lang) -> String {
+    if entry.permanent {
+        return tr(lang, "永久", "Permanent").to_string();
+    }
+    let seconds = entry.remaining_seconds.max(0);
+    if seconds == 0 {
+        return tr(lang, "已到期", "Expired").to_string();
+    }
+    if seconds >= 3600 {
+        format!("{}h {:02}m", seconds / 3600, (seconds % 3600) / 60)
+    } else if seconds >= 60 {
+        format!("{}m {:02}s", seconds / 60, seconds % 60)
+    } else {
+        format!("{seconds}s")
+    }
+}
+
+#[allow(dead_code)]
+pub fn format_timestamp(unix_seconds: i64) -> String {
+    if unix_seconds <= 0 {
+        return "—".into();
+    }
+    // Civil date from Unix seconds (UTC), enough for display and deterministic tests.
+    let days = unix_seconds.div_euclid(86_400);
+    let secs = unix_seconds.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}Z",
+        secs / 3600,
+        (secs % 3600) / 60,
+        secs % 60
+    )
+}

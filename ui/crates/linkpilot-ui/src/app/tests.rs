@@ -1,0 +1,858 @@
+//! Unit tests for shell state, loading, operations and source guards.
+
+use super::*;
+use crate::pages::validate_routing_draft;
+
+fn settings_with(update: impl FnOnce(&mut AppSettings)) -> AppSettings {
+    let mut settings = AppSettings::default();
+    update(&mut settings);
+    settings
+}
+
+fn normalize_source_newlines(source: &str) -> String {
+    source.replace("\r\n", "\n")
+}
+
+#[test]
+fn settings_dirty_fields_detects_changes_and_normalizes_lists() {
+    let base = settings_with(|s| {
+        s.socks_port = 7890;
+        s.dns_servers = Some(vec!["1.1.1.1".into(), " ".into()]);
+    });
+    let same = settings_with(|s| {
+        s.socks_port = 7890;
+        s.dns_servers = Some(vec![" 1.1.1.1 ".into(), "".into()]);
+    });
+    assert!(settings_dirty_fields(&base, &same).is_empty());
+    let changed = settings_with(|s| {
+        s.socks_port = 7891;
+        s.dns_servers = Some(vec!["8.8.8.8".into()]);
+        s.close_to_tray = true;
+    });
+    let dirty = settings_dirty_fields(&base, &changed);
+    assert!(dirty.contains(&"socks_port"));
+    assert!(dirty.contains(&"dns_servers"));
+    assert!(dirty.contains(&"close_to_tray"));
+    assert!(!dirty.contains(&"http_port"));
+}
+
+#[test]
+fn copy_settings_field_merges_non_dirty_values() {
+    let source = settings_with(|s| {
+        s.socks_port = 1080;
+        s.close_to_tray = true;
+    });
+    let mut draft = settings_with(|s| {
+        s.socks_port = 7890;
+        s.close_to_tray = false;
+    });
+    copy_settings_field(&mut draft, &source, "close_to_tray");
+    assert_eq!(draft.socks_port, 7890);
+    assert!(draft.close_to_tray);
+}
+
+#[test]
+fn appearance_form_preserves_unknown_keys_and_local_url() {
+    let base = json!({
+        "presetId": "fluent-solid",
+        "material": "solid",
+        "accentPreset": "cyan",
+        "backgroundSource": "local",
+        "localBackgroundUrl": "data:image/png;base64,abc",
+        "customVendorKey": {"keep": true}
+    });
+    let (preset, material, panel, accent, custom, background) = appearance_form_from_base(&base);
+    assert_eq!(preset, "fluent-solid");
+    assert_eq!(material, "solid");
+    assert_eq!(panel, "blur");
+    assert_eq!(accent, "cyan");
+    assert_eq!(custom, "#1677D2");
+    assert_eq!(background, "local");
+    let updated = apply_appearance_form_to_base(
+        &base,
+        "windows-mica",
+        "mica",
+        "blur",
+        "orange",
+        "#112233",
+        "system",
+    );
+    assert_eq!(updated["presetId"], "windows-mica");
+    assert_eq!(updated["customVendorKey"]["keep"], true);
+    assert!(updated.get("localBackgroundUrl").is_none());
+    assert!(updated.get("localBackgroundPath").is_none());
+    assert!(updated.get("localBackgroundMime").is_none());
+    let local = apply_appearance_form_to_base(
+        &base,
+        "windows-mica",
+        "mica",
+        "blur",
+        "orange",
+        "#112233",
+        "local",
+    );
+    assert_eq!(local["localBackgroundUrl"], "data:image/png;base64,abc");
+}
+
+#[test]
+fn appearance_payload_accepts_wrapped_and_raw_objects() {
+    let mut app = UiApp::new(None, None);
+    app.apply_appearance_payload(
+        r#"{"version":2,"settings":{"presetId":"pure-performance"},"background_file":"bg.png"}"#,
+    )
+    .unwrap();
+    assert_eq!(app.appearance_preset, "pure-performance");
+    assert_eq!(app.appearance.as_ref().unwrap().version, 2);
+    assert_eq!(
+        app.appearance.as_ref().unwrap().background_file.as_deref(),
+        Some("bg.png")
+    );
+    app.apply_appearance_payload(r#"{"presetId":"windows-mica","accentPreset":"purple"}"#)
+        .unwrap();
+    assert_eq!(app.appearance_preset, "windows-mica");
+    assert_eq!(app.appearance_accent, "purple");
+    assert!(app.apply_appearance_payload("{bad json").is_err());
+}
+
+#[test]
+fn appearance_payload_updates_visual_and_clears_render_caches() {
+    let mut app = UiApp::new(None, None);
+    app.applied_theme_key = Some("old-theme".into());
+    app.applied_dwm_key = Some("old-dwm".into());
+    app.dwm_report = Some(DwmApplyReport::noop(
+        dwm::WindowMaterial::Opaque,
+        "test",
+        "cached",
+    ));
+    app.background_cache_key = Some("old-wallpaper".into());
+    app.background_bitmap = Some(Bitmap::from_rgba(1, 1, vec![1, 2, 3, 255]).unwrap());
+    app.background_notice = Some("old notice".into());
+
+    app.apply_appearance_payload(
+        r##"{
+                "version": 3,
+                "settings": {
+                    "presetId": "windows-mica",
+                    "mode": "dark",
+                    "material": "acrylic",
+                    "panelMaterial": "blur",
+                    "panelOpacity": 88,
+                    "panelBlur": 16,
+                    "accentPreset": "custom",
+                    "customAccent": "#336699",
+                    "backgroundSource": "local"
+                },
+                "background_file": "background-abc.png",
+                "background_sha256": "abc"
+            }"##,
+    )
+    .unwrap();
+    assert!(app.applied_theme_key.is_none());
+    assert!(app.applied_dwm_key.is_none());
+    assert!(app.dwm_report.is_none());
+    assert!(app.background_cache_key.is_none());
+    assert!(app.background_bitmap.is_none());
+    assert!(app.background_notice.is_none());
+
+    let visual = app.current_appearance_visual();
+    assert!(visual.effective_dark(false));
+    assert_eq!(visual.material.as_str(), "acrylic");
+    assert_eq!(visual.accent_rgb, 0x336699);
+    assert!((visual.panel_opacity - 0.88).abs() < 1e-5);
+    assert_eq!(visual.panel_blur, 16.0);
+    assert!(visual.has_wallpaper_layer());
+    assert_eq!(visual.wallpaper_sha.as_deref(), Some("abc"));
+    let theme = crate::appearance::build_theme(
+        &visual,
+        true,
+        dwm::WindowMaterial::Acrylic,
+        visual.has_wallpaper_layer(),
+    );
+    assert_eq!(theme.accent, cpui::Color::hex(0x336699));
+    assert!((theme.surface.a - 0.88).abs() < 1e-5);
+    // Wallpaper layer keeps the root opaque; DWM only shows through behind it.
+    assert!(theme.background.a > 0.99);
+
+    let key = visual.background_key(800, 600, true, dwm::WindowMaterial::Acrylic);
+    let same = app.current_appearance_visual();
+    assert_eq!(
+        key,
+        same.background_key(800, 600, true, dwm::WindowMaterial::Acrylic)
+    );
+    assert_ne!(
+        key,
+        visual.background_key(800, 600, true, dwm::WindowMaterial::Opaque)
+    );
+    assert_ne!(
+        key,
+        visual.background_key(800, 600, true, dwm::WindowMaterial::Mica)
+    );
+}
+
+#[test]
+fn wallpaper_render_decodes_stored_png_and_keeps_unsupported_fallbacks_visible() {
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAALSURBVBhXY2AAAgAABQABqtXIUQAAAABJRU5ErkJggg==";
+    let root = std::env::temp_dir().join(format!(
+        "linkpilot-ui-wallpaper-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    let png_path = root.join("wall.png");
+    std::fs::write(&png_path, base64_decode(png).unwrap()).unwrap();
+    let jpeg_path = root.join("wall.jpg");
+    std::fs::write(&jpeg_path, [0xff, 0xd8, 0xff, 0xe0, 0, 0]).unwrap();
+
+    let mut app = UiApp::new(None, None);
+    app.appearance_base = json!({
+        "backgroundSource": "local",
+        "localBackgroundPath": png_path.to_string_lossy(),
+        "backgroundOverlay": 0,
+        "backgroundBlur": 0,
+        "backgroundBrightness": 100,
+        "backgroundSaturation": 100,
+        "backgroundContrast": 100
+    });
+    let visual = app.current_appearance_visual();
+    assert!(visual.has_wallpaper_layer());
+    let (bitmap, notice) = app
+        .render_wallpaper_bitmap(&visual, 8, 8, false, 1.0)
+        .unwrap();
+    assert_eq!(bitmap.size(), (8, 8));
+    assert!(notice.is_none());
+    assert!(bitmap
+        .rgba()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|pixel| pixel[3] == 255));
+    let preview = appearance_preview_bitmap(&app.appearance_base).expect("png preview");
+    assert_eq!(preview.size(), (1, 1));
+
+    app.appearance_base = json!({
+        "backgroundSource": "local",
+        "localBackgroundPath": jpeg_path.to_string_lossy()
+    });
+    assert!(appearance_preview_bitmap(&app.appearance_base).is_none());
+    let visual = app.current_appearance_visual();
+    let (bitmap, notice) = app
+        .render_wallpaper_bitmap(&visual, 8, 8, false, 1.0)
+        .unwrap();
+    assert_eq!(bitmap.size(), (8, 8));
+    let notice = notice.expect("jpeg notice");
+    assert!(notice.contains("JPEG"));
+    assert!(notice.contains("fallback"));
+
+    let missing = root.join("missing.png");
+    app.appearance_base = json!({
+        "backgroundSource": "local",
+        "localBackgroundPath": missing.to_string_lossy()
+    });
+    let visual = app.current_appearance_visual();
+    let (_, notice) = app
+        .render_wallpaper_bitmap(&visual, 8, 8, false, 1.0)
+        .unwrap();
+    assert!(notice.expect("missing notice").contains("missing"));
+
+    // Data URL path (before the backend has persisted the upload).
+    app.appearance_base = json!({
+        "backgroundSource": "local",
+        "localBackgroundUrl": format!("data:image/png;base64,{png}")
+    });
+    assert!(appearance_preview_bitmap(&app.appearance_base).is_some());
+    let visual = app.current_appearance_visual();
+    let (bitmap, notice) = app
+        .render_wallpaper_bitmap(&visual, 6, 4, true, 1.0)
+        .unwrap();
+    assert_eq!(bitmap.size(), (6, 4));
+    assert!(notice.is_none());
+
+    app.appearance_base = json!({
+        "backgroundSource": "local",
+        "localBackgroundUrl": "data:image/jpeg;base64,/9j/4AAQ"
+    });
+    assert!(appearance_preview_bitmap(&app.appearance_base).is_none());
+    let visual = app.current_appearance_visual();
+    let (_, notice) = app
+        .render_wallpaper_bitmap(&visual, 6, 4, false, 1.0)
+        .unwrap();
+    assert!(notice.expect("jpeg data URL notice").contains("JPEG"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn queue_serializes_same_key_and_separate_keys() {
+    let mut queue = WriteQueue::new();
+    assert_eq!(queue.submit("settings"), Some("settings".to_string()));
+    assert_eq!(queue.submit("settings"), None);
+    assert_eq!(queue.submit("routing"), None);
+    assert_eq!(queue.complete().as_deref(), Some("settings"));
+    assert_eq!(queue.complete().as_deref(), Some("routing"));
+    assert_eq!(queue.complete(), None);
+}
+
+#[test]
+fn blocked_and_routing_filters_are_case_insensitive() {
+    assert!(contains_ignore_case("Example.COM", "example"));
+    assert!(!contains_ignore_case("example.com", "other"));
+    assert_eq!(
+        parse_csv(" 1.1.1.1, 8.8.8.8; 9.9.9.9 \n"),
+        vec![
+            "1.1.1.1".to_string(),
+            "8.8.8.8".to_string(),
+            "9.9.9.9".to_string()
+        ]
+    );
+}
+
+#[test]
+fn domain_and_rule_validation_helpers() {
+    assert_eq!(
+        validate_domain_input(" Example.COM. ").unwrap(),
+        "example.com"
+    );
+    assert!(validate_domain_input("").is_err());
+    assert!(validate_domain_input("https://example.com").is_err());
+    assert!(validate_domain_input("bad domain").is_err());
+    assert!(validate_routing_draft("domain", "example.com", "direct").is_ok());
+    assert!(validate_routing_draft("ip", "1.1.1.1/24", "direct").is_ok());
+    assert!(validate_routing_draft("process", "", "direct").is_err());
+    assert!(validate_routing_draft("domain", "a b", "direct").is_err());
+    assert!(validate_routing_draft("domain", "example.com", "").is_err());
+}
+
+#[test]
+fn mcp_status_updates_form_state() {
+    let mut app = UiApp::new(None, None);
+    app.mcp_status = Some(MCPStatus {
+        enabled: true,
+        url: "http://127.0.0.1:17653/mcp".into(),
+        read_only: false,
+    });
+    app.mcp_token = Some("secret".into());
+    app.mcp_pending = vec![MCPPendingApproval {
+        id: "pending-1".into(),
+        tool: "set_rule".into(),
+        arguments: "{\"value\":\"game.exe\"}".into(),
+        description: "add rule".into(),
+        at: "2026-12-20T10:11:12Z".into(),
+    }];
+    assert!(app.mcp_status.as_ref().unwrap().enabled);
+    assert_eq!(app.mcp_token.as_deref(), Some("secret"));
+    assert_eq!(app.mcp_pending[0].tool, "set_rule");
+}
+
+#[test]
+fn appearance_visual_cache_reuses_and_invalidates() {
+    let mut app = UiApp::new(None, None);
+    app.appearance_base = json!({
+        "accentPreset": "cyan",
+        "radius": 12,
+        "material": "solid"
+    });
+    let first = app.current_appearance_visual();
+    let second = app.current_appearance_visual();
+    assert!(Rc::ptr_eq(&first, &second));
+    assert_eq!(first.accent_rgb, 0x087E8B);
+    assert_eq!(first.radius, 12.0);
+
+    app.appearance_base["accentPreset"] = json!("green");
+    let third = app.current_appearance_visual();
+    assert!(!Rc::ptr_eq(&second, &third));
+    assert_eq!(third.accent_rgb, 0x2E7D59);
+    assert_eq!(
+        app.appearance_visual_cache.as_ref().unwrap().0,
+        app.appearance_base
+    );
+
+    app.apply_appearance_payload(
+        r#"{"version":3,"settings":{"accentPreset":"purple"},"background_sha256":"sha"}"#,
+    )
+    .unwrap();
+    let fourth = app.current_appearance_visual();
+    assert!(!Rc::ptr_eq(&third, &fourth));
+    assert_eq!(fourth.accent_rgb, 0x7455C3);
+    assert_eq!(fourth.wallpaper_sha.as_deref(), Some("sha"));
+}
+
+#[test]
+fn dns_page_is_wired_into_sidebar_and_navigation() {
+    let main = normalize_source_newlines(&crate::test_sources::main_source());
+    assert!(main.contains("Page::Dns => {\n                self.start_load(LoadKind::Settings);"));
+    let sidebar = main
+        .split("fn sidebar(&mut self")
+        .nth(1)
+        .expect("sidebar exists")
+        .split("fn page_banner")
+        .next()
+        .expect("sidebar ends");
+    assert!(sidebar.contains("Page::Dns,"));
+    let pages = normalize_source_newlines(&crate::test_sources::pages_source());
+    assert!(pages.contains("Page::Dns => self.page_dns(ui)"));
+}
+
+#[test]
+fn sidebar_restores_grouped_page_navigation() {
+    let main = normalize_source_newlines(&crate::test_sources::main_source());
+    let sidebar = main
+        .split("fn sidebar(&mut self")
+        .nth(1)
+        .expect("sidebar exists")
+        .split("fn page_banner")
+        .next()
+        .expect("sidebar ends");
+    for page in [
+        "Page::Overview,",
+        "Page::Connections,",
+        "Page::Blocked,",
+        "Page::Routing,",
+        "Page::RuleSets,",
+        "Page::Dns,",
+        "Page::Diagnostics,",
+        "Page::Health,",
+        "Page::Mtu,",
+        "Page::Mcp,",
+        "Page::Settings,",
+        "Page::Appearance,",
+        "Page::About",
+    ] {
+        assert!(sidebar.contains(page), "sidebar lost {page}");
+    }
+    let workspace = sidebar
+        .find("ui.sidebar_label(tr(lang, \"工作台\", \"Workspace\"))")
+        .expect("Workspace group label restored");
+    let network = sidebar
+        .find("ui.sidebar_label(tr(lang, \"网络与工具\", \"Network & Tools\"))")
+        .expect("Network & Tools group label restored");
+    let application = sidebar
+        .find("ui.sidebar_label(tr(lang, \"应用\", \"Application\"))")
+        .expect("Application group label restored");
+    assert!(workspace < network && network < application);
+    let workspace_pages = sidebar
+        .split("tr(lang, \"工作台\", \"Workspace\")")
+        .nth(1)
+        .expect("workspace group exists")
+        .split("tr(lang, \"网络与工具\", \"Network & Tools\")")
+        .next()
+        .expect("network group follows workspace");
+    for page in [
+        "Page::Overview,",
+        "Page::Connections,",
+        "Page::Blocked,",
+        "Page::Routing,",
+        "Page::RuleSets,",
+    ] {
+        assert!(
+            workspace_pages.contains(page),
+            "workspace group lost {page}"
+        );
+    }
+    let network_pages = sidebar
+        .split("tr(lang, \"网络与工具\", \"Network & Tools\")")
+        .nth(1)
+        .expect("network group exists")
+        .split("tr(lang, \"应用\", \"Application\")")
+        .next()
+        .expect("application group follows network");
+    for page in [
+        "Page::Dns,",
+        "Page::Diagnostics,",
+        "Page::Health,",
+        "Page::Mtu,",
+        "Page::Mcp,",
+    ] {
+        assert!(network_pages.contains(page), "network group lost {page}");
+    }
+    let application_pages = sidebar
+        .split("tr(lang, \"应用\", \"Application\")")
+        .nth(1)
+        .expect("application group exists")
+        .split("ui.spacer()")
+        .next()
+        .expect("sidebar footer follows application group");
+    for page in ["Page::Settings,", "Page::Appearance,", "Page::About"] {
+        assert!(
+            application_pages.contains(page),
+            "application group lost {page}"
+        );
+    }
+}
+
+#[test]
+fn source_guard_normalization_accepts_crlf_checkout() {
+    let crlf = "Page::Dns => {\r\n                self.start_load(LoadKind::Settings);";
+    assert!(!crlf.contains("Page::Dns => {\n                self.start_load(LoadKind::Settings);"));
+    assert!(normalize_source_newlines(crlf)
+        .contains("Page::Dns => {\n                self.start_load(LoadKind::Settings);"));
+}
+
+#[test]
+fn dns_cache_state_handles_result_error_and_reset() {
+    let mut app = UiApp::new(None, None);
+    app.dns_cache_busy = true;
+    app.dns_domain_rule_domain = "example.com".into();
+    app.dns_domain_rule_server = "1.1.1.1".into();
+    app.dns_domain_rule_err = Some("old".into());
+    app.handle_done(
+        OpTag::DnsClearCache,
+        Ok(json!({
+            "memory_cleared": 4,
+            "persistent_cleared": false,
+            "persistent_pending": true,
+            "tun_running": true
+        })),
+    );
+    assert!(!app.dns_cache_busy);
+    assert!(app.dns_cache_err.is_none());
+    let result = app.dns_cache_result.clone().expect("cache result");
+    assert_eq!(result.memory_cleared, 4);
+    assert!(result.persistent_pending);
+    assert!(!app.toasts.is_empty());
+
+    app.dns_cache_busy = true;
+    app.handle_done(OpTag::DnsClearCache, Err(IpcError::Protocol("boom".into())));
+    assert!(!app.dns_cache_busy);
+    assert!(app.dns_cache_result.is_none());
+    assert!(app
+        .dns_cache_err
+        .as_deref()
+        .is_some_and(|error| error.contains("boom")));
+
+    app.reset_backend_state();
+    assert!(app.dns_cache_result.is_none());
+    assert!(app.dns_cache_err.is_none());
+    assert!(!app.dns_cache_busy);
+    assert!(app.dns_domain_rule_domain.is_empty());
+    assert!(app.dns_domain_rule_server.is_empty());
+    assert!(app.dns_domain_rule_err.is_none());
+}
+
+#[test]
+fn dns_records_reply_poll_and_clear_state() {
+    let mut app = UiApp::new(None, None);
+    app.page = Page::Dns;
+    app.inflight.insert(LoadKind::DnsRecords);
+    app.dns_records_ui.request_active = true;
+    app.dns_records_ui.loading = true;
+    let record = linkpilot_ipc::DNSRecord {
+        id: 1,
+        timestamp: "2026-12-22T01:02:03Z".into(),
+        domain: "example.com".into(),
+        record_type: "A".into(),
+        address: "203.0.113.7".into(),
+        addresses: vec!["203.0.113.7".into()],
+        transport: "doh".into(),
+        provider: "AliDNS DoH".into(),
+        server: "dns.alidns.com@223.5.5.5:443".into(),
+        duration_ms: 12.5,
+        success: true,
+        ..Default::default()
+    };
+    let snapshot = DNSRecordsSnapshot {
+        phase: "running".into(),
+        mode: "proxy".into(),
+        sampled_at: "2026-12-22T01:02:03Z".into(),
+        records: vec![record],
+    };
+    app.handle_reply(
+        LoadKind::DnsRecords,
+        1,
+        Ok(serde_json::to_value(snapshot).unwrap()),
+    );
+    assert!(app.dns_records_ui.has_snapshot);
+    assert!(!app.dns_records_ui.loading);
+    assert!(!app.dns_records_ui.request_active);
+    assert_eq!(app.dns_records_ui.snapshot.records.len(), 1);
+    assert_eq!(app.dns_records_ui.snapshot.phase, "running");
+
+    app.inflight.insert(LoadKind::DnsRecords);
+    app.dns_records_ui.request_active = true;
+    app.handle_reply(
+        LoadKind::DnsRecords,
+        1,
+        Err(IpcError::Protocol("boom".into())),
+    );
+    assert!(app.dns_records_ui.has_snapshot);
+    assert!(app.dns_records_ui.load_error.contains("boom"));
+    assert_eq!(app.dns_records_ui.snapshot.records.len(), 1);
+
+    // A clear reply with a pre-clear poll still in flight discards the
+    // stale poll instead of repopulating cleared rows.
+    app.inflight.insert(LoadKind::DnsRecords);
+    app.dns_records_ui.request_active = true;
+    app.dns_records_ui.clearing = true;
+    app.handle_done(OpTag::DnsClearRecords, Ok(json!({"cleared_records": 1})));
+    assert!(!app.dns_records_ui.clearing);
+    assert!(app.dns_records_ui.snapshot.records.is_empty());
+    assert!(app.dns_records_ui.discard_next_reply);
+    app.handle_reply(
+        LoadKind::DnsRecords,
+        1,
+        Ok(json!({
+            "phase": "running",
+            "mode": "proxy",
+            "sampled_at": "2026-12-22T01:02:04Z",
+            "records": [{
+                "id": 2,
+                "timestamp": "2026-12-22T01:02:04Z",
+                "domain": "stale.example",
+                "record_type": "A",
+                "address": "203.0.113.8",
+                "provider": "AliDNS DoH",
+                "transport": "doh",
+                "success": true
+            }]
+        })),
+    );
+    assert!(!app.dns_records_ui.discard_next_reply);
+    assert!(app.dns_records_ui.snapshot.records.is_empty());
+
+    app.dns_records_ui.clearing = true;
+    app.handle_done(
+        OpTag::DnsClearRecords,
+        Err(IpcError::Protocol("clear failed".into())),
+    );
+    assert!(!app.dns_records_ui.clearing);
+    assert!(app
+        .dns_records_ui
+        .clear_error
+        .as_deref()
+        .is_some_and(|error| error.contains("clear failed")));
+    assert_eq!(OpTag::DnsClearRecords.label(), "dns.clearRecords");
+    assert_eq!(LoadKind::DnsRecords.label(), "dns-records");
+
+    app.reset_backend_state();
+    assert!(app.dns_records_ui.snapshot.records.is_empty());
+    assert!(!app.dns_records_ui.has_snapshot);
+    assert!(app.dns_records_ui.load_error.is_empty());
+    assert!(app.dns_records_ui.clear_error.is_none());
+    assert!(!app.dns_records_ui.clearing);
+}
+
+#[test]
+fn startup_loads_defer_page_specific_snapshots() {
+    assert_eq!(STARTUP_LOADS.len(), 5);
+    assert!(STARTUP_LOADS.contains(&LoadKind::Settings));
+    assert!(STARTUP_LOADS.contains(&LoadKind::Engine));
+    assert!(STARTUP_LOADS.contains(&LoadKind::Tray));
+    assert!(STARTUP_LOADS.contains(&LoadKind::Adapters));
+    assert!(STARTUP_LOADS.contains(&LoadKind::Appearance));
+    for deferred in [
+        LoadKind::Autostart,
+        LoadKind::Connections,
+        LoadKind::DnsRecords,
+        LoadKind::Blocked,
+        LoadKind::Routing,
+        LoadKind::RuleSets,
+        LoadKind::Diagnostics,
+        LoadKind::Logs,
+        LoadKind::Updater,
+    ] {
+        assert!(!STARTUP_LOADS.contains(&deferred));
+    }
+}
+
+#[test]
+fn tray_signature_is_compact_and_tracks_phase() {
+    let mut app = UiApp::new(None, None);
+    assert_eq!(app.tray_signature() & 0b101, 0b001);
+    app.lang = Lang::En;
+    assert_eq!(app.tray_signature() & 0b101, 0);
+    app.engine = Some(EngineSnapshot {
+        phase: "running".into(),
+        ..EngineSnapshot::default()
+    });
+    assert_eq!(app.engine_phase(), "running");
+    assert_eq!(app.tray_signature() & 0b101, 0b100);
+    app.lang = Lang::Zh;
+    assert_eq!(app.tray_signature() & 0b101, 0b101);
+    app.engine = Some(EngineSnapshot {
+        phase: "stopped".into(),
+        ..EngineSnapshot::default()
+    });
+    assert_eq!(app.tray_signature() & 0b101, 0b001);
+    app.engine_busy = Some(EngineBusy::Restart);
+    assert_eq!(app.tray_signature() & 0b1000, 0b1000);
+}
+
+#[test]
+fn engine_restart_op_clears_busy_and_reports_snapshot_or_error() {
+    let mut app = UiApp::new(None, None);
+    assert_eq!(OpTag::EngineRestart.label(), "engine.restart");
+    assert_eq!(
+        OpTag::EngineRestart.engine_busy(),
+        Some(EngineBusy::Restart)
+    );
+    assert_eq!(
+        OpTag::EngineStart { mode: None }.engine_busy(),
+        Some(EngineBusy::Start)
+    );
+    assert_eq!(OpTag::EngineStop.engine_busy(), Some(EngineBusy::Stop));
+    assert_eq!(OpTag::AdapterRefresh.engine_busy(), None);
+
+    app.engine_busy = Some(EngineBusy::Restart);
+    app.mutating = 1;
+    app.handle_message(Msg::Done {
+        tag: OpTag::EngineRestart,
+        elapsed_ms: 1,
+        result: Ok(json!({
+            "phase": "running",
+            "mode": "proxy",
+            "weighted": false,
+            "core_connected": true,
+            "core_elevated": false,
+            "download_bps": 0.0,
+            "upload_bps": 0.0,
+            "connections": 0,
+            "session_bytes": 0
+        })),
+    });
+    assert_eq!(app.engine_busy, None);
+    assert_eq!(app.mutating, 0);
+    assert_eq!(
+        app.engine.as_ref().map(|snapshot| snapshot.phase.as_str()),
+        Some("running")
+    );
+    assert!(app.last_error.is_none());
+    assert!(!app.toasts.is_empty());
+
+    app.engine_busy = Some(EngineBusy::Restart);
+    app.mutating = 1;
+    app.handle_message(Msg::Done {
+        tag: OpTag::EngineRestart,
+        elapsed_ms: 1,
+        result: Err(IpcError::Protocol("restart failed".into())),
+    });
+    assert_eq!(app.engine_busy, None);
+    assert_eq!(app.mutating, 0);
+    assert!(app
+        .last_error
+        .as_deref()
+        .is_some_and(|error| error.contains("restart failed")));
+
+    app.engine_busy = Some(EngineBusy::Restart);
+    app.reset_backend_state();
+    assert_eq!(app.engine_busy, None);
+}
+
+#[test]
+fn overview_poll_state_coalesces_timers_and_ignores_stale_generations() {
+    let mut state = OverviewPollState::default();
+    let first = state.schedule().expect("first timer");
+    assert!(state.is_scheduled());
+    assert!(
+        state.schedule().is_none(),
+        "an outstanding timer must not be duplicated"
+    );
+    assert!(state.timer_fired(first));
+    assert!(!state.is_scheduled());
+
+    let second = state.schedule().expect("next timer");
+    assert_ne!(second, first);
+    state.cancel();
+    assert!(!state.is_scheduled());
+    assert!(
+        !state.timer_fired(second),
+        "a canceled generation must be ignored"
+    );
+
+    let third = state.schedule().expect("timer after cancel");
+    assert_ne!(third, second);
+    assert!(!state.timer_fired(first));
+    assert!(!state.timer_fired(second));
+    assert!(state.timer_fired(third));
+}
+
+#[test]
+fn connected_status_text_omits_cpui_suffix_in_both_languages() {
+    assert_eq!(connected_status_text(Lang::Zh), "已连接");
+    assert_eq!(connected_status_text(Lang::En), "connected");
+    for text in [
+        connected_status_text(Lang::Zh),
+        connected_status_text(Lang::En),
+    ] {
+        assert!(!text.contains("cpui"));
+        assert!(!text.contains('-'));
+    }
+    let source = crate::test_sources::main_source();
+    let title_bar = source
+        .split("fn title_bar(&mut self")
+        .nth(1)
+        .expect("title bar");
+    let status_section = title_bar
+        .split("let toggle_label")
+        .next()
+        .expect("title bar status section");
+    assert!(status_section.contains("connected_status_text(lang)"));
+    assert!(!status_section.contains("backend_version"));
+    assert!(!status_section.contains(" · "));
+}
+
+#[test]
+fn overview_poll_runs_only_on_connected_overview() {
+    for page in Page::ALL {
+        assert_eq!(
+            overview_poll_allowed(page, true),
+            page == Page::Overview,
+            "only Overview may poll while connected"
+        );
+        assert!(!overview_poll_allowed(page, false));
+    }
+    assert_eq!(OVERVIEW_SPEED_POLL_INTERVAL, Duration::from_millis(1000));
+}
+
+#[test]
+fn overview_poll_cancels_on_leave_disconnect_reset_and_enter() {
+    let mut app = UiApp::new(None, None);
+    app.page = Page::Overview;
+    let first = app.overview_poll.schedule().expect("scheduled");
+    app.overview_on_page_leave();
+    assert!(!app.overview_poll.is_scheduled());
+    assert!(!app.overview_poll_tick(first));
+    assert!(!app.inflight.contains(&LoadKind::Engine));
+
+    let second = app.overview_poll.schedule().expect("rescheduled");
+    app.overview_on_page_enter();
+    assert!(!app.overview_poll.is_scheduled());
+    assert!(!app.overview_poll_tick(second));
+
+    let third = app
+        .overview_poll
+        .schedule()
+        .expect("scheduled before reset");
+    app.reset_backend_state();
+    assert!(!app.overview_poll.is_scheduled());
+    assert!(!app.overview_poll.timer_fired(third));
+
+    let fourth = app
+        .overview_poll
+        .schedule()
+        .expect("scheduled before close");
+    app.handle_message(Msg::Closed {
+        code: Some(1),
+        stderr_tail: String::new(),
+    });
+    assert!(!app.overview_poll.is_scheduled());
+    assert!(!app.overview_poll.timer_fired(fourth));
+    assert!(!app.overview_poll_tick(fourth));
+    assert!(!app.inflight.contains(&LoadKind::Engine));
+}
+
+#[test]
+fn overview_poll_timer_key_routes_to_poll_handler() {
+    let mut app = UiApp::new(None, None);
+    app.page = Page::Overview;
+    let generation = app.overview_poll.schedule().expect("scheduled");
+    app.handle_timer(format!("overview-poll|{generation}"));
+    assert!(!app.overview_poll.is_scheduled());
+    assert_eq!(
+        app.overview_poll.generation(),
+        generation.wrapping_add(1),
+        "disconnected tick cancels its generation"
+    );
+    assert!(!app.inflight.contains(&LoadKind::Engine));
+}

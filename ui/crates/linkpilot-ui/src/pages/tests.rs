@@ -1,0 +1,565 @@
+//! Unit tests for page renderers and source guards.
+
+use super::overview::*;
+use crate::design::{traffic_down_color, traffic_up_color};
+use crate::models::*;
+use crate::util::*;
+use crate::UiApp;
+use cpui::Tone;
+use linkpilot_ipc::EngineSnapshot;
+
+#[test]
+fn overview_engine_phase_maps_missing_and_unknown_to_localized_unavailable() {
+    for (lang, expected) in [(Lang::Zh, "不可用"), (Lang::En, "Unavailable")] {
+        for phase in ["", "  ", "unknown", " unknown "] {
+            let (tone, label) = overview_engine_phase_display(lang, phase);
+            assert_eq!(tone, Tone::Warning);
+            assert_eq!(label, expected);
+            assert_ne!(label, "unknown");
+            assert!(!label.trim().is_empty());
+        }
+    }
+    assert_eq!(overview_engine_raw_phase(None, None), "");
+    assert_eq!(overview_engine_raw_phase(Some(""), Some("  ")), "");
+    let (tone, label) =
+        overview_engine_phase_display(Lang::Zh, overview_engine_raw_phase(None, None));
+    assert_eq!(tone, Tone::Warning);
+    assert_eq!(label, "不可用");
+    let (_, label) =
+        overview_engine_phase_display(Lang::En, overview_engine_raw_phase(Some(""), None));
+    assert_eq!(label, "Unavailable");
+}
+
+#[test]
+fn overview_engine_phase_preserves_real_states_and_tray_fallback() {
+    for (phase, tone, label) in [
+        ("running", Tone::Success, "running"),
+        ("starting", Tone::Warning, "starting"),
+        ("stopping", Tone::Warning, "stopping"),
+        ("stopped", Tone::Neutral, "stopped"),
+        ("degraded", Tone::Neutral, "degraded"),
+    ] {
+        let (actual_tone, actual_label) = overview_engine_phase_display(Lang::Zh, phase);
+        assert_eq!(actual_tone, tone);
+        assert_eq!(actual_label, label);
+    }
+    assert_eq!(
+        overview_engine_raw_phase(Some("running"), Some("stopped")),
+        "running"
+    );
+    assert_eq!(
+        overview_engine_raw_phase(Some(""), Some("starting")),
+        "starting"
+    );
+    assert_eq!(
+        overview_engine_raw_phase(Some("unknown"), Some("running")),
+        "unknown",
+        "a real engine snapshot keeps precedence over tray fallback"
+    );
+    assert_eq!(
+        overview_engine_phase_display(
+            Lang::En,
+            overview_engine_raw_phase(Some("unknown"), Some("running")),
+        ),
+        (Tone::Warning, "Unavailable".to_string())
+    );
+}
+
+#[test]
+fn overview_unavailable_state_keeps_failure_reason_available() {
+    let mut app = UiApp::new(None, None);
+    app.engine = None;
+    app.tray_status = None;
+    app.engine_unavailable = true;
+    app.engine_err = Some("engine binary not found at C:/missing/engine".into());
+
+    let raw = overview_engine_raw_phase(
+        app.engine.as_ref().map(|engine| engine.phase.as_str()),
+        app.tray_status.as_ref().map(|tray| tray.phase.as_str()),
+    );
+    assert_eq!(raw, "");
+    assert_eq!(overview_engine_phase_display(Lang::Zh, raw).1, "不可用");
+    assert_eq!(
+        overview_engine_phase_display(Lang::En, raw).1,
+        "Unavailable"
+    );
+    assert!(app.engine_unavailable);
+    assert_eq!(
+        app.engine_err.as_deref(),
+        Some("engine binary not found at C:/missing/engine")
+    );
+
+    app.tray_status = Some(TraySnapshot {
+        phase: "unknown".into(),
+        mode: "tun".into(),
+    });
+    let raw = overview_engine_raw_phase(
+        app.engine.as_ref().map(|engine| engine.phase.as_str()),
+        app.tray_status.as_ref().map(|tray| tray.phase.as_str()),
+    );
+    assert_eq!(raw, "unknown");
+    assert_eq!(
+        overview_engine_phase_display(Lang::En, raw).1,
+        "Unavailable"
+    );
+}
+
+#[test]
+fn overview_wires_localized_phase_and_warning_detail() {
+    let src = crate::test_sources::pages_source();
+    let overview = src
+        .split("fn page_overview(")
+        .nth(1)
+        .expect("page_overview exists")
+        .split("fn page_blocked(")
+        .next()
+        .expect("page_blocked follows page_overview");
+    assert!(overview.contains("overview_engine_raw_phase("));
+    assert!(overview.contains("overview_engine_phase_display(lang, &phase)"));
+    assert!(overview.contains("phase_label.clone()"));
+    assert!(overview.contains("status_text(ui, phase_tone, &phase_label)"));
+    assert!(overview.contains("self.engine_err.clone()"));
+    assert!(overview.contains("if self.engine_unavailable"));
+    assert!(overview.contains("notice_with_detail("));
+    assert!(overview.contains("tr(lang, \"引擎暂不可用。\", \"Engine unavailable.\")"));
+    assert!(overview.contains("&error,"));
+    assert!(!overview.contains("\"unknown\".into()"));
+}
+
+#[test]
+fn overview_speed_display_formats_live_download_and_upload() {
+    let engine = EngineSnapshot {
+        download_bps: 2.0 * 1024.0,
+        upload_bps: 512.0,
+        ..EngineSnapshot::default()
+    };
+    let en = overview_speed_display(Lang::En, Some(&engine));
+    assert!(en.available);
+    assert_eq!(en.download, "2.0 KiB/s");
+    assert_eq!(en.upload, "512.0 B/s");
+    assert_eq!(en.status, "Live speed");
+
+    let zh = overview_speed_display(Lang::Zh, Some(&engine));
+    assert!(zh.available);
+    assert_eq!(zh.download, "2.0 KiB/s");
+    assert_eq!(zh.upload, "512.0 B/s");
+    assert_eq!(zh.status, "实时速率");
+
+    let fast = EngineSnapshot {
+        download_bps: 5.0 * 1024.0 * 1024.0,
+        upload_bps: 1.5 * 1024.0 * 1024.0,
+        ..EngineSnapshot::default()
+    };
+    let fast = overview_speed_display(Lang::En, Some(&fast));
+    assert_eq!(fast.download, "5.0 MiB/s");
+    assert_eq!(fast.upload, "1.5 MiB/s");
+}
+
+#[test]
+fn overview_speed_display_uses_unavailable_fallback_without_fake_zeros() {
+    for (lang, status) in [
+        (Lang::Zh, "实时速率不可用"),
+        (Lang::En, "Live speed unavailable"),
+    ] {
+        let display = overview_speed_display(lang, None);
+        assert!(!display.available);
+        assert_eq!(display.download, "—");
+        assert_eq!(display.upload, "—");
+        assert_eq!(display.status, status);
+        assert!(!display.download.contains("0 B/s"));
+        assert!(!display.upload.contains("0 B/s"));
+    }
+}
+
+#[test]
+fn overview_wires_preserved_controls_and_actions() {
+    let src = crate::test_sources::pages_source();
+    let overview = src
+        .split("fn page_overview(")
+        .nth(1)
+        .expect("page_overview exists")
+        .split("fn page_blocked(")
+        .next()
+        .expect("page_blocked follows page_overview");
+    // Page-level refresh keeps reloading all overview snapshots.
+    assert!(overview.contains("self.start_load(LoadKind::Engine);"));
+    assert!(overview.contains("self.start_load(LoadKind::Tray);"));
+    assert!(overview.contains("self.start_load(LoadKind::Adapters);"));
+    // Engine start mode select, start action and stop confirmation dialog.
+    assert!(overview.contains("tr(lang, \"启动模式\", \"Start mode\")"));
+    assert!(overview.contains("ui.select(&mut start_mode, &options).w(160)"));
+    assert!(overview.contains("OpTag::EngineStart"));
+    assert!(overview.contains("OpTag::EngineRestart"));
+    assert!(overview.contains("ui.open_dialog(\"confirm-engine-stop\")"));
+    assert!(overview.contains("alert_dialog("));
+    assert!(overview.contains("self.start_op(OpTag::EngineStop);"));
+    // Engine controls are compact icon-only buttons with accessible labels.
+    assert_eq!(overview.matches(".icon_only()").count(), 4);
+    for label in ["start_label", "stop_label", "restart_label"] {
+        assert!(overview.contains(&format!(".tooltip({label})")));
+        assert!(overview.contains(&format!(".aria_label({label})")));
+    }
+    assert!(overview.contains("tr(lang, \"重启引擎\", \"Restart engine\")"));
+    assert!(overview.contains("matches!(phase.as_str(), \"running\" | \"degraded\")"));
+    assert!(overview.contains("self.engine_busy"));
+    assert!(overview.contains("EngineBusy::Start"));
+    assert!(overview.contains("EngineBusy::Stop"));
+    assert!(overview.contains("EngineBusy::Restart"));
+    // Scheduling strategy, weighted toggle and adapter rows.
+    assert!(overview.contains("tr(lang, \"负载均衡策略\", \"Scheduling strategy\")"));
+    let overview_normalized = overview.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(overview_normalized
+        .contains("ui.select(&mut strategy_index, &strategy_options) .w(200) .tooltip(tr("));
+    assert!(overview.contains("let weighted = strategy == \"weighted\";"));
+    assert!(overview.contains("ui.checkbox(&mut selected, \"\")"));
+    assert!(overview.contains(".slider(&mut weight, 1..=100)"));
+    assert!(overview.contains(".w(adapter_slider_width)"));
+    assert!(overview.contains(".disabled(!weighted || !adapter.selected)"));
+    assert!(overview.contains("OpTag::AdapterRefresh"));
+    assert!(overview.contains("OpTag::EngineSaveScheduling"));
+    assert!(overview.contains("OpTag::AdapterSaveSelection"));
+    // Tray/close-behavior and runtime Overview cards are removed entirely.
+    for removed in [
+        "托盘与关闭行为",
+        "Tray & close behavior",
+        "运行环境",
+        "\"Runtime\"",
+        "托盘行为说明",
+        "Tray behavior",
+        "\"Tray phase\"",
+        "\"Close to tray\"",
+        "LoadKind::Ping",
+        "truncate_chars(&handshake.config_path",
+        "tag(",
+    ] {
+        assert!(
+            !overview.contains(removed),
+            "removed Overview card token: {removed}"
+        );
+    }
+    // The scheduling card follows directly after the quick stats card with
+    // no leftover wrapper/grid gap.
+    let stats = overview
+        .find("// Full-width quick metrics card")
+        .expect("quick stats card");
+    let scheduling = overview
+        .find("\"调度与网卡\", \"Scheduling & adapters\"")
+        .expect("scheduling card");
+    assert!(stats < scheduling);
+    assert!(!overview.contains("side_columns"));
+    // Quick stats card keeps localized labels and safe placeholders.
+    assert!(overview.contains("tr(lang, \"引擎阶段\", \"Engine phase\")"));
+    assert!(overview.contains("tr(lang, \"运行模式\", \"Run mode\")"));
+    assert!(overview.contains("tr(lang, \"已选网卡\", \"Selected adapters\")"));
+    assert!(overview.contains("tr(lang, \"拦截域名\", \"Blocked domains\")"));
+    assert!(overview.contains("tr(lang, \"连接\", \"Connections\")"));
+}
+
+#[test]
+fn overview_quick_stats_live_in_separate_horizontal_divided_card() {
+    let src = crate::test_sources::pages_source();
+    let overview = src
+        .split("fn page_overview(")
+        .nth(1)
+        .expect("page_overview exists")
+        .split("fn page_blocked(")
+        .next()
+        .expect("page_blocked follows page_overview");
+    let hero = overview
+        .split("// Hero surface")
+        .nth(1)
+        .expect("hero surface exists")
+        .split("// Full-width quick metrics card")
+        .next()
+        .expect("stats card comment follows hero");
+    let stats_card = overview
+        .split("// Full-width quick metrics card")
+        .nth(1)
+        .expect("stats card exists")
+        .split("let columns = overview_columns(ui.available_width());")
+        .next()
+        .expect("stats card precedes overview columns");
+    // The engine hero no longer duplicates any quick metric tile or divider.
+    assert!(!hero.contains("stat_tile("));
+    assert!(!hero.contains("stat_strip_divider("));
+    assert!(!hero.contains("stat_items"));
+    for label in [
+        "tr(lang, \"引擎阶段\", \"Engine phase\")",
+        "tr(lang, \"运行模式\", \"Run mode\")",
+        "tr(lang, \"已选网卡\", \"Selected adapters\")",
+        "tr(lang, \"拦截域名\", \"Blocked domains\")",
+        "tr(lang, \"连接\", \"Connections\")",
+    ] {
+        assert!(!hero.contains(label), "hero must not duplicate {label}");
+        assert!(stats_card.contains(label), "stats card must show {label}");
+    }
+    // The five items live in their own full-width grouped surface, laid out
+    // in one horizontal row with a vertical hairline between adjacent items.
+    assert!(stats_card.contains("group_surface(ui, |ui| {"));
+    assert!(stats_card.contains("ui.row()"));
+    assert!(stats_card.contains(".w_fill()"));
+    assert!(stats_card.contains(".gap(12)"));
+    assert!(stats_card.contains(".items_center()"));
+    assert!(!stats_card.contains("ui.grid"));
+    assert!(!stats_card.contains(".flex_wrap()"));
+    let items_loop = stats_card
+        .split_once("group_surface(ui, |ui| {")
+        .expect("stats surface")
+        .1;
+    assert!(items_loop
+        .contains("for (index, (label, value, tone)) in stat_items.into_iter().enumerate()"));
+    let divider = items_loop.find("if index > 0 {").expect("divider guard");
+    let divider_call = items_loop
+        .find("stat_strip_divider(ui);")
+        .expect("divider call");
+    let tile_call = items_loop
+        .find("stat_tile(ui, label, value, tone);")
+        .expect("tile call");
+    assert!(divider < divider_call && divider_call < tile_call);
+    assert_eq!(items_loop.matches("stat_strip_divider(ui);").count(), 1);
+    assert_eq!(
+        items_loop
+            .matches("stat_tile(ui, label, value, tone);")
+            .count(),
+        1
+    );
+    // Functional values keep the live phase label, run mode, selected
+    // adapter ratio, blocked count and connection count placeholders.
+    assert!(stats_card.contains("phase_label.clone()"));
+    assert!(stats_card.contains("if mode == \"tun\" {\n                    \"TUN\".to_string()\n                } else {\n                    \"Proxy\".to_string()\n                }"));
+    assert!(stats_card.contains("format!(\"{selected}/{}\", self.adapters.len())"));
+    assert!(stats_card.contains("blocked.map(|n| n.to_string()).unwrap_or_else(|| \"—\".into())"));
+    assert!(stats_card.contains("connections\n                    .map(|n| n.to_string())\n                    .unwrap_or_else(|| \"—\".into())"));
+}
+
+#[test]
+fn overview_scheduling_header_aligns_policy_and_refresh_on_right() {
+    let src = crate::test_sources::pages_source();
+    let overview = src
+        .split("fn page_overview(")
+        .nth(1)
+        .expect("page_overview exists")
+        .split("fn page_blocked(")
+        .next()
+        .expect("page_blocked follows page_overview");
+    let header = overview
+        .split("// Header row: title on the left, policy selector and refresh on the right.")
+        .nth(1)
+        .expect("scheduling header row exists")
+        .split("ui.separator();")
+        .next()
+        .expect("header is followed by a separator");
+    // The header row splits the title left from controls right and wraps
+    // cleanly when the window gets too narrow for one line.
+    assert!(header.contains(".justify_between()"));
+    assert!(header.contains(".flex_wrap()"));
+    assert!(header.contains("ui.heading(tr(lang, \"调度与网卡\", \"Scheduling & adapters\"))"));
+    assert!(header.contains("tr(lang, \"调度说明\", \"Scheduling details\")"));
+    // The policy label, strategy selector and refresh action share that
+    // header row's right-aligned control group; the weighted explanation
+    // lives in the selector tooltip instead of a separate visible hint.
+    assert!(header.contains("tr(lang, \"负载均衡策略\", \"Scheduling strategy\")"));
+    assert!(header.contains("ui.select(&mut strategy_index, &strategy_options)"));
+    assert!(header.contains(".tooltip(tr("));
+    assert!(header.contains("加权策略按当前活跃网卡的权重分配流量。"));
+    assert!(header.contains("weighted distributes traffic by the weights of active adapters."));
+    assert!(!header.contains("加权（按活跃网卡权重）"));
+    assert!(!header.contains("Weighted (per-adapter weights)"));
+    assert!(header.contains("tr(lang, \"刷新网卡\", \"Refresh adapters\")"));
+    assert!(header.contains("self.start_op(OpTag::AdapterRefresh);"));
+    assert!(!header.contains("ui.column().gap(4)"));
+    let heading = header.find("调度与网卡").expect("heading");
+    let policy = header.find("负载均衡策略").expect("policy label");
+    let select = header
+        .find("ui.select(&mut strategy_index, &strategy_options)")
+        .expect("strategy select");
+    let refresh = header.find("刷新网卡").expect("refresh button");
+    assert!(heading < policy && policy < select && select < refresh);
+}
+
+#[test]
+fn overview_adapter_row_keeps_identity_on_one_line() {
+    let src = crate::test_sources::pages_source();
+    let overview = src
+        .split("fn page_overview(")
+        .nth(1)
+        .expect("page_overview exists")
+        .split("fn page_blocked(")
+        .next()
+        .expect("page_blocked follows page_overview");
+    let adapter_row = overview
+        .split("for (index, adapter) in self.adapters.iter_mut().enumerate()")
+        .nth(1)
+        .expect("adapter rows exist")
+        .split("let mut weight = adapter.weight.clamp(1, 100);")
+        .next()
+        .expect("weight control follows adapter identity");
+    // Name, metadata and description share one compact horizontal row
+    // instead of stacking the subtitle lines below the title.
+    assert!(adapter_row.contains("ui.row().w_fill().items_center().gap(8).children(|ui| {"));
+    assert!(!adapter_row.contains("ui.column()"));
+    assert!(!adapter_row.contains(".flex_wrap()"));
+    assert_eq!(adapter_row.matches(".truncate()").count(), 4);
+    assert!(adapter_row.contains("ui.text(adapter.name.clone())"));
+    assert!(adapter_row.contains(".layout_priority(2.0);"));
+    assert!(adapter_row.contains("adapter.kind, adapter.if_index, adapter.metric"));
+    assert!(adapter_row.contains(".layout_priority(1.0);"));
+    assert!(adapter_row.contains("ui.text(adapter.description.clone())"));
+    assert!(adapter_row.contains(".layout_priority(0.0);"));
+    let name = adapter_row.find("adapter.name.clone()").expect("name");
+    let meta = adapter_row
+        .find("adapter.kind, adapter.if_index, adapter.metric")
+        .expect("metadata");
+    let description = adapter_row
+        .find("adapter.description.clone()")
+        .expect("description");
+    assert!(name < meta && meta < description);
+    // Selection and weight controls stay on the same row after the text.
+    assert!(overview.contains("if ui.checkbox(&mut selected, \"\").changed()"));
+    assert!(overview.contains(".slider(&mut weight, 1..=100)"));
+    assert!(overview.contains(".disabled(!weighted || !adapter.selected)"));
+}
+
+#[test]
+fn overview_hero_keeps_start_mode_label_inline_with_controls() {
+    let src = crate::test_sources::pages_source();
+    let overview = src
+        .split("fn page_overview(")
+        .nth(1)
+        .expect("page_overview exists")
+        .split("fn page_blocked(")
+        .next()
+        .expect("page_blocked follows page_overview");
+    let hero = overview
+        .split("// Hero surface")
+        .nth(1)
+        .expect("hero surface exists")
+        .split("overview_speed_strip(ui, lang, &speed)")
+        .next()
+        .expect("speed strip follows hero top row");
+    let hero_summary = hero
+        .split("let mut start_mode =")
+        .next()
+        .expect("start mode follows engine summary");
+    // The two-line engine summary centers against the compact control row.
+    let hero_row = hero_summary
+        .split("ui.column().gap(4)")
+        .next()
+        .expect("summary column follows hero row");
+    let hero_row = hero_row.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(hero_row.contains(".w_fill() .items_center() .justify_between()"));
+    assert!(!hero_row.contains(".items_start()"));
+    assert!(!hero_row.contains(".items_end()"));
+    // The Start mode label sits inline to the left of the select instead of
+    // stacking above it; the label/select pair wraps as one unit with the
+    // Start/Stop buttons.
+    let start_mode = hero
+        .split("let mut start_mode =")
+        .nth(1)
+        .expect("start mode group exists");
+    assert!(start_mode.contains("ui.row().gap(8).items_center().flex_wrap()"));
+    assert!(!start_mode.contains("ui.column().gap(4)"));
+    let label_start = start_mode
+        .find("ui.row().items_center().gap(8).children(|ui| {")
+        .expect("inline label row");
+    let label = start_mode
+        .find("tr(lang, \"启动模式\", \"Start mode\")")
+        .expect("start mode label");
+    let select = start_mode
+        .find("ui.select(&mut start_mode, &options).w(160)")
+        .expect("start mode select");
+    let start = start_mode
+        .find("tr(lang, \"启动引擎\", \"Start engine\")")
+        .expect("start engine button");
+    let stop = start_mode
+        .find("tr(lang, \"停止引擎\", \"Stop engine\")")
+        .expect("stop engine button");
+    let restart = start_mode
+        .find("tr(lang, \"重启引擎\", \"Restart engine\")")
+        .expect("restart engine button");
+    assert!(label_start < label && label < select && select < start && start < stop);
+    assert!(stop < restart);
+}
+
+#[test]
+fn overview_wires_speed_strip_into_engine_card() {
+    let src = crate::test_sources::pages_source();
+    let overview = src
+        .split("fn page_overview(")
+        .nth(1)
+        .expect("page_overview exists")
+        .split("fn page_blocked(")
+        .next()
+        .expect("page_blocked follows page_overview");
+    assert!(overview.contains("overview_speed_display(lang, self.engine.as_ref())"));
+    assert!(overview.contains("overview_speed_strip(ui, lang, &speed)"));
+    let strip = src
+        .split("fn overview_speed_strip(")
+        .nth(1)
+        .expect("speed strip exists")
+        .split("impl UiApp")
+        .next()
+        .expect("impl follows speed strip");
+    let metric = src
+        .split("fn overview_speed_metric(")
+        .nth(1)
+        .expect("speed metric exists")
+        .split("fn overview_speed_strip(")
+        .next()
+        .expect("speed strip follows speed metric");
+    assert!(strip.contains("overview_speed_colors(&t, speed.available)"));
+    assert!(strip.contains("tr(lang, \"下行\", \"Down\")"));
+    assert!(strip.contains("tr(lang, \"上行\", \"Up\")"));
+    assert_eq!(metric.matches(".text_color(color)").count(), 3);
+    assert!(!metric.contains("t.foreground"));
+    let down = strip.find("IconName::ArrowDown").expect("down metric");
+    let up = strip.find("IconName::ArrowUp").expect("up metric");
+    assert!(down < up);
+    assert!(!src.contains("tr(lang, \"下载\", \"Download\")"));
+    assert!(!src.contains("tr(lang, \"上传\", \"Upload\")"));
+}
+
+#[test]
+fn overview_speed_colors_color_values_and_fall_back_to_muted() {
+    for dark in [false, true] {
+        let theme = crate::design::base_theme(dark);
+        let (down, up) = overview_speed_colors(&theme, true);
+        assert_eq!(down, traffic_down_color(&theme));
+        assert_eq!(up, traffic_up_color(&theme));
+        assert_ne!(down, up);
+        assert_ne!(down, theme.muted_foreground);
+        assert_ne!(up, theme.muted_foreground);
+        let (down_unavailable, up_unavailable) = overview_speed_colors(&theme, false);
+        assert_eq!(down_unavailable, theme.muted_foreground);
+        assert_eq!(up_unavailable, theme.muted_foreground);
+    }
+    let light = crate::design::base_theme(false);
+    let dark = crate::design::base_theme(true);
+    assert_eq!(
+        overview_speed_colors(&light, true),
+        (traffic_down_color(&light), traffic_up_color(&light))
+    );
+    assert_eq!(
+        overview_speed_colors(&dark, true),
+        (traffic_down_color(&dark), traffic_up_color(&dark))
+    );
+}
+
+#[test]
+fn page_headers_keep_titles_without_descriptive_copy() {
+    let src = crate::test_sources::pages_source();
+    let production = src.split("#[cfg(test)]").next().expect("production code");
+    for removed in [
+        "引擎状态、调度与连接概览",
+        "Engine status, scheduling and connections",
+        "按网卡维护运行时拦截域名",
+        "Runtime blocked domains by adapter",
+        "仅接受裸主机名（例如 example.com）。",
+        "Bare hostnames only (for example example.com).",
+    ] {
+        assert!(
+            !production.contains(removed),
+            "pages.rs still renders {removed}"
+        );
+    }
+}
