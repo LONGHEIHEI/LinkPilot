@@ -4,6 +4,7 @@
 - 范围：CPUI 便携 NSIS 真实编译验证、CPUI 独立更新渠道与资产选择、`LinkPilotCore` 服务策略最小扩展、CPUI 安装器服务注册/自检、CPUI 发布工作流与静态测试、文档同步
 - 前置报告：[`docs/cpui-phase2.md`](cpui-phase2.md)、[`docs/cpui-phase1.md`](cpui-phase1.md)、[`docs/cpui-phase0.md`](cpui-phase0.md)
 - 日期：2026-12-20
+- 当前状态补充（NSIS 3.11 GitHub 镜像）：`.github/workflows/cpui-release.yml` 现在固定使用 GitHub 托管的 `tauri-apps/binary-releases` NSIS 3.11 便携 zip（2,361,546 bytes，SHA-256 `C7D27F780DDB6CFFB4730138CD1591E841F4B7EDB155856901CDF5F214394FA1`），因为 SourceForge 会对 CI 数据中心客户端返回 HTML/挑战页而非 zip；下文第 2 节及验证表中的 SourceForge NSIS 3.10 下载与本地编译结果均为 2026-12-20 Phase 2b 历史记录。
 
 ## 摘要
 
@@ -27,7 +28,7 @@ Phase 2b 在保持 Wails 入口、旧 React 前端、Wails 安装器/签名/更�
 
 ## 2. 便携 NSIS 编译与安装器
 
-### 2.1 工具版本与来源
+### 2.1 工具版本与来源（Phase 2b 历史本地验证，NSIS 3.10 / SourceForge）
 
 | 项目 | 值 |
 | --- | --- |
@@ -117,11 +118,11 @@ powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\deskto
 ## 5. CPUI 发布工作流（`.github/workflows/cpui-release.yml`）
 
 - 触发：仅 `push.tags: ['v*']`（已移除 `workflow_dispatch` 与所有 `inputs` 分支）；并发组、checkout 与 `RELEASE_TAG` 均使用 `github.ref` / `github.ref_name`。构建与发布阶段校验标签以 `^v[0-9]` 开头。
-- `build`（`windows-2025`）：checkout 指定标签（`fetch-depth: 0`）→ 校验标签 → Go（`engine/go.mod`）与 Rust stable → Cargo 缓存 → `go -C desktop run ./cmd/release-version -tag <tag> -write` 同步版本（不要求发布说明文件）→ 下载并校验固定 SHA-256 的 NSIS 3.10 便携 zip 到 `$RUNNER_TEMP/nsis-portable`，调用 `makensis /VERSION` → 以现有 `desktop/build/cpui/package.ps1 -OutputRoot "$env:RUNNER_TEMP\cpui-release" -Makensis $env:MAKENSIS` 完成全量 Go/Rust 构建、暂存、编译安装器、生成 `.sha256`/manifest/`SHA256SUMS.txt` → PowerShell 校验安装器唯一、非空、SHA-256 与 `.sha256`/manifest 一致 → 上传 artifact（安装器、`.sha256`、`cpui-package-manifest.json`、`SHA256SUMS.txt`）。
+- `build`（`windows-2025`）：checkout 指定标签（`fetch-depth: 0`）→ 校验标签 → Go（`engine/go.mod`）与 Rust stable → Cargo 缓存 → `go -C desktop run ./cmd/release-version -tag <tag> -write` 同步版本（不要求发布说明文件）→ 下载并校验固定 SHA-256 的 GitHub 托管 NSIS 3.11 便携 zip（`tauri-apps/binary-releases` 镜像；SourceForge 对 CI 返回 HTML/挑战页，已替换原 Phase 2b SourceForge 3.10 方案）到 `$RUNNER_TEMP/nsis-portable`，调用 `makensis /VERSION` → 以现有 `desktop/build/cpui/package.ps1 -OutputRoot "$env:RUNNER_TEMP\cpui-release" -Makensis $env:MAKENSIS` 完成全量 Go/Rust 构建、暂存、编译安装器、生成 `.sha256`/manifest/`SHA256SUMS.txt` → PowerShell 校验安装器唯一、非空、SHA-256 与 `.sha256`/manifest 一致 → 上传 artifact（安装器、`.sha256`、`cpui-package-manifest.json`、`SHA256SUMS.txt`）。
 - 签名钩子：仅将仓库现有 package 钩子环境变量 `LINKPILOT_CPUI_SIGN_COMMAND`、`LINKPILOT_CPUI_SIGN_INSTALLER_COMMAND`、`LINKPILOT_CPUI_SIGN_CERTIFICATE`、`LINKPILOT_CPUI_SIGN_THUMBPRINT`、`LINKPILOT_CPUI_TIMESTAMP_SERVER` 从 `secrets.*` 传入构建步骤；未配置（空值）时 `package.ps1` 不执行任何签名。工作流不内置证书/密码/`.pfx`，不调用 SignPath，也不修改 Wails 签名步骤。
 - `publish`（`ubuntu-latest`，`contents: write`，仅 tag push）：下载 artifact → `Detect optional publishing capabilities` 检测 `CNB_TOKEN` 与更新清单签名密钥（`LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY`，兼容 `HYPOMUX_*` / `UPDATE_MANIFEST_ED25519_PRIVATE_KEY` 回退），以步骤输出 `cnb` / `manifest_signing` 控制可选步骤，缺失时明确记录并跳过 → `release-version -tag <tag> -github-output` 解析版本/预发布并派生 `linkpilot-cpui-update-channel` 或 `linkpilot-cpui-update-channel-preview` → 发布说明准备：`.github/release-notes/<tag>.md` 存在且非空时沿用，否则在 runner 临时目录生成包含 `## LinkPilot CPUI <version>` 与标签的回退说明 → 校验安装器/`.sha256`/manifest/`SHA256SUMS.txt` 并核对 SHA-256 → 用 jq 生成 schema v1 的 CPUI `latest.json`（资产名 `LinkPilot-CPUI-Setup-<version>.exe`，urls 为 CNB + GitHub Release 下载地址，notes 与发布说明逐字节一致）→ 仅在 `cnb` 与 `manifest_signing` 均为 true 时用 `go -C desktop run ./cmd/update-manifest-sign` 签名并用仓库内嵌公钥验证（64 字节签名）→ 仅在 `cnb` 为 true 时预检 GitHub/CNB 标签指向当前提交，创建/核对 CNB Release 并上传安装器、`.sha256`、manifest、校验 CNB 资产字节一致 → **GitHub Release 始终执行**：`Check existing GitHub Release` 后，不存在时由 `softprops/action-gh-release@v3` 创建并附带安装器、`.sha256`、`cpui-package-manifest.json`、`SHA256SUMS.txt`，已存在时先比较/跳过相同字节再 `gh release upload`（不覆盖无关 Wails 资产），随后始终从 GitHub 下载四资产逐字节校验 → 仅在 `cnb` 与 `manifest_signing` 均为 true 时创建/推送 CPUI 独立更新渠道分支并核对两个远端 commit 一致、拉取 raw `latest.json`/`.sig` 验证字节一致、schema/文件名与 Ed25519 签名。
 - 只使用现有仓库 secrets：`UPDATE_MANIFEST_ED25519_PRIVATE_KEY`、`CNB_TOKEN`、`GITHUB_TOKEN`（以及现有 package 签名钩子对应的可选 secrets）；GitHub Release 仅依赖内置 `GITHUB_TOKEN`，仓库零 secrets 时首次 `v*` 标签也能发布 GitHub Release，CNB/更新渠道步骤会跳过。未新增硬编码证书，未强制签名。未改动 `.github/workflows/build.yml`、`cpui.yml` 或 `release-smoke.yml`；`cpui.yml` 严格静态测试（禁止 `secrets.`/写入权限/发布步骤）保持通过。
-- 静态测试 `TestCPUIReleaseWorkflowStaticContract` 断言：仅标签触发（禁止 `workflow_dispatch`/`inputs`/分支/PR 触发）、Windows/Ubuntu runner、便携 NSIS 版本/URL 哈希/`makensis /VERSION`、package 脚本与 `-OutputRoot`/`-Makensis`、五个可选签名钩子环境变量、`release-version`/`update-manifest-sign`/现有 secrets、能力检测输出与可选步骤门控、发布说明回退、始终执行的 GitHub Release 创建/更新/资产校验、CPUI 两条通道名与 `linkpilot-cpui-update-channel-preview`、CPUI 资产名/manifest/sha256、Softprops 发布步骤、无 tab、无 choco/winget/msiexec、无 SignPath/证书/私钥、无 Wails 资产名 `LinkPilot_Setup_`、无 RDP/系统破坏命令；`TestWailsWorkflowPreservedForCPUIRelease` 断言 Wails 工作流仍保留 Wails 打包、`LinkPilot_Setup_${version}.exe`、SignPath、Ed25519 清单签名与生产安装包信任策略步骤。
+- 静态测试 `TestCPUIReleaseWorkflowStaticContract` 断言：仅标签触发（禁止 `workflow_dispatch`/`inputs`/分支/PR 触发）、Windows/Ubuntu runner、便携 NSIS 版本/GitHub 下载 URL/哈希/`makensis /VERSION`、package 脚本与 `-OutputRoot`/`-Makensis`、五个可选签名钩子环境变量、`release-version`/`update-manifest-sign`/现有 secrets、能力检测输出与可选步骤门控、发布说明回退、始终执行的 GitHub Release 创建/更新/资产校验、CPUI 两条通道名与 `linkpilot-cpui-update-channel-preview`、CPUI 资产名/manifest/sha256、Softprops 发布步骤、无 tab、无 choco/winget/msiexec、无 SignPath/证书/私钥、无 Wails 资产名 `LinkPilot_Setup_`、无 RDP/系统破坏命令；`TestWailsWorkflowPreservedForCPUIRelease` 断言 Wails 工作流仍保留 Wails 打包、`LinkPilot_Setup_${version}.exe`、SignPath、Ed25519 清单签名与生产安装包信任策略步骤。
 - 未实际运行 GitHub Actions；工作流仅做静态契约/语法形态验证，实际 runner 环境、零 secrets 首次 GitHub Release、Secret 可用性、CNB Release API 与签名审批需推送 `v*` 标签后确认。
 
 ## 6. 验证结果

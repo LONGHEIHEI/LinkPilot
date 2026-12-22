@@ -16,8 +16,8 @@ permissions:
 env:
   # Keep these values aligned with the CPUI packaging script and the portable
   # NSIS compiler used for local verification.
-  NSIS_VERSION: '3.10'
-  NSIS_SHA256: 'FCDCE3229717A2A148E7CDA0AB5BDB667F39D8FB33EDE1DA8DABC336BD5AD110'
+  NSIS_VERSION: '3.11'
+  NSIS_SHA256: 'C7D27F780DDB6CFFB4730138CD1591E841F4B7EDB155856901CDF5F214394FA1'
 
 jobs:
   build:
@@ -78,7 +78,9 @@ jobs:
           $zip = Join-Path $root "nsis-$env:NSIS_VERSION.zip"
           $extract = Join-Path $root "nsis-$env:NSIS_VERSION"
           New-Item -ItemType Directory -Force -Path $root | Out-Null
-          $url = "https://sourceforge.net/projects/nsis/files/NSIS%203/$env:NSIS_VERSION/nsis-$env:NSIS_VERSION.zip/download"
+          # GitHub-hosted tauri-apps mirror is used because SourceForge blocks
+          # CI downloads with HTML/challenge responses instead of the zip.
+          $url = "https://github.com/tauri-apps/binary-releases/releases/download/nsis-$env:NSIS_VERSION/nsis-$env:NSIS_VERSION.zip"
           Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
           $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToUpperInvariant()
           if ($actual -ne $env:NSIS_SHA256.ToUpperInvariant()) {
@@ -86,6 +88,10 @@ jobs:
           }
           Expand-Archive -LiteralPath $zip -DestinationPath $extract -Force
           $makensis = Join-Path $extract 'makensis.exe'
+          if (-not (Test-Path -LiteralPath $makensis -PathType Leaf)) {
+            # The release zip contains a top-level nsis-<version> directory.
+            $makensis = Join-Path (Join-Path $extract "nsis-$env:NSIS_VERSION") 'makensis.exe'
+          }
           if (-not (Test-Path -LiteralPath $makensis -PathType Leaf)) {
             throw "Portable NSIS compiler was not found at $makensis."
           }

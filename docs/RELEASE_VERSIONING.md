@@ -45,7 +45,7 @@ Windows 数字版本和产品展示版本分别生成。例如：
 
 `.github/workflows/cpui-release.yml` 只由新创建的 `v*` 标签 push 触发（不再支持 `workflow_dispatch`），并在构建和发布阶段校验标签以 `^v[0-9]` 开头。
 
-- **构建**（`windows-2025`）：同步 `release-version -tag <tag> -write`（不要求发布说明文件），使用固定版本与 SHA-256 的便携 NSIS 3.10 运行 `desktop/build/cpui/package.ps1`，保留现有 `LINKPILOT_CPUI_SIGN_*` 可选签名钩子，校验并上传安装器、`.sha256`、`cpui-package-manifest.json` 与 `SHA256SUMS.txt`。
+- **构建**（`windows-2025`）：同步 `release-version -tag <tag> -write`（不要求发布说明文件），使用固定版本与 SHA-256 的便携 NSIS 3.11（从 GitHub 托管的 NSIS 镜像下载，避免 SourceForge 对 CI 的下载拦截）运行 `desktop/build/cpui/package.ps1`，保留现有 `LINKPILOT_CPUI_SIGN_*` 可选签名钩子，校验并上传安装器、`.sha256`、`cpui-package-manifest.json` 与 `SHA256SUMS.txt`。
 - **GitHub Release（始终执行）**：`publish`（`ubuntu-latest`，`contents: write`）仅使用内置 `GITHUB_TOKEN` 即可创建或更新 GitHub Release 并上传/校验上述资产，即使仓库没有配置任何 Actions secrets 也能完成首次发布。`.github/release-notes/<tag>.md` 存在且非空时沿用原文；缺失或为空时自动生成包含版本与标签的回退说明。
 - **CNB / 更新渠道（可选）**：仅当配置 `CNB_TOKEN` 时执行 CNB 标签同步预检、CNB Release 创建与资产上传/校验；仅当同时配置 `CNB_TOKEN` 与更新清单签名密钥（`LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY`，兼容 `HYPOMUX_*` / `UPDATE_MANIFEST_ED25519_PRIVATE_KEY` 回退）时才签名 `latest.json`、推送 `linkpilot-cpui-update-channel` / `linkpilot-cpui-update-channel-preview` 并校验原始清单与 Ed25519 签名。缺少对应 secret 时这些步骤会明确记录并跳过，不会阻塞 GitHub Release。
 

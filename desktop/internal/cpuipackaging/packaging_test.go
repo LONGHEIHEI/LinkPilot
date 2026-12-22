@@ -484,8 +484,9 @@ func TestCPUIReleaseWorkflowStaticContract(t *testing.T) {
 		"dtolnay/rust-toolchain@stable",
 		"actions/upload-artifact@v7",
 		"actions/download-artifact@v8",
-		"NSIS_VERSION: '3.10'",
-		"FCDCE3229717A2A148E7CDA0AB5BDB667F39D8FB33EDE1DA8DABC336BD5AD110",
+		"NSIS_VERSION: '3.11'",
+		"C7D27F780DDB6CFFB4730138CD1591E841F4B7EDB155856901CDF5F214394FA1",
+		"https://github.com/tauri-apps/binary-releases/releases/download/nsis-$env:NSIS_VERSION/nsis-$env:NSIS_VERSION.zip",
 		`nsis-$env:NSIS_VERSION.zip`,
 		"makensis.exe",
 		"/VERSION",
@@ -570,6 +571,8 @@ func TestCPUIReleaseWorkflowStaticContract(t *testing.T) {
 		"explorer.exe",
 		"LinkPilot_Setup_",
 		"Create-Release",
+		"FCDCE3229717A2A148E7CDA0AB5BDB667F39D8FB33EDE1DA8DABC336BD5AD110",
+		"sourceforge.net/projects/nsis",
 	)
 }
 
