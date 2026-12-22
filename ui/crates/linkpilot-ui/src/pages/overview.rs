@@ -61,16 +61,19 @@ pub(crate) fn overview_start_mode_selection(mode: &str, draft: Option<&str>) -> 
     }
 }
 
-/// Maps an Overview engine phase to its display tone and label. Internal or
-/// missing phases become a localized unavailable state instead of exposing the
-/// raw backend token; genuine phases keep their existing wording and tones.
+/// Maps an Overview engine phase to its display tone and localized label.
+/// Missing or internal phases become a localized unavailable state; known
+/// phases get semantic tones and wording while unknown phases pass through.
 pub(crate) fn overview_engine_phase_display(lang: Lang, phase: &str) -> (Tone, String) {
     match phase.trim() {
         "" | "unknown" => (Tone::Warning, tr(lang, "不可用", "Unavailable").to_string()),
-        "running" => (Tone::Success, localize_runtime_state(lang, "running")),
-        "starting" => (Tone::Warning, localize_runtime_state(lang, "starting")),
-        "stopping" => (Tone::Warning, localize_runtime_state(lang, "stopping")),
-        other => (Tone::Neutral, localize_runtime_state(lang, other)),
+        "running" => (Tone::Success, tr(lang, "运行中", "Running").to_string()),
+        "starting" => (Tone::Warning, tr(lang, "启动中", "Starting").to_string()),
+        "stopping" => (Tone::Warning, tr(lang, "停止中", "Stopping").to_string()),
+        "degraded" => (Tone::Warning, tr(lang, "降级运行", "Degraded").to_string()),
+        "stopped" => (Tone::Neutral, tr(lang, "已停止", "Stopped").to_string()),
+        "failed" => (Tone::Danger, tr(lang, "失败", "Failed").to_string()),
+        other => (Tone::Neutral, other.to_string()),
     }
 }
 
@@ -183,18 +186,8 @@ fn overview_chart_series_points(series: &[(f32, f32)]) -> Vec<(f32, f32)> {
     }
 }
 
-fn render_overview_speed_chart(
-    ui: &mut Ui<'_>,
-    lang: Lang,
-    chart: &OverviewSpeedChart,
-    speed: &OverviewSpeedDisplay,
-) {
-    if chart.is_empty() {
-        return;
-    }
-    let t = ui.theme();
-    let (down_color, up_color) = overview_speed_colors(&t, speed.available);
-    let detail = if speed.available {
+fn overview_speed_detail(lang: Lang, speed: &OverviewSpeedDisplay) -> String {
+    if speed.available {
         format!(
             "{} {} · {} {}",
             tr(lang, "下行", "Down"),
@@ -204,9 +197,54 @@ fn render_overview_speed_chart(
         )
     } else {
         tr(lang, "暂无速率数据", "No throughput data yet").to_string()
-    };
+    }
+}
+
+fn render_overview_speed_chart(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    chart: &OverviewSpeedChart,
+    speed: &OverviewSpeedDisplay,
+    chart_width: f32,
+) {
+    let t = ui.theme();
+    let detail = overview_speed_detail(lang, speed);
+    if chart.is_empty() {
+        let baseline_color = t.border.alpha(if t.is_dark() { 0.45 } else { 0.35 });
+        ui.stack()
+            .w(chart_width)
+            .h(OVERVIEW_SPEED_CHART_HEIGHT)
+            .children(|ui| {
+                let response = ui
+                    .canvas(chart_width, OVERVIEW_SPEED_CHART_HEIGHT)
+                    .aria_label(tr(lang, "近期速率曲线", "Recent throughput curve"))
+                    .paint(|p| {
+                        let (width, height) = p.size();
+                        if width <= 0.0 || height <= 0.0 {
+                            return;
+                        }
+                        let baseline_y = (height - 3.0).max(3.0);
+                        p.line((0.0, baseline_y), (width, baseline_y), 1.0, baseline_color);
+                    });
+                ui.tooltip(&response, detail);
+                ui.container(
+                    Style::default()
+                        .w_fill()
+                        .h_fill()
+                        .items_center()
+                        .justify_center(),
+                )
+                .children(|ui| {
+                    ui.text(tr(lang, "暂无速率数据", "No throughput data yet"))
+                        .text_sm()
+                        .muted();
+                });
+            });
+        return;
+    }
+    let (down_color, up_color) = overview_speed_colors(&t, speed.available);
     let response = ui
-        .canvas(OVERVIEW_SPEED_CHART_WIDTH, OVERVIEW_SPEED_CHART_HEIGHT)
+        .canvas(chart_width, OVERVIEW_SPEED_CHART_HEIGHT)
         .aria_label(tr(lang, "近期速率曲线", "Recent throughput curve"))
         .paint(|p| {
             let (width, height) = p.size();
@@ -271,86 +309,126 @@ fn render_overview_speed_chart(
     ui.tooltip(&response, detail);
 }
 
-fn overview_speed_strip(ui: &mut Ui<'_>, lang: Lang, speed: &OverviewSpeedDisplay) {
-    let t = ui.theme();
-    let (down_color, up_color) = overview_speed_colors(&t, speed.available);
-    ui.row()
-        .items_end()
-        .justify_end()
-        .gap(28)
-        .flex_wrap()
-        .children(|ui| {
-            metric_cell(
-                ui,
-                MetricCell {
-                    icon: Some((IconName::ArrowDown, 15.0)),
-                    icon_gap: 6.0,
-                    label: tr(lang, "下行", "Down"),
-                    value: &speed.download,
-                    value_size: OVERVIEW_SPEED_VALUE_SIZE,
-                    color: down_color,
-                },
-            );
-            metric_cell(
-                ui,
-                MetricCell {
-                    icon: Some((IconName::ArrowUp, 15.0)),
-                    icon_gap: 6.0,
-                    label: tr(lang, "上行", "Up"),
-                    value: &speed.upload,
-                    value_size: OVERVIEW_SPEED_VALUE_SIZE,
-                    color: up_color,
-                },
-            );
-        });
+struct OverviewSpeedCell<'a> {
+    icon: IconName,
+    label: &'a str,
+    value: &'a str,
+    color: Color,
+    available: bool,
 }
 
-fn overview_engine_icon_button(
-    ui: &mut Ui<'_>,
+fn overview_speed_cell(ui: &mut Ui<'_>, cell: OverviewSpeedCell<'_>) {
+    let t = ui.theme();
+    let label_color = if cell.available {
+        cell.color
+    } else {
+        t.muted_foreground
+    };
+    let value_color = if cell.available {
+        t.foreground
+    } else {
+        t.muted_foreground
+    };
+    ui.column().gap(2).items_start().children(|ui| {
+        ui.row().items_center().gap(6).children(|ui| {
+            ui.icon(cell.icon).size(15.0).text_color(label_color);
+            ui.text(cell.label.to_string())
+                .text_size(13.0)
+                .font_medium()
+                .text_color(label_color);
+        });
+        ui.text(cell.value.to_string())
+            .text_size(OVERVIEW_SPEED_VALUE_SIZE)
+            .font_semibold()
+            .tabular_nums(true)
+            .text_color(value_color);
+    });
+}
+
+fn overview_speed_cells(ui: &mut Ui<'_>, lang: Lang, speed: &OverviewSpeedDisplay, gap: f32) {
+    let t = ui.theme();
+    let (down_color, up_color) = overview_speed_colors(&t, speed.available);
+    ui.row().items_start().gap(gap).children(|ui| {
+        overview_speed_cell(
+            ui,
+            OverviewSpeedCell {
+                icon: IconName::ArrowDown,
+                label: tr(lang, "下行", "Down"),
+                value: &speed.download,
+                color: down_color,
+                available: speed.available,
+            },
+        );
+        overview_speed_cell(
+            ui,
+            OverviewSpeedCell {
+                icon: IconName::ArrowUp,
+                label: tr(lang, "上行", "Up"),
+                value: &speed.upload,
+                color: up_color,
+                available: speed.available,
+            },
+        );
+    });
+}
+
+struct OverviewEngineButton<'a> {
     icon: IconName,
-    label: &str,
+    short_label: &'a str,
+    label: &'a str,
     variant: ButtonVariant,
     loading: bool,
     disabled: bool,
     animate: bool,
-) -> bool {
+}
+
+fn overview_engine_button(ui: &mut Ui<'_>, button: OverviewEngineButton<'_>) -> bool {
     let theme = ui.theme();
-    let foreground = match variant {
+    let foreground = match button.variant {
         ButtonVariant::Primary => theme.accent_foreground,
         ButtonVariant::Danger => theme.danger_foreground,
         ButtonVariant::Secondary => theme.secondary_foreground,
         ButtonVariant::Outline | ButtonVariant::Ghost | ButtonVariant::Link => theme.foreground,
     };
-    let opacity = if disabled && !loading {
+    let opacity = if button.disabled && !button.loading {
         theme.disabled_opacity
     } else {
         1.0
     };
     ui.stack()
-        .w_fill()
+        .min_w(OVERVIEW_ENGINE_BUTTON_MIN_WIDTH)
         .justify_center()
         .items_center()
         .children(|ui| {
             let clicked = ui
                 .button("")
                 .w_fill()
-                .variant(variant)
-                .tooltip(label)
-                .aria_label(label)
-                .disabled(disabled)
+                .variant(button.variant)
+                .tooltip(button.label)
+                .aria_label(button.label)
+                .disabled(button.disabled)
                 .clicked();
             ui.container(Style::default().opacity(opacity))
                 .text_color(foreground)
                 .children(|ui| {
-                    if loading {
-                        if animate {
-                            ui.spinner();
-                        } else {
-                            static_loading_spinner(ui, foreground);
-                        }
-                    } else {
-                        ui.icon(icon);
-                    }
+                    ui.row()
+                        .items_center()
+                        .justify_center()
+                        .gap(6)
+                        .children(|ui| {
+                            if button.loading {
+                                if button.animate {
+                                    ui.spinner().size(14.0);
+                                } else {
+                                    static_loading_spinner(ui, foreground);
+                                }
+                            } else {
+                                ui.icon(button.icon).size(OVERVIEW_ENGINE_BUTTON_ICON);
+                            }
+                            ui.text(button.short_label.to_string())
+                                .text_size(13.0)
+                                .font_medium();
+                        });
                 });
             clicked
         })
@@ -429,12 +507,6 @@ impl UiApp {
                 self.start_load(LoadKind::Adapters);
             }
         });
-        let phase = overview_engine_raw_phase(
-            self.engine.as_ref().map(|engine| engine.phase.as_str()),
-            self.tray_status.as_ref().map(|tray| tray.phase.as_str()),
-        )
-        .to_string();
-        let (phase_tone, phase_label) = overview_engine_phase_display(lang, &phase);
         let mode = self
             .engine
             .as_ref()
@@ -455,6 +527,18 @@ impl UiApp {
                     .and_then(|snapshot| snapshot.settings.strategy.clone())
             })
             .unwrap_or_else(|| "round-robin".into());
+        self.overview_engine_surface(ui, lang, &mode, &strategy);
+        self.overview_metrics_strip(ui, lang);
+        self.overview_scheduling_surface(ui, lang, &mode, &strategy);
+    }
+
+    fn overview_engine_surface(&mut self, ui: &mut Ui<'_>, lang: Lang, mode: &str, strategy: &str) {
+        let phase = overview_engine_raw_phase(
+            self.engine.as_ref().map(|engine| engine.phase.as_str()),
+            self.tray_status.as_ref().map(|tray| tray.phase.as_str()),
+        )
+        .to_string();
+        let (phase_tone, phase_label) = overview_engine_phase_display(lang, &phase);
         let speed = overview_speed_display(self.engine.as_ref());
         let rate_chart = overview_speed_chart(
             self.engine
@@ -462,178 +546,76 @@ impl UiApp {
                 .map(|engine| engine.rate_history.as_slice())
                 .unwrap_or(&[]),
         );
-
-        // Hero surface: engine controls on the left, live speed on the right.
+        let wide = ui.available_width() >= OVERVIEW_TWO_COLUMN_MIN_WIDTH;
+        // Hero surface: engine status and controls on the left, live speed on
+        // the right in wide layouts and in a band when stacked.
         group_surface_with(
             ui,
             |style| style.p(OVERVIEW_HERO_PADDING).gap(OVERVIEW_HERO_GAP),
             |ui| {
-                ui.row()
-                    .w_fill()
-                    .items_stretch()
-                    .justify_between()
-                    .gap(24)
-                    .flex_wrap()
-                    .children(|ui| {
-                        // Left column: start-mode tags above the engine buttons.
-                        ui.column().gap(10).justify_end().children(|ui| {
-                            if let Some(engine) = &self.engine {
-                                ui.row().gap(10).items_center().flex_wrap().children(|ui| {
-                                    let core_raw = if engine.core_connected {
-                                        "core ok"
-                                    } else {
-                                        "core offline"
-                                    };
-                                    status_text_tip(
-                                        ui,
-                                        if engine.core_connected {
-                                            Tone::Success
-                                        } else {
-                                            Tone::Neutral
-                                        },
-                                        &localize_runtime_state(lang, core_raw),
-                                        core_raw,
-                                    );
-                                    if engine.core_elevated {
-                                        let t = ui.theme();
-                                        ui.text(tr(lang, "管理员", "elevated"))
-                                            .text_sm()
-                                            .font_medium()
-                                            .text_color(t.accent);
-                                    }
-                                    if let Some(version) = &engine.core_version {
-                                        ui.text(version.clone()).text_sm().mono().muted();
-                                    }
-                                });
-                            }
-                            let engine_busy = self.engine_busy;
-                            let busy = engine_busy.is_some();
-                            let restart_available =
-                                matches!(phase.as_str(), "running" | "degraded") && !busy;
-                            let mut start_mode = overview_start_mode_selection(
-                                &mode,
-                                self.engine_start_mode_draft.as_deref(),
-                            );
-                            let mode_label = tr(lang, "启动模式", "Start mode");
-                            let mode_changed = ui
-                                .segmented(&mut start_mode)
-                                .w_fill()
-                                .aria_label(mode_label)
-                                .children(|group| {
-                                    group.item("tun", tr(lang, "TUN 模式", "TUN mode"));
-                                    group.item("proxy", tr(lang, "系统代理", "System Proxy"));
-                                });
-                            if mode_changed {
-                                self.engine_start_mode_draft = Some(start_mode.to_string());
-                            }
-                            // Both the tag row and the button row fill the left column, whose
-                            // width adapts to the wider of their contents. Filling the tags too
-                            // keeps their track edge aligned with the three equal buttons and
-                            // their gaps. Each button keeps its full-width empty label while the
-                            // icon is centered in a non-interactive stack overlay, because CPUI
-                            // icon-only buttons lock their width to the control height and a
-                            // button's leading icon slot shifts off-center in an empty button.
-                            ui.row().w_fill().gap(8).items_center().children(|ui| {
-                                let start_label = tr(lang, "启动引擎", "Start engine");
-                                if overview_engine_icon_button(
-                                    ui,
-                                    IconName::Play,
-                                    start_label,
-                                    ButtonVariant::Primary,
-                                    engine_busy == Some(EngineBusy::Start),
-                                    busy,
-                                    self.animations_enabled(),
-                                ) {
-                                    self.start_op(OpTag::EngineStart {
-                                        mode: Some(start_mode.to_string()),
-                                    });
-                                }
-                                let stop_label = tr(lang, "停止引擎", "Stop engine");
-                                let stop_clicked = if phase != "running" || busy {
-                                    ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                                        overview_engine_icon_button(
-                                            ui,
-                                            IconName::Stop,
-                                            stop_label,
-                                            ButtonVariant::Primary,
-                                            engine_busy == Some(EngineBusy::Stop),
-                                            true,
-                                            self.animations_enabled(),
-                                        )
-                                    })
-                                } else {
-                                    ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
-                                        overview_engine_icon_button(
-                                            ui,
-                                            IconName::Stop,
-                                            stop_label,
-                                            ButtonVariant::Danger,
-                                            false,
-                                            false,
-                                            self.animations_enabled(),
-                                        )
-                                    })
-                                };
-                                if stop_clicked {
-                                    ui.open_dialog("confirm-engine-stop");
-                                }
-                                let restart_label = tr(lang, "重启引擎", "Restart engine");
-                                if overview_engine_icon_button(
-                                    ui,
-                                    IconName::RotateCcw,
-                                    restart_label,
-                                    ButtonVariant::Secondary,
-                                    engine_busy == Some(EngineBusy::Restart),
-                                    !restart_available,
-                                    self.animations_enabled(),
-                                ) {
-                                    self.start_op(OpTag::EngineRestart);
-                                }
-                            });
-                        });
-                        // Right column: live speed aligned to the right edge.
-                        ui.column().items_end().justify_end().children(|ui| {
-                            overview_speed_strip(ui, lang, &speed);
-                            render_overview_speed_chart(ui, lang, &rate_chart, &speed);
-                        });
-                    });
-                if let Some(engine) = self.engine.clone() {
+                if wide {
                     ui.row()
                         .w_fill()
-                        .gap(16)
-                        .items_center()
-                        .flex_wrap()
+                        .items_start()
+                        .gap(OVERVIEW_HERO_COLUMN_GAP)
                         .children(|ui| {
-                            meta_pair(
+                            ui.column().w_fill().gap(12).children(|ui| {
+                                ui.column().gap(4).children(|ui| {
+                                    self.overview_engine_status_title(
+                                        ui,
+                                        lang,
+                                        &phase,
+                                        phase_tone,
+                                        &phase_label,
+                                        mode,
+                                    );
+                                    self.overview_engine_subinfo(ui, lang);
+                                });
+                                self.overview_engine_controls(ui, lang, &phase, mode);
+                                self.overview_engine_meta(ui, lang, strategy);
+                            });
+                            ui.column()
+                                .w(OVERVIEW_SPEED_COLUMN_WIDTH)
+                                .items_end()
+                                .gap(8)
+                                .children(|ui| {
+                                    overview_speed_cells(ui, lang, &speed, 24.0);
+                                    render_overview_speed_chart(
+                                        ui,
+                                        lang,
+                                        &rate_chart,
+                                        &speed,
+                                        OVERVIEW_SPEED_COLUMN_WIDTH,
+                                    );
+                                });
+                        });
+                } else {
+                    self.overview_engine_status_title(
+                        ui,
+                        lang,
+                        &phase,
+                        phase_tone,
+                        &phase_label,
+                        mode,
+                    );
+                    self.overview_engine_subinfo(ui, lang);
+                    ui.row()
+                        .w_fill()
+                        .items_end()
+                        .justify_between()
+                        .gap(16)
+                        .children(|ui| {
+                            overview_speed_cells(ui, lang, &speed, 20.0);
+                            render_overview_speed_chart(
                                 ui,
-                                tr(lang, "会话流量", "Session bytes"),
-                                &format_bytes(engine.session_bytes),
-                            );
-                            meta_pair(
-                                ui,
-                                tr(lang, "连接数", "Connections"),
-                                &engine.connections.to_string(),
-                            );
-                            meta_pair(
-                                ui,
-                                tr(lang, "策略", "Strategy"),
-                                &engine.strategy.clone().unwrap_or(strategy.clone()),
-                            );
-                            meta_pair(
-                                ui,
-                                tr(lang, "TCP 配置", "TCP profile"),
-                                &engine.tcp_profile.clone().unwrap_or_else(|| "—".into()),
+                                lang,
+                                &rate_chart,
+                                &speed,
+                                OVERVIEW_SPEED_CHART_WIDTH,
                             );
                         });
-                    if engine.ipv4_only_fallback {
-                        ui.text(tr(
-                            lang,
-                            "IPv4-only 回退已启用",
-                            "IPv4-only fallback active",
-                        ))
-                        .text_sm()
-                        .muted();
-                    }
+                    self.overview_engine_controls(ui, lang, &phase, mode);
+                    self.overview_engine_meta(ui, lang, strategy);
                 }
                 if let Some(error) = self.engine_err.clone() {
                     if self.engine_unavailable {
@@ -674,9 +656,236 @@ impl UiApp {
                 }
             },
         );
+    }
 
-        // Full-width quick metrics card: five compact items in one horizontal
-        // row, separated by subtle vertical hairlines.
+    fn overview_engine_status_title(
+        &self,
+        ui: &mut Ui<'_>,
+        lang: Lang,
+        phase: &str,
+        phase_tone: Tone,
+        phase_label: &str,
+        mode: &str,
+    ) {
+        let loading = self.engine.is_none() && self.engine_err.is_none();
+        let t = ui.theme();
+        let (tone, label, color) = if loading {
+            (
+                Tone::Neutral,
+                tr(lang, "读取中…", "Loading…").to_string(),
+                t.muted_foreground,
+            )
+        } else {
+            (
+                phase_tone,
+                phase_label.to_string(),
+                tone_color(&t, phase_tone),
+            )
+        };
+        let mode_copy = if mode == "proxy" {
+            tr(lang, "· 系统代理", "· System Proxy")
+        } else {
+            tr(lang, "· TUN 模式", "· TUN mode")
+        };
+        ui.row().gap(8).items_center().flex_wrap().children(|ui| {
+            status_dot(ui, tone);
+            ui.text(label)
+                .text_size(OVERVIEW_STATUS_SIZE)
+                .font_semibold()
+                .line_height(26.0)
+                .text_color(color)
+                .when(!loading && !phase.trim().is_empty(), |title| {
+                    title.tooltip(phase.to_string())
+                });
+            ui.text(mode_copy.to_string())
+                .text_size(14.0)
+                .font_medium()
+                .muted();
+        });
+    }
+
+    fn overview_engine_subinfo(&self, ui: &mut Ui<'_>, lang: Lang) {
+        if self.engine.is_none() && self.engine_err.is_none() {
+            ui.text("—").text_sm().muted();
+            return;
+        }
+        if let Some(engine) = &self.engine {
+            ui.row().gap(10).items_center().flex_wrap().children(|ui| {
+                let (tone, core_raw, core_label) = if engine.core_connected {
+                    (
+                        Tone::Success,
+                        "core ok",
+                        tr(lang, "内核已连接", "Core connected"),
+                    )
+                } else {
+                    (
+                        Tone::Warning,
+                        "core offline",
+                        tr(lang, "内核离线", "Core offline"),
+                    )
+                };
+                status_text_tip(ui, tone, core_label, core_raw);
+                if engine.core_elevated {
+                    let t = ui.theme();
+                    ui.text(tr(lang, "管理员", "Administrator"))
+                        .text_sm()
+                        .font_medium()
+                        .text_color(t.accent);
+                }
+                if let Some(version) = &engine.core_version {
+                    ui.text(version.clone()).text_sm().mono().muted();
+                }
+            });
+        }
+    }
+
+    fn overview_engine_controls(&mut self, ui: &mut Ui<'_>, lang: Lang, phase: &str, mode: &str) {
+        let mut start_mode =
+            overview_start_mode_selection(mode, self.engine_start_mode_draft.as_deref());
+        let mode_label = tr(lang, "启动模式", "Start mode");
+        let engine_busy = self.engine_busy;
+        let busy = engine_busy.is_some();
+        let restart_available = matches!(phase, "running" | "degraded") && !busy;
+        ui.with_theme(form_control_theme(&ui.theme()), |ui| {
+            ui.row()
+                .w_fill()
+                .gap(10)
+                .items_center()
+                .flex_wrap()
+                .children(|ui| {
+                    let mode_changed = ui.column().w(OVERVIEW_START_MODE_WIDTH).children(|ui| {
+                        ui.segmented(&mut start_mode)
+                            .w_fill()
+                            .aria_label(mode_label)
+                            .children(|group| {
+                                group.item("tun", tr(lang, "TUN 模式", "TUN mode"));
+                                group.item("proxy", tr(lang, "系统代理", "System Proxy"));
+                            })
+                    });
+                    if mode_changed {
+                        self.engine_start_mode_draft = Some(start_mode.to_string());
+                    }
+                    button_group(ui, |ui| {
+                        let start_label = tr(lang, "启动引擎", "Start engine");
+                        if overview_engine_button(
+                            ui,
+                            OverviewEngineButton {
+                                icon: IconName::Play,
+                                short_label: tr(lang, "启动", "Start"),
+                                label: start_label,
+                                variant: ButtonVariant::Primary,
+                                loading: engine_busy == Some(EngineBusy::Start),
+                                disabled: busy,
+                                animate: self.animations_enabled(),
+                            },
+                        ) {
+                            self.start_op(OpTag::EngineStart {
+                                mode: Some(start_mode.to_string()),
+                            });
+                        }
+                        let stop_label = tr(lang, "停止引擎", "Stop engine");
+                        let stop_clicked = if phase != "running" || busy {
+                            ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                                overview_engine_button(
+                                    ui,
+                                    OverviewEngineButton {
+                                        icon: IconName::Stop,
+                                        short_label: tr(lang, "停止", "Stop"),
+                                        label: stop_label,
+                                        variant: ButtonVariant::Primary,
+                                        loading: engine_busy == Some(EngineBusy::Stop),
+                                        disabled: true,
+                                        animate: self.animations_enabled(),
+                                    },
+                                )
+                            })
+                        } else {
+                            ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
+                                overview_engine_button(
+                                    ui,
+                                    OverviewEngineButton {
+                                        icon: IconName::Stop,
+                                        short_label: tr(lang, "停止", "Stop"),
+                                        label: stop_label,
+                                        variant: ButtonVariant::Danger,
+                                        loading: false,
+                                        disabled: false,
+                                        animate: self.animations_enabled(),
+                                    },
+                                )
+                            })
+                        };
+                        if stop_clicked {
+                            ui.open_dialog("confirm-engine-stop");
+                        }
+                        let restart_label = tr(lang, "重启引擎", "Restart engine");
+                        let restart_clicked = if restart_available {
+                            overview_engine_button(
+                                ui,
+                                OverviewEngineButton {
+                                    icon: IconName::RotateCcw,
+                                    short_label: tr(lang, "重启", "Restart"),
+                                    label: restart_label,
+                                    variant: ButtonVariant::Ghost,
+                                    loading: engine_busy == Some(EngineBusy::Restart),
+                                    disabled: false,
+                                    animate: self.animations_enabled(),
+                                },
+                            )
+                        } else {
+                            ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                                overview_engine_button(
+                                    ui,
+                                    OverviewEngineButton {
+                                        icon: IconName::RotateCcw,
+                                        short_label: tr(lang, "重启", "Restart"),
+                                        label: restart_label,
+                                        variant: ButtonVariant::Ghost,
+                                        loading: engine_busy == Some(EngineBusy::Restart),
+                                        disabled: true,
+                                        animate: self.animations_enabled(),
+                                    },
+                                )
+                            })
+                        };
+                        if restart_clicked {
+                            self.start_op(OpTag::EngineRestart);
+                        }
+                    });
+                });
+        });
+    }
+
+    fn overview_engine_meta(&self, ui: &mut Ui<'_>, lang: Lang, strategy: &str) {
+        if let Some(engine) = &self.engine {
+            ui.row()
+                .w_fill()
+                .gap(16)
+                .items_center()
+                .flex_wrap()
+                .children(|ui| {
+                    meta_pair(
+                        ui,
+                        tr(lang, "策略", "Strategy"),
+                        engine.strategy.as_deref().unwrap_or(strategy),
+                    );
+                    meta_pair(
+                        ui,
+                        tr(lang, "TCP 配置", "TCP profile"),
+                        engine.tcp_profile.as_deref().unwrap_or("—"),
+                    );
+                    if engine.ipv4_only_fallback {
+                        status_text(
+                            ui,
+                            Tone::Warning,
+                            tr(lang, "IPv4-only 回退已启用", "IPv4-only fallback active"),
+                        );
+                    }
+                });
+        }
+    }
+
+    fn overview_metrics_strip(&self, ui: &mut Ui<'_>, lang: Lang) {
         let connections = if self.connections_ui.has_snapshot {
             Some(self.connections_ui.snapshot.connections.len())
         } else {
@@ -690,57 +899,57 @@ impl UiApp {
             .count();
         let stat_items = [
             (
-                tr(lang, "引擎阶段", "Engine phase"),
-                phase_label.clone(),
-                phase_tone,
-            ),
-            (
-                tr(lang, "运行模式", "Run mode"),
-                if mode == "tun" {
-                    "TUN".to_string()
-                } else {
-                    tr(lang, "系统代理", "Proxy").to_string()
-                },
-                Tone::Accent,
-            ),
-            (
-                tr(lang, "已选网卡", "Selected adapters"),
-                format!("{selected}/{}", self.adapters.len()),
-                if selected > 0 {
-                    Tone::Success
-                } else {
-                    Tone::Neutral
-                },
-            ),
-            (
-                tr(lang, "拦截域名", "Blocked domains"),
-                blocked.map(|n| n.to_string()).unwrap_or_else(|| "—".into()),
-                Tone::Neutral,
+                tr(lang, "会话流量", "Session bytes"),
+                self.engine
+                    .as_ref()
+                    .map(|engine| format_bytes(engine.session_bytes))
+                    .unwrap_or_else(|| "—".into()),
             ),
             (
                 tr(lang, "连接", "Connections"),
                 connections
                     .map(|n| n.to_string())
                     .unwrap_or_else(|| "—".into()),
-                Tone::Neutral,
+            ),
+            (
+                tr(lang, "拦截域名", "Blocked domains"),
+                blocked.map(|n| n.to_string()).unwrap_or_else(|| "—".into()),
+            ),
+            (
+                tr(lang, "已选网卡", "Selected adapters"),
+                format!("{selected}/{}", self.adapters.len()),
             ),
         ];
-        group_surface(ui, |ui| {
-            ui.row().w_fill().gap(12).items_center().children(|ui| {
-                for (index, (label, value, tone)) in stat_items.into_iter().enumerate() {
-                    if index > 0 {
-                        stat_strip_divider(ui);
+        // Full-width quick metrics card: four compact items in one horizontal
+        // row, separated by subtle vertical hairlines.
+        group_surface_with(
+            ui,
+            |style| style.p(0),
+            |ui| {
+                ui.row().w_fill().items_stretch().children(|ui| {
+                    for (index, (label, value)) in stat_items.into_iter().enumerate() {
+                        if index > 0 {
+                            stat_strip_divider(ui);
+                        }
+                        stat_tile(ui, label, value);
                     }
-                    stat_tile(ui, label, value, tone);
-                }
-            });
-        });
+                });
+            },
+        );
+    }
 
+    fn overview_scheduling_surface(
+        &mut self,
+        ui: &mut Ui<'_>,
+        lang: Lang,
+        mode: &str,
+        strategy: &str,
+    ) {
         let columns = overview_columns(ui.available_width());
         let adapter_slider_width = overview_adapter_slider_width(columns);
         group_surface(ui, |ui| {
             let mut selected_strategy =
-                overview_strategy_selection(&strategy, self.scheduling_strategy_draft.as_deref())
+                overview_strategy_selection(strategy, self.scheduling_strategy_draft.as_deref())
                     .to_string();
             let mut strategy_index = overview_strategy_index(&selected_strategy);
             let strategy_options: Vec<(usize, &str)> = STRATEGIES
@@ -768,32 +977,25 @@ impl UiApp {
                             ),
                         );
                     });
-                    ui.row()
-                        .items_center()
-                        .gap(8)
-                        .flex_wrap()
-                        .children(|ui| {
-                            ui.row().items_center().gap(8).flex_wrap().children(|ui| {
-                                field_label(
-                                    ui,
-                                    tr(lang, "负载均衡策略", "Scheduling strategy"),
-                                );
-                                if ui
-                                    .select(&mut strategy_index, &strategy_options)
-                                    .w(200)
-                                    .tooltip(tr(
-                                        lang,
-                                        "选择调度策略；加权策略按当前活跃网卡的权重分配流量。",
-                                        "Choose the scheduling strategy; weighted distributes traffic by the weights of active adapters.",
-                                    ))
-                                    .changed()
-                                {
-                                    selected_strategy =
-                                        STRATEGIES[strategy_index].0.to_string();
-                                    self.scheduling_strategy_draft =
-                                        Some(selected_strategy.clone());
-                                }
-                            });
+                    ui.with_theme(form_control_theme(&ui.theme()), |ui| {
+                        ui.row().items_center().gap(8).flex_wrap().children(|ui| {
+                            field_label(
+                                ui,
+                                tr(lang, "负载均衡策略", "Scheduling strategy"),
+                            );
+                            if ui
+                                .select(&mut strategy_index, &strategy_options)
+                                .w(OVERVIEW_STRATEGY_SELECT_WIDTH)
+                                .tooltip(tr(
+                                    lang,
+                                    "选择调度策略；加权策略按当前活跃网卡的权重分配流量。",
+                                    "Choose the scheduling strategy; weighted distributes traffic by the weights of active adapters.",
+                                ))
+                                .changed()
+                            {
+                                selected_strategy = STRATEGIES[strategy_index].0.to_string();
+                                self.scheduling_strategy_draft = Some(selected_strategy.clone());
+                            }
                             if ui
                                 .button(tr(lang, "刷新网卡", "Refresh adapters"))
                                 .ghost()
@@ -803,6 +1005,7 @@ impl UiApp {
                                 self.start_op(OpTag::AdapterRefresh);
                             }
                         });
+                    });
                 });
             ui.separator();
             let weighted = selected_strategy == "weighted";
@@ -830,8 +1033,8 @@ impl UiApp {
                         }
                         ui.row()
                             .w_fill()
-                            .gap(8)
-                            .py(6)
+                            .gap(12)
+                            .py(OVERVIEW_ADAPTER_ROW_PADDING_Y)
                             .items_center()
                             .children(|ui| {
                                 let mut selected = adapter.selected;
@@ -840,26 +1043,28 @@ impl UiApp {
                                 }
                                 let ip_info = adapter_ip_display(lang, adapter);
                                 let ip_tooltip = ip_info.clone();
+                                let meta_line = if adapter.description.trim().is_empty() {
+                                    format!(
+                                        "{} · if {} · metric {}",
+                                        adapter.kind, adapter.if_index, adapter.metric
+                                    )
+                                } else {
+                                    format!(
+                                        "{} · if {} · metric {} · {}",
+                                        adapter.kind,
+                                        adapter.if_index,
+                                        adapter.metric,
+                                        adapter.description
+                                    )
+                                };
                                 ui.column().w_fill().gap(2).children(|ui| {
-                                    ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                    ui.row().items_center().gap(8).flex_wrap().children(|ui| {
                                         ui.text(adapter.name.clone())
                                             .font_medium()
                                             .truncate()
                                             .layout_priority(2.0);
-                                        ui.text(format!(
-                                            "{} · if {} · metric {}",
-                                            adapter.kind, adapter.if_index, adapter.metric
-                                        ))
-                                        .text_sm()
-                                        .muted()
-                                        .truncate()
-                                        .layout_priority(1.0);
                                         if adapter.is_virtual {
-                                            ui.text(tr(lang, "虚拟", "virtual"))
-                                                .text_sm()
-                                                .muted()
-                                                .truncate()
-                                                .layout_priority(1.0);
+                                            tag(ui, tr(lang, "虚拟", "virtual"), Tone::Neutral);
                                         }
                                         if !adapter.operational {
                                             status_text(
@@ -868,32 +1073,41 @@ impl UiApp {
                                                 tr(lang, "未连接", "down"),
                                             );
                                         }
-                                        ui.text(adapter.description.clone())
-                                            .text_sm()
-                                            .muted()
-                                            .truncate()
-                                            .layout_priority(0.0);
                                     });
                                     ui.text(ip_info)
                                         .w_fill()
                                         .text_sm()
+                                        .mono()
                                         .muted()
                                         .truncate()
                                         .tooltip(ip_tooltip);
+                                    ui.text(meta_line.clone())
+                                        .w_fill()
+                                        .text_sm()
+                                        .muted()
+                                        .truncate()
+                                        .tooltip(meta_line);
                                 });
                                 let mut weight = adapter.weight.clamp(1, 100);
-                                let slider = ui
-                                    .slider(&mut weight, 1..=100)
-                                    .w(adapter_slider_width)
-                                    .disabled(!weighted || !adapter.selected);
-                                if slider.changed() && weight != adapter.weight {
-                                    weight_updates.push((index, weight));
-                                }
-                                ui.text(format!("{weight}"))
-                                    .w(28)
-                                    .text_sm()
-                                    .tabular_nums(true)
-                                    .muted();
+                                ui.row().items_center().gap(8).children(|ui| {
+                                    let slider = ui
+                                        .slider(&mut weight, 1..=100)
+                                        .w(adapter_slider_width)
+                                        .disabled(!weighted || !adapter.selected)
+                                        .tooltip(tr(
+                                            lang,
+                                            "权重 1–100，仅加权策略启用",
+                                            "Weight 1–100, used by weighted strategy",
+                                        ));
+                                    if slider.changed() && weight != adapter.weight {
+                                        weight_updates.push((index, weight));
+                                    }
+                                    ui.text(weight.to_string())
+                                        .w(32)
+                                        .text_sm()
+                                        .tabular_nums(true)
+                                        .muted();
+                                });
                             });
                     }
                 });
@@ -903,32 +1117,15 @@ impl UiApp {
                     }
                 }
                 ui.separator();
-                action_row(ui, |ui| {
-                    if ui
-                        .button(tr(lang, "保存调度", "Save scheduling"))
-                        .primary()
-                        .icon(IconName::Save)
-                        .clicked()
-                    {
-                        let strategy_id = selected_strategy.clone();
-                        let mut mode_value = mode.clone();
-                        if mode_value != "proxy" && mode_value != "tun" {
-                            mode_value = "tun".into();
-                        }
-                        let adapters = self.adapters.clone();
-                        self.start_op(OpTag::EngineSaveScheduling {
-                            mode: mode_value,
-                            strategy: Some(strategy_id),
-                            adapters,
-                        });
-                    }
+                action_row_end(ui, |ui| {
                     if ui
                         .button(tr(lang, "保存网卡选择", "Save adapter selection"))
+                        .ghost()
                         .clicked()
                     {
                         let strategy_id = selected_strategy.clone();
                         let weighted_flag = strategy_id == "weighted";
-                        let mut mode_value = mode.clone();
+                        let mut mode_value = mode.to_string();
                         if mode_value != "proxy" && mode_value != "tun" {
                             mode_value = "tun".into();
                         }
@@ -936,6 +1133,24 @@ impl UiApp {
                         self.start_op(OpTag::AdapterSaveSelection {
                             mode: mode_value,
                             weighted: weighted_flag,
+                            strategy: Some(strategy_id),
+                            adapters,
+                        });
+                    }
+                    if ui
+                        .button(tr(lang, "保存调度", "Save scheduling"))
+                        .primary()
+                        .icon(IconName::Save)
+                        .clicked()
+                    {
+                        let strategy_id = selected_strategy.clone();
+                        let mut mode_value = mode.to_string();
+                        if mode_value != "proxy" && mode_value != "tun" {
+                            mode_value = "tun".into();
+                        }
+                        let adapters = self.adapters.clone();
+                        self.start_op(OpTag::EngineSaveScheduling {
+                            mode: mode_value,
                             strategy: Some(strategy_id),
                             adapters,
                         });

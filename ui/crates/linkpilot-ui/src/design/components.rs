@@ -1,6 +1,6 @@
 //! Reusable CPUI page/group/action components and feedback surfaces.
 
-use cpui::{Align, Color, IconName, Key, Place, Style, Theme, Tone, Ui};
+use cpui::{Color, IconName, Key, Place, Style, Theme, Tone, Ui};
 
 use crate::appearance::{build_theme, AppearanceVisual};
 use crate::dwm::WindowMaterial;
@@ -264,38 +264,31 @@ pub(crate) fn meta_pair(ui: &mut Ui<'_>, label: &str, value: &str) {
     });
 }
 
-/// Flat compact metric inside an Overview grouped strip: tiny semantic dot +
-/// centered label above a 24 px semibold tabular value. Fills an equal share
-/// of its row, centers both lines horizontally and never nests another card.
-pub(crate) fn stat_tile(ui: &mut Ui<'_>, label: &str, value: String, tone: Tone) {
+/// Flat compact metric inside an Overview grouped strip: left-aligned label
+/// above a 24 px semibold tabular value. Fills an equal share of its row and
+/// never nests another card.
+pub(crate) fn stat_tile(ui: &mut Ui<'_>, label: &str, value: String) {
     let t = ui.theme();
     ui.column()
         .w_fill()
-        .items_center()
-        .p(1)
-        .gap(3)
+        .items_start()
+        .px(OVERVIEW_METRIC_PADDING_X)
+        .py(OVERVIEW_METRIC_PADDING_Y)
+        .gap(2)
         .children(|ui| {
-            ui.row()
-                .w_fill()
-                .items_center()
-                .justify_center()
-                .gap(5)
-                .children(|ui| {
-                    status_dot(ui, tone);
-                    ui.text(label.to_string())
-                        .text_sm()
-                        .muted()
-                        .truncate()
-                        .text_align(Align::Center);
-                });
+            ui.text(label.to_string())
+                .text_sm()
+                .muted()
+                .line_height(16.0)
+                .truncate();
             ui.text(value)
                 .w_fill()
                 .text_size(STAT_VALUE_SIZE)
                 .font_semibold()
                 .tabular_nums(true)
                 .text_color(t.foreground)
-                .truncate()
-                .text_align(Align::Center);
+                .line_height(30.0)
+                .truncate();
         });
 }
 
@@ -303,7 +296,12 @@ pub(crate) fn stat_tile(ui: &mut Ui<'_>, label: &str, value: String, tone: Tone)
 /// Overview strip.
 pub(crate) fn stat_strip_divider(ui: &mut Ui<'_>) {
     let color = chrome_hairline(&ui.theme());
-    ui.column().w(1).h(32).rounded_full().bg(color);
+    ui.column()
+        .w(1)
+        .h(32)
+        .rounded_full()
+        .bg(color)
+        .self_center();
 }
 
 /// Flat semantic metric cell: optional leading icon plus a medium label above a

@@ -33,19 +33,23 @@ fn overview_engine_phase_maps_missing_and_unknown_to_localized_unavailable() {
 #[test]
 fn overview_engine_phase_preserves_real_states_and_tray_fallback() {
     for (phase, tone, zh_label, en_label) in [
-        ("running", Tone::Success, "运行中", "running"),
-        ("starting", Tone::Warning, "启动中", "starting"),
-        ("stopping", Tone::Warning, "停止中", "stopping"),
-        ("stopped", Tone::Neutral, "已停止", "stopped"),
-        ("degraded", Tone::Neutral, "降级", "degraded"),
+        ("running", Tone::Success, "运行中", "Running"),
+        ("starting", Tone::Warning, "启动中", "Starting"),
+        ("stopping", Tone::Warning, "停止中", "Stopping"),
+        ("stopped", Tone::Neutral, "已停止", "Stopped"),
+        ("degraded", Tone::Warning, "降级运行", "Degraded"),
+        ("failed", Tone::Danger, "失败", "Failed"),
     ] {
         let (actual_tone, actual_label) = overview_engine_phase_display(Lang::Zh, phase);
         assert_eq!(actual_tone, tone);
         assert_eq!(actual_label, zh_label);
-        let (en_tone, en_label) = overview_engine_phase_display(Lang::En, phase);
+        let (en_tone, actual_en) = overview_engine_phase_display(Lang::En, phase);
         assert_eq!(en_tone, tone);
-        assert_eq!(en_label, en_label);
+        assert_eq!(actual_en, en_label);
     }
+    let (other_tone, other_label) = overview_engine_phase_display(Lang::En, "custom-phase");
+    assert_eq!(other_tone, Tone::Neutral);
+    assert_eq!(other_label, "custom-phase");
     assert_eq!(
         overview_engine_raw_phase(Some("running"), Some("stopped")),
         "running"
@@ -119,8 +123,17 @@ fn overview_wires_localized_phase_and_warning_detail() {
         .expect("page_blocked follows page_overview");
     assert!(overview.contains("overview_engine_raw_phase("));
     assert!(overview.contains("overview_engine_phase_display(lang, &phase)"));
-    assert!(overview.contains("phase_label.clone()"));
+    assert!(overview.contains("phase_label.to_string()"));
     assert!(overview.contains("phase_tone,"));
+    assert!(overview.contains("status_dot(ui, tone);"));
+    assert!(overview.contains(".text_size(OVERVIEW_STATUS_SIZE)"));
+    assert!(overview.contains(".line_height(26.0)"));
+    assert!(overview.contains(".text_color(color)"));
+    assert!(overview.contains("tone_color(&t, phase_tone)"));
+    assert!(overview.contains("title.tooltip(phase.to_string())"));
+    assert!(overview.contains("tr(lang, \"读取中…\", \"Loading…\")"));
+    assert!(overview.contains("tr(lang, \"· 系统代理\", \"· System Proxy\")"));
+    assert!(overview.contains("tr(lang, \"· TUN 模式\", \"· TUN mode\")"));
     assert!(!overview.contains("ui.heading(tr(lang, \"引擎\", \"Engine\"))"));
     assert!(!overview.contains("status_text(ui, phase_tone, &phase_label)"));
     assert!(overview.contains("self.engine_err.clone()"));
@@ -129,6 +142,54 @@ fn overview_wires_localized_phase_and_warning_detail() {
     assert!(overview.contains("tr(lang, \"引擎暂不可用。\", \"Engine unavailable.\")"));
     assert!(overview.contains("&error,"));
     assert!(!overview.contains("\"unknown\".into()"));
+}
+
+#[test]
+fn overview_hero_subinfo_and_meta_keep_status_and_runtime_parameters() {
+    let src = crate::test_sources::pages_source();
+    let subinfo = src
+        .split("fn overview_engine_subinfo(")
+        .nth(1)
+        .expect("subinfo renderer exists")
+        .split("fn overview_engine_controls(")
+        .next()
+        .expect("controls follow subinfo");
+    // Loading shows a muted placeholder instead of invented data.
+    assert!(subinfo.contains("if self.engine.is_none() && self.engine_err.is_none() {"));
+    assert!(subinfo.contains("ui.text(\"—\").text_sm().muted();"));
+    // Core connection state is localized with a semantic dot while the raw
+    // token stays available on hover; admin elevation and version keep their
+    // accent/mono styles.
+    assert!(subinfo.contains("\"core ok\""));
+    assert!(subinfo.contains("\"core offline\""));
+    assert!(subinfo.contains("tr(lang, \"内核已连接\", \"Core connected\")"));
+    assert!(subinfo.contains("tr(lang, \"内核离线\", \"Core offline\")"));
+    assert!(subinfo.contains("Tone::Success"));
+    assert!(subinfo.contains("Tone::Warning"));
+    assert!(subinfo.contains("status_text_tip(ui, tone, core_label, core_raw)"));
+    assert!(subinfo.contains("if engine.core_elevated {"));
+    assert!(subinfo.contains("tr(lang, \"管理员\", \"Administrator\")"));
+    assert!(subinfo.contains(".text_color(t.accent)"));
+    assert!(subinfo.contains("if let Some(version) = &engine.core_version {"));
+    assert!(subinfo.contains("ui.text(version.clone()).text_sm().mono().muted()"));
+    let meta = src
+        .split("fn overview_engine_meta(")
+        .nth(1)
+        .expect("meta renderer exists")
+        .split("fn overview_metrics_strip(")
+        .next()
+        .expect("metrics strip follows meta");
+    assert!(meta.contains(".gap(16)"));
+    assert!(meta.contains("tr(lang, \"策略\", \"Strategy\")"));
+    assert!(meta.contains("engine.strategy.as_deref().unwrap_or(strategy)"));
+    assert!(meta.contains("tr(lang, \"TCP 配置\", \"TCP profile\")"));
+    assert!(meta.contains("engine.tcp_profile.as_deref().unwrap_or(\"—\")"));
+    assert!(meta.contains("if engine.ipv4_only_fallback {"));
+    assert!(meta.contains("status_text("));
+    assert!(meta.contains("tr(lang, \"IPv4-only 回退已启用\", \"IPv4-only fallback active\")"));
+    // Session bytes and connection count moved to the data strip.
+    assert!(!meta.contains("会话流量"));
+    assert!(!meta.contains("连接数"));
 }
 
 #[test]
@@ -239,68 +300,104 @@ fn overview_wires_preserved_controls_and_actions() {
         .split("fn page_blocked(")
         .next()
         .expect("page_blocked follows page_overview");
+    let overview_normalized = overview.split_whitespace().collect::<Vec<_>>().join(" ");
     // Page-level refresh keeps reloading all overview snapshots.
     assert!(overview.contains("self.start_load(LoadKind::Engine);"));
     assert!(overview.contains("self.start_load(LoadKind::Tray);"));
     assert!(overview.contains("self.start_load(LoadKind::Adapters);"));
-    // Engine start mode tags, start action and stop confirmation dialog.
+    // Engine start mode segmented control: fixed-width wrapper, full-fill
+    // segmented, shared 32 px control height and draft-only switching.
     assert!(overview.contains("tr(lang, \"启动模式\", \"Start mode\")"));
     assert!(overview.contains("tr(lang, \"系统代理\", \"System Proxy\")"));
     assert!(!overview.contains("系统代理模式"));
     assert!(!overview.contains("ui.select(&mut start_mode"));
-    assert!(overview.contains(".segmented(&mut start_mode)"));
-    assert!(overview.contains(".aria_label(mode_label)"));
-    assert!(!overview.contains("field_label(ui, mode_label)"));
-    let overview_normalized = overview.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(overview.contains("form_control_theme(&ui.theme())"));
+    assert!(overview.contains("ui.column().w(OVERVIEW_START_MODE_WIDTH)"));
     assert!(overview_normalized
         .contains(".segmented(&mut start_mode) .w_fill() .aria_label(mode_label)"));
     assert!(overview.contains("tr(lang, \"TUN 模式\", \"TUN mode\")"));
     assert!(overview.contains("if mode_changed {"));
     assert!(overview.contains("self.engine_start_mode_draft = Some(start_mode.to_string());"));
-    assert!(overview.contains("OpTag::EngineStart"));
-    assert!(overview.contains("OpTag::EngineRestart"));
-    assert!(overview.contains("ui.open_dialog(\"confirm-engine-stop\")"));
-    assert!(overview.contains("alert_dialog("));
-    assert!(overview.contains("self.start_op(OpTag::EngineStop);"));
-    // Engine controls stay compact icon buttons that fill the tag row width.
+    // Engine controls keep icon + short label buttons inside a button group,
+    // with full labels preserved on tooltip/aria.
+    assert!(overview.contains("button_group(ui, |ui| {"));
+    assert_eq!(overview.matches("overview_engine_button(").count(), 5);
     assert!(!overview.contains(".icon_only()"));
     assert!(!overview.contains("OVERVIEW_ENGINE_BUTTON_WIDTH"));
-    assert_eq!(overview.matches("overview_engine_icon_button(").count(), 4);
-    assert!(overview_normalized.contains("ui.row().w_fill().gap(8).items_center().children(|ui| {"));
-    for label in ["start_label", "stop_label", "restart_label"] {
-        assert!(overview.contains(label));
+    for (short, full) in [
+        (
+            "tr(lang, \"启动\", \"Start\")",
+            "tr(lang, \"启动引擎\", \"Start engine\")",
+        ),
+        (
+            "tr(lang, \"停止\", \"Stop\")",
+            "tr(lang, \"停止引擎\", \"Stop engine\")",
+        ),
+        (
+            "tr(lang, \"重启\", \"Restart\")",
+            "tr(lang, \"重启引擎\", \"Restart engine\")",
+        ),
+    ] {
+        assert!(overview.contains(short));
+        assert!(overview.contains(full));
     }
     let helper = src
-        .split("fn overview_engine_icon_button(")
+        .split("fn overview_engine_button(")
         .nth(1)
-        .expect("engine icon button helper exists")
-        .split("\nfn ")
+        .expect("engine button helper exists")
+        .split("fn push_unique_address(")
         .next()
         .expect("helper ends at next function");
-    assert!(helper.contains("ui.stack()"));
-    assert!(helper.contains(".w_fill()"));
-    assert!(helper.contains(".justify_center()"));
-    assert!(helper.contains(".items_center()"));
+    let helper_flat = helper.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(helper_flat.contains(
+        "ui.stack() .min_w(OVERVIEW_ENGINE_BUTTON_MIN_WIDTH) .justify_center() .items_center()"
+    ));
     assert!(helper.contains(".button(\"\")"));
-    assert!(helper.contains(".variant(variant)"));
-    assert!(helper.contains(".tooltip(label)"));
-    assert!(helper.contains(".aria_label(label)"));
-    assert!(helper.contains(".disabled(disabled)"));
-    assert!(helper.contains("ui.icon(icon)"));
-    assert!(helper.contains("ui.spinner()"));
+    assert!(helper.contains(".w_fill()"));
+    assert!(helper.contains(".variant(button.variant)"));
+    assert!(helper.contains(".tooltip(button.label)"));
+    assert!(helper.contains(".aria_label(button.label)"));
+    assert!(helper.contains(".disabled(button.disabled)"));
     assert!(helper.contains(".text_color(foreground)"));
     assert!(helper.contains(".opacity(opacity)"));
+    assert!(helper.contains("short_label"));
+    assert!(helper.contains(".text_size(13.0)"));
+    assert!(helper.contains(".font_medium()"));
+    assert!(helper.contains("ui.row()"));
+    assert!(helper.contains(".gap(6)"));
+    assert!(helper.contains("ui.icon(button.icon).size(OVERVIEW_ENGINE_BUTTON_ICON)"));
+    assert!(helper.contains("ui.spinner().size(14.0)"));
+    assert!(helper.contains("static_loading_spinner(ui, foreground)"));
     assert!(!helper.contains(".loading("));
-    assert!(overview.contains("tr(lang, \"重启引擎\", \"Restart engine\")"));
-    assert!(overview.contains("matches!(phase.as_str(), \"running\" | \"degraded\")"));
+    assert!(overview.contains("form_control_theme(&ui.theme())"));
+    assert!(overview.contains("ButtonVariant::Primary"));
+    assert!(overview.contains("ButtonVariant::Danger"));
+    assert!(overview.contains("ButtonVariant::Ghost"));
+    assert!(overview.contains("danger_button_theme(&ui.theme())"));
+    assert_eq!(
+        overview
+            .matches("disabled_button_theme(&ui.theme())")
+            .count(),
+        2
+    );
+    assert!(overview
+        .contains("let restart_available = matches!(phase, \"running\" | \"degraded\") && !busy;"));
     assert!(overview.contains("self.engine_busy"));
     assert!(overview.contains("EngineBusy::Start"));
     assert!(overview.contains("EngineBusy::Stop"));
     assert!(overview.contains("EngineBusy::Restart"));
-    // Scheduling strategy, weighted toggle and adapter rows.
+    assert!(overview.contains("OpTag::EngineStart"));
+    assert!(overview.contains("OpTag::EngineRestart"));
+    assert!(overview.contains("OpTag::EngineStop"));
+    assert!(overview.contains("ui.open_dialog(\"confirm-engine-stop\")"));
+    assert!(overview.contains("alert_dialog("));
+    assert!(overview.contains("self.start_op(OpTag::EngineStop);"));
+    // Scheduling strategy, weighted toggle, three-line adapter rows and
+    // slider tooltip/disabled rules.
     assert!(overview.contains("tr(lang, \"负载均衡策略\", \"Scheduling strategy\")"));
-    assert!(overview_normalized
-        .contains(".select(&mut strategy_index, &strategy_options) .w(200) .tooltip(tr("));
+    assert!(overview_normalized.contains(
+        ".select(&mut strategy_index, &strategy_options) .w(OVERVIEW_STRATEGY_SELECT_WIDTH) .tooltip(tr("
+    ));
     assert!(overview.contains(".changed()"));
     assert!(overview_normalized
         .contains("self.scheduling_strategy_draft = Some(selected_strategy.clone());"));
@@ -316,9 +413,26 @@ fn overview_wires_preserved_controls_and_actions() {
     assert!(overview.contains(".slider(&mut weight, 1..=100)"));
     assert!(overview.contains(".w(adapter_slider_width)"));
     assert!(overview.contains(".disabled(!weighted || !adapter.selected)"));
+    assert!(overview.contains("权重 1–100，仅加权策略启用"));
+    assert!(overview.contains("Weight 1–100, used by weighted strategy"));
     assert!(overview.contains("OpTag::AdapterRefresh"));
     assert!(overview.contains("OpTag::EngineSaveScheduling"));
     assert!(overview.contains("OpTag::AdapterSaveSelection"));
+    // Footer keeps the secondary ghost save on the left and the primary save
+    // with save icon on the right.
+    let footer_start = overview
+        .find("action_row_end(ui, |ui| {")
+        .expect("footer action row");
+    let footer = &overview[footer_start..];
+    assert!(footer.contains("保存网卡选择"));
+    assert!(footer.contains(".ghost()"));
+    assert!(footer.contains("保存调度"));
+    assert!(footer.contains(".primary()"));
+    assert!(footer.contains(".icon(IconName::Save)"));
+    assert!(
+        footer.find("保存网卡选择").unwrap() < footer.find("保存调度").unwrap(),
+        "secondary save stays left of the primary save"
+    );
     // Tray/close-behavior and runtime Overview cards are removed entirely.
     for removed in [
         "托盘与关闭行为",
@@ -331,7 +445,6 @@ fn overview_wires_preserved_controls_and_actions() {
         "\"Close to tray\"",
         "LoadKind::Ping",
         "truncate_chars(&handshake.config_path",
-        "tag(",
     ] {
         assert!(
             !overview.contains(removed),
@@ -348,12 +461,14 @@ fn overview_wires_preserved_controls_and_actions() {
         .expect("scheduling card");
     assert!(stats < scheduling);
     assert!(!overview.contains("side_columns"));
-    // Quick stats card keeps localized labels and safe placeholders.
-    assert!(overview.contains("tr(lang, \"引擎阶段\", \"Engine phase\")"));
-    assert!(overview.contains("tr(lang, \"运行模式\", \"Run mode\")"));
-    assert!(overview.contains("tr(lang, \"已选网卡\", \"Selected adapters\")"));
-    assert!(overview.contains("tr(lang, \"拦截域名\", \"Blocked domains\")"));
+    // Old duplicated quick-stat phase/mode items moved into the Hero; the
+    // metrics strip only carries data values.
+    assert!(!overview.contains("tr(lang, \"引擎阶段\", \"Engine phase\")"));
+    assert!(!overview.contains("tr(lang, \"运行模式\", \"Run mode\")"));
+    assert!(overview.contains("tr(lang, \"会话流量\", \"Session bytes\")"));
     assert!(overview.contains("tr(lang, \"连接\", \"Connections\")"));
+    assert!(overview.contains("tr(lang, \"拦截域名\", \"Blocked domains\")"));
+    assert!(overview.contains("tr(lang, \"已选网卡\", \"Selected adapters\")"));
 }
 
 #[test]
@@ -366,75 +481,90 @@ fn overview_quick_stats_live_in_separate_horizontal_divided_card() {
         .split("fn page_blocked(")
         .next()
         .expect("page_blocked follows page_overview");
-    let hero = overview
-        .split("// Hero surface")
+    let strip = overview
+        .split("fn overview_metrics_strip(")
         .nth(1)
-        .expect("hero surface exists")
-        .split("// Full-width quick metrics card")
+        .expect("metrics strip exists")
+        .split("fn overview_scheduling_surface(")
         .next()
-        .expect("stats card comment follows hero");
-    let stats_card = overview
-        .split("// Full-width quick metrics card")
+        .expect("scheduling surface follows metrics strip");
+    let strip_flat = strip.split_whitespace().collect::<Vec<_>>().join(" ");
+    let engine_surface = overview
+        .split("fn overview_engine_surface(")
         .nth(1)
-        .expect("stats card exists")
-        .split("let columns = overview_columns(ui.available_width());")
+        .expect("engine surface exists")
+        .split("fn overview_engine_status_title(")
         .next()
-        .expect("stats card precedes overview columns");
-    // The engine hero no longer duplicates any quick metric tile or divider.
-    assert!(!hero.contains("stat_tile("));
-    assert!(!hero.contains("stat_strip_divider("));
-    assert!(!hero.contains("stat_items"));
+        .expect("status title follows engine surface");
+    // The engine hero no longer duplicates any metric tile, strip divider or
+    // data-strip value label.
+    assert!(!engine_surface.contains("stat_tile("));
+    assert!(!engine_surface.contains("stat_strip_divider("));
+    assert!(!engine_surface.contains("stat_items"));
     for label in [
-        "tr(lang, \"引擎阶段\", \"Engine phase\")",
-        "tr(lang, \"运行模式\", \"Run mode\")",
-        "tr(lang, \"已选网卡\", \"Selected adapters\")",
-        "tr(lang, \"拦截域名\", \"Blocked domains\")",
+        "tr(lang, \"会话流量\", \"Session bytes\")",
         "tr(lang, \"连接\", \"Connections\")",
+        "tr(lang, \"拦截域名\", \"Blocked domains\")",
+        "tr(lang, \"已选网卡\", \"Selected adapters\")",
     ] {
-        assert!(!hero.contains(label), "hero must not duplicate {label}");
-        assert!(stats_card.contains(label), "stats card must show {label}");
+        assert!(
+            !engine_surface.contains(label),
+            "hero must not duplicate {label}"
+        );
+        assert!(strip.contains(label), "stats strip must show {label}");
+        assert_eq!(
+            overview.matches(label).count(),
+            1,
+            "overview should show {label} exactly once"
+        );
     }
-    // The five items live in their own full-width grouped surface, laid out
-    // in one horizontal row with a vertical hairline between adjacent items.
-    assert!(stats_card.contains("group_surface(ui, |ui| {"));
-    assert!(stats_card.contains("ui.row()"));
-    assert!(stats_card.contains(".w_fill()"));
-    assert!(stats_card.contains(".gap(12)"));
-    assert!(stats_card.contains(".items_center()"));
-    assert!(!stats_card.contains("ui.grid"));
-    assert!(!stats_card.contains(".flex_wrap()"));
-    let items_loop = stats_card
-        .split_once("group_surface(ui, |ui| {")
-        .expect("stats surface")
+    // The four data items live in their own full-width grouped surface with
+    // zero outer padding, laid out in one stretched horizontal row.
+    assert!(strip_flat.contains("group_surface_with( ui, |style| style.p(0), |ui| {"));
+    assert!(strip_flat.contains("ui.row().w_fill().items_stretch().children(|ui| {"));
+    assert!(!strip.contains("ui.grid"));
+    assert!(!strip.contains(".gap(12)"));
+    assert!(!strip.contains("phase_label"));
+    // A vertical hairline sits between adjacent items and each item is a flat
+    // left-aligned tile without tone arguments.
+    let items_loop = strip
+        .split_once("ui.row().w_fill().items_stretch().children(|ui| {")
+        .expect("metrics row")
         .1;
-    assert!(items_loop
-        .contains("for (index, (label, value, tone)) in stat_items.into_iter().enumerate()"));
+    assert!(
+        items_loop.contains("for (index, (label, value)) in stat_items.into_iter().enumerate()")
+    );
     let divider = items_loop.find("if index > 0 {").expect("divider guard");
     let divider_call = items_loop
         .find("stat_strip_divider(ui);")
         .expect("divider call");
     let tile_call = items_loop
-        .find("stat_tile(ui, label, value, tone);")
+        .find("stat_tile(ui, label, value);")
         .expect("tile call");
     assert!(divider < divider_call && divider_call < tile_call);
     assert_eq!(items_loop.matches("stat_strip_divider(ui);").count(), 1);
     assert_eq!(
-        items_loop
-            .matches("stat_tile(ui, label, value, tone);")
-            .count(),
+        items_loop.matches("stat_tile(ui, label, value);").count(),
         1
     );
-    // Functional values keep the live phase label, run mode, selected
-    // adapter ratio, blocked count and connection count placeholders.
-    assert!(stats_card.contains("phase_label.clone()"));
-    let stats_normalized = stats_card.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(stats_normalized.contains(
-        "if mode == \"tun\" { \"TUN\".to_string() } else { tr(lang, \"系统代理\", \"Proxy\").to_string() }"
+    // Fixed order: session bytes, connections, blocked domains, selected
+    // adapters.
+    let session = strip.find("会话流量").expect("session bytes");
+    let connections = strip
+        .find("\"连接\", \"Connections\"")
+        .expect("connections");
+    let blocked = strip.find("拦截域名").expect("blocked domains");
+    let adapters = strip.find("已选网卡").expect("selected adapters");
+    assert!(session < connections && connections < blocked && blocked < adapters);
+    // Functional values keep safe em-dash placeholders and the selected ratio.
+    assert!(strip_flat.contains(
+        "self.engine .as_ref() .map(|engine| format_bytes(engine.session_bytes)) .unwrap_or_else(|| \"—\".into())"
     ));
-    assert!(stats_card.contains("format!(\"{selected}/{}\", self.adapters.len())"));
-    assert!(stats_card.contains("blocked.map(|n| n.to_string()).unwrap_or_else(|| \"—\".into())"));
-    assert!(stats_normalized
-        .contains("connections .map(|n| n.to_string()) .unwrap_or_else(|| \"—\".into())"));
+    assert!(
+        strip_flat.contains("connections .map(|n| n.to_string()) .unwrap_or_else(|| \"—\".into())")
+    );
+    assert!(strip_flat.contains("blocked.map(|n| n.to_string()).unwrap_or_else(|| \"—\".into())"));
+    assert!(strip_flat.contains("format!(\"{selected}/{}\", self.adapters.len())"));
 }
 
 #[test]
@@ -461,10 +591,13 @@ fn overview_scheduling_header_aligns_policy_and_refresh_on_right() {
     assert!(header.contains("ui.heading(tr(lang, \"调度与网卡\", \"Scheduling & adapters\"))"));
     assert!(header.contains("tr(lang, \"调度说明\", \"Scheduling details\")"));
     // The policy label, strategy selector and refresh action share that
-    // header row's right-aligned control group; the weighted explanation
-    // lives in the selector tooltip instead of a separate visible hint.
+    // header row's right-aligned control group, wrapped in the 32 px form
+    // control theme; the weighted explanation lives in the selector tooltip
+    // instead of a separate visible hint.
     assert!(header.contains("tr(lang, \"负载均衡策略\", \"Scheduling strategy\")"));
+    assert!(header.contains("form_control_theme(&ui.theme())"));
     assert!(header.contains(".select(&mut strategy_index, &strategy_options)"));
+    assert!(header.contains(".w(OVERVIEW_STRATEGY_SELECT_WIDTH)"));
     assert!(header.contains(".changed()"));
     assert!(header.contains(".tooltip(tr("));
     assert!(header.contains("加权策略按当前活跃网卡的权重分配流量。"));
@@ -484,7 +617,7 @@ fn overview_scheduling_header_aligns_policy_and_refresh_on_right() {
 }
 
 #[test]
-fn overview_adapter_row_keeps_identity_and_shows_ip_on_second_line() {
+fn overview_adapter_row_uses_three_line_hierarchy_and_weight_on_right() {
     let src = crate::test_sources::pages_source();
     let overview = src
         .split("fn page_overview(")
@@ -497,36 +630,65 @@ fn overview_adapter_row_keeps_identity_and_shows_ip_on_second_line() {
         .split("for (index, adapter) in self.adapters.iter_mut().enumerate()")
         .nth(1)
         .expect("adapter rows exist")
-        .split("let mut weight = adapter.weight.clamp(1, 100);")
+        .split("for (index, weight) in weight_updates")
         .next()
-        .expect("weight control follows adapter identity");
-    // Name, metadata and description stay together on the first line, while
-    // IP information is rendered on the second line below them.
+        .expect("weight application follows adapter rows");
+    let adapter_flat = adapter_row.split_whitespace().collect::<Vec<_>>().join(" ");
+    // The row uses a 12 px gap and 10 px vertical padding; identity, IP and
+    // metadata/description are rendered as three truncated lines.
+    assert!(adapter_flat.contains(
+        "ui.row() .w_fill() .gap(12) .py(OVERVIEW_ADAPTER_ROW_PADDING_Y) .items_center() .children(|ui| {"
+    ));
     assert!(adapter_row.contains("let ip_info = adapter_ip_display(lang, adapter);"));
     assert!(adapter_row.contains("ui.column().w_fill().gap(2).children(|ui| {"));
-    assert!(adapter_row.contains("ui.row().w_fill().items_center().gap(8).children(|ui| {"));
-    assert!(!adapter_row.contains(".flex_wrap()"));
-    assert_eq!(adapter_row.matches(".truncate()").count(), 5);
-    assert!(adapter_row.contains("ui.text(adapter.name.clone())"));
-    assert!(adapter_row.contains(".layout_priority(2.0);"));
+    assert!(adapter_row.contains("adapter.description.trim().is_empty()"));
     assert!(adapter_row.contains("adapter.kind, adapter.if_index, adapter.metric"));
-    assert!(adapter_row.contains(".layout_priority(1.0);"));
-    assert!(adapter_row.contains("ui.text(adapter.description.clone())"));
-    assert!(adapter_row.contains(".layout_priority(0.0);"));
+    assert!(adapter_row.contains("adapter.description"));
+    // Line 1: wrapped identity row with name, virtual tag and down status.
+    assert!(adapter_row.contains("ui.row().items_center().gap(8).flex_wrap().children(|ui| {"));
+    assert!(adapter_row.contains("ui.text(adapter.name.clone())"));
+    assert!(adapter_row.contains(".font_medium()"));
+    assert!(adapter_row.contains(".layout_priority(2.0);"));
+    assert!(adapter_row.contains("if adapter.is_virtual {"));
+    assert!(adapter_row.contains("tag(ui, tr(lang, \"虚拟\", \"virtual\"), Tone::Neutral)"));
+    assert!(adapter_row.contains("if !adapter.operational {"));
+    assert!(adapter_row.contains("status_text("));
+    assert!(adapter_row.contains("Tone::Warning"));
+    assert!(adapter_row.contains("tr(lang, \"未连接\", \"down\")"));
+    // Line 2: mono muted IP summary with full-text tooltip.
+    assert!(adapter_flat.contains(
+        "ui.text(ip_info) .w_fill() .text_sm() .mono() .muted() .truncate() .tooltip(ip_tooltip)"
+    ));
+    // Line 3: combined kind/if/metric/description metadata with full tooltip.
+    assert!(adapter_flat.contains(
+        "ui.text(meta_line.clone()) .w_fill() .text_sm() .muted() .truncate() .tooltip(meta_line)"
+    ));
+    assert_eq!(adapter_row.matches(".truncate()").count(), 3);
     let name = adapter_row.find("adapter.name.clone()").expect("name");
-    let meta = adapter_row
-        .find("adapter.kind, adapter.if_index, adapter.metric")
-        .expect("metadata");
-    let description = adapter_row
-        .find("adapter.description.clone()")
-        .expect("description");
+    let tag = adapter_row.find("tag(ui,").expect("virtual tag");
+    let status = adapter_row.find("status_text(").expect("down status");
     let ip_line = adapter_row.find("ui.text(ip_info)").expect("IP line");
-    assert!(name < meta && meta < description && description < ip_line);
-    assert!(adapter_row.contains(".tooltip(ip_tooltip)"));
-    // Selection and weight controls stay on the same row after the text.
-    assert!(overview.contains("if ui.checkbox(&mut selected, \"\").changed()"));
-    assert!(overview.contains(".slider(&mut weight, 1..=100)"));
-    assert!(overview.contains(".disabled(!weighted || !adapter.selected)"));
+    let meta_line = adapter_row
+        .find("ui.text(meta_line.clone())")
+        .expect("meta line");
+    assert!(name < tag && tag < status && status < ip_line && ip_line < meta_line);
+    // Selection and weight controls stay in a trailing group after the text
+    // column, with the weight readout muted and the slider tooltip preserved.
+    let weight_group = adapter_row
+        .find("ui.row().items_center().gap(8).children(|ui| {")
+        .expect("weight group");
+    let text_column = adapter_row
+        .find("ui.column().w_fill().gap(2).children(|ui| {")
+        .expect("text column");
+    assert!(text_column < weight_group);
+    assert!(adapter_row.contains("if ui.checkbox(&mut selected, \"\").changed()"));
+    assert!(adapter_row.contains(".slider(&mut weight, 1..=100)"));
+    assert!(adapter_row.contains(".w(adapter_slider_width)"));
+    assert!(adapter_row.contains(".disabled(!weighted || !adapter.selected)"));
+    assert!(adapter_row.contains("权重 1–100，仅加权策略启用"));
+    assert!(adapter_row.contains("Weight 1–100, used by weighted strategy"));
+    assert!(adapter_flat
+        .contains("ui.text(weight.to_string()) .w(32) .text_sm() .tabular_nums(true) .muted()"));
 }
 
 #[test]
@@ -591,7 +753,7 @@ fn overview_start_mode_selection_prefers_valid_draft_and_falls_back() {
 }
 
 #[test]
-fn overview_hero_stacks_mode_tags_above_buttons_left_and_speed_right() {
+fn overview_hero_uses_two_columns_when_wide_and_stacks_when_narrow() {
     let src = crate::test_sources::pages_source();
     let overview = src
         .split("fn page_overview(")
@@ -600,71 +762,131 @@ fn overview_hero_stacks_mode_tags_above_buttons_left_and_speed_right() {
         .split("fn page_blocked(")
         .next()
         .expect("page_blocked follows page_overview");
-    let hero = overview
-        .split("// Hero surface")
+    let engine_surface = overview
+        .split("fn overview_engine_surface(")
         .nth(1)
-        .expect("hero surface exists")
-        .split("// Full-width quick metrics card")
+        .expect("engine surface exists")
+        .split("fn overview_engine_status_title(")
         .next()
-        .expect("stats card follows hero");
-    let hero_normalized = hero.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(hero_normalized
-        .contains(".w_fill() .items_stretch() .justify_between() .gap(24) .flex_wrap()"));
-    assert!(!hero.contains("ui.select(&mut start_mode"));
-    assert!(!hero.contains("field_label(ui, mode_label)"));
-    let left_column = hero
-        .find("ui.column().gap(10).justify_end().children(|ui| {")
-        .expect("left engine column");
-    let segmented = hero
-        .find(".segmented(&mut start_mode)")
-        .expect("start mode tag group");
-    let button_row = hero
-        .find("ui.row().w_fill().gap(8).items_center().children(|ui| {")
-        .expect("filled engine button row");
-    let start = hero
-        .find("tr(lang, \"启动引擎\", \"Start engine\")")
-        .expect("start engine button");
-    let stop = hero
-        .find("tr(lang, \"停止引擎\", \"Stop engine\")")
-        .expect("stop engine button");
-    let restart = hero
-        .find("tr(lang, \"重启引擎\", \"Restart engine\")")
-        .expect("restart engine button");
-    let right_column = hero
-        .find("ui.column().items_end().justify_end().children(|ui| {")
-        .expect("right speed column");
-    let speed = hero
-        .find("overview_speed_strip(ui, lang, &speed)")
-        .expect("speed strip");
-    assert!(
-        left_column < segmented
-            && segmented < button_row
-            && button_row < start
-            && start < stop
-            && stop < restart
-    );
-    let tags = &hero[segmented..button_row];
-    let tags_normalized = tags.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(
-        tags_normalized.contains(".segmented(&mut start_mode) .w_fill() .aria_label(mode_label)")
-    );
-    assert!(tags.contains("self.engine_start_mode_draft = Some(start_mode.to_string());"));
-    let buttons_normalized = hero[button_row..right_column]
+        .expect("status title follows engine surface");
+    let hero_flat = engine_surface
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    assert!(buttons_normalized.contains("ui.row().w_fill().gap(8).items_center().children(|ui| {"));
-    assert_eq!(
-        buttons_normalized
-            .matches("overview_engine_icon_button(")
-            .count(),
-        4
+    assert!(engine_surface
+        .contains("let wide = ui.available_width() >= OVERVIEW_TWO_COLUMN_MIN_WIDTH;"));
+    // Wide layout: left flexible column and right 260 px speed column, with
+    // no vertical stretch between them.
+    assert!(hero_flat.contains(
+        "ui.row() .w_fill() .items_start() .gap(OVERVIEW_HERO_COLUMN_GAP) .children(|ui| {"
+    ));
+    assert!(hero_flat.contains(
+        "ui.column() .w(OVERVIEW_SPEED_COLUMN_WIDTH) .items_end() .gap(8) .children(|ui| {"
+    ));
+    assert!(!engine_surface.contains(".items_stretch()"));
+    let wide_row = engine_surface
+        .find(".items_start()")
+        .expect("wide two-column row");
+    let left_column = engine_surface
+        .find("ui.column().w_fill().gap(12).children(|ui| {")
+        .expect("left hero column");
+    let status_group = engine_surface
+        .find("ui.column().gap(4).children(|ui| {")
+        .expect("status and subinfo group");
+    let status_call = engine_surface
+        .find("self.overview_engine_status_title(")
+        .expect("status title call");
+    let subinfo_call = engine_surface
+        .find("self.overview_engine_subinfo(ui, lang);")
+        .expect("subinfo call");
+    let controls_call = engine_surface
+        .find("self.overview_engine_controls(ui, lang, &phase, mode);")
+        .expect("controls call");
+    let meta_call = engine_surface
+        .find("self.overview_engine_meta(ui, lang, strategy);")
+        .expect("meta call");
+    let right_column = engine_surface
+        .find(".w(OVERVIEW_SPEED_COLUMN_WIDTH)")
+        .expect("right speed column");
+    assert!(
+        wide_row < left_column
+            && left_column < status_group
+            && status_group < status_call
+            && status_call < subinfo_call
+            && subinfo_call < controls_call
+            && controls_call < meta_call
+            && meta_call < right_column
     );
-    assert!(restart < right_column && right_column < speed);
+    let wide_speed = &engine_surface[right_column..];
+    assert!(wide_speed.contains("overview_speed_cells(ui, lang, &speed, 24.0)"));
+    assert!(wide_speed.contains("render_overview_speed_chart("));
+    assert!(wide_speed.contains("OVERVIEW_SPEED_COLUMN_WIDTH,"));
+    // Narrow layout: status, subinfo, speed band, controls, meta in order.
+    let narrow = engine_surface
+        .split("} else {")
+        .nth(1)
+        .expect("narrow hero branch");
+    let narrow_status = narrow
+        .find("self.overview_engine_status_title(")
+        .expect("narrow status");
+    let narrow_subinfo = narrow
+        .find("self.overview_engine_subinfo(ui, lang);")
+        .expect("narrow subinfo");
+    let band = narrow
+        .find(".justify_between()")
+        .expect("narrow speed band");
+    let narrow_controls = narrow
+        .find("self.overview_engine_controls(ui, lang, &phase, mode);")
+        .expect("narrow controls");
+    let narrow_meta = narrow
+        .find("self.overview_engine_meta(ui, lang, strategy);")
+        .expect("narrow meta");
+    assert!(
+        narrow_status < narrow_subinfo
+            && narrow_subinfo < band
+            && band < narrow_controls
+            && narrow_controls < narrow_meta
+    );
+    let band_src = &narrow[band..narrow_controls];
+    assert!(band_src.contains("overview_speed_cells(ui, lang, &speed, 20.0)"));
+    assert!(band_src.contains("OVERVIEW_SPEED_CHART_WIDTH,"));
+    // Card-bottom error notice and stop confirmation dialog remain after
+    // both layout branches.
+    let notice = engine_surface
+        .find("notice_with_detail(")
+        .expect("unavailable notice");
+    let dialog = engine_surface.find(".alert_dialog(").expect("stop dialog");
+    assert!(narrow_meta < notice && notice < dialog);
+    assert!(engine_surface.contains("\"confirm-engine-stop\""));
+    // Shared 32 px control row: fixed-width segmented control on the left,
+    // button group with icon + short label engine buttons on the right.
+    assert!(overview.contains("form_control_theme(&ui.theme())"));
+    assert!(!overview.contains("ui.select(&mut start_mode"));
+    let controls = src
+        .split("fn overview_engine_controls(")
+        .nth(1)
+        .expect("engine controls exist")
+        .split("fn overview_engine_meta(")
+        .next()
+        .expect("meta follows controls");
+    let controls_flat = controls.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(controls.contains("ui.column().w(OVERVIEW_START_MODE_WIDTH)"));
+    assert!(controls_flat.contains(".segmented(&mut start_mode) .w_fill() .aria_label(mode_label)"));
+    assert!(controls_flat.contains("button_group(ui, |ui| {"));
+    let draft_write = controls
+        .find("self.engine_start_mode_draft = Some(start_mode.to_string());")
+        .expect("draft write");
+    let buttons = controls
+        .find("button_group(ui, |ui| {")
+        .expect("button group");
+    assert!(draft_write < buttons);
+    assert_eq!(controls.matches("overview_engine_button(").count(), 5);
+    assert!(controls
+        .contains("let restart_available = matches!(phase, \"running\" | \"degraded\") && !busy;"));
 }
 
 #[test]
-fn overview_wires_speed_strip_into_engine_card() {
+fn overview_wires_speed_cells_and_chart_into_engine_card() {
     let src = crate::test_sources::pages_source();
     let overview = src
         .split("fn page_overview(")
@@ -674,16 +896,55 @@ fn overview_wires_speed_strip_into_engine_card() {
         .next()
         .expect("page_blocked follows page_overview");
     assert!(overview.contains("overview_speed_display(self.engine.as_ref())"));
-    assert!(overview.contains("overview_speed_strip(ui, lang, &speed)"));
+    assert!(overview.contains("overview_speed_cells(ui, lang, &speed, 24.0)"));
+    assert!(overview.contains("overview_speed_cells(ui, lang, &speed, 20.0)"));
+    assert!(!overview.contains("overview_speed_strip"));
     assert!(!overview.contains("tr(lang, \"采样时间\", \"Sampled at\")"));
     assert!(!overview.contains("engine.sampled_at"));
-    let strip = src
-        .split("fn overview_speed_strip(")
+    let cells = src
+        .split("fn overview_speed_cells(")
         .nth(1)
-        .expect("speed strip exists")
-        .split("impl UiApp")
+        .expect("speed cells exists")
+        .split("fn overview_engine_button(")
         .next()
-        .expect("impl follows speed strip");
+        .expect("engine button follows speed cells");
+    assert!(cells.contains("overview_speed_colors(&t, speed.available)"));
+    assert!(cells.contains("ui.row().items_start().gap(gap)"));
+    assert!(cells.contains("tr(lang, \"下行\", \"Down\")"));
+    assert!(cells.contains("tr(lang, \"上行\", \"Up\")"));
+    assert_eq!(cells.matches("overview_speed_cell(").count(), 2);
+    assert!(!cells.contains("metric_cell("));
+    assert!(!cells.contains("overview_speed_metric"));
+    assert!(!cells.contains("status_text"));
+    let down = cells.find("IconName::ArrowDown").expect("down cell");
+    let up = cells.find("IconName::ArrowUp").expect("up cell");
+    assert!(down < up);
+    // The private speed cell colors only icon/label semantically and keeps
+    // the 26 px value in the foreground color; unavailable falls back to
+    // muted everywhere.
+    let cell = src
+        .split("fn overview_speed_cell(")
+        .nth(1)
+        .expect("speed cell exists")
+        .split("fn overview_speed_cells(")
+        .next()
+        .expect("speed cells follows speed cell");
+    let cell_flat = cell.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(cell_flat.contains(
+        "let label_color = if cell.available { cell.color } else { t.muted_foreground };"
+    ));
+    assert!(cell_flat.contains(
+        "let value_color = if cell.available { t.foreground } else { t.muted_foreground };"
+    ));
+    assert!(cell.contains("ui.icon(cell.icon).size(15.0).text_color(label_color)"));
+    assert!(cell_flat.contains(
+        "ui.text(cell.label.to_string()) .text_size(13.0) .font_medium() .text_color(label_color)"
+    ));
+    assert!(cell_flat.contains(
+        "ui.text(cell.value.to_string()) .text_size(OVERVIEW_SPEED_VALUE_SIZE) .font_semibold() .tabular_nums(true) .text_color(value_color)"
+    ));
+    assert!(!cell.contains("metric_cell"));
+    // Shared metric_cell used by other pages is untouched.
     let design = crate::test_sources::design_source().replace("\r\n", "\n");
     let metric = design
         .split("pub(crate) fn metric_cell(")
@@ -692,19 +953,45 @@ fn overview_wires_speed_strip_into_engine_card() {
         .split("\n}\n")
         .next()
         .expect("metric cell body terminates");
-    assert!(strip.contains("overview_speed_colors(&t, speed.available)"));
-    assert!(strip.contains("tr(lang, \"下行\", \"Down\")"));
-    assert!(strip.contains("tr(lang, \"上行\", \"Up\")"));
-    assert_eq!(strip.matches("metric_cell(").count(), 2);
-    assert!(!strip.contains("overview_speed_metric"));
-    assert!(!strip.contains("status_text"));
-    assert!(!src.contains("实时速率"));
-    assert!(!src.contains("Live speed"));
     assert_eq!(metric.matches(".text_color(color)").count(), 3);
     assert!(!metric.contains("t.foreground"));
-    let down = strip.find("IconName::ArrowDown").expect("down metric");
-    let up = strip.find("IconName::ArrowUp").expect("up metric");
-    assert!(down < up);
+    // Chart takes an explicit width and shows a baseline + localized
+    // placeholder with tooltip and aria instead of returning blank.
+    let chart = src
+        .split("fn render_overview_speed_chart(")
+        .nth(1)
+        .expect("chart renderer exists")
+        .split("struct OverviewSpeedCell")
+        .next()
+        .expect("speed cell follows chart renderer");
+    let chart_flat = chart.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(chart.contains("chart_width: f32"));
+    assert!(chart.contains("if chart.is_empty() {"));
+    assert!(chart_flat.contains("ui.stack() .w(chart_width) .h(OVERVIEW_SPEED_CHART_HEIGHT)"));
+    assert!(chart.contains("tr(lang, \"暂无速率数据\", \"No throughput data yet\")"));
+    assert!(chart.contains(".line((0.0, baseline_y), (width, baseline_y), 1.0, baseline_color)"));
+    assert!(chart.contains("tr(lang, \"近期速率曲线\", \"Recent throughput curve\")"));
+    assert!(chart.contains("ui.tooltip(&response, detail);"));
+    assert!(chart_flat.contains(
+        "ui.container( Style::default() .w_fill() .h_fill() .items_center() .justify_center(), )"
+    ));
+    assert!(chart.contains(".canvas(chart_width, OVERVIEW_SPEED_CHART_HEIGHT)"));
+    assert_eq!(
+        chart.matches("近期速率曲线").count(),
+        2,
+        "empty and live charts both keep the aria label"
+    );
+    let detail = src
+        .split("fn overview_speed_detail(")
+        .nth(1)
+        .expect("speed detail exists")
+        .split("fn render_overview_speed_chart(")
+        .next()
+        .expect("chart renderer follows detail");
+    assert!(detail.contains("tr(lang, \"下行\", \"Down\")"));
+    assert!(detail.contains("tr(lang, \"上行\", \"Up\")"));
+    assert!(!src.contains("实时速率"));
+    assert!(!src.contains("Live speed"));
     assert!(!src.contains("tr(lang, \"下载\", \"Download\")"));
     assert!(!src.contains("tr(lang, \"上传\", \"Upload\")"));
 }

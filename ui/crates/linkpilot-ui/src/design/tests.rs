@@ -95,11 +95,20 @@ fn overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940() {
     assert!(!overview.contains("overview_side_columns("));
     assert!(!overview.contains("overview_stat_columns("));
     assert!(!overview.contains("ui.grid_cols("));
-    // Only the hero row stretches its columns to a shared bottom edge; the
-    // page itself stays single-column with no grid.
+    // Only the metrics strip stretches its cells; the hero uses top-aligned
+    // columns and the page itself stays single-column with no grid.
     assert_eq!(overview.matches(".items_stretch()").count(), 1);
+    assert!(overview.contains("ui.row().w_fill().items_stretch().children(|ui| {"));
     assert!(overview.contains("overview_adapter_slider_width(columns)"));
     assert!(!overview.contains(".col_span("));
+    // The hero switches between two columns and a stacked layout using the
+    // shared breakpoint, shows speed cells in both layouts and draws the
+    // empty chart placeholder instead of leaving a blank area.
+    assert!(overview.contains("let wide = ui.available_width() >= OVERVIEW_TWO_COLUMN_MIN_WIDTH;"));
+    assert!(overview.contains("overview_speed_cells(ui, lang, &speed, 24.0)"));
+    assert!(overview.contains("overview_speed_cells(ui, lang, &speed, 20.0)"));
+    assert!(!overview.contains("overview_speed_strip"));
+    assert!(src.contains("暂无速率数据"));
     // The tray/close-behavior and runtime cards are gone from Overview.
     for removed in [
         "\"托盘与关闭行为\"",
@@ -117,11 +126,11 @@ fn overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940() {
         );
     }
     assert!(!overview.contains("kv_compact("));
-    assert!(overview.contains("overview_speed_strip(ui, lang, &speed)"));
     assert!(overview.contains(concat!("Engine unavailable", ".")));
     assert!(!overview.contains(concat!(".w(", "360.0)")));
     assert!(!overview.contains(concat!(".min_w(", "300.0)")));
     let engine = overview.find("// Hero surface").expect("engine hero panel");
+    assert!(overview.contains("overview_metrics_strip(ui, lang)"));
     assert!(!overview.contains("ui.heading(tr(lang, \"引擎\", \"Engine\"))"));
     let stats = overview
         .find("// Full-width quick metrics card")
@@ -133,6 +142,22 @@ fn overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940() {
         engine < stats && stats < scheduling,
         "overview stack must be engine, quick stats, then scheduling with no removed cards"
     );
+    // Overview redesign tokens keep their documented values.
+    assert_eq!(OVERVIEW_HERO_PADDING, 16.0);
+    assert_eq!(OVERVIEW_HERO_GAP, 12.0);
+    assert_eq!(OVERVIEW_HERO_COLUMN_GAP, 24.0);
+    assert_eq!(OVERVIEW_STATUS_SIZE, 20.0);
+    assert_eq!(OVERVIEW_ENGINE_BUTTON_MIN_WIDTH, 88.0);
+    assert_eq!(OVERVIEW_ENGINE_BUTTON_ICON, 16.0);
+    assert_eq!(OVERVIEW_START_MODE_WIDTH, 196.0);
+    assert_eq!(OVERVIEW_SPEED_COLUMN_WIDTH, 260.0);
+    assert_eq!(OVERVIEW_SPEED_VALUE_SIZE, 26.0);
+    assert_eq!(OVERVIEW_SPEED_CHART_WIDTH, 220.0);
+    assert_eq!(OVERVIEW_SPEED_CHART_HEIGHT, 44.0);
+    assert_eq!(OVERVIEW_METRIC_PADDING_X, 16.0);
+    assert_eq!(OVERVIEW_METRIC_PADDING_Y, 12.0);
+    assert_eq!(OVERVIEW_STRATEGY_SELECT_WIDTH, 184.0);
+    assert_eq!(OVERVIEW_ADAPTER_ROW_PADDING_Y, 10.0);
 }
 
 #[test]
@@ -146,12 +171,22 @@ fn stat_strip_tiles_fill_equally_and_divider_uses_hairline() {
         .next()
         .expect("divider follows stat_tile");
     let tile_flat = tile.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(tile_flat.contains("ui.column() .w_fill() .items_center()"));
+    assert!(tile_flat.contains(
+        "ui.column() .w_fill() .items_start() .px(OVERVIEW_METRIC_PADDING_X) .py(OVERVIEW_METRIC_PADDING_Y) .gap(2)"
+    ));
     assert!(!tile.contains(".min_w("));
     assert!(!tile.contains(".rounded("));
-    assert!(tile.contains(".justify_center()"));
-    assert_eq!(tile.matches(".text_align(Align::Center)").count(), 2);
-    assert!(tile.contains(".truncate()"));
+    assert!(!tile.contains(".justify_center()"));
+    assert!(!tile.contains(".items_center()"));
+    assert!(!tile.contains(".text_align(Align::Center)"));
+    assert!(!tile.contains("status_dot("));
+    assert!(!tile.contains("tone"));
+    assert!(tile_flat
+        .contains("ui.text(label.to_string()) .text_sm() .muted() .line_height(16.0) .truncate()"));
+    assert!(tile_flat.contains(
+        "ui.text(value) .w_fill() .text_size(STAT_VALUE_SIZE) .font_semibold() .tabular_nums(true) .text_color(t.foreground) .line_height(30.0) .truncate()"
+    ));
+    assert_eq!(tile.matches(".truncate()").count(), 2);
     let divider = src
         .split("pub(crate) fn stat_strip_divider(")
         .nth(1)
@@ -160,7 +195,11 @@ fn stat_strip_tiles_fill_equally_and_divider_uses_hairline() {
         .next()
         .expect("notice follows divider");
     assert!(divider.contains("chrome_hairline(&ui.theme())"));
-    assert!(divider.contains(".w(1).h(32).rounded_full().bg(color)"));
+    assert!(divider.contains(".w(1)"));
+    assert!(divider.contains(".h(32)"));
+    assert!(divider.contains(".rounded_full()"));
+    assert!(divider.contains(".bg(color)"));
+    assert!(divider.contains(".self_center()"));
     let theme = base_theme(false);
     let hairline = chrome_hairline(&theme);
     assert!(hairline.a > 0.0 && hairline.a < theme.border.a);
