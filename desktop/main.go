@@ -63,9 +63,6 @@ func main() {
 		desktopplatform.ShowWebView2MissingMessage()
 		return
 	}
-	// First-run copy of legacy HypoMux user data into missing LinkPilot
-	// directories. Errors are logged only and never block startup.
-	services.PrepareLegacyUserData(log.Printf)
 	var mainWindow application.Window
 	var desktopHost *wails.DesktopHost
 	startSilent := hasArgument(os.Args[1:], "--silent")

@@ -3,39 +3,30 @@ package services
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
 
-func TestMigrationErrorIdentifiesAndPreservesLegacyFile(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("Windows user profile migration")
-	}
-	home := t.TempDir()
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("LINKPILOT_DATA_DIR", filepath.Join(home, "new"))
-	path := filepath.Join(home, ".hypomux", "config.json")
+func TestSettingsStartupErrorIdentifiesAndPreservesFile(t *testing.T) {
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
+	path := filepath.Join(settingsDirectory(), "settings.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
-	data := []byte(`{"socks_port":10800,"http_port":10800}`)
+	data := []byte(`{"dns_domain_rules":[{"domain":"not a domain","server":"1.1.1.1"}]}`)
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
 	s := NewSettingsService()
-	if s.StartupError() == nil || s.StartupErrorPath() != path || !strings.Contains(s.StartupError().Error(), "http_port=10800") {
-		t.Fatalf("incorrect migration guidance: %s / %v", s.StartupErrorPath(), s.StartupError())
+	if s.StartupError() == nil || s.StartupErrorPath() != path || !strings.Contains(s.StartupError().Error(), "DNS 域名规则无效") {
+		t.Fatalf("incorrect startup guidance: %s / %v", s.StartupErrorPath(), s.StartupError())
 	}
 	if _, err := s.Update(DefaultSettings()); err == nil {
-		t.Fatal("failed migration allowed overwrite")
+		t.Fatal("failed load allowed overwrite")
 	}
 	after, err := os.ReadFile(path)
 	if err != nil || string(after) != string(data) {
-		t.Fatal("legacy input changed")
-	}
-	if _, err := os.Stat(s.ConfigPath()); !os.IsNotExist(err) {
-		t.Fatalf("unexpected destination file: %v", err)
+		t.Fatal("settings input changed")
 	}
 }
 

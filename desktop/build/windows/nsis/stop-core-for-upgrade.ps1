@@ -19,7 +19,7 @@ $lastReplaceFailure = ''
 
 function Get-OwnedCoreProcesses {
     @(
-        Get-Process -Name 'linkpilot-engine','hypomux-engine.exe','hypomux-engine','sing-box' -ErrorAction SilentlyContinue |
+        Get-Process -Name 'linkpilot-engine','sing-box' -ErrorAction SilentlyContinue |
             Where-Object {
                 try {
                     if (-not $_.Path) { return $false }

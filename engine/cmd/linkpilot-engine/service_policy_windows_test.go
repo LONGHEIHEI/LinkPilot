@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/LONGHEIHEI/LinkPilot/engine/internal/fileintegrity"
-	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -278,16 +277,15 @@ func TestFixedLocalVolumeRejectsUNCDesktopPath(t *testing.T) {
 	}
 }
 
-func TestCoreServiceLegacyCleanupTargetsAreCanonical(t *testing.T) {
-	if coreServiceName != "LinkPilotCore" || legacyCoreServiceName != "HypoMuxCore" {
-		t.Fatalf("unexpected service names: current=%q legacy=%q", coreServiceName, legacyCoreServiceName)
+func TestCoreServiceNamesAndPolicyKeyAreCanonical(t *testing.T) {
+	if coreServiceName != "LinkPilotCore" {
+		t.Fatalf("unexpected service name: %q", coreServiceName)
 	}
 	if coreServicePipeName != `\\.\pipe\LinkPilot-Core-Service` {
 		t.Fatalf("unexpected Core pipe name: %q", coreServicePipeName)
 	}
-	if coreServicePolicyRegistryPath != `SOFTWARE\LinkPilot\CoreServicePolicy` ||
-		legacyCoreServicePolicyRegistryPath != `SOFTWARE\HypoMux\CoreServicePolicy` {
-		t.Fatalf("unexpected policy keys: current=%q legacy=%q", coreServicePolicyRegistryPath, legacyCoreServicePolicyRegistryPath)
+	if coreServicePolicyRegistryPath != `SOFTWARE\LinkPilot\CoreServicePolicy` {
+		t.Fatalf("unexpected policy key: %q", coreServicePolicyRegistryPath)
 	}
 }
 
@@ -326,14 +324,7 @@ func TestLegacyNamesRejectedByCorePolicyValidation(t *testing.T) {
 	}
 }
 
-func TestLegacyCleanupErrorClassification(t *testing.T) {
-	if !isMissingOrDeletingServiceError(windows.ERROR_SERVICE_DOES_NOT_EXIST) ||
-		!isMissingOrDeletingServiceError(windows.ERROR_SERVICE_MARKED_FOR_DELETE) {
-		t.Fatal("missing/deleting service errors must be tolerated")
-	}
-	if isMissingOrDeletingServiceError(errors.New("access denied")) {
-		t.Fatal("unrelated service error was tolerated")
-	}
+func TestRegistryErrorClassification(t *testing.T) {
 	if !isRegistryKeyMissing(registry.ErrNotExist) {
 		t.Fatal("missing registry key error must be tolerated")
 	}

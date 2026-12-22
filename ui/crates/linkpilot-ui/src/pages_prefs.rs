@@ -3,8 +3,8 @@
 //! Validation mirrors the Go backend rules in `desktop/internal/services`
 //! (`validateSettings`, `normalizeDNSSettings`, `AppearanceService.Save`) so bad
 //! input is rejected before an RPC is sent. Writes go through the shell's
-//! `WriteQueue` via `begin_settings_save` / `begin_appearance_save`; startup,
-//! migration and updater actions use their dedicated Phase 1 methods.
+//! `WriteQueue` via `begin_settings_save` / `begin_appearance_save`; startup
+//! and updater actions use their dedicated Phase 1 methods.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
@@ -21,7 +21,7 @@ use crate::design::{
     about_qr_text_width, action_row_end, appearance_material_columns, appearance_preview_card,
     button_group, danger_button_theme, disabled_button_theme, excerpt, group_surface,
     group_surface_with, info_tip, meta_pair, notice, notice_auto, notice_with_detail,
-    page_header_with, section_header, settings_switch_columns, split_row, status_text,
+    page_header_with, section_header, settings_switch_columns, status_text,
     ABOUT_QR_GAP, ABOUT_QR_SIZE, SUMMARY_MAX_CHARS,
 };
 use crate::dwm::WindowMaterial;
@@ -1060,8 +1060,6 @@ enum SettingsAction {
     OpenDirectory(String),
     SetAutostart(bool),
     SetAutoStartEngine(bool),
-    MigrateLegacy,
-    RollbackLegacy,
 }
 
 impl UiApp {
@@ -1171,7 +1169,7 @@ impl UiApp {
             .map(|path| path.to_string_lossy().to_string())
             .unwrap_or_default();
 
-        // Config file & migration status.
+        // Config file location.
         group_surface_with(
             ui,
             |style| style.py(12).gap(4),
@@ -1234,81 +1232,6 @@ impl UiApp {
                     if let Some(path) = snapshot.startup_error_path.clone() {
                         kv_mono(ui, tr(lang, "问题文件", "Problem file"), path);
                     }
-                }
-                if snapshot.migration.legacy_found {
-                    ui.separator();
-                    ui.column().w_fill().gap(4).children(|ui| {
-                        split_row(ui, |ui| {
-                            ui.row()
-                                .w_fill()
-                                .items_center()
-                                .gap(8)
-                                .flex_wrap()
-                                .children(|ui| {
-                                    ui.text(tr(
-                                        lang,
-                                        "旧版配置迁移",
-                                        "Legacy configuration migration",
-                                    ))
-                                    .font_semibold();
-                                    status_text(
-                                        ui,
-                                        if snapshot.migration.applied {
-                                            Tone::Success
-                                        } else {
-                                            Tone::Warning
-                                        },
-                                        if snapshot.migration.applied {
-                                            tr(lang, "已迁移", "Migrated")
-                                        } else {
-                                            tr(lang, "待迁移", "Pending")
-                                        },
-                                    );
-                                });
-                            button_group(ui, |ui| {
-                                if snapshot.migration.applied {
-                                    if ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
-                                        ui.button(tr(
-                                            lang,
-                                            "回滚旧版迁移",
-                                            "Roll back legacy migration",
-                                        ))
-                                        .danger()
-                                        .icon(IconName::RotateCcw)
-                                        .clicked()
-                                    }) {
-                                        ui.open_dialog("confirm-settings-rollback");
-                                    }
-                                } else if ui
-                                    .button(tr(
-                                        lang,
-                                        "迁移旧版配置",
-                                        "Migrate legacy configuration",
-                                    ))
-                                    .primary()
-                                    .icon(IconName::Check)
-                                    .clicked()
-                                {
-                                    ui.open_dialog("confirm-settings-migrate");
-                                }
-                            });
-                        });
-                        if !snapshot.migration.message.is_empty() {
-                            notice_auto(ui, lang, Tone::Neutral, None, &snapshot.migration.message);
-                        }
-                        if !snapshot.migration.legacy_path.is_empty() {
-                            kv_mono(
-                                ui,
-                                tr(lang, "旧版文件", "Legacy file"),
-                                snapshot.migration.legacy_path.clone(),
-                            );
-                        }
-                        if let Some(path) = snapshot.migration.backup_path.clone() {
-                            if !path.is_empty() {
-                                kv_mono(ui, tr(lang, "备份文件", "Backup file"), path);
-                            }
-                        }
-                    });
                 }
             },
         );
@@ -1650,39 +1573,6 @@ impl UiApp {
         {
             actions.push(SettingsAction::Discard);
         }
-        if ui
-            .alert_dialog(
-                "confirm-settings-migrate",
-                tr(lang, "迁移旧版 LinkPilot 配置？", "Migrate legacy LinkPilot settings?"),
-            )
-            .description(tr(
-                lang,
-                "旧版网络配置与分流规则会迁移到当前配置，原旧版文件保持不变；部分字段可能被还原为默认值。",
-                "Legacy network preferences and routing rules are migrated into the current settings while the legacy file stays untouched; some fields may reset to defaults.",
-            ))
-            .confirm(tr(lang, "迁移", "Migrate"))
-            .cancel(tr(lang, "取消", "Cancel"))
-            .confirmed()
-        {
-            actions.push(SettingsAction::MigrateLegacy);
-        }
-        if ui
-            .alert_dialog(
-                "confirm-settings-rollback",
-                tr(lang, "回滚旧版配置迁移？", "Roll back legacy settings migration?"),
-            )
-            .description(tr(
-                lang,
-                "当前设置会恢复到迁移前的备份状态，之后对设置的修改可能丢失。",
-                "Current settings return to the pre-migration backup; recent settings changes may be lost.",
-            ))
-            .confirm(tr(lang, "回滚", "Roll back"))
-            .cancel(tr(lang, "取消", "Cancel"))
-            .danger()
-            .confirmed()
-        {
-            actions.push(SettingsAction::RollbackLegacy);
-        }
 
         // Assign edited local copies back before executing queued actions.
         for field in SETTINGS_FIELDS {
@@ -1715,12 +1605,6 @@ impl UiApp {
                 }
                 SettingsAction::SetAutoStartEngine(enabled) => {
                     self.start_op(OpTag::SettingsSetAutoStartEngine(enabled));
-                }
-                SettingsAction::MigrateLegacy => {
-                    self.start_op(OpTag::SettingsMigrateLegacy);
-                }
-                SettingsAction::RollbackLegacy => {
-                    self.start_op(OpTag::SettingsRollbackLegacy);
                 }
             }
         }
@@ -4250,7 +4134,6 @@ mod tests {
             "TUN 协议栈",
             "开机自动启动 LinkPilot",
             "拦截域名绕过规则",
-            "迁移旧版配置",
         ] {
             assert!(settings.contains(marker), "Settings page lost {marker}");
         }
@@ -4278,7 +4161,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_layout_groups_switches_and_inlines_migration_action() {
+    fn settings_layout_groups_switches_without_migration_ui() {
         let src = include_str!("pages_prefs.rs");
         let settings_start = src.find("pub(crate) fn page_settings").unwrap();
         let dns_section = src.find("// DNS page").unwrap();
@@ -4309,15 +4192,17 @@ mod tests {
             "Startup and Network switches should render through the grid"
         );
 
-        // The legacy migration action shares the title/status row instead of
-        // sitting on an orphan row below the legacy/backup file metadata.
-        assert!(settings.contains("split_row(ui, |ui| {"));
-        let legacy_file = settings.find("旧版文件").unwrap();
-        let migrate = settings.find("迁移旧版配置").unwrap();
-        let rollback = settings.find("回滚旧版迁移").unwrap();
         assert!(
-            migrate < legacy_file && rollback < legacy_file,
-            "Legacy migration actions should render in the title/status row before metadata"
+            !settings.contains("migration"),
+            "Settings page must not expose legacy migration state or actions"
+        );
+        assert!(
+            !settings.contains("旧版配置迁移") && !settings.contains("旧版文件"),
+            "Settings page must not render legacy migration UI"
+        );
+        assert!(
+            !settings.contains("split_row(ui, |ui| {"),
+            "Settings should not keep the removed migration action row"
         );
         assert!(
             !settings.contains("ui.column().gap(6)"),

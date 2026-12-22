@@ -347,6 +347,7 @@ OutFile "%s"
 RequestExecutionLevel user
 SilentInstall silent
 Var LinkPilotPreviousInstallDir
+Var LinkPilotPreviousCleanupDir
 Var LinkPilotInstallPathChanged
 Var LinkPilotCoreCheckTarget
 Var LinkPilotCoreCheckLog
@@ -355,6 +356,7 @@ Var LinkPilotCoreCheckLog
 Function .onInit
     StrCpy $INSTDIR "%s"
     StrCpy $LinkPilotPreviousInstallDir "%s"
+    StrCpy $LinkPilotPreviousCleanupDir "%s"
     StrCpy $LinkPilotInstallPathChanged "%s"
     System::Call 'kernel32::SetEnvironmentVariable(t "PSModulePath", p 0)'
 FunctionEnd
@@ -369,7 +371,7 @@ Section
     FileWrite $2 "passed"
     FileClose $2
 SectionEnd
-`, filepath.Dir(paths[2]), filepath.Join(dir, "probe.exe"), language.String(), functions.String(), filepath.Dir(filepath.Dir(paths[1])), filepath.Dir(filepath.Dir(paths[0])), changed)
+`, filepath.Dir(paths[2]), filepath.Join(dir, "probe.exe"), language.String(), functions.String(), filepath.Dir(filepath.Dir(paths[1])), filepath.Dir(filepath.Dir(paths[0])), filepath.Dir(filepath.Dir(paths[0])), changed)
 			nsi := filepath.Join(dir, "probe.nsi")
 			if err := os.WriteFile(nsi, append([]byte{0xef, 0xbb, 0xbf}, []byte(source)...), 0600); err != nil {
 				t.Fatal(err)
@@ -420,14 +422,21 @@ SectionEnd
 	}
 }
 
-func TestInstallerLegacyMigrationNeverRunsUninstaller(t *testing.T) {
-	b, err := os.ReadFile("build/windows/nsis/project.nsi")
-	if err != nil {
-		t.Fatal(err)
-	}
-	function := installerFunction(t, strings.ReplaceAll(string(b), "\r\n", "\n"), "RemoveLegacyInstallations")
-	if strings.Contains(function, "ExecWait") || strings.Contains(function, "RMDir") {
-		t.Fatal("legacy migration may destroy the new payload")
+func TestInstallerLegacyCleanupStaysWithinLinkPilotNamespace(t *testing.T) {
+	for _, path := range []string{"build/windows/nsis/project.nsi", "build/cpui/installer.nsi"} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		function := installerFunction(t, strings.ReplaceAll(string(b), "\r\n", "\n"), "RemoveLegacyInstallations")
+		for _, unsafe := range []string{"ExecWait", "RMDir", "Delete \"$INSTDIR", "hypomux", "HypoMux"} {
+			if strings.Contains(function, unsafe) {
+				t.Fatalf("%s legacy cleanup must not run uninstallers, delete payloads, or touch HypoMux via %q", path, unsafe)
+			}
+		}
+		if !strings.Contains(function, "LINKPILOT_NESTED_UNINST_KEY") {
+			t.Fatalf("%s legacy cleanup lost the canonical LinkPilot duplicate registration cleanup", path)
+		}
 	}
 }
 

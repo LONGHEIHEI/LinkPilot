@@ -34,20 +34,16 @@ func TestStartupApprovalDisabledState(t *testing.T) {
 	}
 }
 
-func TestAutostartValuesCoverCanonicalAndLegacy(t *testing.T) {
-	got := map[string]bool{}
-	for _, name := range autostartValueNames {
-		got[name] = true
-	}
-	for _, want := range []string{"LinkPilot", "HypoMux"} {
-		if !got[want] {
-			t.Fatalf("autostart cleanup values %q are missing %q", autostartValueNames, want)
-		}
-	}
+func TestAutostartValuesCoverOnlyCanonical(t *testing.T) {
 	if autostartValueName != "LinkPilot" {
 		t.Fatalf("canonical autostart value = %q, want LinkPilot", autostartValueName)
 	}
-	if len(autostartValueNames) != 2 {
+	if len(autostartValueNames) != 1 || autostartValueNames[0] != "LinkPilot" {
 		t.Fatalf("unexpected autostart cleanup values: %q", autostartValueNames)
+	}
+	for _, name := range autostartValueNames {
+		if name == "HypoMux" {
+			t.Fatal("autostart cleanup must not include HypoMux")
+		}
 	}
 }

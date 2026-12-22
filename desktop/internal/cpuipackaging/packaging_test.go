@@ -60,7 +60,6 @@ func TestCPUINSISInstallerSafetyAndLayout(t *testing.T) {
 		`--payload-sha256 "${LINKPILOT_PAYLOAD_SHA256}"`,
 		`stop-core-for-upgrade.ps1`,
 		`compare-install-directories.ps1`,
-		`legacy-v22-recover.ps1`,
 		`File /oname=linkpilot-ui.exe "${LINKPILOT_CPUI_STAGE_DIR}\linkpilot-ui.exe"`,
 		`File /oname=linkpilot-backend.exe "${LINKPILOT_CPUI_STAGE_DIR}\linkpilot-backend.exe"`,
 		`File /oname=linkpilot-engine.exe "${LINKPILOT_CPUI_STAGE_DIR}\bin\linkpilot-engine.exe"`,
@@ -108,13 +107,12 @@ func TestCPUINSISInstallerSafetyAndLayout(t *testing.T) {
 		t.Fatalf("installer.nsi passes --layout cpui only %d times", got)
 	}
 
-	// Every taskkill invocation must target an exact LinkPilot-owned image
-	// (current or pre-rename) or the exact current/legacy Core service; never
-	// arbitrary processes.
+	// Every taskkill invocation must target an exact LinkPilot-owned image or
+	// the exact LinkPilot Core service; never arbitrary processes.
 	allowedTaskkill := []*regexp.Regexp{
-		regexp.MustCompile(`taskkill\.exe"\s+/F\s+/IM\s+"(linkpilot-ui|linkpilot-backend|linkpilot|hypomux-ui|hypomux-backend|hypomux)\.exe"`),
-		regexp.MustCompile(`taskkill\.exe"\s+/IM\s+"(linkpilot-ui|linkpilot-backend|linkpilot|hypomux-ui|hypomux-backend|hypomux)\.exe"\s+/T\s+/F`),
-		regexp.MustCompile(`taskkill\.exe"\s+/F\s+/FI\s+"SERVICES eq (\$\{LINKPILOT_CORE_SERVICE\}|\$\{LINKPILOT_LEGACY_CORE_SERVICE\}|\$3)"`),
+		regexp.MustCompile(`taskkill\.exe"\s+/F\s+/IM\s+"(linkpilot-ui|linkpilot-backend|linkpilot)\.exe"`),
+		regexp.MustCompile(`taskkill\.exe"\s+/IM\s+"(linkpilot-ui|linkpilot-backend|linkpilot)\.exe"\s+/T\s+/F`),
+		regexp.MustCompile(`taskkill\.exe"\s+/F\s+/FI\s+"SERVICES eq (\$\{LINKPILOT_CORE_SERVICE\}|\$3)"`),
 	}
 	for _, line := range strings.Split(script, "\n") {
 		if !strings.Contains(line, "taskkill.exe") {
@@ -131,8 +129,8 @@ func TestCPUINSISInstallerSafetyAndLayout(t *testing.T) {
 			t.Fatalf("installer.nsi has an unapproved taskkill invocation: %s", strings.TrimSpace(line))
 		}
 	}
-	// $3 is only ever assigned one of the two exact application-owned service
-	// names before StopCoreServiceForUpgradeOne passes it to sc.exe/taskkill.
+	// $3 is only ever assigned the exact LinkPilot-owned service name before
+	// StopCoreServiceForUpgradeOne passes it to sc.exe/taskkill.
 	serviceNameAssignments := 0
 	for _, line := range strings.Split(script, "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -140,38 +138,32 @@ func TestCPUINSISInstallerSafetyAndLayout(t *testing.T) {
 			continue
 		}
 		serviceNameAssignments++
-		if trimmed != `StrCpy $3 "${LINKPILOT_CORE_SERVICE}"` &&
-			trimmed != `StrCpy $3 "${LINKPILOT_LEGACY_CORE_SERVICE}"` {
+		if trimmed != `StrCpy $3 "${LINKPILOT_CORE_SERVICE}"` {
 			t.Fatalf("installer.nsi assigns $3 to an unexpected value: %s", trimmed)
 		}
 	}
-	if serviceNameAssignments != 2 {
-		t.Fatalf("installer.nsi service-name assignments = %d, want 2", serviceNameAssignments)
+	if serviceNameAssignments != 1 {
+		t.Fatalf("installer.nsi service-name assignments = %d, want 1", serviceNameAssignments)
 	}
 
-	// netsh is only allowed for removing the app-owned NAT detection rule. The
-	// pre-rename rule is removed by its exact name without a program filter so
-	// an old executable path can still be cleaned up.
+	// netsh is only allowed for removing the LinkPilot-owned NAT detection rule.
 	for _, line := range strings.Split(script, "\n") {
 		if !strings.Contains(line, "netsh.exe") {
 			continue
 		}
 		canonicalRule := strings.Contains(line, `advfirewall firewall delete rule name="LinkPilot NAT Type Detection"`) &&
 			strings.Contains(line, `program="$INSTDIR\`)
-		legacyRule := strings.Contains(line, `advfirewall firewall delete rule name="HypoMux NAT Type Detection"`)
-		if !canonicalRule && !legacyRule {
+		if !canonicalRule {
 			t.Fatalf("installer.nsi has an unapproved netsh invocation: %s", strings.TrimSpace(line))
 		}
 	}
 
-	// schtasks is only allowed for deleting the app-owned autostart task
-	// (current name or pre-rename name).
+	// schtasks is only allowed for deleting the LinkPilot-owned autostart task.
 	for _, line := range strings.Split(script, "\n") {
 		if !strings.Contains(line, "schtasks.exe") {
 			continue
 		}
-		if !strings.Contains(line, `/Delete /TN "\LinkPilotAutoStart" /F`) &&
-			!strings.Contains(line, `/Delete /TN "\HypoMuxAutoStart" /F`) {
+		if !strings.Contains(line, `/Delete /TN "\LinkPilotAutoStart" /F`) {
 			t.Fatalf("installer.nsi has an unapproved schtasks invocation: %s", strings.TrimSpace(line))
 		}
 	}
@@ -193,7 +185,6 @@ func TestCPUINSISInstallerSafetyAndLayout(t *testing.T) {
 		"Call CloseRunningLinkPilot",
 		"Call StopCoreServiceForUpgrade",
 		"Call RecoverPreviousInstallation",
-		"Call RecoverLegacyV22Network",
 		"Call RecoverCPUIInstallations",
 		"Call StopCoreProcessesForUpgrade",
 		`StrCpy $LinkPilotSetupOperation "apply"`,
@@ -225,34 +216,31 @@ func TestCPUINSISInstallerSafetyAndLayout(t *testing.T) {
 	}
 
 	requireContainsAll(t, "installer.nsi", script,
-		`!define LINKPILOT_LEGACY_CORE_SERVICE "HypoMuxCore"`,
-		`!define LINKPILOT_LEGACY_CORE_POLICY_KEY "Software\HypoMux\CoreServicePolicy"`,
-		`advfirewall firewall delete rule name="HypoMux NAT Type Detection"`,
-		`/Delete /TN "\HypoMuxAutoStart" /F`,
-		`"$PROGRAMFILES64\HypoMux\bin\hypomux-engine.exe" recover`,
-		`"$PROGRAMFILES64\HypoMux\HypoMux\bin\hypomux-engine.exe" recover`,
-		`nsExec::ExecToStack /TIMEOUT=120000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\legacy-v22-recover.ps1" -InstallRoot "$PROGRAMFILES64\HypoMux" -DataRoot "$PROFILE\.hypomux"'`,
-		`!insertmacro LinkPilotRemoveLegacyOwnedFiles "$INSTDIR"`,
-		`!insertmacro LinkPilotRemoveLegacyCoreFiles`,
+		`!define LINKPILOT_CORE_SERVICE "LinkPilotCore"`,
+		`!define LINKPILOT_CORE_POLICY_KEY "Software\LinkPilot\CoreServicePolicy"`,
+		`advfirewall firewall delete rule name="LinkPilot NAT Type Detection"`,
+		`/Delete /TN "\LinkPilotAutoStart" /F`,
+		`Delete "$INSTDIR\linkpilot.exe"`,
 	)
 	requireContainsAll(t, "uninstall section", uninstallSection,
 		`taskkill.exe" /IM "linkpilot-ui.exe" /T /F`,
 		`taskkill.exe" /IM "linkpilot-backend.exe" /T /F`,
-		`taskkill.exe" /IM "hypomux-ui.exe" /T /F`,
-		`taskkill.exe" /IM "hypomux-backend.exe" /T /F`,
-		`taskkill.exe" /IM "hypomux.exe" /T /F`,
+		`taskkill.exe" /IM "linkpilot.exe" /T /F`,
 		`"$INSTDIR\linkpilot-backend.exe" --recover-network`,
 		`"$INSTDIR\bin\linkpilot-engine.exe" recover`,
-		`"$INSTDIR\hypomux-backend.exe" --recover-network`,
-		`"$INSTDIR\hypomux.exe" --recover-network`,
-		`"$INSTDIR\bin\hypomux-engine.exe" recover`,
 		`Delete "$INSTDIR\linkpilot-ui.exe"`,
 		`Delete "$INSTDIR\linkpilot-backend.exe"`,
 		`Delete "$INSTDIR\linkpilot.exe"`,
-		`!insertmacro LinkPilotRemoveLegacyOwnedFiles "$INSTDIR"`,
-		`!insertmacro LinkPilotRemoveLegacyCoreFiles`,
-		`DeleteRegKey HKLM "${LINKPILOT_LEGACY_CORE_POLICY_KEY}"`,
+		`DeleteRegKey HKLM "${LINKPILOT_CORE_POLICY_KEY}"`,
 		`RMDir "$INSTDIR"`,
+	)
+	requireContainsNone(t, "installer.nsi", script,
+		"HypoMux",
+		"hypomux",
+		".hypomux",
+		"LINKPILOT_LEGACY_",
+		"legacy-v22-recover.ps1",
+		"7637d353-b9c0-4145-bc81-7a474e534d07",
 	)
 	requireContainsNone(t, "uninstall section", uninstallSection, `RMDir /r`, `Remove-Item`)
 }

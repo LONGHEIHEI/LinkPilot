@@ -14,7 +14,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-var legacyAutostartTaskNames = []string{`\LinkPilotAutoStart`, `\HypoMuxAutoStart`}
+var autostartTaskNames = []string{`\LinkPilotAutoStart`}
 
 var (
 	user32                          = windows.NewLazySystemDLL("user32.dll")
@@ -24,7 +24,7 @@ var (
 	createProcessWithTokenW         = advapi32.NewProc("CreateProcessWithTokenW")
 	launchWithInteractiveShellToken = launchStandardUIWithInteractiveShellToken
 	launchWithExplorerParent        = launchStandardUIWithExplorerParent
-	removeLegacyAutostartTask       = repairLegacyAutostartTask
+	removeLegacyAutostartTask       = repairAutostartTask
 )
 
 // PrepareDesktopLaunch normalises an accidentally elevated UI before any
@@ -424,15 +424,15 @@ func systemTool(name string) (string, error) {
 	return filepath.Join(dir, name), nil
 }
 
-func repairLegacyAutostartTask() error {
+func repairAutostartTask() error {
 	schtasks, err := systemTool("schtasks.exe")
 	if err != nil {
-		// Without the system tool the legacy task cannot be inspected either;
+		// Without the system tool the autostart task cannot be inspected either;
 		// leave it alone exactly like a failed query would.
 		return nil
 	}
 	var failures []string
-	for _, name := range legacyAutostartTaskNames {
+	for _, name := range autostartTaskNames {
 		query := exec.Command(schtasks, "/Query", "/TN", name)
 		hideWindow(query)
 		if err := query.Run(); err != nil {

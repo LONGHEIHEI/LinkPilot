@@ -186,14 +186,6 @@ export type ConnectionListSnapshot = {
   connections: ConnectionView[];
 };
 
-export type ConfigMigrationStatus = {
-  legacy_found: boolean;
-  applied: boolean;
-  legacy_path: string;
-  backup_path?: string;
-  message: string;
-};
-
 export type NATDetectionResult = {
   state: "idle" | "running" | "completed" | "inconclusive" | "cancelled";
   adapter_id?: string;
@@ -361,12 +353,6 @@ export const appServices = {
     setAutoStartEngine: (enabled: boolean) =>
       Call.ByName(settingsMethod("SetAutoStartEngine"), enabled) as Promise<CompleteAppSettings>,
     configPath: () => Call.ByName(settingsMethod("ConfigPath")) as Promise<string>,
-    migrationStatus: () =>
-      Call.ByName(settingsMethod("MigrationStatus")) as Promise<ConfigMigrationStatus>,
-    migrateLegacy: () =>
-      Call.ByName(settingsMethod("MigrateLegacy")) as Promise<CompleteAppSettings>,
-    rollbackLegacy: () =>
-      Call.ByName(settingsMethod("RollbackLegacyMigration")) as Promise<CompleteAppSettings>,
   },
   appearance: {
     load: () => Call.ByName(appearanceMethod("Load")) as Promise<string>,

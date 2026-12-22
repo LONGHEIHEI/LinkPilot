@@ -48,15 +48,6 @@ Unicode true
 !define LINKPILOT_PROTECTED_CORE_BIN "${LINKPILOT_PROTECTED_CORE_ROOT}\bin"
 !define LINKPILOT_CORE_POLICY_KEY "Software\LinkPilot\CoreServicePolicy"
 !define LINKPILOT_NESTED_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkPilotLinkPilot"
-!define LINKPILOT_LEGACY_INNO_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\{7637d353-b9c0-4145-bc81-7a474e534d07}_is1"
-; Pre-rename HypoMux identifiers are referenced only to migrate/clean legacy
-; installs, services, policy keys, autostart entries and shortcuts.
-!define LINKPILOT_LEGACY_CORE_SERVICE "HypoMuxCore"
-!define LINKPILOT_LEGACY_PROTECTED_CORE_ROOT "$APPDATA\HypoMux\Core"
-!define LINKPILOT_LEGACY_PROTECTED_CORE_BIN "${LINKPILOT_LEGACY_PROTECTED_CORE_ROOT}\bin"
-!define LINKPILOT_LEGACY_CORE_POLICY_KEY "Software\HypoMux\CoreServicePolicy"
-!define LINKPILOT_LEGACY_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\HypoMux"
-!define LINKPILOT_LEGACY_NESTED_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\HypoMuxHypoMux"
 
 # The version information for this two must consist of 4 parts
 VIProductVersion "${LINKPILOT_WINDOWS_VERSION}"
@@ -154,10 +145,6 @@ LangString LegacyInstallRemoving ${LANG_ENGLISH} "Removing the previous LinkPilo
 LangString LegacyInstallRemoving ${LANG_SIMPCHINESE} "正在移除旧版 LinkPilot 并迁移安装目录…"
 LangString LegacyInstallRemoveFailed ${LANG_ENGLISH} "The previous LinkPilot installation could not be removed safely."
 LangString LegacyInstallRemoveFailed ${LANG_SIMPCHINESE} "无法安全移除旧版 LinkPilot，安装已停止。"
-LangString LegacyNetworkRecovering ${LANG_ENGLISH} "Recovering network state left by LinkPilot v2.2.0..."
-LangString LegacyNetworkRecovering ${LANG_SIMPCHINESE} "正在恢复 LinkPilot v2.2.0 的网络状态…"
-LangString LegacyNetworkRecoverFailed ${LANG_ENGLISH} "Could not safely recover the network state left by LinkPilot v2.2.0."
-LangString LegacyNetworkRecoverFailed ${LANG_SIMPCHINESE} "无法安全恢复 LinkPilot v2.2.0 的网络状态，安装已停止。"
 LangString WailsNetworkRecoverFailed ${LANG_ENGLISH} "Could not safely recover the network state left by the previous LinkPilot release."
 LangString WailsNetworkRecoverFailed ${LANG_SIMPCHINESE} "无法安全恢复上一版 LinkPilot 的网络状态，安装已停止。"
 
@@ -183,6 +170,7 @@ Var LinkPilotSetupLog
 Var LinkPilotSetupHelper
 
 Var LinkPilotPreviousInstallDir
+Var LinkPilotPreviousCleanupDir
 Var LinkPilotInstallPathChanged
 Var LinkPilotAutostartEnabled
 Var LinkPilotCoreCheckTarget
@@ -288,16 +276,12 @@ Function .onInit
    !insertmacro wails.setShellContext
    Call RecoverInterruptedSetup
    StrCpy $LinkPilotPreviousInstallDir ""
+   StrCpy $LinkPilotPreviousCleanupDir ""
    StrCpy $LinkPilotInstallPathChanged "0"
    StrCpy $LinkPilotAutostartEnabled "0"
    ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LinkPilot"
    ${If} $0 != ""
        StrCpy $LinkPilotAutostartEnabled "1"
-   ${Else}
-       ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "HypoMux"
-       ${If} $0 != ""
-           StrCpy $LinkPilotAutostartEnabled "1"
-       ${EndIf}
    ${EndIf}
    SetRegView 64
    !if "${WAILS_INSTALL_SCOPE}" == "user"
@@ -309,15 +293,7 @@ Function .onInit
    ${If} $LinkPilotPreviousInstallDir == ""
        ReadRegStr $LinkPilotPreviousInstallDir SHELL_CONTEXT "${LINKPILOT_NESTED_UNINST_KEY}" "InstallLocation"
    ${EndIf}
-   ${If} $LinkPilotPreviousInstallDir == ""
-       ReadRegStr $LinkPilotPreviousInstallDir SHELL_CONTEXT "${LINKPILOT_LEGACY_UNINST_KEY}" "InstallLocation"
-   ${EndIf}
-   ${If} $LinkPilotPreviousInstallDir == ""
-       ReadRegStr $LinkPilotPreviousInstallDir SHELL_CONTEXT "${LINKPILOT_LEGACY_NESTED_UNINST_KEY}" "InstallLocation"
-   ${EndIf}
-   ${If} $LinkPilotPreviousInstallDir == ""
-       ReadRegStr $LinkPilotPreviousInstallDir SHELL_CONTEXT "${LINKPILOT_LEGACY_INNO_KEY}" "InstallLocation"
-   ${EndIf}
+   StrCpy $LinkPilotPreviousCleanupDir "$LinkPilotPreviousInstallDir"
    Call LinkPilotInitializeInstallDir
 FunctionEnd
 
@@ -341,13 +317,9 @@ FunctionEnd
 
 Function RemoveLegacyAutostartTask
     ; v2.2.0 used a highest-privilege logon task. Remove the exact
-    ; application-owned tasks (canonical and pre-rename) on every
-    ; install/upgrade instead of relying on the legacy uninstaller
-    ; registration still being intact.
+    ; application-owned LinkPilot task on every install/upgrade instead of
+    ; relying on the earlier uninstaller registration still being intact.
     nsExec::ExecToStack /TIMEOUT=15000 '"$SYSDIR\schtasks.exe" /Delete /TN "\LinkPilotAutoStart" /F'
-    Pop $0
-    Pop $1
-    nsExec::ExecToStack /TIMEOUT=15000 '"$SYSDIR\schtasks.exe" /Delete /TN "\HypoMuxAutoStart" /F'
     Pop $0
     Pop $1
 FunctionEnd
@@ -356,18 +328,11 @@ Function un.RemoveLegacyAutostartTask
     nsExec::ExecToStack /TIMEOUT=15000 '"$SYSDIR\schtasks.exe" /Delete /TN "\LinkPilotAutoStart" /F'
     Pop $0
     Pop $1
-    nsExec::ExecToStack /TIMEOUT=15000 '"$SYSDIR\schtasks.exe" /Delete /TN "\HypoMuxAutoStart" /F'
-    Pop $0
-    Pop $1
 FunctionEnd
 
 Function RestoreAutostart
-    ; Drop any pre-rename Run/StartupApproved value so the old executable
-    ; cannot be started after the name migration.
-    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "HypoMux"
-    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "HypoMux"
     ${If} $LinkPilotAutostartEnabled == "1"
-        ; A legacy uninstaller may have removed this value, and a changed
+        ; An earlier uninstaller may have removed this value, and a changed
         ; install directory makes the previous command invalid. Preserve the
         ; preference while always committing the newly installed executable.
         WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LinkPilot" '$\"$INSTDIR\${PRODUCT_EXECUTABLE}$\" --silent'
@@ -380,16 +345,10 @@ Function CloseRunningLinkPilot
     IfFileExists "$INSTDIR\${PRODUCT_EXECUTABLE}" closeRetry
     IfFileExists "$INSTDIR\linkpilot-ui.exe" closeRetry
     IfFileExists "$INSTDIR\linkpilot-backend.exe" closeRetry
-    IfFileExists "$INSTDIR\hypomux.exe" closeRetry
-    IfFileExists "$INSTDIR\hypomux-ui.exe" closeRetry
-    IfFileExists "$INSTDIR\hypomux-backend.exe" closeRetry
     ${If} $LinkPilotPreviousInstallDir != ""
         IfFileExists "$LinkPilotPreviousInstallDir\${PRODUCT_EXECUTABLE}" closeRetry
         IfFileExists "$LinkPilotPreviousInstallDir\linkpilot-ui.exe" closeRetry
         IfFileExists "$LinkPilotPreviousInstallDir\linkpilot-backend.exe" closeRetry
-        IfFileExists "$LinkPilotPreviousInstallDir\hypomux.exe" closeRetry
-        IfFileExists "$LinkPilotPreviousInstallDir\hypomux-ui.exe" closeRetry
-        IfFileExists "$LinkPilotPreviousInstallDir\hypomux-backend.exe" closeRetry
     ${EndIf}
     IfFileExists "$PROGRAMFILES64\LinkPilot\${PRODUCT_EXECUTABLE}" closeRetry
     IfFileExists "$PROGRAMFILES64\LinkPilot\linkpilot-ui.exe" closeRetry
@@ -397,12 +356,6 @@ Function CloseRunningLinkPilot
     IfFileExists "$PROGRAMFILES64\LinkPilot\LinkPilot\${PRODUCT_EXECUTABLE}" closeRetry
     IfFileExists "$PROGRAMFILES64\LinkPilot\LinkPilot\linkpilot-ui.exe" closeRetry
     IfFileExists "$PROGRAMFILES64\LinkPilot\LinkPilot\linkpilot-backend.exe" closeRetry
-    IfFileExists "$PROGRAMFILES64\HypoMux\hypomux.exe" closeRetry
-    IfFileExists "$PROGRAMFILES64\HypoMux\hypomux-ui.exe" closeRetry
-    IfFileExists "$PROGRAMFILES64\HypoMux\hypomux-backend.exe" closeRetry
-    IfFileExists "$PROGRAMFILES64\HypoMux\HypoMux\hypomux.exe" closeRetry
-    IfFileExists "$PROGRAMFILES64\HypoMux\HypoMux\hypomux-ui.exe" closeRetry
-    IfFileExists "$PROGRAMFILES64\HypoMux\HypoMux\hypomux-backend.exe" closeRetry
     Return
 closeRetry:
     SetDetailsPrint textonly
@@ -411,8 +364,7 @@ closeRetry:
     ; taskkill is native and exits with 128 once no matching process remains.
     ; A cold PowerShell start could outlast its timeout after the app had
     ; already been killed, so a retry then appeared to "close it by itself".
-    ; Only exact LinkPilot-owned image names (canonical and pre-rename) are
-    ; terminated.
+    ; Only exact LinkPilot-owned image names are terminated.
     StrCpy $2 0
 closePoll:
     nsExec::ExecToStack /TIMEOUT=10000 '"$SYSDIR\taskkill.exe" /F /IM "${PRODUCT_EXECUTABLE}"'
@@ -428,24 +380,6 @@ closePoll:
         Goto closeRetryWait
     ${EndIf}
     nsExec::ExecToStack /TIMEOUT=10000 '"$SYSDIR\taskkill.exe" /F /IM "linkpilot-backend.exe"'
-    Pop $0
-    Pop $1
-    ${If} $0 != 128
-        Goto closeRetryWait
-    ${EndIf}
-    nsExec::ExecToStack /TIMEOUT=10000 '"$SYSDIR\taskkill.exe" /F /IM "hypomux.exe"'
-    Pop $0
-    Pop $1
-    ${If} $0 != 128
-        Goto closeRetryWait
-    ${EndIf}
-    nsExec::ExecToStack /TIMEOUT=10000 '"$SYSDIR\taskkill.exe" /F /IM "hypomux-ui.exe"'
-    Pop $0
-    Pop $1
-    ${If} $0 != 128
-        Goto closeRetryWait
-    ${EndIf}
-    nsExec::ExecToStack /TIMEOUT=10000 '"$SYSDIR\taskkill.exe" /F /IM "hypomux-backend.exe"'
     Pop $0
     Pop $1
     ${If} $0 != 128
@@ -521,21 +455,19 @@ Function StopCoreServiceForUpgrade
     ; Disable restart before requesting a stop. A previous Core can have
     ; recovery actions, and install-service restores Automatic start after
     ; the new executable has been written successfully. Stop the canonical
-    ; service and the pre-rename HypoMuxCore service when present.
+    ; LinkPilot Core service.
     Push $3
     StrCpy $3 "${LINKPILOT_CORE_SERVICE}"
-    Call StopCoreServiceForUpgradeOne
-    StrCpy $3 "${LINKPILOT_LEGACY_CORE_SERVICE}"
     Call StopCoreServiceForUpgradeOne
     Pop $3
 FunctionEnd
 
 Function DetermineInstallPathChange
     StrCpy $LinkPilotInstallPathChanged "0"
-    ${If} $LinkPilotPreviousInstallDir == ""
+    ${If} $LinkPilotPreviousCleanupDir == ""
         Return
     ${EndIf}
-    GetFullPathName $2 "$LinkPilotPreviousInstallDir"
+    GetFullPathName $2 "$LinkPilotPreviousCleanupDir"
     GetFullPathName $3 "$INSTDIR"
     ${If} $2 == $3
         Return
@@ -548,7 +480,7 @@ Function DetermineInstallPathChange
     InitPluginsDir
     SetOutPath "$PLUGINSDIR"
     File /oname=compare-install-directories.ps1 "compare-install-directories.ps1"
-    nsExec::ExecToStack /TIMEOUT=30000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\compare-install-directories.ps1" -PreviousPath "$LinkPilotPreviousInstallDir" -RequestedPath "$INSTDIR"'
+    nsExec::ExecToStack /TIMEOUT=30000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\compare-install-directories.ps1" -PreviousPath "$LinkPilotPreviousCleanupDir" -RequestedPath "$INSTDIR"'
     Pop $0
     Pop $1
     ${If} $0 == 0
@@ -573,12 +505,7 @@ Function StopCoreProcessesForUpgrade
     ; registered Core still has to be unlocked before its exact owned files
     ; can be removed after the new installation commits.
     ${If} $LinkPilotInstallPathChanged == "1"
-        StrCpy $LinkPilotCoreCheckTarget "$LinkPilotPreviousInstallDir\bin\linkpilot-engine.exe"
-        Call CheckExistingCoreForUpgrade
-        ${If} $0 != 0
-            Goto stopCoreProcessesFailed
-        ${EndIf}
-        StrCpy $LinkPilotCoreCheckTarget "$LinkPilotPreviousInstallDir\bin\hypomux-engine.exe"
+        StrCpy $LinkPilotCoreCheckTarget "$LinkPilotPreviousCleanupDir\bin\linkpilot-engine.exe"
         Call CheckExistingCoreForUpgrade
         ${If} $0 != 0
             Goto stopCoreProcessesFailed
@@ -590,30 +517,10 @@ Function StopCoreProcessesForUpgrade
     ${If} $0 != 0
         Goto stopCoreProcessesFailed
     ${EndIf}
-    StrCpy $LinkPilotCoreCheckTarget "$INSTDIR\bin\hypomux-engine.exe"
-    Call CheckExistingCoreForUpgrade
-    ${If} $0 != 0
-        Goto stopCoreProcessesFailed
-    ${EndIf}
     !if "${WAILS_INSTALL_SCOPE}" != "user"
         ; The service image is separate from the desktop copy. Check it before
         ; PrepareProtectedCoreDirectory attempts to remove the old payload.
         StrCpy $LinkPilotCoreCheckTarget "${LINKPILOT_PROTECTED_CORE_BIN}\linkpilot-engine.exe"
-        Call CheckExistingCoreForUpgrade
-        ${If} $0 != 0
-            Goto stopCoreProcessesFailed
-        ${EndIf}
-        StrCpy $LinkPilotCoreCheckTarget "$APPDATA\HypoMux\Core\bin\hypomux-engine.exe"
-        Call CheckExistingCoreForUpgrade
-        ${If} $0 != 0
-            Goto stopCoreProcessesFailed
-        ${EndIf}
-        StrCpy $LinkPilotCoreCheckTarget "$PROGRAMFILES64\HypoMux\bin\hypomux-engine.exe"
-        Call CheckExistingCoreForUpgrade
-        ${If} $0 != 0
-            Goto stopCoreProcessesFailed
-        ${EndIf}
-        StrCpy $LinkPilotCoreCheckTarget "$PROGRAMFILES64\HypoMux\HypoMux\bin\hypomux-engine.exe"
         Call CheckExistingCoreForUpgrade
         ${If} $0 != 0
             Goto stopCoreProcessesFailed
@@ -671,35 +578,6 @@ Function LogCoreUpgradeCheckFailure
     Pop $2
 FunctionEnd
 
-Function RecoverLegacyV22Network
-    !if "${WAILS_INSTALL_SCOPE}" != "user"
-        SetRegView 64
-        ReadRegStr $0 HKLM "${LINKPILOT_LEGACY_INNO_KEY}" "UninstallString"
-        ${If} $0 == ""
-            IfFileExists "$PROGRAMFILES64\HypoMux\python313.dll" 0 legacyV22RecoveryDone
-        ${EndIf}
-
-        ; v2.2.0 has no --recover-network command. Launching the old executable
-        ; with that argument starts its full UI and makes nsExec wait forever.
-        ; Use a dedicated, bounded recovery script instead. It only terminates
-        ; backend processes owned by the old installation and only clears the
-        ; WinINet proxy when it exactly matches the ports in legacy config.json.
-        DetailPrint "$(LegacyNetworkRecovering)"
-        InitPluginsDir
-        SetOutPath "$PLUGINSDIR"
-        File /oname=legacy-v22-recover.ps1 "legacy-v22-recover.ps1"
-        nsExec::ExecToStack /TIMEOUT=120000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\legacy-v22-recover.ps1" -InstallRoot "$PROGRAMFILES64\HypoMux" -DataRoot "$PROFILE\.hypomux"'
-        Pop $0
-        Pop $1
-        ${If} $0 != 0
-            DetailPrint "$1"
-            Call RollbackSetupTransaction
-    Abort "$(LegacyNetworkRecoverFailed)"
-        ${EndIf}
-        legacyV22RecoveryDone:
-    !endif
-FunctionEnd
-
 Function RecoverWailsInstallations
     ; The independent Core executable is the layout marker for every Wails
     ; release. Python v2.2.0 never shipped it, so the legacy UI can never be
@@ -724,26 +602,6 @@ Function RecoverWailsInstallations
             ${EndIf}
 
     nestedWailsRecovery:
-    IfFileExists "$INSTDIR\bin\hypomux-engine.exe" 0 wailsLegacyEngineRecoverDone
-        nsExec::ExecToStack /TIMEOUT=60000 '"$INSTDIR\bin\hypomux-engine.exe" recover'
-        Pop $0
-        Pop $1
-        ${If} $0 != 0
-            DetailPrint "$1"
-            Call RollbackSetupTransaction
-    Abort "$(WailsNetworkRecoverFailed)"
-        ${EndIf}
-    wailsLegacyEngineRecoverDone:
-    IfFileExists "$INSTDIR\hypomux.exe" 0 wailsLegacyUiRecoverDone
-        nsExec::ExecToStack /TIMEOUT=60000 '"$INSTDIR\hypomux.exe" --recover-network'
-        Pop $0
-        Pop $1
-        ${If} $0 != 0
-            DetailPrint "$1"
-            Call RollbackSetupTransaction
-    Abort "$(WailsNetworkRecoverFailed)"
-        ${EndIf}
-    wailsLegacyUiRecoverDone:
     !if "${WAILS_INSTALL_SCOPE}" != "user"
         ; Recover the short-lived duplicated Company/Product layout shipped by
         ; earlier migration builds before its uninstaller removes that tree.
@@ -766,46 +624,6 @@ Function RecoverWailsInstallations
     Abort "$(WailsNetworkRecoverFailed)"
                 ${EndIf}
         wailsRecoveryDone:
-        IfFileExists "$PROGRAMFILES64\HypoMux\bin\hypomux-engine.exe" 0 wailsLegacyDefaultEngineRecoverDone
-            nsExec::ExecToStack /TIMEOUT=60000 '"$PROGRAMFILES64\HypoMux\bin\hypomux-engine.exe" recover'
-            Pop $0
-            Pop $1
-            ${If} $0 != 0
-                DetailPrint "$1"
-                Call RollbackSetupTransaction
-    Abort "$(WailsNetworkRecoverFailed)"
-            ${EndIf}
-        wailsLegacyDefaultEngineRecoverDone:
-        IfFileExists "$PROGRAMFILES64\HypoMux\hypomux.exe" 0 wailsLegacyDefaultUiRecoverDone
-            nsExec::ExecToStack /TIMEOUT=60000 '"$PROGRAMFILES64\HypoMux\hypomux.exe" --recover-network'
-            Pop $0
-            Pop $1
-            ${If} $0 != 0
-                DetailPrint "$1"
-                Call RollbackSetupTransaction
-    Abort "$(WailsNetworkRecoverFailed)"
-            ${EndIf}
-        wailsLegacyDefaultUiRecoverDone:
-        IfFileExists "$PROGRAMFILES64\HypoMux\HypoMux\bin\hypomux-engine.exe" 0 wailsLegacyNestedEngineRecoverDone
-            nsExec::ExecToStack /TIMEOUT=60000 '"$PROGRAMFILES64\HypoMux\HypoMux\bin\hypomux-engine.exe" recover'
-            Pop $0
-            Pop $1
-            ${If} $0 != 0
-                DetailPrint "$1"
-                Call RollbackSetupTransaction
-    Abort "$(WailsNetworkRecoverFailed)"
-            ${EndIf}
-        wailsLegacyNestedEngineRecoverDone:
-        IfFileExists "$PROGRAMFILES64\HypoMux\HypoMux\hypomux.exe" 0 wailsLegacyNestedUiRecoverDone
-            nsExec::ExecToStack /TIMEOUT=60000 '"$PROGRAMFILES64\HypoMux\HypoMux\hypomux.exe" --recover-network'
-            Pop $0
-            Pop $1
-            ${If} $0 != 0
-                DetailPrint "$1"
-                Call RollbackSetupTransaction
-    Abort "$(WailsNetworkRecoverFailed)"
-            ${EndIf}
-        wailsLegacyNestedUiRecoverDone:
     !endif
 FunctionEnd
 
@@ -817,8 +635,8 @@ Function RecoverPreviousWailsInstallation
     ; A changed destination must still recover the registered Wails build.
     ; Otherwise killing its UI can leave WinINet proxy state behind while all
     ; later recovery probes incorrectly inspect only the new, empty directory.
-    IfFileExists "$LinkPilotPreviousInstallDir\bin\linkpilot-engine.exe" 0 previousWailsRecoveryDone
-        nsExec::ExecToStack /TIMEOUT=60000 '"$LinkPilotPreviousInstallDir\bin\linkpilot-engine.exe" recover'
+    IfFileExists "$LinkPilotPreviousCleanupDir\bin\linkpilot-engine.exe" 0 previousWailsRecoveryDone
+        nsExec::ExecToStack /TIMEOUT=60000 '"$LinkPilotPreviousCleanupDir\bin\linkpilot-engine.exe" recover'
         Pop $0
         Pop $1
         ${If} $0 != 0
@@ -826,8 +644,8 @@ Function RecoverPreviousWailsInstallation
             Call RollbackSetupTransaction
     Abort "$(WailsNetworkRecoverFailed)"
         ${EndIf}
-        IfFileExists "$LinkPilotPreviousInstallDir\${PRODUCT_EXECUTABLE}" 0 previousWailsRecoveryDone
-            nsExec::ExecToStack /TIMEOUT=60000 '"$LinkPilotPreviousInstallDir\${PRODUCT_EXECUTABLE}" --recover-network'
+        IfFileExists "$LinkPilotPreviousCleanupDir\${PRODUCT_EXECUTABLE}" 0 previousWailsRecoveryDone
+            nsExec::ExecToStack /TIMEOUT=60000 '"$LinkPilotPreviousCleanupDir\${PRODUCT_EXECUTABLE}" --recover-network'
             Pop $0
             Pop $1
             ${If} $0 != 0
@@ -836,26 +654,6 @@ Function RecoverPreviousWailsInstallation
     Abort "$(WailsNetworkRecoverFailed)"
             ${EndIf}
     previousWailsRecoveryDone:
-    IfFileExists "$LinkPilotPreviousInstallDir\bin\hypomux-engine.exe" 0 previousWailsLegacyEngineDone
-        nsExec::ExecToStack /TIMEOUT=60000 '"$LinkPilotPreviousInstallDir\bin\hypomux-engine.exe" recover'
-        Pop $0
-        Pop $1
-        ${If} $0 != 0
-            DetailPrint "$1"
-            Call RollbackSetupTransaction
-    Abort "$(WailsNetworkRecoverFailed)"
-        ${EndIf}
-    previousWailsLegacyEngineDone:
-    IfFileExists "$LinkPilotPreviousInstallDir\hypomux.exe" 0 previousWailsLegacyUiDone
-        nsExec::ExecToStack /TIMEOUT=60000 '"$LinkPilotPreviousInstallDir\hypomux.exe" --recover-network'
-        Pop $0
-        Pop $1
-        ${If} $0 != 0
-            DetailPrint "$1"
-            Call RollbackSetupTransaction
-    Abort "$(WailsNetworkRecoverFailed)"
-        ${EndIf}
-    previousWailsLegacyUiDone:
 FunctionEnd
 
 Function RemovePreviousWailsInstallation
@@ -864,94 +662,21 @@ Function RemovePreviousWailsInstallation
     ${EndIf}
     ; Native cleanup validates links and directory identity before deleting
     ; exact old files. A cleanup failure cannot undo the committed new install.
-    nsExec::ExecToStack /TIMEOUT=60000 '"$LinkPilotSetupHelper" --setup-transaction cleanup-previous --scope ${WAILS_INSTALL_SCOPE} --previous-dir "$LinkPilotPreviousInstallDir\." --install-dir "$INSTDIR\."'
+    nsExec::ExecToStack /TIMEOUT=60000 '"$LinkPilotSetupHelper" --setup-transaction cleanup-previous --scope ${WAILS_INSTALL_SCOPE} --previous-dir "$LinkPilotPreviousCleanupDir\." --install-dir "$INSTDIR\."'
     Pop $0
     Pop $1
     DetailPrint "$1"
 FunctionEnd
 
-!macro LinkPilotRemoveLegacyOwnedFiles DIRPATH
-    ; Pre-rename owned file names only. Never recursive; user data and unknown
-    ; files are retained. Safe to invoke on $INSTDIR during an in-place upgrade.
-    Delete "${DIRPATH}\hypomux-ui.exe"
-    Delete "${DIRPATH}\hypomux-backend.exe"
-    Delete "${DIRPATH}\hypomux.exe"
-    Delete "${DIRPATH}\bin\hypomux-engine.exe"
-!macroend
-
-!macro LinkPilotRemoveLegacyDirectory DIRPATH
-    ; Old default installation directories are separate from user data. Remove
-    ; only exact application-owned files, then non-recursively remove empty dirs.
-    Delete "${DIRPATH}\hypomux-ui.exe"
-    Delete "${DIRPATH}\hypomux-backend.exe"
-    Delete "${DIRPATH}\hypomux.exe"
-    Delete "${DIRPATH}\uninstall.exe"
-    Delete "${DIRPATH}\diagnostic.exe"
-    Delete "${DIRPATH}\python313.dll"
-    Delete "${DIRPATH}\assets\icon.ico"
-    Delete "${DIRPATH}\bin\hypomux-engine.exe"
-    Delete "${DIRPATH}\bin\libcronet.dll"
-    Delete "${DIRPATH}\bin\wintun.dll"
-    Delete "${DIRPATH}\bin\sing-box.exe"
-    RMDir "${DIRPATH}\bin"
-    RMDir "${DIRPATH}\assets"
-    RMDir "${DIRPATH}"
-!macroend
-
-!macro LinkPilotRemoveLegacyCoreFiles
-    ; Machine-scope protected Core/runtime state from pre-rename installs.
-    ; The roaming/user data root under HypoMux is deliberately preserved.
-    Delete "${LINKPILOT_LEGACY_PROTECTED_CORE_BIN}\libcronet.dll"
-    Delete "${LINKPILOT_LEGACY_PROTECTED_CORE_BIN}\wintun.dll"
-    Delete "${LINKPILOT_LEGACY_PROTECTED_CORE_BIN}\sing-box.exe"
-    Delete "${LINKPILOT_LEGACY_PROTECTED_CORE_BIN}\hypomux-engine.exe"
-    RMDir "${LINKPILOT_LEGACY_PROTECTED_CORE_BIN}"
-    RMDir "${LINKPILOT_LEGACY_PROTECTED_CORE_ROOT}"
-    Delete "$APPDATA\HypoMuxCoreRuntime\tun-config-*.json"
-    RMDir "$APPDATA\HypoMuxCoreRuntime"
-!macroend
-
 Function RemoveLegacyInstallations
     ; Payload is committed first. Never run a legacy uninstaller over the new
     ; application, or recursively delete nested/custom installation folders.
+    ; Only remove the earlier duplicated LinkPilot uninstall registration.
     !if "${WAILS_INSTALL_SCOPE}" != "user"
         DeleteRegKey HKLM "${LINKPILOT_NESTED_UNINST_KEY}"
-        DeleteRegKey HKLM "${LINKPILOT_LEGACY_UNINST_KEY}"
-        DeleteRegKey HKLM "${LINKPILOT_LEGACY_NESTED_UNINST_KEY}"
-        DeleteRegKey HKLM "${LINKPILOT_LEGACY_INNO_KEY}"
-        DeleteRegKey HKLM "${LINKPILOT_LEGACY_CORE_POLICY_KEY}"
     !else
         DeleteRegKey HKCU "${LINKPILOT_NESTED_UNINST_KEY}"
-        DeleteRegKey HKCU "${LINKPILOT_LEGACY_UNINST_KEY}"
-        DeleteRegKey HKCU "${LINKPILOT_LEGACY_NESTED_UNINST_KEY}"
-        DeleteRegKey HKCU "${LINKPILOT_LEGACY_INNO_KEY}"
     !endif
-    ; In-place rename migration: $INSTDIR may be the old default path. Only
-    ; delete pre-rename file names there, never the new canonical payload.
-    !insertmacro LinkPilotRemoveLegacyOwnedFiles "$INSTDIR"
-    Delete "$SMPROGRAMS\HypoMux.lnk"
-    Delete "$DESKTOP\HypoMux.lnk"
-    !if "${WAILS_INSTALL_SCOPE}" != "user"
-        !insertmacro LinkPilotRemoveLegacyCoreFiles
-        GetFullPathName $0 "$INSTDIR"
-        GetFullPathName $1 "$PROGRAMFILES64\HypoMux\HypoMux"
-        ${If} $0 != $1
-            !insertmacro LinkPilotRemoveLegacyDirectory "$PROGRAMFILES64\HypoMux\HypoMux"
-        ${EndIf}
-        GetFullPathName $1 "$PROGRAMFILES64\HypoMux"
-        ${If} $0 != $1
-            !insertmacro LinkPilotRemoveLegacyDirectory "$PROGRAMFILES64\HypoMux"
-        ${EndIf}
-    !endif
-    GetFullPathName $0 "$INSTDIR"
-    GetFullPathName $1 "$LOCALAPPDATA\Programs\HypoMux\HypoMux"
-    ${If} $0 != $1
-        !insertmacro LinkPilotRemoveLegacyDirectory "$LOCALAPPDATA\Programs\HypoMux\HypoMux"
-    ${EndIf}
-    GetFullPathName $1 "$LOCALAPPDATA\Programs\HypoMux"
-    ${If} $0 != $1
-        !insertmacro LinkPilotRemoveLegacyDirectory "$LOCALAPPDATA\Programs\HypoMux"
-    ${EndIf}
 FunctionEnd
 
 !macro LinkPilotHardenStagingDirectory DIRECTORY
@@ -1182,7 +907,6 @@ Section
         Call StopCoreServiceForUpgrade
     !endif
     Call RecoverPreviousWailsInstallation
-    Call RecoverLegacyV22Network
     Call RecoverWailsInstallations
     Call StopCoreProcessesForUpgrade
 
@@ -1252,19 +976,12 @@ Section "uninstall"
 
     ; Stop the ordinary-permission UI first, then recover the current user's
     ; proxy snapshot and the machine-owned TUN state before files disappear.
-    ; Only exact LinkPilot-owned image names (canonical and pre-rename) are
-    ; terminated.
+    ; Only exact LinkPilot-owned image names are terminated.
     nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\taskkill.exe" /IM "${PRODUCT_EXECUTABLE}" /T /F'
     Pop $0
     nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\taskkill.exe" /IM "linkpilot-ui.exe" /T /F'
     Pop $0
     nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\taskkill.exe" /IM "linkpilot-backend.exe" /T /F'
-    Pop $0
-    nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\taskkill.exe" /IM "hypomux.exe" /T /F'
-    Pop $0
-    nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\taskkill.exe" /IM "hypomux-ui.exe" /T /F'
-    Pop $0
-    nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\taskkill.exe" /IM "hypomux-backend.exe" /T /F'
     Pop $0
     !if "${WAILS_INSTALL_SCOPE}" != "user"
         SetRegView 64
@@ -1300,21 +1017,7 @@ Section "uninstall"
                     Abort "$(CoreServiceRemoveFailed) $0"
                 ${EndIf}
             ${EndIf}
-            nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\sc.exe" query "${LINKPILOT_LEGACY_CORE_SERVICE}"'
-            Pop $0
-            ${If} $0 == 0
-                nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\sc.exe" stop "${LINKPILOT_LEGACY_CORE_SERVICE}"'
-                Pop $1
-                nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\sc.exe" delete "${LINKPILOT_LEGACY_CORE_SERVICE}"'
-                Pop $0
-                ${If} $0 != 0
-                ${AndIf} $0 != 1060
-                ${AndIf} $0 != 1072
-                    Abort "$(CoreServiceRemoveFailed) $0"
-                ${EndIf}
-            ${EndIf}
             DeleteRegKey HKLM "${LINKPILOT_CORE_POLICY_KEY}"
-            DeleteRegKey HKLM "${LINKPILOT_LEGACY_CORE_POLICY_KEY}"
         serviceRemoved:
         DetailPrint "$(CoreServiceRemoved)"
         Delete "${LINKPILOT_PROTECTED_CORE_BIN}\libcronet.dll"
@@ -1326,8 +1029,6 @@ Section "uninstall"
         RMDir "$APPDATA\LinkPilot"
         Delete "$APPDATA\LinkPilotCoreRuntime\tun-config-*.json"
         RMDir "$APPDATA\LinkPilotCoreRuntime"
-        !insertmacro LinkPilotRemoveLegacyCoreFiles
-        DeleteRegKey HKLM "${LINKPILOT_LEGACY_CORE_POLICY_KEY}"
     !endif
     ; Plug-in calls expand to several instructions, so use labels rather than
     ; relative jumps around them.
@@ -1337,25 +1038,15 @@ Section "uninstall"
     IfFileExists "$INSTDIR\${PRODUCT_EXECUTABLE}" 0 unNetworkRecoverDone
         nsExec::ExecToLog /TIMEOUT=60000 '"$INSTDIR\${PRODUCT_EXECUTABLE}" --recover-network'
     unNetworkRecoverDone:
-    IfFileExists "$INSTDIR\bin\hypomux-engine.exe" 0 unLegacyCoreRecoverDone
-        nsExec::ExecToLog /TIMEOUT=60000 '"$INSTDIR\bin\hypomux-engine.exe" recover'
-    unLegacyCoreRecoverDone:
-    IfFileExists "$INSTDIR\hypomux.exe" 0 unLegacyNetworkRecoverDone
-        nsExec::ExecToLog /TIMEOUT=60000 '"$INSTDIR\hypomux.exe" --recover-network'
-    unLegacyNetworkRecoverDone:
 
     ; Device-local settings under %USERPROFILE%\.linkpilot are deliberately retained
     ; for reinstall/rollback. Autostart, WebView data and installed files are
     ; application-owned and are removed.
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LinkPilot"
-    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "HypoMux"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "LinkPilot"
-    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "HypoMux"
 
-    ; Remove the optional, user-approved NAT detection UDP reply rules (current
-    ; and pre-rename).
+    ; Remove the optional, user-approved NAT detection UDP reply rules.
     nsExec::ExecToLog /TIMEOUT=15000 '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="LinkPilot NAT Type Detection" program="$INSTDIR\${PRODUCT_EXECUTABLE}"'
-    nsExec::ExecToLog /TIMEOUT=15000 '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="HypoMux NAT Type Detection"'
 
     ; Wails keeps WebView2 data in the invoking user's roaming AppData, not in
     ; the machine-wide folder selected by wails.setShellContext.
@@ -1365,8 +1056,6 @@ Section "uninstall"
 
     Delete "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk"
     Delete "$DESKTOP\${INFO_PRODUCTNAME}.lnk"
-    Delete "$SMPROGRAMS\HypoMux.lnk"
-    Delete "$DESKTOP\HypoMux.lnk"
 
     !insertmacro wails.unassociateFiles
     !insertmacro wails.unassociateCustomProtocols
@@ -1377,30 +1066,7 @@ Section "uninstall"
     Delete "$INSTDIR\bin\wintun.dll"
     Delete "$INSTDIR\bin\sing-box.exe"
     Delete "$INSTDIR\bin\linkpilot-engine.exe"
-    !insertmacro LinkPilotRemoveLegacyOwnedFiles "$INSTDIR"
     RMDir "$INSTDIR\bin"
     Delete "$INSTDIR\${PRODUCT_EXECUTABLE}"
     RMDir "$INSTDIR"
-    ; Clean exact files from pre-rename default directories when they are not
-    ; the current $INSTDIR (in-place upgrades already cleaned them above).
-    !if "${WAILS_INSTALL_SCOPE}" != "user"
-        GetFullPathName $0 "$INSTDIR"
-        GetFullPathName $1 "$PROGRAMFILES64\HypoMux\HypoMux"
-        ${If} $0 != $1
-            !insertmacro LinkPilotRemoveLegacyDirectory "$PROGRAMFILES64\HypoMux\HypoMux"
-        ${EndIf}
-        GetFullPathName $1 "$PROGRAMFILES64\HypoMux"
-        ${If} $0 != $1
-            !insertmacro LinkPilotRemoveLegacyDirectory "$PROGRAMFILES64\HypoMux"
-        ${EndIf}
-    !endif
-    GetFullPathName $0 "$INSTDIR"
-    GetFullPathName $1 "$LOCALAPPDATA\Programs\HypoMux\HypoMux"
-    ${If} $0 != $1
-        !insertmacro LinkPilotRemoveLegacyDirectory "$LOCALAPPDATA\Programs\HypoMux\HypoMux"
-    ${EndIf}
-    GetFullPathName $1 "$LOCALAPPDATA\Programs\HypoMux"
-    ${If} $0 != $1
-        !insertmacro LinkPilotRemoveLegacyDirectory "$LOCALAPPDATA\Programs\HypoMux"
-    ${EndIf}
 SectionEnd

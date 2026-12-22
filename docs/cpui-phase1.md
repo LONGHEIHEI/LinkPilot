@@ -51,7 +51,7 @@ Phase 1 把 Phase 0 的垂直切片扩展为可运行的 LinkPilot CPUI 桌面�
 | 领域 | 方法与说明 | 后端/UI 覆盖 |
 | --- | --- | --- |
 | system / Phase 0 | `system.handshake`、`system.ping`、`system.shutdown`；`settings.snapshot`、`engine.snapshot`、`adapter.list`、`blockedDomains.list`、`blockedDomains.remove`、`blockedDomains.clear`、`routing.snapshot`、`appearance.load` | 保留并通过兼容测试；UI 主要使用 `settings.snapshot`、`engine.snapshot`、`adapter.list`、`blockedDomains.list/remove/clear`、`routing.snapshot`，外观改用 `appearance.snapshot` |
-| 设置 / 自启动 | `settings.update`、`settings.setAutostart`、`settings.setAutoStartEngine`、`settings.migrateLegacy`、`settings.rollbackLegacy`；`autostart.get`、`autostart.set` | 设置页读写；`settings.setAutostart` 用于 UI 开关，`autostart.get` 用于读取状态；`autostart.set` 为镜像方法，协议/客户端/后端已测试，UI 不直接调用 |
+| 设置 / 自启动 | `settings.update`、`settings.setAutostart`、`settings.setAutoStartEngine`；`autostart.get`、`autostart.set` | 设置页读写；`settings.setAutostart` 用于 UI 开关，`autostart.get` 用于读取状态；`autostart.set` 为镜像方法，协议/客户端/后端已测试，UI 不直接调用 |
 | 引擎 / 网卡 | `engine.start`、`engine.stop`、`engine.connections`、`engine.trayStatus`、`engine.saveScheduling`；`adapter.refresh`、`adapter.saveSelection` | 概览页启停与调度/网卡选择，连接页分页，托盘菜单与关闭行为读取 `engine.trayStatus` |
 | 拦截域名 | `blockedDomains.add`、`blockedDomains.replaceRuntime` | 拦截页增删清；`replaceRuntime` 已暴露并测试，UI 不直接调用（由运行时同步路径使用） |
 | 路由 / 规则集 | `routing.save`、`routing.validate`、`routing.listProcesses`、`routing.import`、`routing.export`；`ruleSets.list`、`ruleSets.entries`、`ruleSets.save`、`ruleSets.update` | 路由页草稿、校验、进程列表、导入/导出；规则集页分页查看条目、保存/更新与重新拉取 |
@@ -123,7 +123,7 @@ Phase 1 把 Phase 0 的垂直切片扩展为可运行的 LinkPilot CPUI 桌面�
 | MTU | `mtu.current`（按网卡） | `mtu.detect`、`mtu.cancel`、`mtu.apply`、`mtu.restore` | 目标主机校验、检测结果、应用/恢复确认与状态反馈 |
 | NAT | `diagnostics.nat.latest`、`diagnostics.nat.servers`、`diagnostics.nat.firewallState` | `diagnostics.nat.run/cancel/selectServer/addServer/removeServer/resetServers/allowFirewall` | STUN 服务器增删选/重置、地址校验、防火墙状态与放行、历史结果 |
 | AI | `ai.config`、`ai.snapshot`、`ai.mcpStatus` | `ai.saveConfig`、`ai.models`、`ai.send`、`ai.cancel`、`ai.decide`、`ai.clearHistory`、`ai.testConnection`、`ai.enableMcp`、`ai.disableMcp` | 提供方/鉴权/Base URL/模型/密钥表单校验、模型发现、对话与工具允许/拒绝、连接测试、MCP 端口与只读选项 |
-| 设置 Settings | `settings.snapshot`、`autostart.get` | `settings.update`、`settings.setAutostart`、`settings.setAutoStartEngine`、`settings.migrateLegacy`、`settings.rollbackLegacy`、`host.openDirectory` | 常规/启动/网络/DNS/引擎/托盘表单校验、脏字段保存、重新加载/放弃、旧版迁移与回滚、打开配置目录 |
+| 设置 Settings | `settings.snapshot`、`autostart.get` | `settings.update`、`settings.setAutostart`、`settings.setAutoStartEngine`、`host.openDirectory` | 常规/启动/网络/DNS/引擎/托盘表单校验、脏字段保存、重新加载/放弃、打开配置目录 |
 | 外观 Appearance | `appearance.snapshot` | `appearance.update`、`appearance.importWallpaper` | 预设、窗口/面板材质、强调色/自定义色、本地壁纸路径与导入、PNG 预览、表单与高级 JSON 双向校验；保留未知键 |
 | 关于 / 更新 About | `system.about`、`updater.progress` | `updater.check`、`updater.download`、`updater.launchInstaller`、`host.openURL`、`host.openDirectory` | 产品/版本信息、官网/仓库/发布页链接与 QR、GFM 更新说明、下载/进度、安装器确认、Live2D Option C 卡片 |
 

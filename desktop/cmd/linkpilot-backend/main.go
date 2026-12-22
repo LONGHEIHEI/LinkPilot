@@ -92,10 +92,6 @@ func run(stdin io.Reader, stdout, stderr io.Writer) int {
 		logger.Printf(format, args...)
 	}
 
-	// Migrate legacy HypoMux user data before services open their files. Any
-	// failure is logged and leaves legacy data untouched without blocking startup.
-	services.PrepareLegacyUserData(logf)
-
 	edition, err := services.EditionFromEnvironment()
 	if err != nil {
 		logf("invalid edition: %v", err)

@@ -766,14 +766,6 @@ impl BackendClient {
         )
     }
 
-    pub fn settings_migrate_legacy(&self) -> Result<SettingsSnapshot, IpcError> {
-        self.phase1("settings.migrateLegacy", json!({}), None)
-    }
-
-    pub fn settings_rollback_legacy(&self) -> Result<SettingsSnapshot, IpcError> {
-        self.phase1("settings.rollbackLegacy", json!({}), None)
-    }
-
     pub fn autostart_get(&self) -> Result<AutostartStatus, IpcError> {
         self.phase1("autostart.get", json!({}), None)
     }

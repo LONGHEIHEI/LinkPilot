@@ -18,9 +18,8 @@ import (
 )
 
 const (
-	coreServicePolicyRegistryPath       = `SOFTWARE\LinkPilot\CoreServicePolicy`
-	legacyCoreServicePolicyRegistryPath = `SOFTWARE\HypoMux\CoreServicePolicy`
-	coreServicePolicyVersion            = 1
+	coreServicePolicyRegistryPath = `SOFTWARE\LinkPilot\CoreServicePolicy`
+	coreServicePolicyVersion      = 1
 
 	policyValueSchemaVersion = "SchemaVersion"
 	policyValueDesktopPath   = "DesktopPath"
@@ -156,9 +155,6 @@ func writeCoreServicePolicy(policy coreServicePolicy) error {
 	if err := key.SetDWordValue(policyValueSchemaVersion, coreServicePolicyVersion); err != nil {
 		return fmt.Errorf("commit Core Service policy: %w", err)
 	}
-	if err := deleteLegacyCoreServicePolicy(); err != nil {
-		return err
-	}
 	return nil
 }
 
@@ -246,13 +242,6 @@ func loadCoreServicePolicy() (coreServicePolicy, error) {
 func deleteCoreServicePolicy() error {
 	if err := deleteRegistryKeyIfExists(registry.LOCAL_MACHINE, coreServicePolicyRegistryPath); err != nil {
 		return fmt.Errorf("delete Core Service policy registry key: %w", err)
-	}
-	return deleteLegacyCoreServicePolicy()
-}
-
-func deleteLegacyCoreServicePolicy() error {
-	if err := deleteRegistryKeyIfExists(registry.LOCAL_MACHINE, legacyCoreServicePolicyRegistryPath); err != nil {
-		return fmt.Errorf("delete legacy Core Service policy registry key: %w", err)
 	}
 	return nil
 }

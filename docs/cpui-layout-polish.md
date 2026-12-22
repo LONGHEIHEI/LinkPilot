@@ -17,8 +17,8 @@
 ### 设置页布局补充（后续批次）
 
 - 通用（2 个开关）、启动（3 个开关）与网络（5 个开关）原本各自使用竖向 `column().gap(6)` 逐行排列，现改为紧凑网格：通用 2 等宽列；启动与网络用 `settings_switch_columns(ui.available_width())` 自适应列数（内容宽 ≥ 960 px 为 3 列，窄窗为 2 列），保留全部标签、tooltip、禁用/依赖逻辑与 `SetAutostart`/`SetAutoStartEngine` 绑定。
-- 通用与网络字段行改用 `grid_cols(3)` 等宽列对齐，消除右侧大片空白；旧版迁移的 `迁移旧版配置`/`回滚旧版迁移` 操作移入迁移标题/状态行右侧的 `button_group`（`split_row`），不再独占底部一行；页头保存/重载/放弃包入同一 `button_group`。旧版文件/备份文件元数据与“保存后生效。”帮助行保持紧凑单行。
-- 新增 `settings_switch_columns` 断点测试与 `settings_layout_groups_switches_and_inlines_migration_action` 源码守卫测试；视觉预览由协调者另行检查。
+- 通用与网络字段行改用 `grid_cols(3)` 等宽列对齐，消除右侧大片空白；旧版迁移/回滚操作与旧版文件元数据已从设置页移除，不再触碰独立 HypoMux 程序的数据；页头保存/重载/放弃包入同一 `button_group`。“保存后生效。”帮助行保持紧凑单行。
+- 新增 `settings_switch_columns` 断点测试与 `settings_layout_groups_switches_without_migration_ui` 源码守卫测试；视觉预览由协调者另行检查。
 
 ### 卡片/表面样式刷新（后续批次）
 

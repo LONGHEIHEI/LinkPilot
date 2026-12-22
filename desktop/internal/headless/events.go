@@ -289,7 +289,6 @@ func (s *Server) pollEventState() {
 			return map[string]any{
 				"config_path": svc.Settings.ConfigPath(),
 				"settings":    settings,
-				"migration":   svc.Settings.MigrationStatus(),
 			}
 		})
 

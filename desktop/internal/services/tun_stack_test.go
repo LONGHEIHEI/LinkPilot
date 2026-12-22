@@ -37,7 +37,7 @@ func TestTUNStackSettingsRoundTrip(t *testing.T) {
 	}
 }
 
-func TestTUNStackLegacySettingsAndRollback(t *testing.T) {
+func TestTUNStackMissingFieldDefaultsToSystem(t *testing.T) {
 	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	fields := map[string]any{}
 	data, _ := json.Marshal(DefaultSettings())
@@ -53,14 +53,5 @@ func TestTUNStackLegacySettingsAndRollback(t *testing.T) {
 	service := NewSettingsService()
 	if service.StartupError() != nil || service.settings.TUNStack != "system" {
 		t.Fatal("settings without tun_stack must load as system")
-	}
-	backup := filepath.Join(settingsDirectory(), "backup.json")
-	if err := os.WriteFile(backup, legacy, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	service.migration = ConfigMigrationStatus{Applied: true, BackupPath: backup}
-	rolledBack, err := service.RollbackLegacyMigration()
-	if err != nil || rolledBack.TUNStack != "system" {
-		t.Fatalf("legacy rollback = %#v, %v", rolledBack, err)
 	}
 }

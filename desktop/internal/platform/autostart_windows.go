@@ -16,13 +16,10 @@ const (
 	autostartRegistryKey       = `Software\Microsoft\Windows\CurrentVersion\Run`
 	startupApprovedRegistryKey = `Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`
 	autostartValueName         = "LinkPilot"
-	legacyAutostartValueName   = "HypoMux"
 )
 
-// autostartValueNames covers the canonical value plus the legacy HypoMux value
-// that older installations may still leave behind. Only the canonical value is
-// ever written or reported as enabled.
-var autostartValueNames = []string{autostartValueName, legacyAutostartValueName}
+// autostartValueNames contains only the canonical LinkPilot value.
+var autostartValueNames = []string{autostartValueName}
 
 func autostartCommand(executable string) string {
 	return fmt.Sprintf(`"%s" --silent`, executable)
@@ -65,11 +62,6 @@ func SetAutostart(enabled bool) error {
 		return fmt.Errorf("开启开机自启失败：%w", err)
 	}
 	defer key.Close()
-	// Drop any legacy Run value so the old entry cannot launch alongside the
-	// canonical LinkPilot entry.
-	if err := key.DeleteValue(legacyAutostartValueName); err != nil && !errors.Is(err, syscall.ERROR_FILE_NOT_FOUND) {
-		return fmt.Errorf("开启开机自启失败：%w", err)
-	}
 	if err := key.SetStringValue(autostartValueName, autostartCommand(executable)); err != nil {
 		return fmt.Errorf("开启开机自启失败：%w", err)
 	}

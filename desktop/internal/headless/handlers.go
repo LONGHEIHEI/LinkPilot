@@ -20,8 +20,6 @@ var phase1Handlers = map[string]func(*Server, context.Context, json.RawMessage) 
 	"settings.update":                (*Server).handleSettingsUpdate,
 	"settings.setAutostart":          (*Server).handleSettingsSetAutostart,
 	"settings.setAutoStartEngine":    (*Server).handleSettingsSetAutoStartEngine,
-	"settings.migrateLegacy":         (*Server).handleSettingsMigrateLegacy,
-	"settings.rollbackLegacy":        (*Server).handleSettingsRollbackLegacy,
 	"autostart.get":                  (*Server).handleAutostartGet,
 	"autostart.set":                  (*Server).handleAutostartSet,
 	"engine.start":                   (*Server).handleEngineStart,
@@ -163,7 +161,6 @@ func (s *Server) settingsEventPayload(settings services.AppSettings) map[string]
 	return map[string]any{
 		"config_path": s.services.Settings.ConfigPath(),
 		"settings":    settings,
-		"migration":   s.services.Settings.MigrationStatus(),
 	}
 }
 
@@ -239,30 +236,6 @@ func (s *Server) handleSettingsSetAutoStartEngine(ctx context.Context, params js
 		return nil, rpcErr, nil
 	}
 	updated, err := s.services.Settings.SetAutoStartEngine(payload.Enabled)
-	if err != nil {
-		return nil, s.serviceError(ctx, err, "settings"), nil
-	}
-	return s.emitSettingsChanged(updated), nil, nil
-}
-
-func (s *Server) handleSettingsMigrateLegacy(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
-	var ignored struct{}
-	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
-		return nil, rpcErr, nil
-	}
-	updated, err := s.services.Settings.MigrateLegacy()
-	if err != nil {
-		return nil, s.serviceError(ctx, err, "settings"), nil
-	}
-	return s.emitSettingsChanged(updated), nil, nil
-}
-
-func (s *Server) handleSettingsRollbackLegacy(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
-	var ignored struct{}
-	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
-		return nil, rpcErr, nil
-	}
-	updated, err := s.services.Settings.RollbackLegacyMigration()
 	if err != nil {
 		return nil, s.serviceError(ctx, err, "settings"), nil
 	}

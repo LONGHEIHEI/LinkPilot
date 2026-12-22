@@ -22,7 +22,7 @@ func TestInstallerTransactionOrderAndLegacySafety(t *testing.T) {
 	}
 	section := script[start:end]
 	previous := -1
-	for _, step := range []string{`Call EnsureWebViewRuntime`, `StrCpy $LinkPilotSetupOperation "begin"`, `Call CloseRunningLinkPilot`, `Call StopCoreServiceForUpgrade`, `Call RecoverPreviousWailsInstallation`, `Call RecoverLegacyV22Network`, `Call RecoverWailsInstallations`, `Call StopCoreProcessesForUpgrade`, `StrCpy $LinkPilotSetupOperation "apply"`, `install-service --desktop`, `--core-service-self-test`, `!insertmacro LinkPilotWriteRegistration`, `StrCpy $LinkPilotSetupOperation "commit"`, `Call RemoveLegacyInstallations`, `Call RemovePreviousWailsInstallation`, `Call RemoveLegacyAutostartTask`, `Call RestoreAutostart`} {
+	for _, step := range []string{`Call EnsureWebViewRuntime`, `StrCpy $LinkPilotSetupOperation "begin"`, `Call CloseRunningLinkPilot`, `Call StopCoreServiceForUpgrade`, `Call RecoverPreviousWailsInstallation`, `Call RecoverWailsInstallations`, `Call StopCoreProcessesForUpgrade`, `StrCpy $LinkPilotSetupOperation "apply"`, `install-service --desktop`, `--core-service-self-test`, `!insertmacro LinkPilotWriteRegistration`, `StrCpy $LinkPilotSetupOperation "commit"`, `Call RemoveLegacyInstallations`, `Call RemovePreviousWailsInstallation`, `Call RemoveLegacyAutostartTask`, `Call RestoreAutostart`} {
 		at := strings.Index(section, step)
 		if at <= previous {
 			t.Fatalf("unsafe/missing step %q at %d after %d", step, at, previous)
@@ -204,24 +204,52 @@ func TestInstallerCoreShutdownBarrierIsPathScopedAndBounded(t *testing.T) {
 	}
 }
 
-func TestLegacyRecoveryIsNarrowlyScoped(t *testing.T) {
-	data, err := os.ReadFile("build/windows/nsis/legacy-v22-recover.ps1")
+func TestInstallersStayWithinLinkPilotNamespace(t *testing.T) {
+	if _, err := os.Stat("build/windows/nsis/legacy-v22-recover.ps1"); !os.IsNotExist(err) {
+		t.Fatalf("pre-rename HypoMux recovery script must not be shipped by LinkPilot: %v", err)
+	}
+	for _, path := range []string{"build/windows/nsis/project.nsi", "build/cpui/installer.nsi"} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		script := strings.ReplaceAll(string(data), "\r\n", "\n")
+		for _, forbidden := range []string{
+			"HypoMux",
+			"hypomux",
+			"HYPOMUX",
+			".hypomux",
+			"LINKPILOT_LEGACY_",
+			"LegacyPreviousInstallDir",
+			"legacy-v22-recover.ps1",
+			"7637d353-b9c0-4145-bc81-7a474e534d07",
+			"HypoMuxCore",
+			"HypoMuxAutoStart",
+			"HypoMux NAT Type Detection",
+		} {
+			if strings.Contains(script, forbidden) {
+				t.Fatalf("%s must not reference the separate HypoMux program: found %q", path, forbidden)
+			}
+		}
+		for _, required := range []string{
+			`!define UNINST_KEY_NAME "LinkPilot"`,
+			`!define LINKPILOT_CORE_SERVICE "LinkPilotCore"`,
+			`!define LINKPILOT_CORE_POLICY_KEY "Software\LinkPilot\CoreServicePolicy"`,
+			`!define LINKPILOT_NESTED_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkPilotLinkPilot"`,
+			`\LinkPilotAutoStart`,
+			`name="LinkPilot NAT Type Detection"`,
+		} {
+			if !strings.Contains(script, required) {
+				t.Fatalf("%s is missing canonical LinkPilot-owned identifier %q", path, required)
+			}
+		}
+	}
+	stopScript, err := os.ReadFile("build/windows/nsis/stop-core-for-upgrade.ps1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	script := strings.ReplaceAll(string(data), "\r\n", "\n")
-	for _, required := range []string{
-		`StartsWith($ownedRoot, [System.StringComparison]::OrdinalIgnoreCase)`,
-		`Where-Object InterfaceAlias -EQ 'HypoMux-Tun'`,
-		`Join-Path $DataRoot 'config.json'`,
-		`[string]$current.ProxyServer -ne $expected`,
-		`public static class HypoMuxLegacyWinInet`,
-		`Could not read the legacy HypoMux port configuration`,
-		`Legacy HypoMux network recovery failed`,
-	} {
-		if !strings.Contains(script, required) {
-			t.Fatalf("legacy recovery is missing safety guard %q", required)
-		}
+	if strings.Contains(strings.ToLower(string(stopScript)), "hypomux") {
+		t.Fatal("Core upgrade shutdown helper must only stop LinkPilot-owned processes")
 	}
 }
 

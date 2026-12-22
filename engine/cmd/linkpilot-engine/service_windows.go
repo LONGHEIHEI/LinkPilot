@@ -22,7 +22,6 @@ import (
 
 const (
 	coreServiceName            = "LinkPilotCore"
-	legacyCoreServiceName      = "HypoMuxCore"
 	coreServicePipeName        = `\\.\pipe\LinkPilot-Core-Service`
 	servicePipeBuffer          = 64 * 1024
 	serviceDisplayName         = "LinkPilot Core Service"
@@ -58,10 +57,6 @@ func installWindowsService(desktopPath string) error {
 		return fmt.Errorf("connect to Service Control Manager: %w", err)
 	}
 	defer manager.Disconnect()
-
-	if err := removeLegacyWindowsService(manager); err != nil {
-		return err
-	}
 
 	service, err := manager.OpenService(coreServiceName)
 	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
@@ -126,7 +121,7 @@ func removeWindowsService() error {
 	service, err := manager.OpenService(coreServiceName)
 	switch {
 	case errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST):
-		// Nothing to remove for the canonical service; still clean up legacy state.
+		// Nothing to remove for the canonical service.
 	case err != nil:
 		return fmt.Errorf("open service: %w", err)
 	default:
@@ -140,33 +135,7 @@ func removeWindowsService() error {
 		}
 		service.Close()
 	}
-	if err := removeLegacyWindowsService(manager); err != nil {
-		return err
-	}
 	return deleteCoreServicePolicy()
-}
-
-func removeLegacyWindowsService(manager *mgr.Mgr) error {
-	service, err := manager.OpenService(legacyCoreServiceName)
-	if isMissingOrDeletingServiceError(err) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("open legacy Core Service: %w", err)
-	}
-	defer service.Close()
-
-	if err := stopWindowsService(service, 20*time.Second); err != nil {
-		return fmt.Errorf("stop legacy %s service: %w", legacyCoreServiceName, err)
-	}
-	if err := service.Delete(); err != nil && !errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE) {
-		return fmt.Errorf("delete legacy %s service: %w", legacyCoreServiceName, err)
-	}
-	return nil
-}
-
-func isMissingOrDeletingServiceError(err error) bool {
-	return errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) || errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE)
 }
 
 func stopWindowsService(service *mgr.Service, timeout time.Duration) error {

@@ -188,27 +188,6 @@ func TestDNSDomainRulesReloadCompatibilityAndValidation(t *testing.T) {
 			t.Fatal("invalid stored dns_domain_rules did not fail load")
 		}
 	})
-
-	t.Run("legacy migration defaults rules empty", func(t *testing.T) {
-		migrated, err := migrateLegacySettings([]byte(`{"run_mode":"tun"}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if rules := migrated.DNSDomainRules; len(rules) != 0 {
-			t.Fatalf("migrated dns_domain_rules = %#v", rules)
-		}
-	})
-
-	t.Run("legacy migration normalizes rules", func(t *testing.T) {
-		migrated, err := migrateLegacySettings([]byte(`{"run_mode":"tun","dns_domain_rules":[{"domain":".CN","server":"tls://1.1.1.1:853"}]}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := []DNSDomainRule{{Domain: "*.cn", Server: "tls://1.1.1.1"}}
-		if !reflect.DeepEqual(migrated.DNSDomainRules, want) {
-			t.Fatalf("migrated dns_domain_rules = %#v, want %#v", migrated.DNSDomainRules, want)
-		}
-	})
 }
 
 func TestDNSDomainRuleDomainNormalizationAndValidation(t *testing.T) {

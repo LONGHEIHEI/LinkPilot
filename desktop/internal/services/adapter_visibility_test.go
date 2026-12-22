@@ -59,8 +59,4 @@ func TestHideVirtualAdaptersDefaultsAndPersistence(t *testing.T) {
 	if NewSettingsService().Get().HideVirtualAdapters {
 		t.Fatal("explicit false did not persist")
 	}
-	migrated, err := migrateLegacySettings([]byte(`{}`))
-	if err != nil || !migrated.HideVirtualAdapters {
-		t.Fatalf("legacy default: %+v %v", migrated, err)
-	}
 }

@@ -1,13 +1,6 @@
 import { usePageActive } from "../components/shell/PageActivity";
 import {
   Button,
-  Dialog,
-  DialogActions,
-  DialogBody,
-  DialogContent,
-  DialogSurface,
-  DialogTitle,
-  DialogTrigger,
   Dropdown,
   Input,
   Option,
@@ -31,7 +24,7 @@ import { useAppNotifications } from "../components/notifications/AppNotification
 import { PageHeader } from "../components/shell/PageHeader";
 import { ProxyChainDialog } from "../components/ProxyChainDialog";
 import { desktopPlatform } from "../platform/desktop";
-import { appServices, type AdapterView, type CompleteAppSettings, type ConfigMigrationStatus } from "../platform/services";
+import { appServices, type AdapterView, type CompleteAppSettings } from "../platform/services";
 import { SettingsSaveQueue, type SaveOutcome } from "../platform/settingsQueue";
 import { adapterListKey } from "../state/adapterRuntime";
 import { SYSTEM_PROXY_TAKEOVER_EVENT } from "../state/systemProxyTakeover";
@@ -262,9 +255,6 @@ export function SettingsPage({
   const [loadRevision, setLoadRevision] = useState(0);
   const [saving, setSaving] = useState(false);
   const [wfpStatus, setWfpStatus] = useState("");
-  const [migration, setMigration] = useState<ConfigMigrationStatus | null>(null);
-  const [migrationDialog, setMigrationDialog] = useState<"migrate" | "rollback" | null>(null);
-  const [migrationDialogOpen, setMigrationDialogOpen] = useState(false);
   const [proxyChainOpen, setProxyChainOpen] = useState(false);
   const [category, selectCategory] = useSettingsCategory();
   const { settings: appearance, update: updateAppearance, persistenceError: appearancePersistenceError } = useAppearance();
@@ -366,19 +356,17 @@ export function SettingsPage({
     Promise.all([
       appServices.settings.get(),
       appServices.settings.configPath(),
-      appServices.settings.migrationStatus(),
       adapterRuntimeRef.current !== undefined
         ? Promise.resolve([...adapterRuntimeRef.current])
         : appServices.adapters.list().catch(() => []),
     ])
-      .then(([loaded, path, migrationStatus, loadedAdapters]) => {
+      .then(([loaded, path, loadedAdapters]) => {
         if (cancelled) return;
         if (revision === settingsRevision.current) {
           setSettings(current => saveQueue.mergeAuthoritative({ ...emptySettings, ...loaded }, current));
           publishAIAvailability(loaded.ai_enabled !== false);
         }
         setConfigPath(path);
-        setMigration(migrationStatus);
         setAdapters(adapterRuntimeRef.current !== undefined ? [...adapterRuntimeRef.current] : loadedAdapters ?? []);
       })
       .catch((error) => {
@@ -556,44 +544,6 @@ export function SettingsPage({
       setWfpStatus(String(error));
       notify(text("检测失败", "Check failed"), String(error), "error");
     }
-  };
-
-  const runMigrationAction = (): Promise<void> => {
-    if (!migrationDialog) return Promise.resolve();
-    // Route through the save queue: a migration must not interleave with a
-    // queued full-replace save, or the migration result could be overwritten
-    // by an older payload.
-    return enqueueSave(async () => {
-      setSaving(true);
-      try {
-        const next = migrationDialog === "migrate"
-          ? await appServices.settings.migrateLegacy()
-          : await appServices.settings.rollbackLegacy();
-        publishAIAvailability(next.ai_enabled !== false);
-        setLocale(next.language);
-        setMigration(await appServices.settings.migrationStatus());
-        notify(
-          migrationDialog === "migrate"
-            ? text("旧版配置迁移完成", "Legacy settings migrated")
-            : text("迁移结果已回滚", "Migration rolled back"),
-          text(
-            "旧版配置原文件始终保留，未执行删除。",
-            "The original legacy configuration remains intact and was not deleted.",
-          ),
-        );
-        setMigrationDialogOpen(false);
-        return { ok: true as const, value: undefined, authoritative: next };
-      } catch (error) {
-        notify(text("配置迁移操作失败", "Configuration migration failed"), String(error), "error");
-        return {
-          ok: false as const,
-          error: error instanceof Error ? error : new Error(String(error)),
-          restore: null,
-        };
-      } finally {
-        setSaving(false);
-      }
-    }, null);
   };
 
   const activeCategory = settingsCategories(text).find(item => item.id === category)!;
@@ -1154,67 +1104,12 @@ export function SettingsPage({
                     {text("打开目录", "Open folder")}
                   </Button>
                 </SettingRow>
-                <SettingRow
-                  title={text("旧版配置迁移与回滚", "Legacy configuration migration and rollback")}
-                  description={migration?.message || text("未检测到 LinkPilot v2.x 配置", "No LinkPilot v2.x configuration was found")}
-                >
-                  <div className="migration-actions">
-                    <Button
-                      disabled={!migration?.legacy_found || saving}
-                      onClick={() => {
-                        setMigrationDialog("migrate");
-                        setMigrationDialogOpen(true);
-                      }}
-                    >
-                      {text("迁移旧版配置", "Migrate legacy settings")}
-                    </Button>
-                    <Button
-                      appearance="subtle"
-                      disabled={!migration?.applied || saving}
-                      onClick={() => {
-                        setMigrationDialog("rollback");
-                        setMigrationDialogOpen(true);
-                      }}
-                    >
-                      {text("回滚", "Rollback")}
-                    </Button>
-                  </div>
-                </SettingRow>
               </SettingGroup>
             </>}
             </div>
           </div>
         </div>
       </div>
-
-      <Dialog open={migrationDialogOpen} onOpenChange={(_, data) => !data.open && setMigrationDialogOpen(false)}>
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>{migrationDialog === "migrate"
-              ? text("迁移 LinkPilot v2.x 配置？", "Migrate LinkPilot v2.x settings?")
-              : text("回滚旧配置迁移？", "Roll back the legacy migration?")}</DialogTitle>
-            <DialogContent>
-              {migrationDialog === "migrate"
-                ? text(
-                  "将导入网卡选择、端口、运行模式、DNS、DoH、分流规则、WFP 偏好和域名隔离设置。当前新版配置会先备份，旧版文件不会被修改或删除。",
-                  "Adapter selection, ports, run mode, DNS, DoH, split rules, WFP preferences, and domain-isolation settings will be imported. Current settings are backed up first; legacy files are never modified or deleted.",
-                )
-                : text(
-                  "将恢复迁移前的新版配置；若迁移前没有新版配置，则恢复默认值。旧版文件不会被修改或删除。",
-                  "Settings from before migration will be restored. If no new configuration existed, defaults are restored. Legacy files are never modified or deleted.",
-                )}
-            </DialogContent>
-            <DialogActions>
-              <DialogTrigger disableButtonEnhancement><Button>{t("routing_dialog_cancel")}</Button></DialogTrigger>
-              <Button appearance="primary" disabled={saving} onClick={runMigrationAction}>
-                {migrationDialog === "migrate"
-                  ? text("确认迁移", "Confirm migration")
-                  : text("确认回滚", "Confirm rollback")}
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
     </main>
   );
 }
