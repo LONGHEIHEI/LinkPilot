@@ -207,8 +207,15 @@ fn overview_wires_preserved_controls_and_actions() {
     assert!(overview.contains("ui.open_dialog(\"confirm-engine-stop\")"));
     assert!(overview.contains("alert_dialog("));
     assert!(overview.contains("self.start_op(OpTag::EngineStop);"));
-    // Engine controls are compact icon-only buttons with accessible labels.
-    assert_eq!(overview.matches(".icon_only()").count(), 4);
+    // Engine controls stay compact icon buttons, slightly wider than square.
+    assert!(!overview.contains(".icon_only()"));
+    assert_eq!(overview.matches(".button(\"\")").count(), 4);
+    assert_eq!(
+        overview.matches(".w(OVERVIEW_ENGINE_BUTTON_WIDTH)").count(),
+        4
+    );
+    assert!(crate::design::OVERVIEW_ENGINE_BUTTON_WIDTH > crate::design::CONTROL_HEIGHT);
+    assert!(crate::design::OVERVIEW_ENGINE_BUTTON_WIDTH <= 48.0);
     for label in ["start_label", "stop_label", "restart_label"] {
         assert!(overview.contains(&format!(".tooltip({label})")));
         assert!(overview.contains(&format!(".aria_label({label})")));

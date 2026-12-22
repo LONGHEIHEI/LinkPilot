@@ -319,13 +319,16 @@ impl UiApp {
                                     self.engine_start_mode_draft = Some(start_mode.to_string());
                                 }
                             });
+                            // CPUI icon-only buttons lock their width to the control height, so
+                            // empty visible text plus a fixed width keeps these compact icon
+                            // buttons slightly wider while aria_label keeps their names.
                             ui.row().gap(8).items_center().flex_wrap().children(|ui| {
                                 let start_label = tr(lang, "启动引擎", "Start engine");
                                 if ui
-                                    .button(start_label)
+                                    .button("")
+                                    .w(OVERVIEW_ENGINE_BUTTON_WIDTH)
                                     .primary()
                                     .icon(IconName::Play)
-                                    .icon_only()
                                     .tooltip(start_label)
                                     .aria_label(start_label)
                                     .loading(engine_busy == Some(EngineBusy::Start))
@@ -339,10 +342,10 @@ impl UiApp {
                                 let stop_label = tr(lang, "停止引擎", "Stop engine");
                                 let stop_clicked = if phase != "running" || busy {
                                     ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                                        ui.button(stop_label)
+                                        ui.button("")
+                                            .w(OVERVIEW_ENGINE_BUTTON_WIDTH)
                                             .primary()
                                             .icon(IconName::Stop)
-                                            .icon_only()
                                             .tooltip(stop_label)
                                             .aria_label(stop_label)
                                             .loading(engine_busy == Some(EngineBusy::Stop))
@@ -351,10 +354,10 @@ impl UiApp {
                                     })
                                 } else {
                                     ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
-                                        ui.button(stop_label)
+                                        ui.button("")
+                                            .w(OVERVIEW_ENGINE_BUTTON_WIDTH)
                                             .danger()
                                             .icon(IconName::Stop)
-                                            .icon_only()
                                             .tooltip(stop_label)
                                             .aria_label(stop_label)
                                             .clicked()
@@ -365,9 +368,9 @@ impl UiApp {
                                 }
                                 let restart_label = tr(lang, "重启引擎", "Restart engine");
                                 if ui
-                                    .button(restart_label)
+                                    .button("")
+                                    .w(OVERVIEW_ENGINE_BUTTON_WIDTH)
                                     .icon(IconName::RotateCcw)
-                                    .icon_only()
                                     .tooltip(restart_label)
                                     .aria_label(restart_label)
                                     .loading(engine_busy == Some(EngineBusy::Restart))
