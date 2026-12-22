@@ -21,8 +21,8 @@ use crate::design::{
     about_qr_text_width, action_row_end, appearance_material_columns, appearance_preview_card,
     button_group, danger_button_theme, disabled_button_theme, excerpt, group_surface,
     group_surface_with, info_tip, meta_pair, notice, notice_auto, notice_with_detail,
-    page_header_with, section_header, settings_switch_columns, status_text,
-    ABOUT_QR_GAP, ABOUT_QR_SIZE, SUMMARY_MAX_CHARS,
+    page_header_with, section_header, settings_switch_columns, status_text, ABOUT_QR_GAP,
+    ABOUT_QR_SIZE, SUMMARY_MAX_CHARS,
 };
 use crate::dwm::WindowMaterial;
 use crate::pages::{alert_error, field_label, loading_row};
