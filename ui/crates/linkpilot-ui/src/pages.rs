@@ -14,14 +14,15 @@ use serde_json::{json, Value};
 use crate::design::{
     action_row, danger_button_theme, disabled_button_theme, empty_state, group_surface,
     group_surface_with, info_tip, meta_pair, notice_with_detail, overview_adapter_slider_width,
-    overview_columns, overview_side_columns, overview_stat_columns, page_header_with, stat_tile,
-    status_text, tag, tone_color, OVERVIEW_COLUMN_GAP, OVERVIEW_HERO_GAP, OVERVIEW_HERO_PADDING,
-    OVERVIEW_SPEED_VALUE_SIZE,
+    overview_columns, page_header_with, stat_strip_divider, stat_tile, status_text, tone_color,
+    OVERVIEW_HERO_GAP, OVERVIEW_HERO_PADDING, OVERVIEW_SPEED_VALUE_SIZE,
 };
 pub(crate) use crate::design::{alert_error, field_label, loading_row};
 use crate::models::*;
 use crate::util::*;
-use crate::{ConnectionSort, ConnectionSortKey, DraftRoutingRule, LoadKind, OpTag, UiApp};
+use crate::{
+    ConnectionSort, ConnectionSortKey, DraftRoutingRule, EngineBusy, LoadKind, OpTag, UiApp,
+};
 
 pub(crate) const PAGE_SIZE_CONNECTIONS: usize = 25;
 pub(crate) const PAGE_SIZE_BLOCKED: usize = 20;
@@ -1063,7 +1064,7 @@ impl UiApp {
             .unwrap_or_else(|| "round-robin".into());
         let speed = overview_speed_display(lang, self.engine.as_ref());
 
-        // Hero surface: engine summary, actions, live speed and quick metrics.
+        // Hero surface: engine summary, actions and live speed.
         group_surface_with(
             ui,
             |style| style.p(OVERVIEW_HERO_PADDING).gap(OVERVIEW_HERO_GAP),
@@ -1108,6 +1109,10 @@ impl UiApp {
                                 });
                             }
                         });
+                        let engine_busy = self.engine_busy;
+                        let busy = engine_busy.is_some();
+                        let restart_available =
+                            matches!(phase.as_str(), "running" | "degraded") && !busy;
                         let mut start_mode = if mode == "proxy" {
                             "proxy".to_string()
                         } else {
@@ -1128,34 +1133,61 @@ impl UiApp {
                                 ];
                                 let _ = ui.select(&mut start_mode, &options).w(160);
                             });
+                            let start_label = tr(lang, "启动引擎", "Start engine");
                             if ui
-                                .button(tr(lang, "启动引擎", "Start engine"))
+                                .button(start_label)
                                 .primary()
                                 .icon(IconName::Play)
+                                .icon_only()
+                                .tooltip(start_label)
+                                .aria_label(start_label)
+                                .loading(engine_busy == Some(EngineBusy::Start))
+                                .disabled(busy)
                                 .clicked()
                             {
                                 self.start_op(OpTag::EngineStart {
                                     mode: Some(start_mode.clone()),
                                 });
                             }
-                            let stop_clicked = if phase != "running" {
+                            let stop_label = tr(lang, "停止引擎", "Stop engine");
+                            let stop_clicked = if phase != "running" || busy {
                                 ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                                    ui.button(tr(lang, "停止引擎", "Stop engine"))
+                                    ui.button(stop_label)
                                         .primary()
                                         .icon(IconName::Stop)
+                                        .icon_only()
+                                        .tooltip(stop_label)
+                                        .aria_label(stop_label)
+                                        .loading(engine_busy == Some(EngineBusy::Stop))
                                         .disabled(true)
                                         .clicked()
                                 })
                             } else {
                                 ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
-                                    ui.button(tr(lang, "停止引擎", "Stop engine"))
+                                    ui.button(stop_label)
                                         .danger()
                                         .icon(IconName::Stop)
+                                        .icon_only()
+                                        .tooltip(stop_label)
+                                        .aria_label(stop_label)
                                         .clicked()
                                 })
                             };
                             if stop_clicked {
                                 ui.open_dialog("confirm-engine-stop");
+                            }
+                            let restart_label = tr(lang, "重启引擎", "Restart engine");
+                            if ui
+                                .button(restart_label)
+                                .icon(IconName::RotateCcw)
+                                .icon_only()
+                                .tooltip(restart_label)
+                                .aria_label(restart_label)
+                                .loading(engine_busy == Some(EngineBusy::Restart))
+                                .disabled(!restart_available)
+                                .clicked()
+                            {
+                                self.start_op(OpTag::EngineRestart);
                             }
                         });
                     });
@@ -1244,77 +1276,73 @@ impl UiApp {
                 {
                     self.start_op(OpTag::EngineStop);
                 }
-                ui.separator();
-                let stat_columns = overview_stat_columns(ui.available_width());
-                ui.grid_cols(stat_columns).w_fill().gap(10).children(|ui| {
-                    let connections = if self.connections_ui.has_snapshot {
-                        Some(self.connections_ui.snapshot.connections.len())
-                    } else {
-                        None
-                    };
-                    let blocked = self.blocked.as_ref().map(|b| b.entries.len());
-                    let selected = self
-                        .adapters
-                        .iter()
-                        .filter(|adapter| adapter.selected)
-                        .count();
-                    stat_tile(
-                        ui,
-                        tr(lang, "引擎阶段", "Engine phase"),
-                        phase_label.clone(),
-                        phase_tone,
-                        None,
-                    );
-                    stat_tile(
-                        ui,
-                        tr(lang, "运行模式", "Run mode"),
-                        if mode == "tun" {
-                            "TUN".into()
-                        } else {
-                            "Proxy".into()
-                        },
-                        Tone::Accent,
-                        None,
-                    );
-                    stat_tile(
-                        ui,
-                        tr(lang, "已选网卡", "Selected adapters"),
-                        format!("{selected}/{}", self.adapters.len()),
-                        if selected > 0 {
-                            Tone::Success
-                        } else {
-                            Tone::Neutral
-                        },
-                        None,
-                    );
-                    stat_tile(
-                        ui,
-                        tr(lang, "拦截域名", "Blocked domains"),
-                        blocked.map(|n| n.to_string()).unwrap_or_else(|| "—".into()),
-                        Tone::Neutral,
-                        None,
-                    );
-                    stat_tile(
-                        ui,
-                        tr(lang, "连接", "Connections"),
-                        connections
-                            .map(|n| n.to_string())
-                            .unwrap_or_else(|| "—".into()),
-                        Tone::Neutral,
-                        None,
-                    );
-                });
             },
         );
 
+        // Full-width quick metrics card: five compact items in one horizontal
+        // row, separated by subtle vertical hairlines.
+        let connections = if self.connections_ui.has_snapshot {
+            Some(self.connections_ui.snapshot.connections.len())
+        } else {
+            None
+        };
+        let blocked = self.blocked.as_ref().map(|b| b.entries.len());
+        let selected = self
+            .adapters
+            .iter()
+            .filter(|adapter| adapter.selected)
+            .count();
+        let stat_items = [
+            (
+                tr(lang, "引擎阶段", "Engine phase"),
+                phase_label.clone(),
+                phase_tone,
+            ),
+            (
+                tr(lang, "运行模式", "Run mode"),
+                if mode == "tun" {
+                    "TUN".to_string()
+                } else {
+                    "Proxy".to_string()
+                },
+                Tone::Accent,
+            ),
+            (
+                tr(lang, "已选网卡", "Selected adapters"),
+                format!("{selected}/{}", self.adapters.len()),
+                if selected > 0 {
+                    Tone::Success
+                } else {
+                    Tone::Neutral
+                },
+            ),
+            (
+                tr(lang, "拦截域名", "Blocked domains"),
+                blocked.map(|n| n.to_string()).unwrap_or_else(|| "—".into()),
+                Tone::Neutral,
+            ),
+            (
+                tr(lang, "连接", "Connections"),
+                connections
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "—".into()),
+                Tone::Neutral,
+            ),
+        ];
+        group_surface(ui, |ui| {
+            ui.row().w_fill().gap(12).items_center().children(|ui| {
+                for (index, (label, value, tone)) in stat_items.into_iter().enumerate() {
+                    if index > 0 {
+                        stat_strip_divider(ui);
+                    }
+                    stat_tile(ui, label, value, tone);
+                }
+            });
+        });
+
         let columns = overview_columns(ui.available_width());
         let adapter_slider_width = overview_adapter_slider_width(columns);
-        let side_columns = overview_side_columns(columns);
-        ui.column()
-            .w_fill()
-            .gap(OVERVIEW_COLUMN_GAP)
-            .children(|ui| {
-                group_surface(ui, |ui| {
+        group_surface(ui, |ui| {
             let mut strategy_index = STRATEGIES
                 .iter()
                 .position(|(id, _, _)| *id == strategy)
@@ -1442,11 +1470,7 @@ impl UiApp {
                                             .layout_priority(1.0);
                                     }
                                     if !adapter.operational {
-                                        status_text(
-                                            ui,
-                                            Tone::Warning,
-                                            tr(lang, "未连接", "down"),
-                                        );
+                                        status_text(ui, Tone::Warning, tr(lang, "未连接", "down"));
                                     }
                                     ui.text(adapter.description.clone())
                                         .text_sm()
@@ -1515,168 +1539,7 @@ impl UiApp {
                     }
                 });
             }
-                });
-
-                ui.grid_cols(side_columns)
-                    .w_fill()
-                    .gap(OVERVIEW_COLUMN_GAP)
-                    .items_stretch()
-                    .children(|ui| {
-                        group_surface_with(ui, |style| style.h_fill(), |ui| {
-                            let close_to_tray = self
-                                .settings
-                                .as_ref()
-                                .map(|snapshot| snapshot.settings.close_to_tray)
-                                .unwrap_or(false);
-                            ui.row()
-                                .w_fill()
-                                .items_center()
-                                .justify_between()
-                                .gap(8)
-                                .flex_wrap()
-                                .children(|ui| {
-                                    ui.heading(tr(
-                                        lang,
-                                        "托盘与关闭行为",
-                                        "Tray & close behavior",
-                                    ));
-                                    ui.row()
-                                        .items_center()
-                                        .gap(8)
-                                        .flex_wrap()
-                                        .children(|ui| {
-                                            status_text(
-                                                ui,
-                                                if self.tray.is_some() {
-                                                    Tone::Success
-                                                } else if self.tray_error.is_some() {
-                                                    Tone::Danger
-                                                } else {
-                                                    Tone::Neutral
-                                                },
-                                                if self.tray.is_some() {
-                                                    tr(lang, "原生托盘已启用", "Native tray active")
-                                                } else if self.tray_error.is_some() {
-                                                    tr(lang, "托盘不可用", "Tray unavailable")
-                                                } else {
-                                                    tr(lang, "托盘初始化中", "Tray initializing")
-                                                },
-                                            );
-                                            if close_to_tray && self.tray.is_some() {
-                                                tag(
-                                                    ui,
-                                                    tr(lang, "关闭到托盘", "Close to tray"),
-                                                    Tone::Accent,
-                                                );
-                                            }
-                                        });
-                                });
-                    if let Some(error) = &self.tray_error {
-                        notice_with_detail(
-                            ui,
-                            lang,
-                            Tone::Warning,
-                            Some(tr(lang, "托盘错误", "Tray error")),
-                            tr(lang, "展开详情查看原因。", "Open Details for the cause."),
-                            error,
-                        );
-                    }
-                    if let Some(tray) = &self.tray_status {
-                        let (_, tray_phase_label) =
-                            overview_engine_phase_display(lang, &tray.phase);
-                        ui.column().w_fill().gap(4).children(|ui| {
-                            kv_compact(
-                                ui,
-                                tr(lang, "托盘阶段", "Tray phase"),
-                                tray_phase_label,
-                            );
-                            kv_compact(ui, tr(lang, "托盘模式", "Tray mode"), tray.mode.clone());
-                        });
-                    } else if let Some(error) = &self.tray_status_err {
-                        notice_with_detail(
-                            ui,
-                            lang,
-                            Tone::Warning,
-                            Some(tr(lang, "托盘状态错误", "Tray status error")),
-                            tr(lang, "展开详情查看原因。", "Open Details for the cause."),
-                            error,
-                        );
-                    }
-                    ui.collapsible(tr(lang, "托盘行为说明", "Tray behavior")).children(|ui| {
-                        ui.text(tr(
-                            lang,
-                            "CPUI 主窗口无边框；托盘使用系统原生命令菜单（显示/启动/停止/退出），不模拟圆角弹出面板。",
-                            "The CPUI window is borderless; the tray uses a native system command menu (show/start/stop/quit) instead of a simulated rounded popup.",
-                        ))
-                        .text_sm()
-                        .muted();
-                    });
-                });
-
-                group_surface_with(ui, |style| style.h_fill(), |ui| {
-                    ui.row()
-                        .w_fill()
-                        .items_center()
-                        .justify_between()
-                        .gap(8)
-                        .flex_wrap()
-                        .children(|ui| {
-                            ui.heading(tr(lang, "运行环境", "Runtime"));
-                            ui.row()
-                                .items_center()
-                                .gap(8)
-                                .flex_wrap()
-                                .children(|ui| {
-                                    if ui.button(tr(lang, "Ping", "Ping")).clicked() {
-                                        self.start_load(LoadKind::Ping);
-                                    }
-                                    if let Some(ms) = self.latencies.get(&LoadKind::Ping) {
-                                        let t = ui.theme();
-                                        ui.text(format!("{ms} ms"))
-                                            .text_sm()
-                                            .font_medium()
-                                            .text_color(t.success);
-                                    }
-                                    ui.text(format!("{} RPC", self.request_count))
-                                        .text_sm()
-                                        .muted();
-                                });
-                        });
-                    if let Some(handshake) = &self.handshake {
-                        ui.column().w_fill().gap(4).children(|ui| {
-                            kv_compact(
-                                ui,
-                                tr(lang, "后端版本", "Backend"),
-                                handshake.backend_version.clone(),
-                            );
-                            kv_compact(
-                                ui,
-                                tr(lang, "协议版本", "Protocol"),
-                                handshake.protocol_version,
-                            );
-                            kv_compact(
-                                ui,
-                                tr(lang, "Go 版本", "Go"),
-                                handshake.go_version.clone(),
-                            );
-                            kv_compact(
-                                ui,
-                                tr(lang, "平台", "Platform"),
-                                format!("{} / {}", handshake.os, handshake.arch),
-                            );
-                            kv_compact(
-                                ui,
-                                tr(lang, "配置路径", "Config path"),
-                                truncate_chars(&handshake.config_path, 36),
-                            );
-                            kv_compact(ui, tr(lang, "PID", "PID"), handshake.pid);
-                        });
-                    } else {
-                        loading_row(ui, lang);
-                    }
-                });
-                    });
-            });
+        });
     }
 
     fn page_blocked(&mut self, ui: &mut Ui<'_>) {
@@ -2159,9 +2022,22 @@ mod tests {
         assert!(overview.contains("tr(lang, \"启动模式\", \"Start mode\")"));
         assert!(overview.contains("ui.select(&mut start_mode, &options).w(160)"));
         assert!(overview.contains("OpTag::EngineStart"));
+        assert!(overview.contains("OpTag::EngineRestart"));
         assert!(overview.contains("ui.open_dialog(\"confirm-engine-stop\")"));
         assert!(overview.contains("alert_dialog("));
         assert!(overview.contains("self.start_op(OpTag::EngineStop);"));
+        // Engine controls are compact icon-only buttons with accessible labels.
+        assert_eq!(overview.matches(".icon_only()").count(), 4);
+        for label in ["start_label", "stop_label", "restart_label"] {
+            assert!(overview.contains(&format!(".tooltip({label})")));
+            assert!(overview.contains(&format!(".aria_label({label})")));
+        }
+        assert!(overview.contains("tr(lang, \"重启引擎\", \"Restart engine\")"));
+        assert!(overview.contains("matches!(phase.as_str(), \"running\" | \"degraded\")"));
+        assert!(overview.contains("self.engine_busy"));
+        assert!(overview.contains("EngineBusy::Start"));
+        assert!(overview.contains("EngineBusy::Stop"));
+        assert!(overview.contains("EngineBusy::Restart"));
         // Scheduling strategy, weighted toggle and adapter rows.
         assert!(overview.contains("tr(lang, \"负载均衡策略\", \"Scheduling strategy\")"));
         assert!(overview.contains("ui.select(&mut strategy_index, &strategy_options).w(200)"));
@@ -2173,18 +2049,120 @@ mod tests {
         assert!(overview.contains("OpTag::AdapterRefresh"));
         assert!(overview.contains("OpTag::EngineSaveScheduling"));
         assert!(overview.contains("OpTag::AdapterSaveSelection"));
-        // Tray and runtime details remain present and collapsible.
-        assert!(overview.contains("ui.collapsible(tr(lang, \"托盘行为说明\", \"Tray behavior\"))"));
-        assert!(overview.contains("tag("));
-        assert!(overview.contains("tr(lang, \"关闭到托盘\", \"Close to tray\")"));
-        assert!(overview.contains("self.start_load(LoadKind::Ping)"));
-        assert!(overview.contains("truncate_chars(&handshake.config_path, 36)"));
-        // Hero quick stats keep localized labels and safe placeholders.
+        // Tray/close-behavior and runtime Overview cards are removed entirely.
+        for removed in [
+            "托盘与关闭行为",
+            "Tray & close behavior",
+            "运行环境",
+            "\"Runtime\"",
+            "托盘行为说明",
+            "Tray behavior",
+            "\"Tray phase\"",
+            "\"Close to tray\"",
+            "LoadKind::Ping",
+            "truncate_chars(&handshake.config_path",
+            "tag(",
+        ] {
+            assert!(
+                !overview.contains(removed),
+                "removed Overview card token: {removed}"
+            );
+        }
+        // The scheduling card follows directly after the quick stats card with
+        // no leftover wrapper/grid gap.
+        let stats = overview
+            .find("// Full-width quick metrics card")
+            .expect("quick stats card");
+        let scheduling = overview
+            .find("\"调度与网卡\", \"Scheduling & adapters\"")
+            .expect("scheduling card");
+        assert!(stats < scheduling);
+        assert!(!overview.contains("side_columns"));
+        // Quick stats card keeps localized labels and safe placeholders.
         assert!(overview.contains("tr(lang, \"引擎阶段\", \"Engine phase\")"));
         assert!(overview.contains("tr(lang, \"运行模式\", \"Run mode\")"));
         assert!(overview.contains("tr(lang, \"已选网卡\", \"Selected adapters\")"));
         assert!(overview.contains("tr(lang, \"拦截域名\", \"Blocked domains\")"));
         assert!(overview.contains("tr(lang, \"连接\", \"Connections\")"));
+    }
+
+    #[test]
+    fn overview_quick_stats_live_in_separate_horizontal_divided_card() {
+        let src = include_str!("pages.rs");
+        let overview = src
+            .split("fn page_overview(")
+            .nth(1)
+            .expect("page_overview exists")
+            .split("fn page_blocked(")
+            .next()
+            .expect("page_blocked follows page_overview");
+        let hero = overview
+            .split("// Hero surface")
+            .nth(1)
+            .expect("hero surface exists")
+            .split("// Full-width quick metrics card")
+            .next()
+            .expect("stats card comment follows hero");
+        let stats_card = overview
+            .split("// Full-width quick metrics card")
+            .nth(1)
+            .expect("stats card exists")
+            .split("let columns = overview_columns(ui.available_width());")
+            .next()
+            .expect("stats card precedes overview columns");
+        // The engine hero no longer duplicates any quick metric tile or divider.
+        assert!(!hero.contains("stat_tile("));
+        assert!(!hero.contains("stat_strip_divider("));
+        assert!(!hero.contains("stat_items"));
+        for label in [
+            "tr(lang, \"引擎阶段\", \"Engine phase\")",
+            "tr(lang, \"运行模式\", \"Run mode\")",
+            "tr(lang, \"已选网卡\", \"Selected adapters\")",
+            "tr(lang, \"拦截域名\", \"Blocked domains\")",
+            "tr(lang, \"连接\", \"Connections\")",
+        ] {
+            assert!(!hero.contains(label), "hero must not duplicate {label}");
+            assert!(stats_card.contains(label), "stats card must show {label}");
+        }
+        // The five items live in their own full-width grouped surface, laid out
+        // in one horizontal row with a vertical hairline between adjacent items.
+        assert!(stats_card.contains("group_surface(ui, |ui| {"));
+        assert!(stats_card.contains("ui.row()"));
+        assert!(stats_card.contains(".w_fill()"));
+        assert!(stats_card.contains(".gap(12)"));
+        assert!(stats_card.contains(".items_center()"));
+        assert!(!stats_card.contains("ui.grid"));
+        assert!(!stats_card.contains(".flex_wrap()"));
+        let items_loop = stats_card
+            .split_once("group_surface(ui, |ui| {")
+            .expect("stats surface")
+            .1;
+        assert!(items_loop
+            .contains("for (index, (label, value, tone)) in stat_items.into_iter().enumerate()"));
+        let divider = items_loop.find("if index > 0 {").expect("divider guard");
+        let divider_call = items_loop
+            .find("stat_strip_divider(ui);")
+            .expect("divider call");
+        let tile_call = items_loop
+            .find("stat_tile(ui, label, value, tone);")
+            .expect("tile call");
+        assert!(divider < divider_call && divider_call < tile_call);
+        assert_eq!(items_loop.matches("stat_strip_divider(ui);").count(), 1);
+        assert_eq!(
+            items_loop
+                .matches("stat_tile(ui, label, value, tone);")
+                .count(),
+            1
+        );
+        // Functional values keep the live phase label, run mode, selected
+        // adapter ratio, blocked count and connection count placeholders.
+        assert!(stats_card.contains("phase_label.clone()"));
+        assert!(stats_card.contains("if mode == \"tun\" {\n                    \"TUN\".to_string()\n                } else {\n                    \"Proxy\".to_string()\n                }"));
+        assert!(stats_card.contains("format!(\"{selected}/{}\", self.adapters.len())"));
+        assert!(
+            stats_card.contains("blocked.map(|n| n.to_string()).unwrap_or_else(|| \"—\".into())")
+        );
+        assert!(stats_card.contains("connections\n                    .map(|n| n.to_string())\n                    .unwrap_or_else(|| \"—\".into())"));
     }
 
     #[test]
@@ -2330,7 +2308,11 @@ mod tests {
         let stop = start_mode
             .find("tr(lang, \"停止引擎\", \"Stop engine\")")
             .expect("stop engine button");
+        let restart = start_mode
+            .find("tr(lang, \"重启引擎\", \"Restart engine\")")
+            .expect("restart engine button");
         assert!(label_start < label && label < select && select < start && start < stop);
+        assert!(stop < restart);
     }
 
     #[test]

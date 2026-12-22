@@ -788,6 +788,10 @@ impl BackendClient {
         self.phase1("engine.stop", json!({}), Some(Duration::from_secs(30)))
     }
 
+    pub fn engine_restart(&self) -> Result<EngineSnapshot, IpcError> {
+        self.phase1("engine.restart", json!({}), Some(Duration::from_secs(115)))
+    }
+
     pub fn engine_connections(&self) -> Result<Value, IpcError> {
         self.phase1_ok(
             "engine.connections",

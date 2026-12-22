@@ -394,17 +394,6 @@ pub fn kv(ui: &mut Ui<'_>, label: &str, value: impl std::fmt::Display) {
     });
 }
 
-/// Compact key/value row for half-width split panels, leaving more room for
-/// the value while keeping labels aligned.
-pub fn kv_compact(ui: &mut Ui<'_>, label: &str, value: impl std::fmt::Display) {
-    ui.row().w_fill().gap(8).items_start().children(|ui| {
-        ui.text(label)
-            .muted()
-            .w(crate::design::KV_COMPACT_LABEL_WIDTH);
-        ui.text(value).w_fill().selectable();
-    });
-}
-
 pub fn kv_mono(ui: &mut Ui<'_>, label: &str, value: impl std::fmt::Display) {
     ui.row().w_fill().gap(12).items_start().children(|ui| {
         ui.text(label).muted().w(crate::design::KV_LABEL_WIDTH);
