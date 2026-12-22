@@ -2,7 +2,7 @@
 
 use super::connections::*;
 use super::connections_stats::*;
-use crate::util::Lang;
+use crate::util::{format_duration_ms, Lang};
 use linkpilot_ipc::{TrafficClosedConnection, TrafficRankItem};
 
 #[test]
@@ -187,10 +187,10 @@ fn traffic_rank_labels_and_tooltips_cover_known_and_unknown_values() {
 
 #[test]
 fn closed_connection_labels_handle_destinations_clients_and_timing() {
-    assert_eq!(traffic_duration_label(0), "0:00");
-    assert_eq!(traffic_duration_label(61_000), "1:01");
-    assert_eq!(traffic_duration_label(3_661_000), "1:01:01");
-    assert_eq!(traffic_duration_label(-5), "0:00");
+    assert_eq!(format_duration_ms(0), "0:00");
+    assert_eq!(format_duration_ms(61_000), "1:01");
+    assert_eq!(format_duration_ms(3_661_000), "1:01:01");
+    assert_eq!(format_duration_ms(-5), "0:00");
 
     let mut connection = TrafficClosedConnection {
         process: "curl.exe".into(),

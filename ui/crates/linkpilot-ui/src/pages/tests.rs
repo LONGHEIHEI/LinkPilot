@@ -677,16 +677,19 @@ fn overview_wires_speed_strip_into_engine_card() {
         .split("impl UiApp")
         .next()
         .expect("impl follows speed strip");
-    let metric = src
-        .split("fn overview_speed_metric(")
+    let design = crate::test_sources::design_source();
+    let metric = design
+        .split("pub(crate) fn metric_cell(")
         .nth(1)
-        .expect("speed metric exists")
-        .split("fn overview_speed_strip(")
+        .expect("shared metric cell exists")
+        .split("\n}\n")
         .next()
-        .expect("speed strip follows speed metric");
+        .expect("metric cell body terminates");
     assert!(strip.contains("overview_speed_colors(&t, speed.available)"));
     assert!(strip.contains("tr(lang, \"下行\", \"Down\")"));
     assert!(strip.contains("tr(lang, \"上行\", \"Up\")"));
+    assert_eq!(strip.matches("metric_cell(").count(), 2);
+    assert!(!strip.contains("overview_speed_metric"));
     assert!(!strip.contains("status_text"));
     assert!(!src.contains("实时速率"));
     assert!(!src.contains("Live speed"));

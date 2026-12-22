@@ -743,7 +743,7 @@ fn dns_page_shows_takeover_summary_and_test_resolution() {
         "&self.adapters",
         "dns_takeover_labels(lang, summary.state)",
         "In TUN mode the engine transparently hijacks DNS queries and never modifies NIC DNS settings.",
-        "dns_summary_cell(",
+        "summary_cell(",
         "Test DNS resolution",
         "example.com",
         "DnsAction::DnsTestResolve",

@@ -30,10 +30,6 @@ enum DnsAction {
     ClearRecords,
 }
 
-fn dns_summary_cell(ui: &mut Ui<'_>, label: &str, value: &str, detail: &str) {
-    summary_cell(ui, label, value, detail);
-}
-
 fn dns_test_result_view(ui: &mut Ui<'_>, lang: Lang, result: &DNSTestResolveResult) {
     if !result.engine_running {
         notice(
@@ -132,15 +128,15 @@ fn dns_test_result_view(ui: &mut Ui<'_>, lang: Lang, result: &DNSTestResolveResu
         result.adapter.trim().to_string()
     };
     ui.grid_cols(2).w_fill().gap(8).children(|ui| {
-        dns_summary_cell(ui, tr(lang, "解析结果", "Resolved IPs"), &ips, &ips);
-        dns_summary_cell(
+        summary_cell(ui, tr(lang, "解析结果", "Resolved IPs"), &ips, &ips);
+        summary_cell(
             ui,
             tr(lang, "DNS 来源", "DNS source"),
             &source_value,
             &source_value,
         );
-        dns_summary_cell(ui, tr(lang, "解析策略", "Policy"), &policy, &policy);
-        dns_summary_cell(
+        summary_cell(ui, tr(lang, "解析策略", "Policy"), &policy, &policy);
+        summary_cell(
             ui,
             tr(lang, "出口网卡", "Egress adapter"),
             &adapter,
@@ -476,34 +472,34 @@ impl UiApp {
                 ),
             };
             ui.grid_cols(2).w_fill().gap(8).children(|ui| {
-                dns_summary_cell(
+                summary_cell(
                     ui,
                     tr(lang, "解析策略", "Resolution policy"),
                     &policy_text,
                     &policy_text,
                 );
-                dns_summary_cell(ui, tr(lang, "DNS 模式", "DNS mode"), &mode_text, &mode_text);
-                dns_summary_cell(
+                summary_cell(ui, tr(lang, "DNS 模式", "DNS mode"), &mode_text, &mode_text);
+                summary_cell(
                     ui,
                     tr(lang, "默认上游", "Default upstream"),
                     &default_label,
                     &default_detail,
                 );
-                dns_summary_cell(ui, tr(lang, "DoH 上游", "DoH upstream"), &doh, &doh);
-                dns_summary_cell(ui, tr(lang, "DoT 上游", "DoT upstream"), &dot, &dot);
-                dns_summary_cell(
+                summary_cell(ui, tr(lang, "DoH 上游", "DoH upstream"), &doh, &doh);
+                summary_cell(ui, tr(lang, "DoT 上游", "DoT upstream"), &dot, &dot);
+                summary_cell(
                     ui,
                     tr(lang, "域名规则", "Domain rules"),
                     &rule_count_text,
                     &rule_count_text,
                 );
-                dns_summary_cell(
+                summary_cell(
                     ui,
                     tr(lang, "DNS 出口模式", "DNS egress mode"),
                     &egress_text,
                     &egress_text,
                 );
-                dns_summary_cell(
+                summary_cell(
                     ui,
                     tr(lang, "DNS 出口网卡", "DNS egress adapter"),
                     &adapter_text,

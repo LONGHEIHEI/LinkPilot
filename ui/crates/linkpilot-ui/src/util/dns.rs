@@ -2,7 +2,7 @@
 
 use linkpilot_ipc::{AdapterView, AppSettings, DNSRecord, DNSTestResolveResult};
 
-use super::{format_local_time_ms, parse_rfc3339_seconds, tr, Lang};
+use super::{format_duration_seconds, format_local_time_ms, parse_rfc3339_seconds, tr, Lang};
 
 /// Connection traffic formatter mirroring the Wails Connections page:
 /// one decimal for KB/MB/GB, whole bytes below 1 KiB.
@@ -226,15 +226,7 @@ pub fn format_connection_duration(started_at: &str, now_ms: i64) -> String {
     let Some(started) = parse_rfc3339_seconds(started_at) else {
         return "—".into();
     };
-    let seconds = ((now_ms - started * 1000) / 1000).max(0);
-    let hours = seconds / 3600;
-    let minutes = (seconds % 3600) / 60;
-    let remaining = seconds % 60;
-    if hours > 0 {
-        format!("{hours}:{minutes:02}:{remaining:02}")
-    } else {
-        format!("{minutes}:{remaining:02}")
-    }
+    format_duration_seconds((now_ms - started * 1000) / 1000)
 }
 
 pub fn now_ms() -> i64 {

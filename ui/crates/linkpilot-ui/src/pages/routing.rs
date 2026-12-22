@@ -293,10 +293,6 @@ pub(crate) fn routing_short_type_label(lang: Lang, match_type: &str) -> &'static
     }
 }
 
-pub(crate) fn routing_outbound_label(lang: Lang, id: &str, outbounds: &[Outbound]) -> String {
-    routing_outbound_display(lang, id, outbounds)
-}
-
 /// Outbound names used by the Connections quick-rule dialog.
 pub(crate) fn quick_outbound_label(lang: Lang, id: &str, outbounds: &[Outbound]) -> String {
     match id {
@@ -308,19 +304,6 @@ pub(crate) fn quick_outbound_label(lang: Lang, id: &str, outbounds: &[Outbound])
         return outbound.label.clone();
     }
     id.strip_prefix("nic_").unwrap_or(id).to_string()
-}
-
-pub(crate) fn routing_order_display(lang: Lang, order: &str) -> String {
-    order
-        .split(',')
-        .map(|kind| match kind {
-            "ip" => "IP".to_string(),
-            "domain" => tr(lang, "域名", "Domain").to_string(),
-            "process" => tr(lang, "进程", "Process").to_string(),
-            other => other.to_string(),
-        })
-        .collect::<Vec<_>>()
-        .join(" → ")
 }
 
 /// Merges accepted batch preview items into the current draft rules.
