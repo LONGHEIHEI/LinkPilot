@@ -472,8 +472,8 @@ fn swatch(ui: &mut Ui<'_>, label: &str, color: Color, selected: bool) {
 /// Approximate appearance preview driven by the unsaved draft settings.
 /// Native DWM compositing and wallpaper blur are not reproduced. The preview
 /// is a single-layer strip of control, status and swatch samples directly on
-/// the group surface; there is no nested mock card, and long notes or token
-/// values live behind the info tooltip and collapsible details.
+/// the group surface; there is no nested mock card, and the long note lives
+/// behind the info tooltip.
 pub(crate) fn appearance_preview_card(
     ui: &mut Ui<'_>,
     lang: Lang,
@@ -486,17 +486,9 @@ pub(crate) fn appearance_preview_card(
         "近似预览：展示强调色、语义色、圆角与控件状态；DWM 材质合成与壁纸模糊仍以实际窗口为准。",
         "Approximate preview of accent, semantic tones, radii and control states; native DWM compositing and wallpaper blur still follow the real window.",
     );
-    let typography_sample = tr(
-        lang,
-        "界面字体 Aa · 正文与说明文字 · 等宽路径 C:\\LinkPilot",
-        "Interface Aa · body and caption text · mono path C:\\LinkPilot",
-    );
-    let radius_note = tr(lang, "圆角", "radius");
-    let spacing_note = tr(lang, "间距", "spacing");
-    let font_note = tr(lang, "字号", "font");
     let primary_label = tr(lang, "主操作", "Primary");
     let secondary_label = tr(lang, "次操作", "Secondary");
-    let details_label = tr(lang, "预览详情", "Preview details");
+    let preview_label = tr(lang, "外观预览", "Appearance preview");
     group_surface(ui, |ui| {
         ui.row()
             .w_fill()
@@ -504,7 +496,7 @@ pub(crate) fn appearance_preview_card(
             .gap(8)
             .flex_wrap()
             .children(|ui| {
-                ui.text(tr(lang, "外观预览", "Appearance preview"))
+                ui.text(preview_label)
                     .text_size(15.0)
                     .font_semibold()
                     .text_color(t.foreground);
@@ -520,7 +512,7 @@ pub(crate) fn appearance_preview_card(
                 .text_sm()
                 .mono()
                 .muted();
-                info_tip(ui, details_label, preview_note);
+                info_tip(ui, preview_label, preview_note);
             });
         // Single-layer strip: control samples sit directly on the group surface.
         ui.row()
@@ -567,24 +559,5 @@ pub(crate) fn appearance_preview_card(
                 swatch(ui, tr(lang, "表面", "Surface"), t.surface, false);
                 swatch(ui, tr(lang, "边框", "Border"), t.border_strong, false);
             });
-        ui.collapsible(details_label).children(|ui| {
-            ui.text(preview_note).text_sm().muted();
-            ui.text(typography_sample)
-                .text_sm()
-                .text_color(t.foreground);
-            ui.text(format!(
-                "{} {:.0} · {} {:.1} · {} {:.0} · #{:06X}",
-                radius_note,
-                t.radius,
-                spacing_note,
-                t.spacing,
-                font_note,
-                t.font_size,
-                visual.accent_rgb
-            ))
-            .text_sm()
-            .mono()
-            .muted();
-        });
     });
 }

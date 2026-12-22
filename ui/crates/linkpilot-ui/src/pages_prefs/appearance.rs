@@ -565,11 +565,6 @@ impl UiApp {
                         .alt(tr(lang, "本地壁纸预览", "Local wallpaper preview"))
                         .size(320, 180);
                 } else {
-                    let mime = background_mime(&preview_url);
-                    let stored = document
-                        .as_ref()
-                        .and_then(|doc| doc.background_file.clone())
-                        .unwrap_or_default();
                     ui.column()
                         .w(360.0)
                         .gap(4)
@@ -586,38 +581,6 @@ impl UiApp {
                                         "Only PNG/BMP preview inline; other formats are validated and saved by the backend.",
                                     ),
                                 );
-                            });
-                            ui.collapsible(tr(lang, "预览详情", "Preview details")).children(|ui| {
-                                ui.text(format!("{}: {}", tr(lang, "图片类型", "MIME"), mime))
-                                    .text_sm()
-                                    .muted();
-                                ui.text(format!(
-                                    "{}: {}",
-                                    tr(lang, "本地背景 URL", "Local background URL"),
-                                    if preview_url.is_empty() {
-                                        tr(lang, "（已保存的背景文件）", "(stored background file)")
-                                    } else {
-                                        "(data or stored reference)"
-                                    }
-                                ))
-                                .text_sm()
-                                .muted();
-                                if !stored.is_empty() {
-                                    ui.text(format!(
-                                        "{}: {}",
-                                        tr(lang, "已保存文件", "Stored file"),
-                                        truncate_chars(&stored, 40)
-                                    ))
-                                    .text_sm()
-                                    .muted();
-                                }
-                                ui.text(tr(
-                                    lang,
-                                    "PNG/BMP 在此处解码预览；JPEG/WebP 由后端校验并保存，但 CPU 渲染器暂不内置对应解码器。",
-                                    "PNG/BMP decode into a preview here; JPEG/WebP are validated and saved by the backend but the CPU renderer does not bundle those codecs yet.",
-                                ))
-                                .text_sm()
-                                .muted();
                             });
                         });
                 }

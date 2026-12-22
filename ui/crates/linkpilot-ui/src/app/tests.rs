@@ -740,6 +740,46 @@ fn engine_restart_op_clears_busy_and_reports_snapshot_or_error() {
 }
 
 #[test]
+fn scheduling_strategy_draft_survives_errors_and_clears_on_success_and_reset() {
+    let mut app = UiApp::new(None, None);
+    app.scheduling_strategy_draft = Some("weighted".into());
+    let scheduling_op = || OpTag::EngineSaveScheduling {
+        mode: "proxy".into(),
+        strategy: Some("weighted".into()),
+        adapters: Vec::new(),
+    };
+    app.handle_done(
+        scheduling_op(),
+        Err(IpcError::Protocol("save scheduling failed".into())),
+    );
+    assert_eq!(app.scheduling_strategy_draft.as_deref(), Some("weighted"));
+    app.handle_done(scheduling_op(), Ok(json!([])));
+    assert!(app.scheduling_strategy_draft.is_none());
+
+    app.scheduling_strategy_draft = Some("latency-first".into());
+    let adapter_op = || OpTag::AdapterSaveSelection {
+        mode: "proxy".into(),
+        weighted: false,
+        strategy: Some("latency-first".into()),
+        adapters: Vec::new(),
+    };
+    app.handle_done(
+        adapter_op(),
+        Err(IpcError::Protocol("save adapters failed".into())),
+    );
+    assert_eq!(
+        app.scheduling_strategy_draft.as_deref(),
+        Some("latency-first")
+    );
+    app.handle_done(adapter_op(), Ok(json!([])));
+    assert!(app.scheduling_strategy_draft.is_none());
+
+    app.scheduling_strategy_draft = Some("weighted".into());
+    app.reset_backend_state();
+    assert!(app.scheduling_strategy_draft.is_none());
+}
+
+#[test]
 fn overview_poll_state_coalesces_timers_and_ignores_stale_generations() {
     let mut state = OverviewPollState::default();
     let first = state.schedule().expect("first timer");

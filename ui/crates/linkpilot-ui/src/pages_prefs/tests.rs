@@ -3,7 +3,7 @@
 use super::appearance_validation::*;
 use super::*;
 use crate::util::*;
-use linkpilot_ipc::{AppSettings, DnsDomainRule};
+use linkpilot_ipc::{AdapterView, AppSettings, DnsDomainRule};
 use serde_json::json;
 
 fn valid_settings() -> AppSettings {
@@ -182,6 +182,60 @@ fn settings_validator_checks_dns_egress() {
     assert!(validate_settings_draft(&egress).is_ok());
     egress.dns_egress_mode = "bogus".into();
     assert!(validate_settings_draft(&egress).is_err());
+}
+
+#[test]
+fn dns_mode_and_adapter_options_keep_saved_values() {
+    assert_eq!(
+        select_options(&DNS_MODE_OPTIONS, Lang::Zh),
+        vec![
+            ("fakeip".to_string(), "FakeIP".to_string()),
+            ("redir-host".to_string(), "Redir-Host".to_string()),
+        ]
+    );
+    assert_eq!(
+        select_options(&DNS_MODE_OPTIONS, Lang::En)[1],
+        ("redir-host".to_string(), "Redir-Host".to_string())
+    );
+
+    let adapters = vec![
+        AdapterView {
+            id: "Ethernet".into(),
+            name: "Ethernet".into(),
+            address: "10.0.0.143".into(),
+            ..Default::default()
+        },
+        AdapterView {
+            id: "WLAN".into(),
+            description: "Wireless".into(),
+            ..Default::default()
+        },
+        AdapterView {
+            id: "Ethernet".into(),
+            name: "Duplicate".into(),
+            address: "10.0.0.2".into(),
+            ..Default::default()
+        },
+    ];
+    let zh = dns_adapter_options(&adapters, "Ethernet", Lang::Zh);
+    assert_eq!(
+        zh,
+        vec![
+            ("".to_string(), "不指定".to_string()),
+            ("Ethernet".to_string(), "Ethernet (10.0.0.143)".to_string()),
+            ("WLAN".to_string(), "WLAN (Wireless)".to_string()),
+        ]
+    );
+    let en = dns_adapter_options(&adapters, "nic_legacy", Lang::En);
+    assert_eq!(en[0], ("".to_string(), "Not specified".to_string()));
+    assert_eq!(
+        en.last().unwrap(),
+        &(
+            "nic_legacy".to_string(),
+            "nic_legacy (not in adapter list)".to_string()
+        )
+    );
+    assert_eq!(dns_adapter_options(&adapters, "  ", Lang::En).len(), 3);
 }
 
 #[test]
@@ -614,6 +668,8 @@ fn dns_controls_live_on_dns_page_not_settings() {
         "Redir-Host",
         "Resolution policy",
         "DNS egress mode",
+        "DNS egress adapter",
+        ".select(&mut dns_adapter_selection, &adapter_options)",
         "Domain-specific DNS",
         "dns_domain_rules",
         "normalize_dns_domain_rules",
@@ -635,6 +691,69 @@ fn dns_controls_live_on_dns_page_not_settings() {
     ] {
         assert!(dns.contains(marker), "DNS page is missing {marker}");
     }
+
+    let header_end = dns
+        .find("let Some(snapshot) = self.settings.clone()")
+        .expect("DNS page snapshot guard");
+    let header = &dns[..header_end];
+    let clear_cache_button = ".button(tr(lang, \"清除 DNS 缓存\", \"Clear DNS cache\"))";
+    assert!(
+        header.contains("button_group(ui, |ui| {"),
+        "DNS header actions should stay in one compact button group"
+    );
+    assert!(
+        header.contains(".button(tr(lang, \"保存设置\", \"Save settings\"))")
+            && header.contains(clear_cache_button),
+        "Clear DNS cache should share the DNS header row with Save"
+    );
+    let cache_start = dns
+        .find("section_header(ui, tr(lang, \"缓存管理\", \"Cache management\"));")
+        .expect("Cache management section");
+    let records_start = dns
+        .find("section_header(ui, tr(lang, \"解析记录\", \"DNS resolution history\"));")
+        .expect("DNS resolution history section");
+    let cache_section = &dns[cache_start..records_start];
+    assert!(
+        !cache_section.contains(clear_cache_button),
+        "Cache management section should not keep the moved clear-cache button"
+    );
+    assert!(
+        !dns.contains("placeholder(\"nic_ethernet\")"),
+        "DNS egress adapter should use the adapter selector, not free-text id input"
+    );
+}
+
+#[test]
+fn appearance_page_keeps_preview_wallpaper_and_theme_without_preview_details() {
+    let src = crate::test_sources::pages_prefs_source();
+    let appearance_start = src.find("pub(crate) fn page_appearance").unwrap();
+    let appearance = &src[appearance_start..];
+    for marker in [
+        "appearance_preview_card(ui, lang, &draft_visual, preview_dark);",
+        "导入壁纸",
+        "Import wallpaper",
+        "清除壁纸",
+        "Clear wallpaper",
+        "壁纸预览占位",
+        "Wallpaper preview placeholder",
+        "壁纸详情",
+        "Wallpaper details",
+        "材质与壁纸诊断详情",
+        "Material & wallpaper diagnostics",
+        "高级 JSON",
+        "Advanced JSON",
+    ] {
+        assert!(
+            appearance.contains(marker),
+            "Appearance page lost preview/wallpaper/theme marker {marker}"
+        );
+    }
+    assert!(!appearance.contains("预览详情"));
+    assert!(!appearance.contains("Preview details"));
+    assert!(
+        !appearance.contains("PNG/BMP decode into a preview here"),
+        "Preview-details-only copy should be removed"
+    );
 }
 
 #[test]
@@ -719,6 +838,8 @@ fn prefs_pages_keep_main_titles_without_descriptive_copy() {
         "Recent domains, resolved IPs and the DNS source that answered",
         "保存后生效。",
         "Applies after saving.",
+        "预览详情",
+        "Preview details",
         "多网卡聚合与分流桌面客户端",
         "Multi-adapter aggregation and routing desktop client",
         "点击“检查更新”获取最新版本。",

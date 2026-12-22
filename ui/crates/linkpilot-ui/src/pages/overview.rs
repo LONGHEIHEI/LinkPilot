@@ -22,6 +22,27 @@ pub(crate) fn overview_engine_raw_phase<'a>(
         .unwrap_or("")
 }
 
+/// Resolves the Overview scheduling strategy from an optional local draft,
+/// falling back to the persisted value and finally to round-robin when either
+/// value is not one of the backend-supported strategies.
+pub(crate) fn overview_strategy_selection<'a>(saved: &'a str, draft: Option<&'a str>) -> &'a str {
+    let known = |value: &str| STRATEGIES.iter().any(|(id, _, _)| *id == value);
+    draft.filter(|value| known(value)).unwrap_or_else(|| {
+        if known(saved) {
+            saved
+        } else {
+            STRATEGIES[0].0
+        }
+    })
+}
+
+pub(crate) fn overview_strategy_index(strategy: &str) -> usize {
+    STRATEGIES
+        .iter()
+        .position(|(id, _, _)| *id == strategy)
+        .unwrap_or(0)
+}
+
 /// Maps an Overview engine phase to its display tone and label. Internal or
 /// missing phases become a localized unavailable state instead of exposing the
 /// raw backend token; genuine phases keep their existing wording and tones.
@@ -509,16 +530,15 @@ impl UiApp {
         let columns = overview_columns(ui.available_width());
         let adapter_slider_width = overview_adapter_slider_width(columns);
         group_surface(ui, |ui| {
-            let mut strategy_index = STRATEGIES
-                .iter()
-                .position(|(id, _, _)| *id == strategy)
-                .unwrap_or(0);
+            let mut selected_strategy =
+                overview_strategy_selection(&strategy, self.scheduling_strategy_draft.as_deref())
+                    .to_string();
+            let mut strategy_index = overview_strategy_index(&selected_strategy);
             let strategy_options: Vec<(usize, &str)> = STRATEGIES
                 .iter()
                 .enumerate()
                 .map(|(index, (_, zh, en))| (index, tr(lang, zh, en)))
                 .collect();
-            let weighted = strategy == "weighted";
             // Header row: title on the left, policy selector and refresh on the right.
             ui.row()
                 .w_fill()
@@ -549,13 +569,21 @@ impl UiApp {
                                     ui,
                                     tr(lang, "负载均衡策略", "Scheduling strategy"),
                                 );
-                                ui.select(&mut strategy_index, &strategy_options)
+                                if ui
+                                    .select(&mut strategy_index, &strategy_options)
                                     .w(200)
                                     .tooltip(tr(
                                         lang,
                                         "选择调度策略；加权策略按当前活跃网卡的权重分配流量。",
                                         "Choose the scheduling strategy; weighted distributes traffic by the weights of active adapters.",
-                                    ));
+                                    ))
+                                    .changed()
+                                {
+                                    selected_strategy =
+                                        STRATEGIES[strategy_index].0.to_string();
+                                    self.scheduling_strategy_draft =
+                                        Some(selected_strategy.clone());
+                                }
                             });
                             if ui
                                 .button(tr(lang, "刷新网卡", "Refresh adapters"))
@@ -568,6 +596,7 @@ impl UiApp {
                         });
                 });
             ui.separator();
+            let weighted = selected_strategy == "weighted";
             if self.adapters.is_empty() {
                 if let Some(error) = self.adapters_err.clone() {
                     alert_error(ui, lang, "网卡列表读取失败", "Adapter list failed", &error);
@@ -672,7 +701,7 @@ impl UiApp {
                         .icon(IconName::Save)
                         .clicked()
                     {
-                        let strategy_id = STRATEGIES[strategy_index].0.to_string();
+                        let strategy_id = selected_strategy.clone();
                         let mut mode_value = mode.clone();
                         if mode_value != "proxy" && mode_value != "tun" {
                             mode_value = "tun".into();
@@ -688,7 +717,7 @@ impl UiApp {
                         .button(tr(lang, "保存网卡选择", "Save adapter selection"))
                         .clicked()
                     {
-                        let strategy_id = STRATEGIES[strategy_index].0.to_string();
+                        let strategy_id = selected_strategy.clone();
                         let weighted_flag = strategy_id == "weighted";
                         let mut mode_value = mode.clone();
                         if mode_value != "proxy" && mode_value != "tun" {

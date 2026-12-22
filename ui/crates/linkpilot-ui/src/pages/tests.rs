@@ -172,6 +172,25 @@ fn overview_speed_display_uses_unavailable_fallback_without_fake_zeros() {
 }
 
 #[test]
+fn overview_strategy_selection_prefers_valid_draft_and_falls_back() {
+    assert_eq!(
+        overview_strategy_selection("round-robin", None),
+        "round-robin"
+    );
+    assert_eq!(
+        overview_strategy_selection("round-robin", Some("weighted")),
+        "weighted"
+    );
+    assert_eq!(
+        overview_strategy_selection("round-robin", Some("bogus")),
+        "round-robin"
+    );
+    assert_eq!(overview_strategy_selection("bogus", None), "round-robin");
+    assert_eq!(overview_strategy_index("latency-first"), 3);
+    assert_eq!(overview_strategy_index("bogus"), 0);
+}
+
+#[test]
 fn overview_wires_preserved_controls_and_actions() {
     let src = crate::test_sources::pages_source();
     let overview = src
@@ -211,8 +230,18 @@ fn overview_wires_preserved_controls_and_actions() {
     assert!(overview.contains("tr(lang, \"负载均衡策略\", \"Scheduling strategy\")"));
     let overview_normalized = overview.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(overview_normalized
-        .contains("ui.select(&mut strategy_index, &strategy_options) .w(200) .tooltip(tr("));
-    assert!(overview.contains("let weighted = strategy == \"weighted\";"));
+        .contains(".select(&mut strategy_index, &strategy_options) .w(200) .tooltip(tr("));
+    assert!(overview.contains(".changed()"));
+    assert!(overview_normalized
+        .contains("self.scheduling_strategy_draft = Some(selected_strategy.clone());"));
+    assert!(overview.contains("let weighted = selected_strategy == \"weighted\";"));
+    assert_eq!(
+        overview
+            .matches("let strategy_id = selected_strategy.clone();")
+            .count(),
+        2
+    );
+    assert_eq!(overview.matches("strategy: Some(strategy_id),").count(), 2);
     assert!(overview.contains("ui.checkbox(&mut selected, \"\")"));
     assert!(overview.contains(".slider(&mut weight, 1..=100)"));
     assert!(overview.contains(".w(adapter_slider_width)"));
@@ -361,7 +390,8 @@ fn overview_scheduling_header_aligns_policy_and_refresh_on_right() {
     // header row's right-aligned control group; the weighted explanation
     // lives in the selector tooltip instead of a separate visible hint.
     assert!(header.contains("tr(lang, \"负载均衡策略\", \"Scheduling strategy\")"));
-    assert!(header.contains("ui.select(&mut strategy_index, &strategy_options)"));
+    assert!(header.contains(".select(&mut strategy_index, &strategy_options)"));
+    assert!(header.contains(".changed()"));
     assert!(header.contains(".tooltip(tr("));
     assert!(header.contains("加权策略按当前活跃网卡的权重分配流量。"));
     assert!(header.contains("weighted distributes traffic by the weights of active adapters."));
@@ -373,7 +403,7 @@ fn overview_scheduling_header_aligns_policy_and_refresh_on_right() {
     let heading = header.find("调度与网卡").expect("heading");
     let policy = header.find("负载均衡策略").expect("policy label");
     let select = header
-        .find("ui.select(&mut strategy_index, &strategy_options)")
+        .find(".select(&mut strategy_index, &strategy_options)")
         .expect("strategy select");
     let refresh = header.find("刷新网卡").expect("refresh button");
     assert!(heading < policy && policy < select && select < refresh);
