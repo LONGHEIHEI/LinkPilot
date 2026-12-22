@@ -10,7 +10,7 @@
   <Identity
     Name="io.linkpilot.desktop"
     Publisher="CN=LinkPilot"
-    Version="0.1.1.65535"
+    Version="0.1.2.65535"
     ProcessorArchitecture="x64" />
 
   <Properties>
