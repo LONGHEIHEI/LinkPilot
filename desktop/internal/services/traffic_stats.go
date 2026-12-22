@@ -316,27 +316,24 @@ func (s *EngineService) updateTrafficDay(telemetry telemetryResult, now time.Tim
 	if state.cache == nil {
 		state.cache = make(map[uint64]trafficEnrichment)
 	}
+	resetDay := func(todayDown, todayUp int64) {
+		state.day = day
+		state.lastDown, state.lastUp = down, up
+		state.todayDown, state.todayUp = todayDown, todayUp
+	}
 	switch {
 	case !telemetry.StartedAt.IsZero() && !state.engineStartedAt.IsZero() &&
 		!telemetry.StartedAt.Equal(state.engineStartedAt):
 		state.engineStartedAt = telemetry.StartedAt
-		state.day = day
-		state.lastDown, state.lastUp = down, up
-		state.todayDown, state.todayUp = down, up
 		state.cache = make(map[uint64]trafficEnrichment)
+		resetDay(down, up)
 	case !telemetry.StartedAt.IsZero() && state.engineStartedAt.IsZero():
 		state.engineStartedAt = telemetry.StartedAt
-		state.day = day
-		state.lastDown, state.lastUp = down, up
-		state.todayDown, state.todayUp = down, up
+		resetDay(down, up)
 	case state.day == "":
-		state.day = day
-		state.lastDown, state.lastUp = down, up
-		state.todayDown, state.todayUp = down, up
+		resetDay(down, up)
 	case state.day != day:
-		state.day = day
-		state.lastDown, state.lastUp = down, up
-		state.todayDown, state.todayUp = 0, 0
+		resetDay(0, 0)
 	default:
 		if down >= state.lastDown {
 			state.todayDown += down - state.lastDown
