@@ -510,6 +510,7 @@ jobs:
       - name: Verify GitHub Release assets are byte-identical
         shell: bash
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
           INSTALLER_NAME: ${{ steps.stage_release.outputs.installer_name }}
         run: |
@@ -517,24 +518,24 @@ jobs:
           mkdir -p artifacts/verify-github
           verify_download() {
             local label="$1"
-            local url="$2"
+            local name="$2"
             local expected="$3"
             local destination="$4"
             for attempt in $(seq 1 12); do
-              if curl --fail --silent --show-error --location --output "${destination}" "${url}" &&
+              rm -f "${destination}"
+              if gh release download "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" \
+                   --pattern "${name}" --dir artifacts/verify-github --clobber &&
                  cmp --silent "${expected}" "${destination}"; then
                 echo "${label} matches the published CPUI build."
                 return 0
               fi
-              rm -f "${destination}"
               sleep 5
             done
             echo "${label} did not become available or was not byte-identical."
             return 1
           }
           for name in "${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "cpui-package-manifest.json" "SHA256SUMS.txt"; do
-            verify_download "GitHub ${name}" \
-              "https://github.com/LONGHEIHEI/LinkPilot/releases/download/${RELEASE_TAG}/${name}" \
+            verify_download "GitHub ${name}" "${name}" \
               "artifacts/${name}" "artifacts/verify-github/${name}"
           done
           sha256sum "artifacts/${INSTALLER_NAME}" "artifacts/verify-github/${INSTALLER_NAME}"
@@ -630,6 +631,7 @@ jobs:
         if: steps.capabilities.outputs.cnb == 'true' && steps.capabilities.outputs.manifest_signing == 'true'
         shell: bash
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CPUI_CHANNEL: ${{ steps.version.outputs.cpui_channel }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
@@ -652,12 +654,29 @@ jobs:
             echo "${label} did not match the published CPUI update channel."
             return 1
           }
-          fetch_exact "GitHub CPUI latest.json" \
-            "https://raw.githubusercontent.com/LONGHEIHEI/LinkPilot/${CPUI_CHANNEL}/latest.json" \
-            artifacts/latest.json channel-verify/github-latest.json
-          fetch_exact "GitHub CPUI latest.json.sig" \
-            "https://raw.githubusercontent.com/LONGHEIHEI/LinkPilot/${CPUI_CHANNEL}/latest.json.sig" \
-            artifacts/latest.json.sig channel-verify/github-latest.json.sig
+          fetch_github_exact() {
+            local label="$1"
+            local path="$2"
+            local expected="$3"
+            local destination="$4"
+            for attempt in $(seq 1 12); do
+              if gh api -H "Accept: application/vnd.github.raw" \
+                   "repos/${GITHUB_REPOSITORY}/contents/${path}?ref=${CPUI_CHANNEL}" \
+                   > "${destination}" &&
+                 cmp --silent "${expected}" "${destination}"; then
+                echo "${label} is byte-identical."
+                return 0
+              fi
+              rm -f "${destination}"
+              sleep 5
+            done
+            echo "${label} did not match the published CPUI update channel."
+            return 1
+          }
+          fetch_github_exact "GitHub CPUI latest.json" \
+            "latest.json" artifacts/latest.json channel-verify/github-latest.json
+          fetch_github_exact "GitHub CPUI latest.json.sig" \
+            "latest.json.sig" artifacts/latest.json.sig channel-verify/github-latest.json.sig
           fetch_exact "CNB CPUI latest.json" \
             "https://cnb.cool/LONGHEIHEI/LinkPilot/-/git/raw/${CPUI_CHANNEL}/latest.json" \
             artifacts/latest.json channel-verify/cnb-latest.json

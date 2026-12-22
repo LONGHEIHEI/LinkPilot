@@ -5,6 +5,7 @@
 - 前置报告：[`docs/cpui-phase2.md`](cpui-phase2.md)、[`docs/cpui-phase1.md`](cpui-phase1.md)、[`docs/cpui-phase0.md`](cpui-phase0.md)
 - 日期：2026-12-20
 - 当前状态补充（NSIS 3.11 GitHub 镜像）：`.github/workflows/cpui-release.yml` 现在固定使用 GitHub 托管的 `tauri-apps/binary-releases` NSIS 3.11 便携 zip（2,361,546 bytes，SHA-256 `C7D27F780DDB6CFFB4730138CD1591E841F4B7EDB155856901CDF5F214394FA1`），因为 SourceForge 会对 CI 数据中心客户端返回 HTML/挑战页而非 zip；下文第 2 节及验证表中的 SourceForge NSIS 3.10 下载与本地编译结果均为 2026-12-20 Phase 2b 历史记录。
+- 当前状态补充（私有仓库认证校验）：release 校验步骤下载 GitHub Release 资产及可选 GitHub 更新渠道 `latest.json`/`.sig` 时改用带 `GITHUB_TOKEN` 的认证 `gh`/GitHub API，因为仓库为私有，匿名下载会返回 404；CNB 校验与 Ed25519 验证逻辑不变。
 
 ## 摘要
 
