@@ -70,6 +70,7 @@ impl UiApp {
             engine: None,
             engine_err: None,
             engine_unavailable: false,
+            scheduling_strategy_draft: None,
             adapters: Vec::new(),
             adapters_err: None,
             connections_ui: ConnectionsUi::default(),
@@ -185,6 +186,7 @@ impl UiApp {
         self.engine = None;
         self.engine_err = None;
         self.engine_unavailable = false;
+        self.scheduling_strategy_draft = None;
         self.adapters.clear();
         self.adapters_err = None;
         self.connections_ui = ConnectionsUi::default();
@@ -341,6 +343,7 @@ impl UiApp {
             }
             Page::Dns => {
                 self.start_load(LoadKind::Settings);
+                self.start_load(LoadKind::Adapters);
                 self.dns_records_on_page_enter();
             }
             Page::Diagnostics => {

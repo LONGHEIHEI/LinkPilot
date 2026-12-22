@@ -83,6 +83,7 @@ impl UiApp {
                 Ok(adapters) => {
                     self.adapters = adapters;
                     self.adapters_err = None;
+                    self.scheduling_strategy_draft = None;
                     self.ok_toast("调度设置已保存", "Scheduling settings saved");
                     self.start_load(LoadKind::Engine);
                     self.start_load(LoadKind::Settings);
@@ -102,6 +103,7 @@ impl UiApp {
                 Ok(adapters) => {
                     self.adapters = adapters;
                     self.adapters_err = None;
+                    self.scheduling_strategy_draft = None;
                     self.ok_toast("网卡选择已保存", "Adapter selection saved");
                     self.start_load(LoadKind::Settings);
                 }

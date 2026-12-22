@@ -645,7 +645,7 @@ fn qr_constants_keep_contrast() {
 }
 
 #[test]
-fn appearance_preview_is_single_layer_with_collapsed_details() {
+fn appearance_preview_is_single_layer_without_preview_details() {
     let src = crate::test_sources::design_source();
     let preview = src
         .split(concat!("fn ", "appearance_preview_card"))
@@ -654,7 +654,9 @@ fn appearance_preview_is_single_layer_with_collapsed_details() {
         .split("#[cfg(test)]")
         .next()
         .expect("tests follow preview");
-    assert!(preview.contains(concat!("ui.", "collapsible(")));
+    assert!(!preview.contains(concat!("ui.", "collapsible(")));
+    assert!(!preview.contains(concat!("预览", "详情")));
+    assert!(!preview.contains(concat!("Preview ", "details")));
     assert!(preview.contains(concat!("info_", "tip(")));
     assert!(preview.contains(concat!("swatch(", "ui")));
     assert!(

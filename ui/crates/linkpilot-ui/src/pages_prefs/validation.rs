@@ -2,7 +2,7 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use linkpilot_ipc::{AppSettings, DnsDomainRule};
+use linkpilot_ipc::{AdapterView, AppSettings, DnsDomainRule};
 
 use crate::util::*;
 
@@ -44,11 +44,7 @@ pub(super) const DNS_EGRESS_OPTIONS: [(&str, &str, &str); 3] = [
 ];
 pub(super) const DNS_MODE_OPTIONS: [(&str, &str, &str); 2] = [
     ("fakeip", "FakeIP", "FakeIP"),
-    (
-        "redir-host",
-        "Redir-Host（真实 IP）",
-        "Redir-Host (real IP)",
-    ),
+    ("redir-host", "Redir-Host", "Redir-Host"),
 ];
 
 pub(super) fn select_options(
@@ -59,6 +55,55 @@ pub(super) fn select_options(
         .iter()
         .map(|(value, zh, en)| ((*value).to_string(), tr(lang, zh, en).to_string()))
         .collect()
+}
+
+/// Adapter choices for the DNS egress selector. Empty value means no explicit
+/// adapter, loaded adapters are labeled with their name and address, and an
+/// existing saved value missing from the current list stays selectable.
+pub(super) fn dns_adapter_options(
+    adapters: &[AdapterView],
+    current: &str,
+    lang: Lang,
+) -> Vec<(String, String)> {
+    let mut options = vec![(
+        "".to_string(),
+        tr(lang, "不指定", "Not specified").to_string(),
+    )];
+    for adapter in adapters {
+        let id = adapter.id.trim();
+        if id.is_empty() || options.iter().any(|(value, _)| value == id) {
+            continue;
+        }
+        let name = adapter.name.trim();
+        let primary = if name.is_empty() { id } else { name };
+        let address = adapter.address.trim();
+        let description = adapter.description.trim();
+        let detail = if !address.is_empty() {
+            address
+        } else if !description.is_empty() {
+            description
+        } else {
+            ""
+        };
+        let label = if detail.is_empty() {
+            primary.to_string()
+        } else {
+            format!("{} ({})", primary, detail)
+        };
+        options.push((id.to_string(), label));
+    }
+    let current = current.trim();
+    if !current.is_empty() && !options.iter().any(|(value, _)| value == current) {
+        options.push((
+            current.to_string(),
+            format!(
+                "{} ({})",
+                current,
+                tr(lang, "未在网卡列表中", "not in adapter list")
+            ),
+        ));
+    }
+    options
 }
 
 fn allowed_or_err(value: &str, allowed: &[&str], label: &str) -> Result<(), String> {

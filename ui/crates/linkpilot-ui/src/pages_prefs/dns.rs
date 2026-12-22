@@ -13,10 +13,10 @@ use crate::util::*;
 use crate::{LoadKind, OpTag, UiApp};
 
 use super::validation::{
-    domain_rule_error_label, format_dns_cache_clear_result, normalize_dns_domain_pattern,
-    normalize_dns_domain_rules, parse_dns_domain_rule_server, select_options, ALLOWED_DNS_MODES,
-    ALLOWED_DNS_POLICIES, ALLOWED_EGRESS_MODES, DNS_EGRESS_OPTIONS, DNS_MODE_OPTIONS,
-    DNS_POLICY_OPTIONS,
+    dns_adapter_options, domain_rule_error_label, format_dns_cache_clear_result,
+    normalize_dns_domain_pattern, normalize_dns_domain_rules, parse_dns_domain_rule_server,
+    select_options, ALLOWED_DNS_MODES, ALLOWED_DNS_POLICIES, ALLOWED_EGRESS_MODES,
+    DNS_EGRESS_OPTIONS, DNS_MODE_OPTIONS, DNS_POLICY_OPTIONS,
 };
 
 enum DnsAction {
@@ -126,41 +126,59 @@ impl UiApp {
             .as_ref()
             .map(|snapshot| self.settings_texts_dirty(snapshot))
             .unwrap_or(false);
+        let cache_busy = self.dns_cache_busy;
         let mut header_actions: Vec<DnsAction> = Vec::new();
         page_header_with(ui, lang, page, |ui| {
-            if ui
-                .button(tr(lang, "保存设置", "Save settings"))
-                .primary()
-                .icon(IconName::Save)
-                .clicked()
-            {
-                header_actions.push(DnsAction::Save);
-            }
-            if ui
-                .button(tr(lang, "重新加载", "Reload"))
-                .ghost()
-                .icon(IconName::Refresh)
-                .clicked()
-            {
-                header_actions.push(DnsAction::Reload);
-            }
-            let discard_clicked = if header_dirty {
-                ui.button(tr(lang, "放弃更改", "Discard changes"))
-                    .ghost()
-                    .icon(IconName::RotateCcw)
+            button_group(ui, |ui| {
+                if ui
+                    .button(tr(lang, "保存设置", "Save settings"))
+                    .primary()
+                    .icon(IconName::Save)
                     .clicked()
-            } else {
-                ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                {
+                    header_actions.push(DnsAction::Save);
+                }
+                if ui
+                    .button(tr(lang, "重新加载", "Reload"))
+                    .ghost()
+                    .icon(IconName::Refresh)
+                    .clicked()
+                {
+                    header_actions.push(DnsAction::Reload);
+                }
+                let discard_clicked = if header_dirty {
                     ui.button(tr(lang, "放弃更改", "Discard changes"))
                         .ghost()
                         .icon(IconName::RotateCcw)
-                        .disabled(true)
                         .clicked()
-                })
-            };
-            if discard_clicked {
-                ui.open_dialog("confirm-settings-discard");
-            }
+                } else {
+                    ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                        ui.button(tr(lang, "放弃更改", "Discard changes"))
+                            .ghost()
+                            .icon(IconName::RotateCcw)
+                            .disabled(true)
+                            .clicked()
+                    })
+                };
+                if discard_clicked {
+                    ui.open_dialog("confirm-settings-discard");
+                }
+                let clear_cache_clicked = if cache_busy {
+                    ui.button(tr(lang, "清除 DNS 缓存", "Clear DNS cache"))
+                        .ghost()
+                        .icon(IconName::Refresh)
+                        .loading(true)
+                        .clicked()
+                } else {
+                    ui.button(tr(lang, "清除 DNS 缓存", "Clear DNS cache"))
+                        .ghost()
+                        .icon(IconName::Refresh)
+                        .clicked()
+                };
+                if clear_cache_clicked {
+                    header_actions.push(DnsAction::ClearDnsCache);
+                }
+            });
         });
         let Some(snapshot) = self.settings.clone() else {
             if let Some(error) = self.settings_err.clone() {
@@ -201,6 +219,8 @@ impl UiApp {
         let mut doh_servers_text = self.doh_servers_text.clone();
         let mut dot_servers_text = self.dot_servers_text.clone();
         let mut dns_adapter_id_text = self.dns_adapter_id_text.clone();
+        let mut dns_adapter_selection = dns_adapter_id_text.trim().to_string();
+        let adapters = self.adapters.clone();
         let mut domain_rule_domain = self.dns_domain_rule_domain.clone();
         let mut domain_rule_server = self.dns_domain_rule_server.clone();
         let mut domain_rule_err = self.dns_domain_rule_err.clone();
@@ -221,7 +241,6 @@ impl UiApp {
         }
         let mut dns_server = draft.dns_server.clone();
         let mut domain_rules = draft.dns_domain_rules.clone();
-        let cache_busy = self.dns_cache_busy;
         let cache_result = self.dns_cache_result.clone();
         let cache_err = self.dns_cache_err.clone();
         let records_snapshot = self.dns_records_ui.snapshot.clone();
@@ -234,6 +253,7 @@ impl UiApp {
         let policy_options = select_options(&DNS_POLICY_OPTIONS, lang);
         let mode_options = select_options(&DNS_MODE_OPTIONS, lang);
         let egress_options = select_options(&DNS_EGRESS_OPTIONS, lang);
+        let adapter_options = dns_adapter_options(&adapters, &dns_adapter_selection, lang);
 
         section_header(ui, tr(lang, "解析与上游", "Resolution & upstreams"));
         group_surface(ui, |ui| {
@@ -350,17 +370,19 @@ impl UiApp {
                             .w_fill();
                     });
                     ui.column().gap(4).w(240.0).children(|ui| {
-                        field_label(ui, tr(lang, "DNS 出口网卡 ID", "DNS egress adapter id"));
-                        ui.text_input(&mut dns_adapter_id_text)
-                            .placeholder("nic_ethernet")
-                            .mono()
-                            .clearable()
+                        field_label(ui, tr(lang, "DNS 出口网卡", "DNS egress adapter"));
+                        if ui
+                            .select(&mut dns_adapter_selection, &adapter_options)
                             .tooltip(tr(
                                 lang,
-                                "指定网卡出口时需要填写网卡 ID。",
-                                "Adapter egress requires an adapter id.",
+                                "指定网卡出口时选择网卡；不指定时使用默认出口。",
+                                "Select an adapter for adapter egress; leave unset to use the default egress.",
                             ))
-                            .w_fill();
+                            .w_fill()
+                            .changed()
+                        {
+                            dns_adapter_id_text = dns_adapter_selection.clone();
+                        }
                     });
                 });
         });
@@ -507,22 +529,6 @@ impl UiApp {
                                 "Clears the Core in-memory DNS cache and persistent FakeIP/rule-set cache. While TUN runs, clearing is deferred until it stops or before the next start; it does not clear the Windows system DNS cache or other apps' caches.",
                             ),
                         );
-                        ui.spacer();
-                        let clicked = if cache_busy {
-                            ui.button(tr(lang, "清除 DNS 缓存", "Clear DNS cache"))
-                                .ghost()
-                                .icon(IconName::Refresh)
-                                .loading(true)
-                                .clicked()
-                        } else {
-                            ui.button(tr(lang, "清除 DNS 缓存", "Clear DNS cache"))
-                                .ghost()
-                                .icon(IconName::Refresh)
-                                .clicked()
-                        };
-                        if clicked {
-                            actions.push(DnsAction::ClearDnsCache);
-                        }
                     });
                 if let Some(error) = cache_err.clone() {
                     alert_error(

@@ -82,19 +82,6 @@ pub fn decode_png_data_url(url: &str) -> Result<Bitmap, String> {
     Bitmap::from_png(&bytes).map_err(|error| format!("PNG decode failed: {error:?}"))
 }
 
-/// Returns a human-readable MIME label for an appearance background source.
-pub fn background_mime(url: &str) -> String {
-    if let Some(rest) = url.strip_prefix("data:") {
-        if let Some((header, _)) = rest.split_once(',') {
-            return header.trim_end_matches(";base64").to_string();
-        }
-    }
-    if url.starts_with("/linkpilot/appearance/background") {
-        return "stored-background".into();
-    }
-    "unknown".into()
-}
-
 /// Runtime-generated 64x64 tray icon (blue rounded square with a white "H").
 pub fn tray_icon() -> Option<Bitmap> {
     const SIZE: usize = 64;
