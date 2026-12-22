@@ -345,7 +345,7 @@ impl UiApp {
                 }
                 if !has_snapshot && loading {
                     ui.row().w_fill().items_center().gap(8).p(8).children(|ui| {
-                        ui.spinner();
+                        loading_spinner(ui, self.animations_enabled());
                         ui.text(tr(lang, "正在读取 DNS 缓存…", "Loading DNS cache…"))
                             .text_sm()
                             .muted();
@@ -741,7 +741,7 @@ impl UiApp {
                     &error,
                 );
             } else {
-                loading_row(ui, lang);
+                loading_row(ui, lang, self.animations_enabled());
             }
             if ui
                 .button(tr(lang, "重新读取", "Retry"))
@@ -1633,7 +1633,7 @@ impl UiApp {
             }
             if !records_has_snapshot && records_loading {
                 ui.row().w_fill().items_center().gap(8).p(8).children(|ui| {
-                    ui.spinner();
+                    loading_spinner(ui, self.animations_enabled());
                     ui.text(tr(lang, "正在读取解析记录…", "Loading resolution history…"))
                         .text_sm()
                         .muted();

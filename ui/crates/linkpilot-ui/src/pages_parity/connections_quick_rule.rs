@@ -78,7 +78,7 @@ impl UiApp {
                 }
                 if quick.loading {
                     ui.row().items_center().gap(8).children(|ui| {
-                        ui.spinner();
+                        loading_spinner(ui, self.animations_enabled());
                         ui.text(tr(lang, "正在检查规则", "Checking rule"))
                             .text_sm()
                             .muted();

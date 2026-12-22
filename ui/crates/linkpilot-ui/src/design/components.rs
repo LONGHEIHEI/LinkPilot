@@ -444,9 +444,43 @@ pub(crate) fn alert_error(
     notice_with_detail(ui, lang, Tone::Danger, Some(title), summary, error);
 }
 
-pub(crate) fn loading_row(ui: &mut Ui<'_>, lang: Lang) {
-    ui.row().w_fill().gap(8).items_center().p(4).children(|ui| {
+pub(crate) fn loading_spinner(ui: &mut Ui<'_>, animate: bool) {
+    if animate {
         ui.spinner();
+    } else {
+        let color = ui.theme().muted_foreground;
+        static_loading_spinner(ui, color);
+    }
+}
+
+/// Static progress indicator matching the spinner's size and spokes. It draws
+/// without requesting a repaint, so background windows stay idle, while still
+/// exposing a ProgressIndicator role for assistive technology.
+pub(crate) fn static_loading_spinner(ui: &mut Ui<'_>, color: Color) {
+    let size = ui.theme().font_size + 2.0;
+    ui.canvas(size, size)
+        .pointer_events_none()
+        .aria_role(cpui::accesskit::Role::ProgressIndicator)
+        .paint(|p| {
+            let center = size / 2.0;
+            for index in 0..8 {
+                let angle = index as f32 / 8.0 * std::f32::consts::TAU;
+                let (sin, cos) = angle.sin_cos();
+                let at = |radius: f32| (center + radius * cos, center + radius * sin);
+                let alpha = 1.0 - index as f32 / 8.0 * 0.85;
+                p.line(
+                    at(size * 0.22),
+                    at(size * 0.45),
+                    size * 0.1,
+                    color.alpha(alpha),
+                );
+            }
+        });
+}
+
+pub(crate) fn loading_row(ui: &mut Ui<'_>, lang: Lang, animate: bool) {
+    ui.row().w_fill().gap(8).items_center().p(4).children(|ui| {
+        loading_spinner(ui, animate);
         ui.text(tr(lang, "正在加载…", "Loading…")).text_sm().muted();
     });
 }

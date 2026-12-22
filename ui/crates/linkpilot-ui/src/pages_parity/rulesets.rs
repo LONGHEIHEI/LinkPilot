@@ -170,7 +170,7 @@ impl UiApp {
 
         if loading {
             ui.row().w_fill().items_center().gap(8).p(8).children(|ui| {
-                ui.spinner();
+                loading_spinner(ui, self.animations_enabled());
                 ui.text(tr(lang, "正在读取规则集...", "Loading rule sets..."))
                     .text_sm()
                     .muted();
@@ -386,7 +386,7 @@ impl UiApp {
                                 });
                             if content_loading {
                                 ui.row().items_center().gap(8).children(|ui| {
-                                    ui.spinner();
+                                    loading_spinner(ui, self.animations_enabled());
                                     ui.text(tr(lang, "正在读取规则内容", "Loading rule contents"))
                                         .text_sm()
                                         .muted();

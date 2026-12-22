@@ -72,10 +72,10 @@ impl UiApp {
         if self.page != Page::Connections || !self.connections_ui.live || !self.connected() {
             return;
         }
-        self.start_timer(
-            format!("connections-poll|{generation}"),
-            Duration::from_millis(1500),
-        );
+        let Some(delay) = self.poll_delay(CONNECTIONS_POLL_INTERVAL) else {
+            return;
+        };
+        self.start_timer(format!("connections-poll|{generation}"), delay);
     }
 
     pub(crate) fn connections_on_page_enter(&mut self) {
@@ -130,10 +130,10 @@ impl UiApp {
         if self.page != Page::Dns || !self.connected() {
             return;
         }
-        self.start_timer(
-            format!("dns-records-poll|{generation}"),
-            Duration::from_millis(1500),
-        );
+        let Some(delay) = self.poll_delay(DNS_RECORDS_POLL_INTERVAL) else {
+            return;
+        };
+        self.start_timer(format!("dns-records-poll|{generation}"), delay);
     }
 
     pub(crate) fn dns_records_on_page_enter(&mut self) {

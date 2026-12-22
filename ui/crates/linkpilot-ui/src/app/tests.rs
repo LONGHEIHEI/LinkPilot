@@ -1403,3 +1403,195 @@ fn overview_poll_timer_key_routes_to_poll_handler() {
     );
     assert!(!app.inflight.contains(&LoadKind::Engine));
 }
+
+#[test]
+fn window_activity_scales_background_cadence_and_animation_policy() {
+    let base = Duration::from_millis(1500);
+    assert_eq!(CONNECTIONS_POLL_INTERVAL, base);
+    assert_eq!(DNS_RECORDS_POLL_INTERVAL, base);
+    assert_eq!(
+        OVERVIEW_SPEED_POLL_INTERVAL,
+        Duration::from_millis(1000),
+        "active Overview cadence stays 1 s"
+    );
+    assert_eq!(UNFOCUSED_POLL_MULTIPLIER, 4);
+
+    assert_eq!(WindowActivity::Active.poll_delay(base), Some(base));
+    assert_eq!(
+        WindowActivity::Unfocused.poll_delay(base),
+        Some(Duration::from_millis(6000))
+    );
+    assert_eq!(WindowActivity::Paused.poll_delay(base), None);
+    assert_eq!(
+        WindowActivity::Unfocused.poll_delay(OVERVIEW_SPEED_POLL_INTERVAL),
+        Some(Duration::from_millis(4000))
+    );
+
+    assert!(WindowActivity::Active.animations_enabled());
+    assert!(!WindowActivity::Unfocused.animations_enabled());
+    assert!(!WindowActivity::Paused.animations_enabled());
+    assert!(!WindowActivity::Active.defers_background_refresh());
+    assert!(WindowActivity::Unfocused.defers_background_refresh());
+    assert!(WindowActivity::Paused.defers_background_refresh());
+    assert!(!WindowActivity::Active.is_paused());
+    assert!(!WindowActivity::Unfocused.is_paused());
+    assert!(WindowActivity::Paused.is_paused());
+}
+
+#[test]
+fn window_observation_prioritizes_hidden_or_minimized() {
+    assert_eq!(
+        WindowObservation::default().activity(),
+        WindowActivity::Active
+    );
+    assert_eq!(
+        WindowObservation {
+            visible: true,
+            minimized: false,
+            focused: false,
+        }
+        .activity(),
+        WindowActivity::Unfocused
+    );
+    assert_eq!(
+        WindowObservation {
+            visible: false,
+            minimized: false,
+            focused: true,
+        }
+        .activity(),
+        WindowActivity::Paused
+    );
+    assert_eq!(
+        WindowObservation {
+            visible: true,
+            minimized: true,
+            focused: false,
+        }
+        .activity(),
+        WindowActivity::Paused
+    );
+}
+
+#[test]
+fn background_throttle_transitions_refresh_only_when_activity_returns() {
+    let mut throttle = BackgroundThrottle::default();
+    assert_eq!(throttle.activity(), WindowActivity::Active);
+
+    let unchanged = throttle.observe_focus(true);
+    assert!(!unchanged.changed());
+    assert!(!unchanged.needs_refresh());
+
+    let unfocused = throttle.observe_focus(false);
+    assert_eq!(unfocused.previous, WindowActivity::Active);
+    assert_eq!(unfocused.current, WindowActivity::Unfocused);
+    assert!(unfocused.changed());
+    assert!(
+        !unfocused.needs_refresh(),
+        "losing focus only slows polling"
+    );
+
+    let restored = throttle.observe_focus(true);
+    assert_eq!(restored.current, WindowActivity::Active);
+    assert!(restored.needs_refresh(), "regaining focus refreshes once");
+
+    let hidden = throttle.observe_window_state(false, false);
+    assert_eq!(hidden.current, WindowActivity::Paused);
+    assert!(!hidden.needs_refresh());
+
+    let unfocused_restore = throttle.observe_window_state(true, false);
+    assert_eq!(
+        unfocused_restore.current,
+        WindowActivity::Active,
+        "showing the window keeps its previously focused state"
+    );
+    assert!(unfocused_restore.needs_refresh());
+
+    let minimized = throttle.observe_window_state(true, true);
+    assert_eq!(minimized.current, WindowActivity::Paused);
+    let frame_restored = throttle.observe_frame(false);
+    assert_eq!(frame_restored.current, WindowActivity::Unfocused);
+    assert!(
+        frame_restored.needs_refresh(),
+        "leaving paused state refreshes even before focus returns"
+    );
+    let focused_again = throttle.observe_focus(true);
+    assert_eq!(focused_again.current, WindowActivity::Active);
+    assert!(
+        focused_again.needs_refresh(),
+        "regaining focus after a paused unfocused frame refreshes"
+    );
+}
+
+#[test]
+fn ui_throttle_defers_logs_and_forces_recovery_refresh() {
+    let mut app = UiApp::new(None, None);
+    app.page = Page::Overview;
+    app.last_loaded_page = Some(Page::Overview);
+
+    app.observe_window_frame(false);
+    assert_eq!(app.window_activity(), WindowActivity::Unfocused);
+    assert!(!app.animations_enabled());
+    assert_eq!(
+        app.poll_delay(CONNECTIONS_POLL_INTERVAL),
+        Some(Duration::from_millis(6000))
+    );
+
+    app.handle_event(EventNotification {
+        seq: 1,
+        topic: "logs.changed".into(),
+        emitted_at: "2026-12-22T01:02:03Z".into(),
+        data: json!({}),
+    });
+    assert!(app.logs_refresh_pending);
+    assert!(
+        !app.inflight.contains(&LoadKind::Logs),
+        "background log refresh is deferred, not dropped"
+    );
+
+    let connections_before_hide = app.connections_ui.poll_generation;
+    let dns_before_hide = app.dns_records_ui.poll_generation;
+    app.observe_window_state(false, false);
+    assert_eq!(app.window_activity(), WindowActivity::Paused);
+    assert_eq!(app.poll_delay(OVERVIEW_SPEED_POLL_INTERVAL), None);
+    assert!(app.logs_refresh_pending);
+    assert!(app.connections_ui.poll_generation > connections_before_hide);
+    assert!(app.dns_records_ui.poll_generation > dns_before_hide);
+
+    app.reset_backend_state();
+    assert_eq!(
+        app.window_activity(),
+        WindowActivity::Paused,
+        "backend reset does not discard window activity"
+    );
+    assert!(
+        !app.logs_refresh_pending,
+        "backend reset drops stale pending refreshes"
+    );
+    assert!(!app.connections_ui.stats.request_active);
+
+    app.last_loaded_page = Some(Page::Overview);
+    app.logs_refresh_pending = true;
+    let connections_before_restore = app.connections_ui.poll_generation;
+    let dns_before_restore = app.dns_records_ui.poll_generation;
+    app.observe_window_frame(true);
+    assert_eq!(app.window_activity(), WindowActivity::Active);
+    assert!(app.animations_enabled());
+    assert!(app.last_loaded_page.is_none(), "recovery reloads the page");
+    assert!(!app.overview_poll.is_scheduled());
+    assert!(app.connections_ui.poll_generation > connections_before_restore);
+    assert!(app.dns_records_ui.poll_generation > dns_before_restore);
+    assert!(
+        !app.logs_refresh_pending,
+        "pending background logs flush on recovery"
+    );
+
+    app.observe_window_state(false, false);
+    assert_eq!(app.window_activity(), WindowActivity::Paused);
+    app.observe_window_frame(false);
+    assert_eq!(
+        app.window_activity(),
+        WindowActivity::Unfocused,
+        "restored frames adopt current focus"
+    );
+}

@@ -29,6 +29,8 @@ impl UiApp {
             page,
             last_loaded_page: None,
             overview_poll: OverviewPollState::default(),
+            throttle: BackgroundThrottle::default(),
+            logs_refresh_pending: false,
             compact_nav: false,
             started: false,
             waker: None,
@@ -249,6 +251,7 @@ impl UiApp {
         self.update_downloaded_path = None;
         self.last_loaded_page = None;
         self.overview_poll.cancel();
+        self.logs_refresh_pending = false;
     }
 
     pub(crate) fn spawn_backend(&mut self, waker: Waker) {
@@ -410,20 +413,21 @@ impl UiApp {
             self.overview_poll.cancel();
             return;
         }
+        let Some(delay) = self.poll_delay(OVERVIEW_SPEED_POLL_INTERVAL) else {
+            self.overview_poll.cancel();
+            return;
+        };
         let Some(generation) = self.overview_poll.schedule() else {
             return;
         };
-        self.start_timer(
-            format!("overview-poll|{generation}"),
-            OVERVIEW_SPEED_POLL_INTERVAL,
-        );
+        self.start_timer(format!("overview-poll|{generation}"), delay);
     }
 
     pub(crate) fn overview_poll_tick(&mut self, generation: u64) -> bool {
         if !self.overview_poll.timer_fired(generation) {
             return false;
         }
-        if !self.overview_poll_active() {
+        if !self.overview_poll_active() || self.window_activity().is_paused() {
             self.overview_poll.cancel();
             return false;
         }

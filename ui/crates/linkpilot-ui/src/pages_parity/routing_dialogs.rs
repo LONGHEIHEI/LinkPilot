@@ -153,7 +153,7 @@ impl UiApp {
                 .muted();
                 if loading {
                     ui.row().items_center().gap(8).children(|ui| {
-                        ui.spinner();
+                        loading_spinner(ui, self.animations_enabled());
                         ui.text(tr(lang, "正在匹配...", "Matching..."))
                             .text_sm()
                             .muted();
@@ -237,7 +237,7 @@ impl UiApp {
                     .w_fill();
                 if loading {
                     ui.row().items_center().gap(8).children(|ui| {
-                        ui.spinner();
+                        loading_spinner(ui, self.animations_enabled());
                         ui.text(tr(lang, "正在读取进程...", "Loading processes..."))
                             .text_sm()
                             .muted();

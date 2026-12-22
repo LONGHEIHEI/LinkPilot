@@ -1005,7 +1005,7 @@ impl UiApp {
                 );
             }
             if loading {
-                loading_row(ui, lang);
+                loading_row(ui, lang, self.animations_enabled());
             } else {
                 empty_state(
                     ui,

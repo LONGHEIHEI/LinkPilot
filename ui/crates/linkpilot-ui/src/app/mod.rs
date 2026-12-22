@@ -18,6 +18,7 @@ mod rulesets;
 mod runtime;
 mod shell;
 mod state;
+mod throttle;
 mod tray;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -52,6 +53,7 @@ use crate::util::*;
 pub(crate) use backend::*;
 pub(crate) use config::*;
 pub(crate) use state::*;
+pub(crate) use throttle::*;
 
 #[cfg(test)]
 mod tests;

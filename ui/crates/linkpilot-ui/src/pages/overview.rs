@@ -311,6 +311,7 @@ fn overview_engine_icon_button(
     variant: ButtonVariant,
     loading: bool,
     disabled: bool,
+    animate: bool,
 ) -> bool {
     let theme = ui.theme();
     let foreground = match variant {
@@ -341,7 +342,11 @@ fn overview_engine_icon_button(
                 .text_color(foreground)
                 .children(|ui| {
                     if loading {
-                        ui.spinner();
+                        if animate {
+                            ui.spinner();
+                        } else {
+                            static_loading_spinner(ui, foreground);
+                        }
                     } else {
                         ui.icon(icon);
                     }
@@ -536,6 +541,7 @@ impl UiApp {
                                     ButtonVariant::Primary,
                                     engine_busy == Some(EngineBusy::Start),
                                     busy,
+                                    self.animations_enabled(),
                                 ) {
                                     self.start_op(OpTag::EngineStart {
                                         mode: Some(start_mode.to_string()),
@@ -551,6 +557,7 @@ impl UiApp {
                                             ButtonVariant::Primary,
                                             engine_busy == Some(EngineBusy::Stop),
                                             true,
+                                            self.animations_enabled(),
                                         )
                                     })
                                 } else {
@@ -562,6 +569,7 @@ impl UiApp {
                                             ButtonVariant::Danger,
                                             false,
                                             false,
+                                            self.animations_enabled(),
                                         )
                                     })
                                 };
@@ -576,6 +584,7 @@ impl UiApp {
                                     ButtonVariant::Secondary,
                                     engine_busy == Some(EngineBusy::Restart),
                                     !restart_available,
+                                    self.animations_enabled(),
                                 ) {
                                     self.start_op(OpTag::EngineRestart);
                                 }

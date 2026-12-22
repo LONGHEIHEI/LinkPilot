@@ -109,6 +109,9 @@ impl UiApp {
                 if generation != self.connections_ui.poll_generation {
                     return;
                 }
+                if self.window_activity().is_paused() {
+                    return;
+                }
                 if self.page == Page::Connections && self.connections_ui.live && self.connected() {
                     self.connections_reload_current(false);
                 }
@@ -119,6 +122,9 @@ impl UiApp {
                     return;
                 };
                 if generation != self.dns_records_ui.poll_generation {
+                    return;
+                }
+                if self.window_activity().is_paused() {
                     return;
                 }
                 if self.page == Page::Dns && self.connected() {
@@ -510,7 +516,7 @@ impl UiApp {
                     self.diagnostics_err = None;
                 }
             }
-            "logs.changed" => self.start_load(LoadKind::Logs),
+            "logs.changed" => self.request_logs_refresh(),
             "updater.progress" => {
                 if let Ok(progress) = serde_json::from_value::<UpdateProgress>(data) {
                     self.update_progress = Some(progress);

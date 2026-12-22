@@ -311,3 +311,14 @@
 | 规则/规则集溯源 | 复用 `routing.testMatch` 的已保存规则/规则集/例外/DNS carve-out/优先级语义；活动连接与关闭连接携带 `rule_attribution`（手动规则序号/说明、规则集名称/命中条目、默认出站）；无结构化归属的旧数据保留既有 `matched_rule`/`matched_by` 回退 | `desktop/internal/services/traffic_rules.go`、`routing_test_match.go`、`traffic_stats.go`、`connections.go`、`engine.go`；`linkpilot-ipc/src/types.rs` | Wired | Go 服务测试覆盖 carve-out/直连/排除/不可用规则集/默认出站/HTTP+SOCKS 连接/关闭历史/重新归属/按日重置/停止后保留今日；headless `engine.trafficStats` 断言 `rule_stats` |
 | 规则命中统计 UI | 统计视图新增“规则命中”表：每个启用手动规则、禁用规则、启用/禁用/不可用规则集和默认出站均列出，含会话/今日命中次数与上/下行/总流量，可按命中或流量排序；显式显示未命中/已禁用/不可用（及原因），名称与路由/规则集页一致；活动/关闭连接行显示归属 | `pages_parity/connections_stats.rs`、`connections_rows.rs`、`app/state.rs`、`models.rs`、`pages_parity/tests.rs` | Wired | Rust UI 标签/范围/状态/排序/归属回退单测与源码扫描；`cargo fmt`/`clippy`/UI 测试；真实 TUN 归属与长时间运行未实机验证 |
 | 安全边界 | 不执行真实 TUN/路由/网卡/DNS/系统代理/WFP/服务/RDP 操作；隔离代理 profile 仅用于只读/新功能最小验证 | 测试使用临时目录、mock、隔离 profile | Implemented（离线+隔离代理） | 真实 TUN 归因与 Hosts/TUN DNS 行为待本地桌面/隔离机人工验收 |
+
+## CPUI 后台刷新节流补充说明
+
+> 本节记录窗口在后台、未聚焦、最小化或隐藏时的 UI 刷新与动画节流。不修改上方历史矩阵状态；运行验证仅使用隔离代理 profile，不触碰真实主机网络。
+
+| 范围 | 变更 | 主要实现 | 当前状态 | 验收方式 |
+| --- | --- | --- | --- | --- |
+| 窗口活动状态与节流策略 | 单一状态机依据可见、最小化和焦点派生 Active / Unfocused / Paused；非 Active 禁用动画并延迟背景刷新；失去焦点只降低频率，恢复 Active 或离开 Paused 时要求一次刷新；无持久化新设置 | `app/throttle.rs`、`app/runtime.rs`、`app/controls.rs`、`app/shell.rs`、`test_sources.rs` | Wired | Rust 纯策略/状态转移/恢复刷新单测；隔离 profile 前后台最小运行确认 |
+| 轮询与事件刷新 | Active 保持原节奏（Overview 1 s、连接 1.5 s、DNS 解析记录 1.5 s）；Unfocused 均匀 4× 降频（4 s/6 s/6 s）；Paused 停止非必要定时轮询；`logs.changed` 等事件驱动后台刷新在节流期间暂存，恢复后立即补刷一次；后端重置不丢弃窗口活动状态 | `app/throttle.rs`、`app/runtime.rs`、`app/connections.rs`、`app/messages.rs`、`app/config.rs` | Wired | `window_activity_scales_background_cadence_and_animation_policy`、`window_observation_prioritizes_hidden_or_minimized`、`background_throttle_transitions_refresh_only_when_activity_returns`、`ui_throttle_defers_logs_and_forces_recovery_refresh` |
+| 动画与重绘 | 加载指示器动画门控：仅 Active 使用动画 spinner，其余使用静态 spinner 且保留 `ProgressIndicator` 可访问角色和 tooltip；外观/主题过渡动画时长归零并切换主题键避免后台无意义重绘；引擎、后端、代理与托盘功能不受影响 | `design/components.rs`、`app/controls.rs`、`pages/**`、`pages_parity/**`、`pages_prefs/**`、`pages_tools/**` | Wired | UI 单测与源码扫描；隔离运行确认后台 CPU/刷新降低、托盘与关闭到托盘语义不变 |
+| 安全与兼容 | 无新依赖，`ui/Cargo.lock` 未变；不修改引擎/系统网络行为；不执行真实 TUN/路由/网卡/DNS/系统代理/WFP/服务/RDP 操作 | `ui/Cargo.lock` 未变；隔离代理 profile | Implemented（离线+隔离代理） | `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings`、`cargo test -p linkpilot-ui --offline --locked`（150 项）；真实 TUN/多 DPI 未实机验证 |

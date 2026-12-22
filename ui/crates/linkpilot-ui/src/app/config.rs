@@ -182,6 +182,8 @@ pub(crate) struct UiApp {
     pub(crate) page: Page,
     pub(crate) last_loaded_page: Option<Page>,
     pub(crate) overview_poll: OverviewPollState,
+    pub(crate) throttle: BackgroundThrottle,
+    pub(crate) logs_refresh_pending: bool,
     pub(crate) compact_nav: bool,
 
     pub(crate) started: bool,

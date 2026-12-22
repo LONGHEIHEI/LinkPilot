@@ -73,7 +73,7 @@ same dirty-field and confirmation flow as Settings.
 
 - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets
   --offline --locked -- -D warnings`, and `cargo test -p linkpilot-ui --offline
-  --locked` pass (146 UI tests at the last full UI run).
+  --locked` pass (150 UI tests at the last full UI run).
 - Go targeted tests cover Hosts validation/normalization/precedence, cache
   snapshot/delete, history export JSON/CSV and headless RPC handlers/validation;
   IPC client/mock tests cover `dns.cacheEntries`, `dns.deleteCacheEntry` and
