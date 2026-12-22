@@ -131,9 +131,6 @@ impl UiApp {
                     .items_center()
                     .flex_wrap()
                     .children(|ui| {
-                        ui.text(tr(lang, "尚未加载网卡列表。", "Adapter list not loaded."))
-                            .text_sm()
-                            .muted();
                         if ui
                             .button(tr(lang, "刷新网卡", "Refresh adapters"))
                             .clicked()
@@ -1693,6 +1690,8 @@ mod tests {
             "The token is cleared on disable; enabling again rotates it and invalidates old connections.",
             "启用后令牌与连接配置显示在本页；停用会清除令牌、端口与待审批操作。",
             "The token and connection configuration appear here when enabled; disabling clears them along with pending approvals.",
+            "尚未加载网卡列表。",
+            "Adapter list not loaded.",
         ] {
             assert!(
                 !production.contains(removed),

@@ -1938,20 +1938,11 @@ impl UiApp {
                         tr(lang, "匹配顺序", "Match order"),
                         tr(
                             lang,
-                            "示例：example.com 匹配自身及子域名；*.example.com 或 .cn 仅匹配子域名；单标签按后缀处理。更具体的域名优先，同长度按添加顺序。上游仅支持 IP、tcp://、tls://、https://（IP 字面量）。修改后需重启 TUN 生效；解析策略为关闭或系统 DNS 时仅影响内部解析。",
-                            "Example: example.com matches itself and subdomains; *.example.com or .cn matches subdomains only; a single label is treated as a suffix. More specific domains match first, ties keep input order. Upstreams accept only IP literals via IP, tcp://, tls:// or https://. Restart TUN after changes; with DNS policy Off or System these rules only affect internal resolution.",
+                            "示例：example.com 匹配自身及子域名；*.example.com 或 .cn 仅匹配子域名；单标签按后缀处理。更具体的域名优先，同长度按添加顺序；未命中域名使用上方 DNS 策略。上游仅支持 IP、tcp://、tls://、https://（IP 字面量）。修改后需重启 TUN 生效；解析策略为关闭或系统 DNS 时仅影响内部解析。",
+                            "Example: example.com matches itself and subdomains; *.example.com or .cn matches subdomains only; a single label is treated as a suffix. More specific domains match first, ties keep input order; unmatched domains use the DNS policy above. Upstreams accept only IP literals via IP, tcp://, tls:// or https://. Restart TUN after changes; with DNS policy Off or System these rules only affect internal resolution.",
                         ),
                     );
                 });
-            if domain_rules.is_empty() {
-                ui.text(tr(
-                    lang,
-                    "暂无规则，未命中域名使用上方 DNS 策略。",
-                    "No rules yet; unmatched domains use the DNS policy above.",
-                ))
-                .text_sm()
-                .muted();
-            }
             for (index, rule) in domain_rules.iter().enumerate() {
                 ui.row().w_fill().items_center().gap(8).children(|ui| {
                     ui.text(rule.domain.clone())
@@ -4426,6 +4417,8 @@ mod tests {
             "Multi-adapter aggregation and routing desktop client",
             "点击“检查更新”获取最新版本。",
             "Choose Check for updates to fetch the latest version.",
+            "暂无规则，未命中域名使用上方 DNS 策略。",
+            "No rules yet; unmatched domains use the DNS policy above.",
         ] {
             assert!(
                 !production.contains(removed),
@@ -4446,6 +4439,8 @@ mod tests {
             "section_header(ui, tr(lang, \"外观与材质\", \"Appearance & materials\"));",
             "更新通道说明",
             "Wails installers are never downloaded.",
+            "未命中域名使用上方 DNS 策略。",
+            "unmatched domains use the DNS policy above.",
         ] {
             assert!(production.contains(marker), "pages_prefs.rs lost {marker}");
         }

@@ -5443,7 +5443,6 @@ impl UiApp {
                             });
                         }
                     } else {
-                        ui.sidebar_label(tr(lang, "工作台", "Workspace"));
                         for page in [
                             Page::Overview,
                             Page::Connections,
@@ -5462,7 +5461,6 @@ impl UiApp {
                                 }
                             }
                         }
-                        ui.sidebar_label(tr(lang, "网络与工具", "Network & Tools"));
                         for page in [
                             Page::Dns,
                             Page::Diagnostics,
@@ -5473,7 +5471,6 @@ impl UiApp {
                             ui.sidebar_item(&mut target, page, page.nav_label(lang))
                                 .icon(page.icon());
                         }
-                        ui.sidebar_label(tr(lang, "应用", "Application"));
                         for page in [Page::Settings, Page::Appearance, Page::About] {
                             ui.sidebar_item(&mut target, page, page.label(lang))
                                 .icon(page.icon());
@@ -6353,6 +6350,46 @@ mod tests {
         assert!(sidebar.contains("Page::Dns,"));
         let pages = normalize_source_newlines(include_str!("pages.rs"));
         assert!(pages.contains("Page::Dns => self.page_dns(ui)"));
+    }
+
+    #[test]
+    fn sidebar_lists_pages_without_group_labels() {
+        let main = normalize_source_newlines(include_str!("main.rs"));
+        let sidebar = main
+            .split("fn sidebar(&mut self")
+            .nth(1)
+            .expect("sidebar exists")
+            .split("fn page_banner")
+            .next()
+            .expect("sidebar ends");
+        for page in [
+            "Page::Overview,",
+            "Page::Connections,",
+            "Page::Blocked,",
+            "Page::Routing,",
+            "Page::RuleSets,",
+            "Page::Dns,",
+            "Page::Diagnostics,",
+            "Page::Health,",
+            "Page::Mtu,",
+            "Page::Mcp,",
+            "Page::Settings,",
+            "Page::Appearance,",
+            "Page::About",
+        ] {
+            assert!(sidebar.contains(page), "sidebar lost {page}");
+        }
+        for removed in [
+            "sidebar_label",
+            "tr(lang, \"工作台\", \"Workspace\")",
+            "tr(lang, \"网络与工具\", \"Network & Tools\")",
+            "tr(lang, \"应用\", \"Application\")",
+        ] {
+            assert!(
+                !sidebar.contains(removed),
+                "sidebar still renders section label {removed}"
+            );
+        }
     }
 
     #[test]

@@ -625,9 +625,6 @@ impl UiApp {
                         Tone::Accent,
                     );
                     ui.text(quick.selection.value.clone()).font_semibold();
-                    ui.text(tr(lang, "来自当前活动连接", "From the active connection"))
-                        .text_sm()
-                        .muted();
                 });
                 field_label(ui, tr(lang, "出口策略", "Egress policy"));
                 let mut options: Vec<(String, String)> = outbounds
@@ -714,14 +711,6 @@ impl UiApp {
                             .map(|item| item.message.clone())
                             .unwrap_or_default();
                         notice(ui, Tone::Danger, None, &message);
-                    } else {
-                        ui.text(tr(
-                            lang,
-                            "保存后自动热更新；已有连接保持当前路径，新连接使用新规则。",
-                            "Rules hot-reload after saving; existing connections keep their path and new connections use the new rule.",
-                        ))
-                        .text_sm()
-                        .muted();
                     }
                 }
                 ui.row().w_fill().justify_end().gap(8).pt(6).children(|ui| {
@@ -765,6 +754,11 @@ impl UiApp {
                                 || invalid
                                 || duplicate,
                         )
+                        .tooltip(tr(
+                            lang,
+                            "保存后热更新；已有连接保持原路径，新连接使用新规则。",
+                            "Rules hot-reload on save; existing connections keep their path, new connections use the new rule.",
+                        ))
                         .clicked()
                     {
                         save = true;
@@ -1871,21 +1865,6 @@ impl UiApp {
             .dialog(KEY)
             .title(tr(lang, "批量添加分流规则", "Batch add routing rules"))
             .children(|ui| {
-                ui.text(if batch_type == "process" {
-                    tr(
-                        lang,
-                        "每行输入一个进程名，名称中的空格与标点会完整保留。",
-                        "Enter one process per line; spaces and punctuation are preserved.",
-                    )
-                } else {
-                    tr(
-                        lang,
-                        "每行输入一项，也支持逗号、分号或空格分隔。",
-                        "Enter one value per line, or separate values with commas, semicolons, or spaces.",
-                    )
-                })
-                .text_sm()
-                .muted();
                 form_row(ui, |ui| {
                     ui.column().gap(4).w(190.0).children(|ui| {
                         field_label(ui, tr(lang, "规则类型", "Rule type"));
@@ -1913,9 +1892,23 @@ impl UiApp {
                     "ip" => "192.0.2.10\n198.51.100.0/24",
                     _ => "browser.exe\ngame.exe",
                 };
+                let batch_input_hint = if batch_type == "process" {
+                    tr(
+                        lang,
+                        "每行一个进程名；空格与标点完整保留，也可用 Tab 分隔。",
+                        "One process per line; spaces and punctuation are preserved. Tabs also separate values.",
+                    )
+                } else {
+                    tr(
+                        lang,
+                        "每行一项；也可用逗号、分号、空格或 Tab 分隔，单次最多 2000 条。",
+                        "One value per line, or separate with commas, semicolons, spaces or tabs; up to 2,000 values per batch.",
+                    )
+                };
                 if ui
                     .textarea(&mut batch_text)
                     .placeholder(placeholder)
+                    .tooltip(batch_input_hint)
                     .w_fill()
                     .multiline(6)
                     .changed()
@@ -1934,21 +1927,6 @@ impl UiApp {
                     .text_sm()
                     .muted();
                 });
-                ui.text(if batch_type == "process" {
-                    tr(
-                        lang,
-                        "进程名中的空格和标点会保留；请使用换行或 Tab 分隔。",
-                        "Spaces and punctuation in process names are preserved; use line breaks or tabs as separators.",
-                    )
-                } else {
-                    tr(
-                        lang,
-                        "域名和 IP 也可使用空格或 Tab 分隔；单次最多 2000 条。",
-                        "Domains and IPs may also be separated by spaces or tabs; up to 2,000 values per batch.",
-                    )
-                })
-                .text_sm()
-                .muted();
                 if let Some(preview) = &preview {
                     ui.row().w_fill().items_center().gap(6).flex_wrap().children(|ui| {
                         tag(
@@ -2472,15 +2450,7 @@ impl UiApp {
             {
                 refresh_clicked = true;
             }
-        } else if sets.is_empty() {
-            ui.text(tr(
-                lang,
-                "还没有规则集；在下方添加订阅地址即可按类别分流。",
-                "No rule sets yet; add a subscription below to route by category.",
-            ))
-            .text_sm()
-            .muted();
-        } else {
+        } else if !sets.is_empty() {
             group_surface(ui, |ui| {
                 for (index, set) in sets.iter().enumerate() {
                     if index > 0 {
@@ -2498,17 +2468,9 @@ impl UiApp {
                                     ui.row().items_center().gap(6).flex_wrap().children(|ui| {
                                         ui.text(set.name.clone()).font_semibold();
                                         if set.disabled {
-                                            tag(
-                                                ui,
-                                                tr(lang, "已禁用", "Disabled"),
-                                                Tone::Neutral,
-                                            );
+                                            tag(ui, tr(lang, "已禁用", "Disabled"), Tone::Neutral);
                                         } else {
-                                            tag(
-                                                ui,
-                                                tr(lang, "已启用", "Enabled"),
-                                                Tone::Success,
-                                            );
+                                            tag(ui, tr(lang, "已启用", "Enabled"), Tone::Success);
                                         }
                                     });
                                     ui.text(set.url.clone())
@@ -2537,16 +2499,11 @@ impl UiApp {
                                             set.format.trim()
                                         };
                                         if lang == Lang::Zh {
-                                            meta.push_str(&format!(
-                                                " · {} 条 · {}",
-                                                count,
-                                                format
-                                            ));
+                                            meta.push_str(&format!(" · {} 条 · {}", count, format));
                                         } else {
                                             meta.push_str(&format!(
                                                 " · {} entries · {}",
-                                                count,
-                                                format
+                                                count, format
                                             ));
                                         }
                                     } else {
@@ -2657,7 +2614,11 @@ impl UiApp {
                                     );
                                     if ui
                                         .text_input(&mut query)
-                                        .placeholder(tr(lang, "搜索域名或 IP", "Search domains or IPs"))
+                                        .placeholder(tr(
+                                            lang,
+                                            "搜索域名或 IP",
+                                            "Search domains or IPs",
+                                        ))
                                         .aria_label(tr(
                                             lang,
                                             "搜索规则集内容",
@@ -2694,13 +2655,14 @@ impl UiApp {
                                 .map(|value| !value.downloaded)
                                 .unwrap_or(true)
                             {
-                                ui.text(tr(
-                                    lang,
-                                    "订阅地址已保存，尚无本地规则内容。点击「立即更新」下载后即可查看。",
-                                    "Subscription saved, but no local rules are available. Choose Update now to download them.",
-                                ))
-                                .text_sm()
-                                .muted();
+                                ui.text(tr(lang, "尚无本地规则", "No local rules yet"))
+                                    .text_sm()
+                                    .muted()
+                                    .tooltip(tr(
+                                        lang,
+                                        "点击「立即更新」下载规则内容后即可查看。",
+                                        "Choose Update now to download and view the rules.",
+                                    ));
                             } else if let Some(content) = &content {
                                 if content.entries.is_empty() {
                                     ui.text(tr(lang, "没有匹配的规则。", "No matching rules."))
@@ -2708,8 +2670,10 @@ impl UiApp {
                                         .muted();
                                 } else {
                                     let columns = [
-                                        TableColumn::new(tr(lang, "匹配类型", "Match type")).w(170.0),
-                                        TableColumn::new(tr(lang, "匹配内容", "Match value")).w_fill(),
+                                        TableColumn::new(tr(lang, "匹配类型", "Match type"))
+                                            .w(170.0),
+                                        TableColumn::new(tr(lang, "匹配内容", "Match value"))
+                                            .w_fill(),
                                     ];
                                     let height = ((content.entries.len() as f32) * 36.0 + 44.0)
                                         .clamp(120.0, 320.0);
@@ -2722,9 +2686,8 @@ impl UiApp {
                                             row.text(entry.value.clone()).mono().selectable();
                                         });
                                     if content.total > 100 {
-                                        let total_pages = ((content.total as usize)
-                                            .saturating_add(99))
-                                            / 100;
+                                        let total_pages =
+                                            ((content.total as usize).saturating_add(99)) / 100;
                                         let current = page.min(total_pages.saturating_sub(1));
                                         let mut new_page = current;
                                         ui.row()
@@ -2752,7 +2715,8 @@ impl UiApp {
                                                     .button(tr(lang, "下一页", "Next"))
                                                     .outline()
                                                     .disabled(
-                                                        (current + 1) * 100 >= content.total as usize
+                                                        (current + 1) * 100
+                                                            >= content.total as usize
                                                             || content_loading,
                                                     )
                                                     .clicked()
@@ -3058,6 +3022,22 @@ mod tests {
             "已下载并解析的条目；实际出口还受手动规则和优先级影响。",
             "Downloaded entries; manual rules and priorities also affect routing.",
             "tr(lang, \"从左到右优先\", \"Leftmost first\")",
+            "来自当前活动连接",
+            "From the active connection",
+            "保存后自动热更新；已有连接保持当前路径，新连接使用新规则。",
+            "Rules hot-reload after saving; existing connections keep their path and new connections use the new rule.",
+            "每行输入一个进程名，名称中的空格与标点会完整保留。",
+            "Enter one process per line; spaces and punctuation are preserved.",
+            "每行输入一项，也支持逗号、分号或空格分隔。",
+            "Enter one value per line, or separate values with commas, semicolons, or spaces.",
+            "进程名中的空格和标点会保留；请使用换行或 Tab 分隔。",
+            "Spaces and punctuation in process names are preserved; use line breaks or tabs as separators.",
+            "域名和 IP 也可使用空格或 Tab 分隔；单次最多 2000 条。",
+            "Domains and IPs may also be separated by spaces or tabs; up to 2,000 values per batch.",
+            "还没有规则集；在下方添加订阅地址即可按类别分流。",
+            "No rule sets yet; add a subscription below to route by category.",
+            "订阅地址已保存，尚无本地规则内容。点击「立即更新」下载后即可查看。",
+            "Subscription saved, but no local rules are available. Choose Update now to download them.",
         ] {
             assert!(
                 !production.contains(removed),
@@ -3069,5 +3049,10 @@ mod tests {
         assert!(production.contains("page_header_with(ui, lang, Page::RuleSets"));
         assert!(production
             .contains("section_header(ui, tr(lang, \"订阅管理\", \"Subscription management\"));"));
+        assert!(production.contains("保存后热更新；已有连接保持原路径，新连接使用新规则。"));
+        assert!(production.contains("Rules hot-reload on save; existing connections keep their path, new connections use the new rule."));
+        assert!(production.contains("每行一个进程名；空格与标点完整保留，也可用 Tab 分隔。"));
+        assert!(production.contains("尚无本地规则"));
+        assert!(production.contains("No local rules yet"));
     }
 }

@@ -660,7 +660,8 @@ pub(crate) fn field_label(ui: &mut Ui<'_>, text: &str) {
 }
 
 /// Plain empty state without CPUI's rounded 40×40 icon tile: a quiet inline
-/// icon next to/above the title and description.
+/// icon above the title. Any extra explanation stays behind the title tooltip
+/// so pages keep only their main title and functional data/controls visible.
 pub(crate) fn empty_state(ui: &mut Ui<'_>, icon: IconName, title: &str, description: &str) {
     let t = ui.theme();
     ui.column()
@@ -676,10 +677,8 @@ pub(crate) fn empty_state(ui: &mut Ui<'_>, icon: IconName, title: &str, descript
             ui.text(title.to_string())
                 .text_size(14.0)
                 .font_semibold()
-                .text_color(t.foreground);
-            ui.text(description.to_string())
-                .text_sm()
-                .text_color(t.muted_foreground);
+                .text_color(t.foreground)
+                .tooltip(description.to_string());
         });
 }
 
@@ -1418,6 +1417,21 @@ mod tests {
         assert!(!production.contains("page_header_with_copy"));
         assert!(!production.contains("PAGE_HEADER_SUBTITLE"));
         assert!(!production.contains("fn page_group"));
+    }
+
+    #[test]
+    fn empty_state_keeps_title_visible_and_description_in_tooltip() {
+        let src = include_str!("design.rs");
+        let helper = src
+            .split("pub(crate) fn empty_state(")
+            .nth(1)
+            .expect("empty_state exists")
+            .split("fn swatch(")
+            .next()
+            .expect("next helper follows empty_state");
+        assert!(helper.contains("ui.text(title.to_string())"));
+        assert!(helper.contains(".tooltip(description.to_string())"));
+        assert!(!helper.contains("ui.text(description.to_string())"));
     }
 
     #[test]
