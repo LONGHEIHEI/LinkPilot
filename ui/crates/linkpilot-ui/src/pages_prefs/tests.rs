@@ -731,6 +731,49 @@ fn dns_controls_live_on_dns_page_not_settings() {
 }
 
 #[test]
+fn dns_page_shows_takeover_summary_and_test_resolution() {
+    let src = crate::test_sources::pages_prefs_source();
+    let dns_start = src.find("// DNS page").unwrap();
+    let dns_end = src.find("pub(crate) fn page_appearance").unwrap();
+    let dns = &src[dns_start..dns_end];
+    for marker in [
+        "DNS takeover overview",
+        "dns_saved_summary(",
+        "engine_running",
+        "&self.adapters",
+        "dns_takeover_labels(lang, summary.state)",
+        "In TUN mode the engine transparently hijacks DNS queries and never modifies NIC DNS settings.",
+        "dns_summary_cell(",
+        "Test DNS resolution",
+        "example.com",
+        "DnsAction::DnsTestResolve",
+        "start_dns_test_resolve",
+        "dns_test_result_view(",
+        "dns_effective_policy_label",
+        "dns_test_source_secondary",
+    ] {
+        assert!(dns.contains(marker), "DNS page is missing {marker}");
+    }
+    assert!(
+        dns.find("DNS takeover overview").unwrap()
+            < dns.find("ui.grid_cols(2).w_fill().gap(10)").unwrap(),
+        "DNS takeover summary should render before the resolution settings grid"
+    );
+    assert!(
+        dns.find("Test DNS resolution").unwrap()
+            < dns.find("ui.grid_cols(2).w_fill().gap(10)").unwrap(),
+        "DNS test lookup should render before the resolution settings grid"
+    );
+    let engine_page_enter = crate::test_sources::main_source();
+    let dns_page = engine_page_enter
+        .split("Page::Dns => {")
+        .nth(1)
+        .and_then(|rest| rest.split("Page::Diagnostics =>").next())
+        .expect("Page::Dns load arm");
+    assert!(dns_page.contains("self.start_load(LoadKind::Engine);"));
+}
+
+#[test]
 fn appearance_page_keeps_preview_wallpaper_and_theme_without_preview_details() {
     let src = crate::test_sources::pages_prefs_source();
     let appearance_start = src.find("pub(crate) fn page_appearance").unwrap();

@@ -1,7 +1,9 @@
 //! Unit tests for formatting, validation, DNS and environment helpers.
 
 use super::*;
-use linkpilot_ipc::{BlockedDomainEntry, DNSRecord};
+use linkpilot_ipc::{
+    AdapterView, AppSettings, BlockedDomainEntry, DNSRecord, DNSTestResolveResult, DnsDomainRule,
+};
 
 #[test]
 fn env_parsers_cover_aliases() {
@@ -184,6 +186,120 @@ fn dns_record_formatting_helpers() {
     let details = format_dns_record_details(Lang::En, &legacy);
     assert!(details.contains("Error: timeout"));
     assert!(details.contains("Status: Failed"));
+}
+
+#[test]
+fn dns_takeover_summary_and_test_result_helpers() {
+    assert!(!dns_takeover_active("proxy", "auto"));
+    assert!(!dns_takeover_active("tun", "system"));
+    assert!(!dns_takeover_active("tun", " SYSTEM "));
+    assert!(dns_takeover_active("tun", "auto"));
+    assert!(dns_takeover_active("TUN", "doh"));
+    assert_eq!(
+        dns_takeover_state(false, "tun", "auto"),
+        DnsTakeoverState::EngineStopped
+    );
+    assert_eq!(
+        dns_takeover_state(true, "proxy", "auto"),
+        DnsTakeoverState::ProxyMode
+    );
+    assert_eq!(
+        dns_takeover_state(true, "tun", "system"),
+        DnsTakeoverState::TunSystemDns
+    );
+    assert_eq!(
+        dns_takeover_state(true, "tun", "auto"),
+        DnsTakeoverState::TunTakeover
+    );
+
+    let mut settings = AppSettings {
+        dns_policy: "doh".into(),
+        dns_mode: "redir-host".into(),
+        dns_server: " 223.5.5.5 ".into(),
+        dns_servers: Some(vec!["1.1.1.1".into(), " 8.8.8.8 ".into(), "".into()]),
+        doh_servers: Some(vec!["https://dns.google/dns-query".into()]),
+        dot_servers: None,
+        dns_egress_mode: "adapter".into(),
+        dns_adapter_id: Some("nic_eth".into()),
+        dns_domain_rules: vec![DnsDomainRule {
+            domain: "example.com".into(),
+            server: "1.1.1.1".into(),
+        }],
+        ..Default::default()
+    };
+    let adapters = vec![AdapterView {
+        id: "nic_eth".into(),
+        name: "Ethernet".into(),
+        ..Default::default()
+    }];
+    let summary = dns_saved_summary(&settings, true, "tun", &adapters);
+    assert_eq!(summary.state, DnsTakeoverState::TunTakeover);
+    assert_eq!(summary.policy, "doh");
+    assert_eq!(summary.dns_mode, "redir-host");
+    assert_eq!(summary.default_server, "223.5.5.5");
+    assert_eq!(summary.servers, "1.1.1.1, 8.8.8.8");
+    assert_eq!(summary.doh_servers, "https://dns.google/dns-query");
+    assert_eq!(summary.dot_servers, "");
+    assert_eq!(summary.egress_mode, "adapter");
+    assert_eq!(summary.egress_adapter, "Ethernet");
+    assert_eq!(summary.domain_rule_count, 1);
+
+    settings.dns_egress_mode = "system".into();
+    settings.dns_adapter_id = None;
+    let stopped = dns_saved_summary(&settings, false, "tun", &adapters);
+    assert_eq!(stopped.state, DnsTakeoverState::EngineStopped);
+    assert_eq!(stopped.egress_adapter, "");
+    assert_eq!(stopped.egress_mode, "system");
+
+    settings.dns_egress_mode = "adapter".into();
+    settings.dns_adapter_id = Some("missing_nic".into());
+    let missing = dns_saved_summary(&settings, true, "tun", &adapters);
+    assert_eq!(missing.egress_adapter, "missing_nic");
+
+    assert_eq!(dns_policy_label(Lang::En, "doh"), "DoH only");
+    assert_eq!(dns_policy_label(Lang::En, "system"), "System DNS");
+    assert_eq!(dns_mode_label("fakeip"), "FakeIP");
+    assert_eq!(dns_mode_label("redir-host"), "Redir-Host");
+    assert_eq!(
+        dns_egress_mode_label(Lang::En, "adapter"),
+        "Specific adapter"
+    );
+    assert_eq!(dns_effective_policy_label(Lang::En, ""), "—");
+    assert_eq!(dns_effective_policy_label(Lang::En, "auto"), "Auto");
+    assert_eq!(
+        dns_effective_policy_label(Lang::En, "domain-rule"),
+        "domain-rule"
+    );
+    let (headline, tag) = dns_takeover_labels(Lang::En, DnsTakeoverState::TunTakeover);
+    assert!(headline.contains("transparent"));
+    assert_eq!(tag, "DNS takeover");
+    let (_, inactive) = dns_takeover_labels(Lang::En, DnsTakeoverState::ProxyMode);
+    assert_eq!(inactive, "Inactive");
+
+    let result = DNSTestResolveResult {
+        addresses: vec!["203.0.113.7".into()],
+        address: "203.0.113.7".into(),
+        transport: "doh".into(),
+        server: "dns.alidns.com@223.5.5.5:443".into(),
+        doh_path: "/dns-query".into(),
+        ..Default::default()
+    };
+    assert_eq!(dns_test_resolved_ips(&result), "203.0.113.7");
+    assert_eq!(
+        dns_test_source_secondary(&result),
+        "DoH · dns.alidns.com@223.5.5.5:443 · /dns-query"
+    );
+    let legacy = DNSTestResolveResult {
+        address: "2001:db8::7".into(),
+        transport: "udp".into(),
+        server: "223.5.5.5:53".into(),
+        ..Default::default()
+    };
+    assert_eq!(dns_test_resolved_ips(&legacy), "2001:db8::7");
+    assert_eq!(dns_test_source_secondary(&legacy), "UDP · 223.5.5.5:53");
+    let empty = DNSTestResolveResult::default();
+    assert_eq!(dns_test_resolved_ips(&empty), "—");
+    assert_eq!(dns_test_source_secondary(&empty), "—");
 }
 
 #[test]

@@ -29,6 +29,7 @@ var phase1Handlers = map[string]func(*Server, context.Context, json.RawMessage) 
 	"dns.clearCache":                 (*Server).handleDNSClearCache,
 	"dns.records":                    (*Server).handleDNSRecords,
 	"dns.clearRecords":               (*Server).handleDNSClearRecords,
+	"dns.testResolve":                (*Server).handleDNSTestResolve,
 	"engine.trayStatus":              (*Server).handleEngineTrayStatus,
 	"engine.saveScheduling":          (*Server).handleEngineSaveScheduling,
 	"engine.hotspot.adapters":        (*Server).handleEngineHotspotAdapters,
@@ -401,6 +402,32 @@ func (s *Server) handleDNSClearRecords(ctx context.Context, params json.RawMessa
 		return nil, s.serviceError(ctx, err, "dns"), nil
 	}
 	return map[string]any{"cleared_records": cleared}, nil, nil
+}
+
+func (s *Server) handleDNSTestResolve(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		Domain string `json:"domain"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	domain := strings.TrimSpace(payload.Domain)
+	if domain == "" {
+		return nil, rpcError(CodeInvalidParams, "invalid_params", "domain is required", nil), nil
+	}
+	if len(domain) > 253 || strings.ContainsAny(domain, " \t\r\n") {
+		return nil, rpcError(CodeInvalidParams, "invalid_params", "domain is invalid", nil), nil
+	}
+	result, err := awaitOp(ctx, func() (services.DNSTestResolveResult, error) {
+		return s.services.Engine.TestDNSResolve(domain)
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, contextRPCError(ctx), nil
+		}
+		return nil, s.serviceError(ctx, err, "dns"), nil
+	}
+	return result, nil, nil
 }
 
 func (s *Server) handleEngineTrayStatus(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {

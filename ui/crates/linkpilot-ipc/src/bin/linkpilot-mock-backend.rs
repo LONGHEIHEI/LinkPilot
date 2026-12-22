@@ -363,6 +363,31 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
             }]
         })),
         "dns.clearRecords" => Ok(json!({"cleared_records": 1})),
+        "dns.testResolve" => {
+            if !field_ok(params, "domain") {
+                return Err(bad);
+            }
+            Ok(json!({
+                "engine_running": true,
+                "phase": "running",
+                "mode": "proxy",
+                "success": true,
+                "domain": params.get("domain").and_then(Value::as_str).unwrap_or("example.com"),
+                "record_type": "A",
+                "address": "203.0.113.7",
+                "addresses": ["203.0.113.7"],
+                "policy": "auto",
+                "adapter": "Ethernet",
+                "transport": "doh",
+                "provider": "AliDNS DoH",
+                "server": "dns.alidns.com@223.5.5.5:443",
+                "doh_path": "/dns-query",
+                "cached": false,
+                "duration_ms": 12.5,
+                "recorded": true,
+                "record_id": 2
+            }))
+        }
         "appearance.load" => Ok(json!({"payload": "{}"})),
         "appearance.snapshot" => Ok(json!({"payload": "{\"preset\":\"glass\"}"})),
         "appearance.update" => {
@@ -561,7 +586,7 @@ fn handle(
                         "diagnostics.latest", "diagnostics.run", "diagnostics.cancel",
                         "diagnostics.logs", "diagnostics.exportLogs", "diagnostics.openLogDirectory",
                         "mtu.current", "mtu.detect", "mtu.cancel", "mtu.apply", "mtu.restore",
-                        "tun.preflight", "tun.latest", "dns.clearCache", "dns.clearRecords", "dns.records", "wfp.repair",
+                        "tun.preflight", "tun.latest", "dns.clearCache", "dns.clearRecords", "dns.records", "dns.testResolve", "wfp.repair",
                         "appearance.load", "appearance.snapshot", "appearance.update",
                         "appearance.importWallpaper",
                         "updater.check", "updater.download", "updater.launchInstaller", "updater.progress",

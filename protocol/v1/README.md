@@ -95,6 +95,14 @@ sing-box reads them. Installed service policy failures use the additive
 selected-adapter DNS preflight used to build the sing-box upstream plan; the
 channel listeners still accept only already-resolved IP destinations.
 
+`dns.testResolve` accepts `{domain, record_type?, timeout_ms?}` and resolves
+through the same resolver binding as the TUN DNS listener, including the
+configured policy, upstreams, domain rules and DNS egress adapter. An omitted
+`record_type` probes A and falls back to AAAA. Resolution failures are returned
+in-band with `success: false` and still appear in `dns.records`; the result
+reports policy, adapter, transport, server, latency, cache state and history
+record attribution. A stopped engine returns `invalid_state`.
+
 The additive `engine.start.dns.dot_servers` field accepts up to 16
 `tls://hostname[:port]` URLs. Policy `dot` requires at least one URL and uses
 certificate-verified DNS over TLS, defaulting to port 853, without plaintext

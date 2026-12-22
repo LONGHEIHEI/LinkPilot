@@ -30,6 +30,7 @@ const (
 	MethodTunStatus              = "tun.status"
 	MethodTunDeactivate          = "tun.deactivate"
 	MethodDNSResolve             = "dns.resolve"
+	MethodDNSTestResolve         = "dns.testResolve"
 	MethodDNSStatus              = "dns.status"
 	MethodDNSClearCache          = "dns.clearCache"
 	MethodDNSRecords             = "dns.records"
@@ -62,6 +63,7 @@ var capabilities = []string{
 	MethodTunStatus,
 	MethodTunDeactivate,
 	MethodDNSResolve,
+	MethodDNSTestResolve,
 	MethodDNSStatus,
 	MethodDNSClearCache,
 	MethodDNSRecords,
@@ -309,6 +311,35 @@ type DNSResolveParams struct {
 	Domain     string         `json:"domain"`
 	Adapter    string         `json:"adapter"`
 	RecordType dns.RecordType `json:"record_type"`
+}
+
+type DNSTestResolveParams struct {
+	Domain     string         `json:"domain"`
+	RecordType dns.RecordType `json:"record_type,omitempty"`
+	TimeoutMS  int            `json:"timeout_ms,omitempty"`
+}
+
+// DNSTestResolveResult describes a diagnostic lookup executed through the
+// engine resolver. Resolution failures are reported in-band with success
+// false, and are still visible in dns.records.
+type DNSTestResolveResult struct {
+	Success    bool           `json:"success"`
+	Error      string         `json:"error,omitempty"`
+	Domain     string         `json:"domain"`
+	RecordType dns.RecordType `json:"record_type,omitempty"`
+	Address    string         `json:"address,omitempty"`
+	Addresses  []string       `json:"addresses,omitempty"`
+	Policy     string         `json:"policy,omitempty"`
+	Adapter    string         `json:"adapter,omitempty"`
+	Transport  string         `json:"transport,omitempty"`
+	Provider   string         `json:"provider,omitempty"`
+	Server     string         `json:"server,omitempty"`
+	DoHPath    string         `json:"doh_path,omitempty"`
+	Cached     bool           `json:"cached"`
+	DurationMS float64        `json:"duration_ms"`
+	ExpiresAt  *time.Time     `json:"expires_at,omitempty"`
+	Recorded   bool           `json:"recorded"`
+	RecordID   uint64         `json:"record_id,omitempty"`
 }
 
 type DNSFallbackRequiredData struct {

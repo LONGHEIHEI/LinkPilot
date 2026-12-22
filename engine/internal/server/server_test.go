@@ -805,6 +805,60 @@ func TestServerReportsDNSStatusAndStructuredResolutionFailure(t *testing.T) {
 	}
 }
 
+func TestServerDNSTestResolveRequiresRunningEngineAndReportsFailureInBand(t *testing.T) {
+	input := strings.Join([]string{
+		`{"protocol":1,"id":"test-stopped","method":"dns.testResolve","params":{"domain":"example.com"}}`,
+		`{"protocol":1,"id":"start-1","method":"engine.start","params":{"mode":"proxy","socks_port":0,"http_port":0,"dns":{"policy":"off","legacy_servers":["127.0.0.1"]},"adapters":[{"name":"loopback","source_ip":"127.0.0.1"}]}}`,
+		`{"protocol":1,"id":"test-invalid-domain","method":"dns.testResolve","params":{"domain":"bad_domain","record_type":"A"}}`,
+		`{"protocol":1,"id":"test-missing-domain","method":"dns.testResolve","params":{"domain":"  "}}`,
+		`{"protocol":1,"id":"test-bad-type","method":"dns.testResolve","params":{"domain":"example.com","record_type":"MX"}}`,
+		`{"protocol":1,"id":"stop-1","method":"engine.stop"}`,
+		`{"protocol":1,"id":"shutdown-1","method":"host.shutdown"}`,
+	}, "\n")
+	var output bytes.Buffer
+	if err := New(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
+		t.Fatalf("Run() failed: %v", err)
+	}
+	byID := map[string]map[string]any{}
+	for _, message := range decodeMessages(t, output.String()) {
+		if id, _ := message["id"].(string); id != "" {
+			byID[id] = message
+		}
+	}
+	stopped, ok := byID["test-stopped"]
+	if !ok {
+		t.Fatalf("missing stopped response: %s", output.String())
+	}
+	errorObject, ok := stopped["error"].(map[string]any)
+	if !ok || errorObject["code"] != "invalid_state" {
+		t.Fatalf("stopped response = %#v", stopped)
+	}
+	failed, ok := byID["test-invalid-domain"]
+	if !ok {
+		t.Fatalf("missing invalid-domain response: %s", output.String())
+	}
+	if failed["error"] != nil {
+		t.Fatalf("resolution failure must be in-band: %#v", failed)
+	}
+	failedResult := resultObject(t, failed)
+	if failedResult["success"] != false || failedResult["domain"] != "bad_domain" {
+		t.Fatalf("failed result = %#v", failedResult)
+	}
+	if detail, _ := failedResult["error"].(string); detail == "" {
+		t.Fatalf("failed result missing error detail: %#v", failedResult)
+	}
+	for _, id := range []string{"test-missing-domain", "test-bad-type"} {
+		message, ok := byID[id]
+		if !ok {
+			t.Fatalf("missing %s response: %s", id, output.String())
+		}
+		errorObject, ok := message["error"].(map[string]any)
+		if !ok || errorObject["code"] != "invalid_params" && errorObject["code"] != "dns_failed" {
+			t.Fatalf("%s response = %#v", id, message)
+		}
+	}
+}
+
 func TestServerClearsDNSCacheOnlyWhileRunning(t *testing.T) {
 	input := strings.Join([]string{
 		`{"protocol":1,"id":"records-stopped","method":"dns.records"}`,

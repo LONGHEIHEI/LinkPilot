@@ -107,6 +107,21 @@ impl BackendClient {
         self.phase1("dns.clearRecords", json!({}), Some(Duration::from_secs(10)))
     }
 
+    pub fn dns_test_resolve(&self, domain: &str) -> Result<DNSTestResolveResult, IpcError> {
+        let domain = domain.trim();
+        if domain.is_empty() {
+            return Err(IpcError::Validation("domain is required".into()));
+        }
+        if domain.len() > 253 || domain.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(IpcError::Validation("domain is invalid".into()));
+        }
+        self.phase1(
+            "dns.testResolve",
+            json!({"domain": domain}),
+            Some(Duration::from_secs(16)),
+        )
+    }
+
     // Appearance.
 
     pub fn appearance_snapshot(&self) -> Result<String, IpcError> {
