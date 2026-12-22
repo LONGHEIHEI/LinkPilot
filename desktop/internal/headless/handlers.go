@@ -24,6 +24,7 @@ var phase1Handlers = map[string]func(*Server, context.Context, json.RawMessage) 
 	"autostart.set":                  (*Server).handleAutostartSet,
 	"engine.start":                   (*Server).handleEngineStart,
 	"engine.stop":                    (*Server).handleEngineStop,
+	"engine.restart":                 (*Server).handleEngineRestart,
 	"engine.connections":             (*Server).handleEngineConnections,
 	"dns.clearCache":                 (*Server).handleDNSClearCache,
 	"engine.trayStatus":              (*Server).handleEngineTrayStatus,
@@ -307,6 +308,29 @@ func (s *Server) handleEngineStop(ctx context.Context, params json.RawMessage) (
 	}
 	snapshot, err := awaitOp(ctx, func() (services.EngineSnapshot, error) {
 		return s.services.Engine.Stop()
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, contextRPCError(ctx), nil
+		}
+		return nil, s.serviceError(ctx, err, "engine"), nil
+	}
+	return snapshot, nil, nil
+}
+
+func (s *Server) handleEngineRestart(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		Mode string `json:"mode"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	mode := strings.TrimSpace(payload.Mode)
+	if mode == "" {
+		mode = s.services.Settings.Get().Mode
+	}
+	snapshot, err := awaitOp(ctx, func() (services.EngineSnapshot, error) {
+		return s.services.Engine.Restart(mode)
 	})
 	if err != nil {
 		if ctx.Err() != nil {
