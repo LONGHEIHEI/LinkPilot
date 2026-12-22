@@ -836,6 +836,12 @@ fn overview_hero_uses_two_columns_when_wide_and_stacks_when_narrow() {
     assert!(engine_surface.contains(".rounded(OVERVIEW_HERO_RADIUS)"));
     assert!(engine_surface.contains(".shadow("));
     assert!(engine_surface.contains("hero_shadow(&t)"));
+    // Hero padding is asymmetric: tighter top, original horizontal rhythm and
+    // a lighter bottom so the status row hugs the top edge without crowding.
+    assert!(engine_surface.contains("OVERVIEW_HERO_PADDING_TOP"));
+    assert!(engine_surface.contains("OVERVIEW_HERO_PADDING_X"));
+    assert!(engine_surface.contains("OVERVIEW_HERO_PADDING_BOTTOM"));
+    assert!(hero_flat.contains(".px(hero_pad_x) .pt(hero_pad_top) .pb(hero_pad_bottom)"));
     assert!(engine_surface.contains("style.min_h(OVERVIEW_HERO_MIN_H)"));
     assert!(hero_flat.contains(
         "ui.row() .w_fill() .items_start() .gap(OVERVIEW_HERO_COLUMN_GAP) .children(|ui| {"

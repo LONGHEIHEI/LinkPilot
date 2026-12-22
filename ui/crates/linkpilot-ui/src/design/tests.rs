@@ -145,7 +145,9 @@ fn overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940() {
     assert!(overview_flat.contains(
         "overview_speed_cells( ui, lang, &speed, 20.0, OVERVIEW_SPEED_VALUE_SIZE_COMPACT, )"
     ));
-    assert!(overview.contains("OVERVIEW_HERO_PADDING_COMPACT"));
+    assert!(overview.contains("OVERVIEW_HERO_PADDING_TOP_COMPACT"));
+    assert!(overview.contains("OVERVIEW_HERO_PADDING_X"));
+    assert!(overview.contains("OVERVIEW_HERO_PADDING_BOTTOM"));
     assert!(overview.contains("OVERVIEW_HERO_MIN_H"));
     assert!(overview.contains("OVERVIEW_SCHEDULING_LIST_MIN_H"));
     assert!(!overview.contains("overview_speed_strip"));
@@ -183,13 +185,19 @@ fn overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940() {
         engine < stats && stats < scheduling,
         "overview stack must be engine, quick stats, then scheduling with no removed cards"
     );
-    // Overview redesign v3 tokens keep their documented values.
-    assert_eq!(OVERVIEW_HERO_PADDING, 22.0);
-    assert_eq!(OVERVIEW_HERO_PADDING_COMPACT, 16.0);
+    // Overview redesign v3 tokens keep their documented values. The hero
+    // uses an asymmetric padding: tighter top, original horizontal rhythm and
+    // a slightly lighter bottom so the status row sits close to the top edge.
+    assert_eq!(OVERVIEW_HERO_PADDING_TOP, 12.0);
+    assert_eq!(OVERVIEW_HERO_PADDING_X, 22.0);
+    assert_eq!(OVERVIEW_HERO_PADDING_BOTTOM, 16.0);
+    assert_eq!(OVERVIEW_HERO_PADDING_TOP_COMPACT, 12.0);
+    assert_eq!(OVERVIEW_HERO_PADDING_X_COMPACT, 16.0);
+    assert_eq!(OVERVIEW_HERO_PADDING_BOTTOM_COMPACT, 14.0);
     assert_eq!(OVERVIEW_HERO_GAP, 16.0);
     assert_eq!(OVERVIEW_HERO_GAP_COMPACT, 12.0);
     assert_eq!(OVERVIEW_HERO_COLUMN_GAP, 28.0);
-    assert_eq!(OVERVIEW_HERO_MIN_H, 204.0);
+    assert_eq!(OVERVIEW_HERO_MIN_H, 190.0);
     assert_eq!(OVERVIEW_HERO_RADIUS, 18.0);
     assert_eq!(OVERVIEW_HERO_SHADOW_BLUR, 24.0);
     assert_eq!(OVERVIEW_HERO_SHADOW_OFFSET, 8.0);

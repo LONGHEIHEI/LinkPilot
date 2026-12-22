@@ -706,15 +706,26 @@ impl UiApp {
         let t = ui.theme();
         // Hero surface: engine status and controls on the left, live speed on
         // the right in wide layouts and in a band when stacked.
+        let (hero_pad_top, hero_pad_x, hero_pad_bottom) = if wide {
+            (
+                OVERVIEW_HERO_PADDING_TOP,
+                OVERVIEW_HERO_PADDING_X,
+                OVERVIEW_HERO_PADDING_BOTTOM,
+            )
+        } else {
+            (
+                OVERVIEW_HERO_PADDING_TOP_COMPACT,
+                OVERVIEW_HERO_PADDING_X_COMPACT,
+                OVERVIEW_HERO_PADDING_BOTTOM_COMPACT,
+            )
+        };
         group_surface_with(
             ui,
             |style| {
                 let style = style
-                    .p(if wide {
-                        OVERVIEW_HERO_PADDING
-                    } else {
-                        OVERVIEW_HERO_PADDING_COMPACT
-                    })
+                    .px(hero_pad_x)
+                    .pt(hero_pad_top)
+                    .pb(hero_pad_bottom)
                     .gap(if wide {
                         OVERVIEW_HERO_GAP
                     } else {
