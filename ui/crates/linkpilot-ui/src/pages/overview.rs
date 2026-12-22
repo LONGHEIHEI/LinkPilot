@@ -1,7 +1,7 @@
 //! Overview engine/speed helpers and Overview page renderer.
 
 use cpui::{Color, IconName, Theme, Tone, Ui};
-use linkpilot_ipc::EngineSnapshot;
+use linkpilot_ipc::{AdapterView, EngineSnapshot};
 
 use super::STRATEGIES;
 use crate::design::*;
@@ -135,6 +135,47 @@ fn overview_speed_strip(ui: &mut Ui<'_>, lang: Lang, speed: &OverviewSpeedDispla
         });
 }
 
+fn push_unique_address(target: &mut Vec<String>, value: &str) {
+    let trimmed = value.trim();
+    if !trimmed.is_empty() && !target.iter().any(|existing| existing == trimmed) {
+        target.push(trimmed.to_string());
+    }
+}
+
+/// Compact adapter IP summary for the second row of each adapter item. Prefers
+/// the full read-only IPv4/IPv6 lists from the backend and falls back to the
+/// legacy single-address fields for older backends and mock data.
+pub(crate) fn adapter_ip_display(lang: Lang, adapter: &AdapterView) -> String {
+    let mut ipv4 = Vec::new();
+    let mut ipv6 = Vec::new();
+    for address in &adapter.ipv4_addresses {
+        push_unique_address(&mut ipv4, address);
+    }
+    for address in &adapter.ipv6_addresses {
+        push_unique_address(&mut ipv6, address);
+    }
+    if ipv4.is_empty() {
+        push_unique_address(&mut ipv4, &adapter.address);
+    }
+    if ipv6.is_empty() {
+        if let Some(source) = &adapter.source_ipv6 {
+            push_unique_address(&mut ipv6, source);
+        }
+    }
+    let mut parts = Vec::new();
+    if !ipv4.is_empty() {
+        parts.push(format!("IPv4 {}", ipv4.join(", ")));
+    }
+    if !ipv6.is_empty() {
+        parts.push(format!("IPv6 {}", ipv6.join(", ")));
+    }
+    if parts.is_empty() {
+        tr(lang, "无 IP 地址", "No IP address").to_string()
+    } else {
+        parts.join(" · ")
+    }
+}
+
 impl UiApp {
     pub(crate) fn render_page(&mut self, ui: &mut Ui<'_>) {
         match self.page {
@@ -261,7 +302,7 @@ impl UiApp {
                                     ),
                                     (
                                         "proxy".to_string(),
-                                        tr(lang, "系统代理模式", "Proxy mode").to_string(),
+                                        tr(lang, "系统代理", "System Proxy").to_string(),
                                     ),
                                 ];
                                 let _ = ui.select(&mut start_mode, &options).w(160);
@@ -362,14 +403,6 @@ impl UiApp {
                         ))
                         .text_sm()
                         .muted();
-                    }
-                    if let Some(reason) = &engine.reason {
-                        if !reason.is_empty() {
-                            ui.collapsible(tr(lang, "状态详情", "Status details"))
-                                .children(|ui| {
-                                    ui.text(reason.clone()).text_sm().muted().selectable();
-                                });
-                        }
                     }
                 }
                 if let Some(error) = self.engine_err.clone() {
@@ -567,34 +600,48 @@ impl UiApp {
                                 if ui.checkbox(&mut selected, "").changed() {
                                     adapter.selected = selected;
                                 }
-                                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                                    ui.text(adapter.name.clone())
-                                        .font_medium()
-                                        .truncate()
-                                        .layout_priority(2.0);
-                                    ui.text(format!(
-                                        "{} · if {} · metric {}",
-                                        adapter.kind, adapter.if_index, adapter.metric
-                                    ))
-                                    .text_sm()
-                                    .muted()
-                                    .truncate()
-                                    .layout_priority(1.0);
-                                    if adapter.is_virtual {
-                                        ui.text(tr(lang, "虚拟", "virtual"))
-                                            .text_sm()
-                                            .muted()
+                                let ip_info = adapter_ip_display(lang, adapter);
+                                let ip_tooltip = ip_info.clone();
+                                ui.column().w_fill().gap(2).children(|ui| {
+                                    ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                        ui.text(adapter.name.clone())
+                                            .font_medium()
                                             .truncate()
-                                            .layout_priority(1.0);
-                                    }
-                                    if !adapter.operational {
-                                        status_text(ui, Tone::Warning, tr(lang, "未连接", "down"));
-                                    }
-                                    ui.text(adapter.description.clone())
+                                            .layout_priority(2.0);
+                                        ui.text(format!(
+                                            "{} · if {} · metric {}",
+                                            adapter.kind, adapter.if_index, adapter.metric
+                                        ))
                                         .text_sm()
                                         .muted()
                                         .truncate()
-                                        .layout_priority(0.0);
+                                        .layout_priority(1.0);
+                                        if adapter.is_virtual {
+                                            ui.text(tr(lang, "虚拟", "virtual"))
+                                                .text_sm()
+                                                .muted()
+                                                .truncate()
+                                                .layout_priority(1.0);
+                                        }
+                                        if !adapter.operational {
+                                            status_text(
+                                                ui,
+                                                Tone::Warning,
+                                                tr(lang, "未连接", "down"),
+                                            );
+                                        }
+                                        ui.text(adapter.description.clone())
+                                            .text_sm()
+                                            .muted()
+                                            .truncate()
+                                            .layout_priority(0.0);
+                                    });
+                                    ui.text(ip_info)
+                                        .w_fill()
+                                        .text_sm()
+                                        .muted()
+                                        .truncate()
+                                        .tooltip(ip_tooltip);
                                 });
                                 let mut weight = adapter.weight.clamp(1, 100);
                                 let slider = ui

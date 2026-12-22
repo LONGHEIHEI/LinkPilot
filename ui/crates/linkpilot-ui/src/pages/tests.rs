@@ -6,7 +6,7 @@ use crate::models::*;
 use crate::util::*;
 use crate::UiApp;
 use cpui::Tone;
-use linkpilot_ipc::EngineSnapshot;
+use linkpilot_ipc::{AdapterView, EngineSnapshot};
 
 #[test]
 fn overview_engine_phase_maps_missing_and_unknown_to_localized_unavailable() {
@@ -187,6 +187,8 @@ fn overview_wires_preserved_controls_and_actions() {
     assert!(overview.contains("self.start_load(LoadKind::Adapters);"));
     // Engine start mode select, start action and stop confirmation dialog.
     assert!(overview.contains("tr(lang, \"启动模式\", \"Start mode\")"));
+    assert!(overview.contains("tr(lang, \"系统代理\", \"System Proxy\")"));
+    assert!(!overview.contains("系统代理模式"));
     assert!(overview.contains("ui.select(&mut start_mode, &options).w(160)"));
     assert!(overview.contains("OpTag::EngineStart"));
     assert!(overview.contains("OpTag::EngineRestart"));
@@ -378,7 +380,7 @@ fn overview_scheduling_header_aligns_policy_and_refresh_on_right() {
 }
 
 #[test]
-fn overview_adapter_row_keeps_identity_on_one_line() {
+fn overview_adapter_row_keeps_identity_and_shows_ip_on_second_line() {
     let src = crate::test_sources::pages_source();
     let overview = src
         .split("fn page_overview(")
@@ -394,12 +396,13 @@ fn overview_adapter_row_keeps_identity_on_one_line() {
         .split("let mut weight = adapter.weight.clamp(1, 100);")
         .next()
         .expect("weight control follows adapter identity");
-    // Name, metadata and description share one compact horizontal row
-    // instead of stacking the subtitle lines below the title.
+    // Name, metadata and description stay together on the first line, while
+    // IP information is rendered on the second line below them.
+    assert!(adapter_row.contains("let ip_info = adapter_ip_display(lang, adapter);"));
+    assert!(adapter_row.contains("ui.column().w_fill().gap(2).children(|ui| {"));
     assert!(adapter_row.contains("ui.row().w_fill().items_center().gap(8).children(|ui| {"));
-    assert!(!adapter_row.contains("ui.column()"));
     assert!(!adapter_row.contains(".flex_wrap()"));
-    assert_eq!(adapter_row.matches(".truncate()").count(), 4);
+    assert_eq!(adapter_row.matches(".truncate()").count(), 5);
     assert!(adapter_row.contains("ui.text(adapter.name.clone())"));
     assert!(adapter_row.contains(".layout_priority(2.0);"));
     assert!(adapter_row.contains("adapter.kind, adapter.if_index, adapter.metric"));
@@ -413,11 +416,62 @@ fn overview_adapter_row_keeps_identity_on_one_line() {
     let description = adapter_row
         .find("adapter.description.clone()")
         .expect("description");
-    assert!(name < meta && meta < description);
+    let ip_line = adapter_row.find("ui.text(ip_info)").expect("IP line");
+    assert!(name < meta && meta < description && description < ip_line);
+    assert!(adapter_row.contains(".tooltip(ip_tooltip)"));
     // Selection and weight controls stay on the same row after the text.
     assert!(overview.contains("if ui.checkbox(&mut selected, \"\").changed()"));
     assert!(overview.contains(".slider(&mut weight, 1..=100)"));
     assert!(overview.contains(".disabled(!weighted || !adapter.selected)"));
+}
+
+#[test]
+fn overview_adapter_ip_summary_formats_ipv4_ipv6_and_falls_back() {
+    let both = AdapterView {
+        ipv4_addresses: vec![" 10.0.0.143 ".into(), "".into(), "10.0.0.143".into()],
+        ipv6_addresses: vec!["2001:db8::143".into(), "fe80::143".into()],
+        ..AdapterView::default()
+    };
+    let expected = "IPv4 10.0.0.143 · IPv6 2001:db8::143, fe80::143";
+    assert_eq!(adapter_ip_display(Lang::Zh, &both), expected);
+    assert_eq!(adapter_ip_display(Lang::En, &both), expected);
+
+    let legacy = AdapterView {
+        address: "10.0.0.143".into(),
+        source_ipv6: Some("2001:db8::143".into()),
+        ..AdapterView::default()
+    };
+    assert_eq!(
+        adapter_ip_display(Lang::En, &legacy),
+        "IPv4 10.0.0.143 · IPv6 2001:db8::143"
+    );
+
+    let empty = AdapterView::default();
+    assert_eq!(adapter_ip_display(Lang::Zh, &empty), "无 IP 地址");
+    assert_eq!(adapter_ip_display(Lang::En, &empty), "No IP address");
+}
+
+#[test]
+fn overview_removes_status_details_section() {
+    let src = crate::test_sources::pages_source();
+    let overview = src
+        .split("fn page_overview(")
+        .nth(1)
+        .expect("page_overview exists")
+        .split("fn page_blocked(")
+        .next()
+        .expect("page_blocked follows page_overview");
+    for removed in [
+        "状态详情",
+        "Status details",
+        "collapsible(",
+        "engine.reason",
+    ] {
+        assert!(
+            !overview.contains(removed),
+            "removed Overview status details token: {removed}"
+        );
+    }
 }
 
 #[test]

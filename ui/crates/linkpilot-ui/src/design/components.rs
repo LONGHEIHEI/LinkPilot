@@ -1,6 +1,6 @@
 //! Reusable CPUI page/group/action components and feedback surfaces.
 
-use cpui::{Color, IconName, Style, Theme, Tone, Ui};
+use cpui::{Align, Color, IconName, Style, Theme, Tone, Ui};
 
 use crate::appearance::{build_theme, AppearanceVisual};
 use crate::dwm::WindowMaterial;
@@ -248,22 +248,38 @@ pub(crate) fn meta_pair(ui: &mut Ui<'_>, label: &str, value: &str) {
 }
 
 /// Flat compact metric inside an Overview grouped strip: tiny semantic dot +
-/// label above a 24 px semibold tabular value. Fills an equal share of its row
-/// and never nests another card.
+/// centered label above a 24 px semibold tabular value. Fills an equal share
+/// of its row, centers both lines horizontally and never nests another card.
 pub(crate) fn stat_tile(ui: &mut Ui<'_>, label: &str, value: String, tone: Tone) {
     let t = ui.theme();
-    ui.column().w_fill().p(1).gap(3).children(|ui| {
-        ui.row().w_fill().items_center().gap(5).children(|ui| {
-            status_dot(ui, tone);
-            ui.text(label.to_string()).text_sm().muted().truncate();
+    ui.column()
+        .w_fill()
+        .items_center()
+        .p(1)
+        .gap(3)
+        .children(|ui| {
+            ui.row()
+                .w_fill()
+                .items_center()
+                .justify_center()
+                .gap(5)
+                .children(|ui| {
+                    status_dot(ui, tone);
+                    ui.text(label.to_string())
+                        .text_sm()
+                        .muted()
+                        .truncate()
+                        .text_align(Align::Center);
+                });
+            ui.text(value)
+                .w_fill()
+                .text_size(STAT_VALUE_SIZE)
+                .font_semibold()
+                .tabular_nums(true)
+                .text_color(t.foreground)
+                .truncate()
+                .text_align(Align::Center);
         });
-        ui.text(value)
-            .text_size(STAT_VALUE_SIZE)
-            .font_semibold()
-            .tabular_nums(true)
-            .text_color(t.foreground)
-            .truncate();
-    });
 }
 
 /// Subtle vertical hairline between adjacent compact metrics in a horizontal

@@ -246,6 +246,10 @@ pub struct AdapterView {
     pub prefix_length: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_ipv6: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub ipv4_addresses: Vec<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub ipv6_addresses: Vec<String>,
     pub if_index: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gateway: Option<String>,
