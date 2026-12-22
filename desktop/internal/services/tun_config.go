@@ -42,11 +42,14 @@ type tunConfigOptions struct {
 	DNSPolicy       string
 	DNSMode         string
 	DNSDomainRules  []DNSDomainRule
-	IPv6Available   bool
-	IPv4Unavailable bool
-	ConfigName      string
-	ClashAPI        *clashAPIConfig
-	ConfigSHA256    *string
+	// Resolved bootstrap addresses for domain-host https:// DNS rules, keyed by
+	// the canonical lowercase hostname. The persisted rule keeps the hostname.
+	DNSDomainRuleHosts map[string][]string
+	IPv6Available      bool
+	IPv4Unavailable    bool
+	ConfigName         string
+	ClashAPI           *clashAPIConfig
+	ConfigSHA256       *string
 	// RuleSets are the subscribed external lists. They travel in the options
 	// struct rather than the parameter list so the pinned-config call sites keep
 	// their shape; only the sets that already have a published file matter here.
@@ -174,7 +177,7 @@ func writeSingBoxConfigWithOptions(
 	if options.IPv4Unavailable {
 		domainAdapter.Address = ""
 	}
-	domainRouting, err := buildDNSDomainRouting(domainAdapter, options.DNSDomainRules)
+	domainRouting, err := buildDNSDomainRouting(domainAdapter, options.DNSDomainRules, options.DNSDomainRuleHosts)
 	if err != nil {
 		return "", "", clashAPIConfig{}, err
 	}

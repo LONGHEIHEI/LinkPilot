@@ -327,10 +327,7 @@ impl UiApp {
                 self.dns_cache_busy = false;
                 match decode_reply::<DNSCacheClearResult>(result) {
                     Ok(cleared) => {
-                        let pending = cleared.persistent_pending;
-                        self.dns_cache_result = Some(cleared);
-                        self.dns_cache_err = None;
-                        if pending {
+                        if cleared.persistent_pending {
                             self.info_toast(
                                 "DNS 缓存已清除；持久缓存将在 TUN 停止后清理",
                                 "DNS cache cleared; persistent cache will be removed after TUN stops",
@@ -340,8 +337,6 @@ impl UiApp {
                         }
                     }
                     Err(error) => {
-                        self.dns_cache_err = Some(error.clone());
-                        self.dns_cache_result = None;
                         self.toast_error(error);
                     }
                 }

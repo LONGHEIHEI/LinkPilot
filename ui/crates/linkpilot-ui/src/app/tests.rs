@@ -491,7 +491,7 @@ fn source_guard_normalization_accepts_crlf_checkout() {
 }
 
 #[test]
-fn dns_cache_state_handles_result_error_and_reset() {
+fn dns_cache_clear_handles_completion_error_and_reset() {
     let mut app = UiApp::new(None, None);
     app.dns_cache_busy = true;
     app.dns_domain_rule_domain = "example.com".into();
@@ -507,24 +507,17 @@ fn dns_cache_state_handles_result_error_and_reset() {
         })),
     );
     assert!(!app.dns_cache_busy);
-    assert!(app.dns_cache_err.is_none());
-    let result = app.dns_cache_result.clone().expect("cache result");
-    assert_eq!(result.memory_cleared, 4);
-    assert!(result.persistent_pending);
     assert!(!app.toasts.is_empty());
 
     app.dns_cache_busy = true;
     app.handle_done(OpTag::DnsClearCache, Err(IpcError::Protocol("boom".into())));
     assert!(!app.dns_cache_busy);
-    assert!(app.dns_cache_result.is_none());
     assert!(app
-        .dns_cache_err
+        .last_error
         .as_deref()
         .is_some_and(|error| error.contains("boom")));
 
     app.reset_backend_state();
-    assert!(app.dns_cache_result.is_none());
-    assert!(app.dns_cache_err.is_none());
     assert!(!app.dns_cache_busy);
     assert!(app.dns_domain_rule_domain.is_empty());
     assert!(app.dns_domain_rule_server.is_empty());

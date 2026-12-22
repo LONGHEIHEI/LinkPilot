@@ -254,6 +254,10 @@ func TestDNSDomainRuleServerFormatsAndValidation(t *testing.T) {
 		{"https://1.1.1.1", "https://1.1.1.1/dns-query", "https"},
 		{"https://1.1.1.1/dns-query", "https://1.1.1.1/dns-query", "https"},
 		{"https://1.1.1.1:8443/custom/query?profile=test", "https://1.1.1.1:8443/custom/query?profile=test", "https"},
+		{"https://dns.google/dns-query", "https://dns.google/dns-query", "https"},
+		{"https://dns.google", "https://dns.google/dns-query", "https"},
+		{" https://DNS.Google.:443/dns-query ", "https://dns.google/dns-query", "https"},
+		{"HTTPS://DoH.Example.COM:8443/custom/query?profile=test", "https://doh.example.com:8443/custom/query?profile=test", "https"},
 		{"[2001:db8::1]", "2001:db8::1", "udp"},
 		{"[2001:db8::1]:5353", "[2001:db8::1]:5353", "udp"},
 		{"tls://[2001:db8::1]", "tls://[2001:db8::1]", "tls"},
@@ -274,20 +278,30 @@ func TestDNSDomainRuleServerFormatsAndValidation(t *testing.T) {
 	}
 
 	invalid := []string{
-		"", "   ", "dns.google", "https://dns.google/dns-query", "tls://dns.google",
+		"", "   ", "dns.google", "dns.google:5353", "tls://dns.google",
 		"tcp://dns.google", "udp://dns.google", "1.1.1.1:0", "1.1.1.1:65536",
 		"https://1.1.1.1:abc/dns-query", "udp://1.1.1.1/path", "tcp://1.1.1.1?x=1",
 		"tls://user@1.1.1.1", "https://1.1.1.1/dns-query#frag", "ftp://1.1.1.1",
 		"0.0.0.0", "::", "224.0.0.1", "169.254.1.1", strings.Repeat("a", 513),
+		"https://123.456/dns-query", "https://1.2.3.4.5/dns-query",
+		"https://-bad.example/dns-query", "https://bad-.example/dns-query",
+		"https://bad_host.example/dns-query", "https://dns..google/dns-query",
+		"https://dns.google../dns-query", "https://[dns.google]/dns-query",
+		"https://user@dns.google/dns-query", "https://dns.google/dns-query#frag",
+		"https://dns.google/dns-query with space", "https://dns.google:0/dns-query",
 	}
 	for _, input := range invalid {
 		if _, err := parseDNSDomainRuleServer(input); err == nil {
 			t.Fatalf("parseDNSDomainRuleServer(%q) was accepted", input)
 		}
 	}
-	if _, err := parseDNSDomainRuleServer("https://dns.google/dns-query"); err == nil ||
-		!strings.Contains(err.Error(), "域名上游") {
-		t.Fatalf("hostname upstream error = %v, want clear hostname rejection", err)
+	if _, err := parseDNSDomainRuleServer("tls://dns.google"); err == nil ||
+		!strings.Contains(err.Error(), "IP 字面量") {
+		t.Fatalf("non-https hostname upstream error = %v, want IP literal rejection", err)
+	}
+	if _, err := parseDNSDomainRuleServer("https://123.456/dns-query"); err == nil ||
+		!strings.Contains(err.Error(), "纯数字") {
+		t.Fatalf("numeric DoH hostname error = %v, want numeric-host rejection", err)
 	}
 }
 
@@ -338,6 +352,15 @@ func TestDNSDomainRulesDedupeOrderingAndFingerprint(t *testing.T) {
 	if changed == base {
 		t.Fatalf("changed server kept fingerprint %q", base)
 	}
+	dohHost := dnsDomainRulesFingerprint([]DNSDomainRule{
+		{Domain: "example.com", Server: "https://DNS.Google./dns-query"},
+	})
+	dohHostEquivalent := dnsDomainRulesFingerprint([]DNSDomainRule{
+		{Domain: "EXAMPLE.com", Server: "https://dns.google:443/dns-query"},
+	})
+	if dohHost == "" || dohHost != dohHostEquivalent {
+		t.Fatalf("equivalent DoH host fingerprints differ: %q vs %q", dohHost, dohHostEquivalent)
+	}
 }
 
 func TestBuildDNSDomainRoutingServersRulesAndAvailability(t *testing.T) {
@@ -349,7 +372,7 @@ func TestBuildDNSDomainRoutingServersRulesAndAvailability(t *testing.T) {
 		{Domain: "doh.example", Server: "https://1.1.1.1/dns-query"},
 		{Domain: "dot.example", Server: "tls://223.5.5.5:853"},
 	}
-	routing, err := buildDNSDomainRouting(adapter, rules)
+	routing, err := buildDNSDomainRouting(adapter, rules, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -413,23 +436,113 @@ func TestBuildDNSDomainRoutingServersRulesAndAvailability(t *testing.T) {
 	if _, err := buildDNSDomainRouting(
 		AdapterView{Name: "Ethernet", Address: "192.0.2.10"},
 		[]DNSDomainRule{{Domain: "v6.example", Server: "2001:db8::1"}},
+		nil,
 	); err == nil {
 		t.Fatal("IPv6 designated server accepted without IPv6 adapter address")
 	}
 	if _, err := buildDNSDomainRouting(
 		AdapterView{Name: "Ethernet", SourceIPv6: "2001:db8::10"},
 		[]DNSDomainRule{{Domain: "v4.example", Server: "1.1.1.1"}},
+		nil,
 	); err == nil {
 		t.Fatal("IPv4 designated server accepted without IPv4 adapter address")
 	}
 	ipv6Routing, err := buildDNSDomainRouting(
 		AdapterView{Name: "Ethernet", SourceIPv6: "2001:db8::10"},
 		[]DNSDomainRule{{Domain: "v6.example", Server: "https://[2001:db8::2]/dns-query"}},
+		nil,
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(ipv6Routing.Exclusions, []string{"2001:db8::2/128"}) {
 		t.Fatalf("IPv6 exclusions = %#v", ipv6Routing.Exclusions)
+	}
+}
+
+func TestBuildDNSDomainRoutingBootstrapsDoHHostname(t *testing.T) {
+	dualStack := AdapterView{Name: "Ethernet", Address: "192.0.2.10", SourceIPv6: "2001:db8::10"}
+	rules := []DNSDomainRule{
+		{Domain: "sub.example.com", Server: "tcp://1.1.1.1:5353"},
+		{Domain: "example.com", Server: "https://DNS.Google./dns-query"},
+	}
+	resolved := map[string][]string{
+		"dns.google": {"8.8.8.8", "2001:4860:4860::8888"},
+	}
+	routing, err := buildDNSDomainRouting(dualStack, rules, resolved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(routing.Servers) != 2 {
+		t.Fatalf("designated servers = %d, want 2: %#v", len(routing.Servers), routing.Servers)
+	}
+	doh := routing.Servers[1].(map[string]any)
+	if doh["tag"] != "dns-rule-2" || doh["type"] != "https" || doh["server"] != "8.8.8.8" ||
+		doh["server_port"] != 443 || doh["path"] != "/dns-query" ||
+		doh["bind_interface"] != "Ethernet" || doh["inet4_bind_address"] != "192.0.2.10" ||
+		doh["inet6_bind_address"] != "2001:db8::10" {
+		t.Fatalf("domain DoH designated server = %#v", doh)
+	}
+	tlsConfig, ok := doh["tls"].(map[string]any)
+	if !ok || tlsConfig["enabled"] != true || tlsConfig["server_name"] != "dns.google" {
+		t.Fatalf("domain DoH tls = %#v", doh["tls"])
+	}
+	wantExclusions := []string{"1.1.1.1/32", "8.8.8.8/32", "2001:4860:4860::8888/128"}
+	if !reflect.DeepEqual(routing.Exclusions, wantExclusions) {
+		t.Fatalf("domain DoH exclusions = %#v, want %#v", routing.Exclusions, wantExclusions)
+	}
+	if want := dnsDomainRulesFingerprint(rules); routing.Fingerprint != want {
+		t.Fatalf("fingerprint = %q, want canonical rule hash %q", routing.Fingerprint, want)
+	}
+
+	ipv4 := AdapterView{Name: "Ethernet", Address: "192.0.2.10"}
+	ipv4Routing, err := buildDNSDomainRouting(ipv4, []DNSDomainRule{{Domain: "example.com", Server: "https://dns.google/dns-query"}}, map[string][]string{
+		"dns.google": {"2001:4860:4860::8888", "8.8.8.8"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if server := ipv4Routing.Servers[0].(map[string]any); server["server"] != "8.8.8.8" {
+		t.Fatalf("IPv4 adapter selected %#v", server["server"])
+	}
+
+	ipv6 := AdapterView{Name: "Ethernet", SourceIPv6: "2001:db8::10"}
+	ipv6Routing, err := buildDNSDomainRouting(ipv6, []DNSDomainRule{{Domain: "example.com", Server: "https://dns.google/dns-query"}}, resolved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ipv6Server := ipv6Routing.Servers[0].(map[string]any)
+	if ipv6Server["server"] != "2001:4860:4860::8888" {
+		t.Fatalf("IPv6 adapter selected %#v", ipv6Server["server"])
+	}
+	if tlsConfig, ok := ipv6Server["tls"].(map[string]any); !ok || tlsConfig["server_name"] != "dns.google" {
+		t.Fatalf("IPv6 domain DoH tls = %#v", ipv6Server["tls"])
+	}
+
+	for _, tc := range []struct {
+		name     string
+		adapter  AdapterView
+		resolved map[string][]string
+		wantErr  string
+	}{
+		{
+			name:     "missing resolved host",
+			adapter:  dualStack,
+			resolved: nil,
+			wantErr:  "缺少引导解析地址",
+		},
+		{
+			name:     "incompatible family",
+			adapter:  ipv4,
+			resolved: map[string][]string{"dns.google": {"2001:4860:4860::8888"}},
+			wantErr:  "不支持当前网卡地址族",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := buildDNSDomainRouting(tc.adapter, []DNSDomainRule{{Domain: "example.com", Server: "https://dns.google/dns-query"}}, tc.resolved); err == nil ||
+				!strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error = %v, want %q", err, tc.wantErr)
+			}
+		})
 	}
 }

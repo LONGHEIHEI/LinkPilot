@@ -100,8 +100,6 @@ impl UiApp {
             tun_err: None,
             wfp_result: None,
             wfp_err: None,
-            dns_cache_result: None,
-            dns_cache_err: None,
             dns_cache_busy: false,
             dns_domain_rule_domain: String::new(),
             dns_domain_rule_server: String::new(),
@@ -206,8 +204,6 @@ impl UiApp {
         self.tun_err = None;
         self.wfp_result = None;
         self.wfp_err = None;
-        self.dns_cache_result = None;
-        self.dns_cache_err = None;
         self.dns_cache_busy = false;
         self.dns_domain_rule_domain.clear();
         self.dns_domain_rule_server.clear();

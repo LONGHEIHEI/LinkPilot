@@ -109,7 +109,8 @@ fn overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940() {
     assert!(overview.contains(concat!("Engine unavailable", ".")));
     assert!(!overview.contains(concat!(".w(", "360.0)")));
     assert!(!overview.contains(concat!(".min_w(", "300.0)")));
-    let engine = overview.find("\"引擎\", \"Engine\"").expect("engine panel");
+    let engine = overview.find("// Hero surface").expect("engine hero panel");
+    assert!(!overview.contains("ui.heading(tr(lang, \"引擎\", \"Engine\"))"));
     let stats = overview
         .find("// Full-width quick metrics card")
         .expect("quick stats card");
@@ -763,4 +764,17 @@ fn about_page_has_no_desktop_pet() {
             "pages_prefs.rs should not mention {banned}"
         );
     }
+}
+
+#[test]
+fn about_page_removes_official_website_entry() {
+    let prefs = crate::test_sources::pages_prefs_source();
+    for banned in ["官方网站", "\"Website\"", "about.website"] {
+        assert!(
+            !prefs.contains(banned),
+            "pages_prefs.rs should not contain the official website entry: {banned}"
+        );
+    }
+    assert!(prefs.contains("about.repository"));
+    assert!(prefs.contains("about.releases"));
 }

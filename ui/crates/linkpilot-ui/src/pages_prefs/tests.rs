@@ -302,6 +302,20 @@ fn settings_validator_checks_dns_mode_and_domain_rules() {
         ("example.com", "0.0.0.0"),
         ("example.com", "1.1.1.1:99999"),
         ("example.com", "https://1.1.1.1:bad/dns-query"),
+        ("example.com", "https://123.456/dns-query"),
+        ("example.com", "https://1.2.3.4.5/dns-query"),
+        ("example.com", "https://-bad.example/dns-query"),
+        ("example.com", "https://bad-.example/dns-query"),
+        ("example.com", "https://bad_host.example/dns-query"),
+        ("example.com", "https://dns..google/dns-query"),
+        ("example.com", "https://dns.google../dns-query"),
+        ("example.com", "https://[dns.google]/dns-query"),
+        ("example.com", "https://dns.google/dns-query#frag"),
+        ("example.com", "https://user@dns.google/dns-query"),
+        ("example.com", "https://dns.google/dns-query with space"),
+        ("example.com", "udp://dns.google"),
+        ("example.com", "tcp://dns.google"),
+        ("example.com", "tls://dns.google"),
         ("example.com", "tls://1.1.1.1/path"),
         ("example.com", "ftp://1.1.1.1"),
     ] {
@@ -323,6 +337,19 @@ fn settings_validator_checks_dns_mode_and_domain_rules() {
         ("tls://1.1.1.1:853", "tls://1.1.1.1"),
         ("https://1.1.1.1:443/dns-query", "https://1.1.1.1/dns-query"),
         ("https://1.1.1.1/query?x=1", "https://1.1.1.1/query?x=1"),
+        (
+            "https://DNS.Google.:443/dns-query",
+            "https://dns.google/dns-query",
+        ),
+        (
+            "https://dns.google/dns-query",
+            "https://dns.google/dns-query",
+        ),
+        ("https://dns.google", "https://dns.google/dns-query"),
+        (
+            "https://DoH.Example.com:8443/custom?x=1",
+            "https://doh.example.com:8443/custom?x=1",
+        ),
         ("udp://1.1.1.1", "1.1.1.1"),
     ] {
         assert_eq!(
@@ -331,6 +358,16 @@ fn settings_validator_checks_dns_mode_and_domain_rules() {
             "{input}"
         );
     }
+    assert_eq!(
+        parse_dns_domain_rule_server("tls://dns.google"),
+        Err("server-host")
+    );
+    assert_eq!(
+        parse_dns_domain_rule_server("https://123.456/dns-query"),
+        Err("server-doh-host")
+    );
+    assert!(domain_rule_error_label(Lang::Zh, "server-doh-host").contains("DoH"));
+    assert!(domain_rule_error_label(Lang::En, "server-host").contains("https:// DoH"));
 
     let mut too_many: Vec<DnsDomainRule> = (0..MAX_DNS_DOMAIN_RULES)
         .map(|i| DnsDomainRule {
@@ -374,53 +411,6 @@ fn settings_validator_checks_dns_mode_and_domain_rules() {
     let mut merged_rules = valid_settings();
     crate::copy_settings_field(&mut merged_rules, &with_rules, "dns_domain_rules");
     assert_eq!(merged_rules.dns_domain_rules[0].server, "8.8.8.8");
-}
-
-#[test]
-fn dns_cache_clear_result_formatting() {
-    use crate::models::DNSCacheClearResult;
-    let pending = DNSCacheClearResult {
-        memory_cleared: 3,
-        persistent_cleared: false,
-        persistent_pending: true,
-        tun_running: true,
-    };
-    assert_eq!(
-        format_dns_cache_clear_result(Lang::Zh, &pending),
-        "内存缓存已清除；持久缓存将在停止 TUN 后清理"
-    );
-    assert_eq!(
-        format_dns_cache_clear_result(Lang::En, &pending),
-        "Memory cache cleared; persistent cache will be removed after TUN stops"
-    );
-    let cleared = DNSCacheClearResult {
-        memory_cleared: 5,
-        persistent_cleared: true,
-        persistent_pending: false,
-        tun_running: false,
-    };
-    assert_eq!(
-        format_dns_cache_clear_result(Lang::Zh, &cleared),
-        "已清除 5 条内存缓存，持久缓存已清理"
-    );
-    assert_eq!(
-        format_dns_cache_clear_result(Lang::En, &cleared),
-        "Cleared 5 memory entries; persistent cache deleted"
-    );
-    let memory_only = DNSCacheClearResult {
-        memory_cleared: 2,
-        persistent_cleared: false,
-        persistent_pending: false,
-        tun_running: false,
-    };
-    assert_eq!(
-        format_dns_cache_clear_result(Lang::Zh, &memory_only),
-        "已清除 2 条内存缓存"
-    );
-    assert_eq!(
-        format_dns_cache_clear_result(Lang::En, &memory_only),
-        "Cleared 2 memory cache entries"
-    );
 }
 
 #[test]
@@ -674,7 +664,6 @@ fn dns_controls_live_on_dns_page_not_settings() {
         "dns_domain_rules",
         "normalize_dns_domain_rules",
         "parse_dns_domain_rule_server",
-        "DNS cache",
         "Clear DNS cache",
         "OpTag::DnsClearCache",
         "DNS resolution history",
@@ -706,20 +695,32 @@ fn dns_controls_live_on_dns_page_not_settings() {
             && header.contains(clear_cache_button),
         "Clear DNS cache should share the DNS header row with Save"
     );
-    let cache_start = dns
-        .find("section_header(ui, tr(lang, \"缓存管理\", \"Cache management\"));")
-        .expect("Cache management section");
-    let records_start = dns
-        .find("section_header(ui, tr(lang, \"解析记录\", \"DNS resolution history\"));")
-        .expect("DNS resolution history section");
-    let cache_section = &dns[cache_start..records_start];
     assert!(
-        !cache_section.contains(clear_cache_button),
-        "Cache management section should not keep the moved clear-cache button"
+        !dns.contains("缓存管理")
+            && !dns.contains("Cache management")
+            && !dns.contains("缓存清除说明")
+            && !dns.contains("Cache clear details"),
+        "DNS page should not render the empty cache management card"
     );
     assert!(
         !dns.contains("placeholder(\"nic_ethernet\")"),
         "DNS egress adapter should use the adapter selector, not free-text id input"
+    );
+    let grid_start = dns
+        .find("ui.grid_cols(2).w_fill().gap(10)")
+        .expect("DNS resolution fields should use a uniform grid");
+    let grid_end = dns
+        .find("section_header(ui, tr(lang, \"域名指定 DNS\", \"Domain-specific DNS\"));")
+        .expect("domain-specific DNS section follows resolution fields");
+    let grid = &dns[grid_start..grid_end];
+    assert_eq!(
+        grid.matches("ui.column().gap(4).children(|ui| {").count(),
+        8,
+        "all DNS resolution fields should share the uniform two-column grid"
+    );
+    assert!(
+        !grid.contains(".w("),
+        "DNS resolution grid cells should stay equal-width instead of fixed widths"
     );
 }
 
@@ -834,6 +835,12 @@ fn prefs_pages_keep_main_titles_without_descriptive_copy() {
         "Override upstream DNS per domain or suffix",
         "清理 Core 内存与持久缓存",
         "Clear Core in-memory and persistent cache",
+        "缓存管理",
+        "Cache management",
+        "缓存清除说明",
+        "Cache clear details",
+        "解析与上游",
+        "Resolution & upstreams",
         "最近实际解析的域名、IP 与 DNS 来源",
         "Recent domains, resolved IPs and the DNS source that answered",
         "保存后生效。",
@@ -859,9 +866,7 @@ fn prefs_pages_keep_main_titles_without_descriptive_copy() {
         "section_header(ui, tr(lang, \"通用\", \"General\"));",
         "section_header(ui, tr(lang, \"启动\", \"Startup\"));",
         "section_header(ui, tr(lang, \"网络\", \"Network\"));",
-        "section_header(ui, tr(lang, \"解析与上游\", \"Resolution & upstreams\"));",
         "section_header(ui, tr(lang, \"域名指定 DNS\", \"Domain-specific DNS\"));",
-        "section_header(ui, tr(lang, \"缓存管理\", \"Cache management\"));",
         "section_header(ui, tr(lang, \"解析记录\", \"DNS resolution history\"));",
         "section_header(ui, tr(lang, \"外观与材质\", \"Appearance & materials\"));",
         "更新通道说明",
