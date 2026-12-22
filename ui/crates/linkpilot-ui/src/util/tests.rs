@@ -3,6 +3,7 @@
 use super::*;
 use linkpilot_ipc::{
     AdapterView, AppSettings, BlockedDomainEntry, DNSRecord, DNSTestResolveResult, DnsDomainRule,
+    Outbound, RoutingRule, RoutingTestMatchResult, RoutingTestRuleSetIssue,
 };
 
 #[test]
@@ -300,6 +301,146 @@ fn dns_takeover_summary_and_test_result_helpers() {
     let empty = DNSTestResolveResult::default();
     assert_eq!(dns_test_resolved_ips(&empty), "—");
     assert_eq!(dns_test_source_secondary(&empty), "—");
+}
+
+#[test]
+fn routing_test_fields_parse_and_validate() {
+    let parsed = parse_routing_test_fields(
+        Lang::En,
+        "  Example.COM. ",
+        "203.0.113.7",
+        " chrome.exe ",
+        " 443 ",
+    )
+    .expect("valid fields");
+    assert_eq!(
+        parsed,
+        (
+            "Example.COM.".into(),
+            "203.0.113.7".into(),
+            "chrome.exe".into(),
+            Some(443)
+        )
+    );
+    assert_eq!(
+        parse_routing_test_fields(Lang::Zh, "", "", "chrome.exe", "")
+            .unwrap()
+            .3,
+        None
+    );
+    for (domain, ip, process, port) in [
+        ("", "", "", ""),
+        ("bad domain", "", "", ""),
+        ("https://example.com", "", "", ""),
+        ("", "203.0.113.0/24", "", ""),
+        ("", "", "C:\\chrome.exe", ""),
+        ("example.com", "", "", "0"),
+        ("example.com", "", "", "70000"),
+        ("example.com", "", "", "-1"),
+        ("example.com", "", "", "+80"),
+    ] {
+        assert!(
+            parse_routing_test_fields(Lang::En, domain, ip, process, port).is_err(),
+            "expected validation failure for {domain:?}/{ip:?}/{process:?}/{port:?}"
+        );
+    }
+    assert!(parse_routing_test_fields(Lang::Zh, "", "", "", "")
+        .unwrap_err()
+        .contains("至少"));
+}
+
+#[test]
+fn routing_test_result_labels_are_localized_from_structured_fields() {
+    let outbounds = vec![Outbound {
+        id: "proxy".into(),
+        label: "Proxy Group".into(),
+    }];
+    let rule = RoutingRule {
+        match_type: "domain".into(),
+        value: "example.com".into(),
+        outbound: "direct".into(),
+        ..Default::default()
+    };
+    let manual = RoutingTestMatchResult {
+        matched: true,
+        matched_by: "rule".into(),
+        outbound: "direct".into(),
+        default_outbound: "aggregation".into(),
+        match_order: vec!["process".into(), "domain".into(), "ip".into()],
+        rule_index: 2,
+        rule: Some(rule),
+        reason_code: "manual_rule".into(),
+        port_ignored: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        routing_test_source_label(Lang::En, &manual),
+        "Manual rule #2"
+    );
+    assert_eq!(routing_test_source_label(Lang::Zh, &manual), "手动规则 #2");
+    assert_eq!(
+        routing_test_reason_label(Lang::En, &manual, &outbounds),
+        "Manual rule #2 matched domain \"example.com\""
+    );
+    assert!(routing_test_reason_label(Lang::Zh, &manual, &outbounds).contains("命中域名"));
+    assert_eq!(
+        routing_test_order_display(Lang::En, &manual.match_order),
+        "Process → Domain → IP"
+    );
+
+    let rule_set = RoutingTestMatchResult {
+        matched: true,
+        matched_by: "rule_set".into(),
+        outbound: "proxy".into(),
+        rule_set_id: "set-1".into(),
+        rule_set_name: "Ads".into(),
+        rule_set_entry_kind: "domain_suffix".into(),
+        rule_set_entry_value: "ads.example".into(),
+        reason_code: "rule_set".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        routing_test_source_label(Lang::En, &rule_set),
+        "Rule set \"Ads\""
+    );
+    assert_eq!(
+        routing_test_reason_label(Lang::En, &rule_set, &outbounds),
+        "Rule set \"Ads\" matched domain suffix \"ads.example\""
+    );
+    assert_eq!(
+        routing_test_entry_kind_label(Lang::Zh, "domain_regex"),
+        "域名正则"
+    );
+
+    let fallback = RoutingTestMatchResult {
+        matched: false,
+        matched_by: "default".into(),
+        outbound: "proxy".into(),
+        default_outbound: "aggregation".into(),
+        reason_code: "default".into(),
+        unavailable_rule_sets: vec![RoutingTestRuleSetIssue {
+            id: "set-2".into(),
+            name: "Missing".into(),
+            reason: "not_downloaded".into(),
+        }],
+        ..Default::default()
+    };
+    assert_eq!(
+        routing_test_source_label(Lang::En, &fallback),
+        "Default outbound"
+    );
+    assert_eq!(
+        routing_test_reason_label(Lang::En, &fallback, &outbounds),
+        "No rule or rule set matched; using default outbound \"Proxy Group\""
+    );
+    assert_eq!(
+        routing_test_issue_reason_label(Lang::En, "not_downloaded"),
+        "Not downloaded"
+    );
+    assert_eq!(
+        routing_test_issue_reason_label(Lang::Zh, "invalid_payload"),
+        "内容格式无效"
+    );
 }
 
 #[test]

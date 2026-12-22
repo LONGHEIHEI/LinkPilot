@@ -29,10 +29,12 @@ pub use types::{
     BlockedDomainEntry, BlockedDomainSnapshot, DNSClearRecordsResult, DNSRecord,
     DNSRecordsSnapshot, DNSTestResolveResult, DnsDomainRule, EngineSnapshot, EventNotification,
     HandshakeResult, MCPConnection, MCPPendingApproval, MCPPendingSnapshot, MCPStatus, Outbound,
-    PingResult, RoutingRule, RoutingSnapshot, SettingsSnapshot, SystemAbout, CLIENT_NAME,
-    EVENT_TOPICS, PHASE1_METHODS, PROTOCOL_VERSION,
+    PingResult, RoutingRule, RoutingSnapshot, RoutingTestMatchResult, RoutingTestRuleSetIssue,
+    SettingsSnapshot, SystemAbout, TrafficClosedConnection, TrafficRankItem, TrafficRatePoint,
+    TrafficStatsSnapshot, TrafficTotals, CLIENT_NAME, EVENT_TOPICS, PHASE1_METHODS,
+    PROTOCOL_VERSION,
 };
 pub use validate::{
-    validate_directory_path, validate_path, validate_port, validate_required, validate_url,
-    MAX_PATH_LEN, MAX_URL_LEN,
+    validate_directory_path, validate_path, validate_port, validate_required,
+    validate_routing_test_input, validate_url, MAX_PATH_LEN, MAX_URL_LEN,
 };

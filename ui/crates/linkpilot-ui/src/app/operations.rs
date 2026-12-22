@@ -140,6 +140,19 @@ impl UiApp {
                 is_new,
                 ..
             } => self.routing_validation_done(draft_id, sequence, is_new, result),
+            OpTag::RoutingTestMatch { .. } => {
+                self.routing_test_ui.loading = false;
+                match decode_reply::<RoutingTestMatchResult>(result) {
+                    Ok(match_result) => {
+                        self.routing_test_ui.error.clear();
+                        self.routing_test_ui.result = Some(match_result);
+                    }
+                    Err(error) => {
+                        self.routing_test_ui.result = None;
+                        self.routing_test_ui.error = error;
+                    }
+                }
+            }
             OpTag::RoutingListProcessChoices => self.routing_processes_done(result),
             OpTag::RoutingMeta { request, quiet } => self.routing_meta_done(request, quiet, result),
             OpTag::RoutingPreviewBatch { request, .. } => {

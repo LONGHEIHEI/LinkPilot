@@ -1,6 +1,7 @@
 //! Routing dialogs for rule creation, batch paste, import preview and path selection.
 
 use cpui::{IconName, Tone, Ui};
+use linkpilot_ipc::{Outbound, RoutingTestMatchResult};
 
 use crate::design::*;
 use crate::models::*;
@@ -68,9 +69,144 @@ impl UiApp {
 
         self.routing_process_dialog(ui);
         self.routing_batch_dialog(ui);
+        self.routing_test_match_dialog(ui);
         self.routing_import_preview_dialog(ui);
         self.routing_path_dialog(ui, true);
         self.routing_path_dialog(ui, false);
+    }
+
+    pub(super) fn routing_test_match_dialog(&mut self, ui: &mut Ui<'_>) {
+        const KEY: &str = "routing-test-match";
+        let open = self.routing_test_ui.open;
+        if !open {
+            ui.close_dialog(KEY);
+            return;
+        }
+        let lang = self.lang;
+        let loading = self.routing_test_ui.loading;
+        let result = self.routing_test_ui.result.clone();
+        let error = self.routing_test_ui.error.clone();
+        let outbounds = self.routing_ui.outbounds.clone();
+        let mut domain = self.routing_test_ui.domain.clone();
+        let mut ip = self.routing_test_ui.ip.clone();
+        let mut process_name = self.routing_test_ui.process_name.clone();
+        let mut port = self.routing_test_ui.port.clone();
+        let mut run = false;
+        let mut close = false;
+        ui.open_dialog(KEY);
+        let _ = ui
+            .dialog(KEY)
+            .title(tr(lang, "测试匹配", "Test Match"))
+            .children(|ui| {
+                ui.text(tr(
+                    lang,
+                    "使用已保存的分流规则、规则集和匹配顺序评估连接；引擎未运行时也可测试，未保存的编辑不会参与匹配。端口仅用于说明，当前规则不按端口匹配。",
+                    "Evaluates a connection against saved routing rules, rule sets and match order; works while the engine is stopped, and unsaved edits are ignored. Port is informational only because rules do not match on port.",
+                ))
+                .text_sm()
+                .muted()
+                .w_fill();
+                ui.grid_cols(2).w_fill().gap(8).children(|ui| {
+                    ui.column().gap(4).children(|ui| {
+                        field_label(ui, tr(lang, "域名（可选）", "Domain (optional)"));
+                        ui.text_input(&mut domain)
+                            .placeholder("example.com")
+                            .mono()
+                            .clearable()
+                            .aria_label(tr(lang, "测试域名", "Test domain"))
+                            .w_fill();
+                    });
+                    ui.column().gap(4).children(|ui| {
+                        field_label(ui, tr(lang, "IP（可选）", "IP (optional)"));
+                        ui.text_input(&mut ip)
+                            .placeholder("203.0.113.7")
+                            .mono()
+                            .clearable()
+                            .aria_label(tr(lang, "测试 IP", "Test IP"))
+                            .w_fill();
+                    });
+                    ui.column().gap(4).children(|ui| {
+                        field_label(ui, tr(lang, "进程名（可选）", "Process name (optional)"));
+                        ui.text_input(&mut process_name)
+                            .placeholder("chrome.exe")
+                            .mono()
+                            .clearable()
+                            .aria_label(tr(lang, "测试进程名", "Test process name"))
+                            .w_fill();
+                    });
+                    ui.column().gap(4).children(|ui| {
+                        field_label(ui, tr(lang, "端口（可选）", "Port (optional)"));
+                        ui.text_input(&mut port)
+                            .placeholder("443")
+                            .mono()
+                            .clearable()
+                            .aria_label(tr(lang, "测试端口", "Test port"))
+                            .w_fill();
+                    });
+                });
+                ui.text(tr(
+                    lang,
+                    "至少填写域名、IP 或进程名之一。",
+                    "Enter at least one of domain, IP or process name.",
+                ))
+                .text_sm()
+                .muted();
+                if loading {
+                    ui.row().items_center().gap(8).children(|ui| {
+                        ui.spinner();
+                        ui.text(tr(lang, "正在匹配...", "Matching..."))
+                            .text_sm()
+                            .muted();
+                    });
+                } else if let Some(result) = result.as_ref() {
+                    routing_test_match_result_view(ui, lang, result, &outbounds);
+                }
+                if !error.is_empty() {
+                    alert_error(
+                        ui,
+                        lang,
+                        "测试匹配失败",
+                        "Test match failed",
+                        &error,
+                    );
+                }
+                ui.row().w_fill().justify_end().gap(8).pt(6).children(|ui| {
+                    if ui.button(tr(lang, "关闭", "Close")).outline().clicked() {
+                        close = true;
+                    }
+                    if ui
+                        .button(tr(lang, "测试", "Test"))
+                        .primary()
+                        .icon(IconName::Search)
+                        .loading(loading)
+                        .disabled(loading)
+                        .clicked()
+                    {
+                        run = true;
+                    }
+                });
+            });
+        if domain != self.routing_test_ui.domain {
+            self.routing_test_ui.domain = domain;
+        }
+        if ip != self.routing_test_ui.ip {
+            self.routing_test_ui.ip = ip;
+        }
+        if process_name != self.routing_test_ui.process_name {
+            self.routing_test_ui.process_name = process_name;
+        }
+        if port != self.routing_test_ui.port {
+            self.routing_test_ui.port = port;
+        }
+        if ui.dialog_dismissed(KEY) {
+            self.routing_test_ui.open = false;
+            return;
+        }
+        if close {
+            self.routing_test_ui.open = false;
+        } else if run {
+            self.start_routing_test_match();
+        }
     }
 
     fn routing_process_dialog(&mut self, ui: &mut Ui<'_>) {
@@ -619,5 +755,109 @@ impl UiApp {
                 self.routing_start_export(&trimmed);
             }
         }
+    }
+}
+
+fn routing_test_match_result_view(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    result: &RoutingTestMatchResult,
+    outbounds: &[Outbound],
+) {
+    let t = ui.theme();
+    let outbound = routing_outbound_display(lang, &result.outbound, outbounds);
+    let default_outbound = routing_outbound_display(lang, &result.default_outbound, outbounds);
+    let source = routing_test_source_label(lang, result);
+    let reason = routing_test_reason_label(lang, result, outbounds);
+    let order = routing_test_order_display(lang, &result.match_order);
+    ui.row()
+        .w_fill()
+        .items_center()
+        .gap(8)
+        .flex_wrap()
+        .children(|ui| {
+            ui.icon(if result.matched {
+                IconName::Check
+            } else {
+                IconName::Info
+            })
+            .size(14)
+            .text_color(if result.matched {
+                tone_color(&t, Tone::Success)
+            } else {
+                t.muted_foreground
+            });
+            ui.text(outbound.clone()).font_semibold().truncate();
+            if result.matched {
+                tag(ui, tr(lang, "已命中规则", "Rule matched"), Tone::Accent);
+            } else {
+                tag(
+                    ui,
+                    tr(lang, "使用默认出站", "Default fallback"),
+                    Tone::Neutral,
+                );
+            }
+            if result.port_ignored {
+                tag(
+                    ui,
+                    tr(lang, "端口不参与匹配", "Port ignored"),
+                    Tone::Neutral,
+                );
+            }
+        });
+    ui.grid_cols(2).w_fill().gap(8).children(|ui| {
+        summary_cell(
+            ui,
+            tr(lang, "最终出站", "Final outbound"),
+            &outbound,
+            &outbound,
+        );
+        summary_cell(ui, tr(lang, "命中来源", "Matched source"), &source, &source);
+        summary_cell(
+            ui,
+            tr(lang, "默认出站", "Default outbound"),
+            &default_outbound,
+            &default_outbound,
+        );
+        summary_cell(ui, tr(lang, "匹配顺序", "Match order"), &order, &order);
+    });
+    let raw_reason = result.reason.trim();
+    let reason_tooltip = if raw_reason.is_empty() {
+        reason.clone()
+    } else {
+        format!("{reason}\n{raw_reason}")
+    };
+    ui.text(reason)
+        .text_sm()
+        .muted()
+        .w_fill()
+        .tooltip(reason_tooltip);
+    if !result.unavailable_rule_sets.is_empty() {
+        let lines: Vec<String> = result
+            .unavailable_rule_sets
+            .iter()
+            .map(|issue| {
+                let name = if issue.name.trim().is_empty() {
+                    issue.id.trim()
+                } else {
+                    issue.name.trim()
+                };
+                format!(
+                    "{}: {}",
+                    name,
+                    routing_test_issue_reason_label(lang, &issue.reason)
+                )
+            })
+            .collect();
+        notice(
+            ui,
+            Tone::Warning,
+            Some(tr(
+                lang,
+                "部分规则集未参与匹配",
+                "Some rule sets were not evaluated",
+            )),
+            &lines.join("\n"),
+        );
     }
 }

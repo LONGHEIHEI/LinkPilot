@@ -39,10 +39,13 @@ type clashConnectionMetadata struct {
 }
 
 type clashConnection struct {
-	Metadata clashConnectionMetadata `json:"metadata"`
-	Start    time.Time               `json:"start"`
-	Upload   int64                   `json:"upload"`
-	Download int64                   `json:"download"`
+	Metadata    clashConnectionMetadata `json:"metadata"`
+	Start       time.Time               `json:"start"`
+	Upload      int64                   `json:"upload"`
+	Download    int64                   `json:"download"`
+	Rule        string                  `json:"rule"`
+	RulePayload string                  `json:"rulePayload"`
+	Chains      []string                `json:"chains"`
 }
 
 type clashConnectionSnapshot struct {
@@ -50,8 +53,11 @@ type clashConnectionSnapshot struct {
 }
 
 type clashConnectionDetails struct {
-	Process string
-	Domain  string
+	Process     string
+	Domain      string
+	Rule        string
+	RulePayload string
+	Chains      []string
 }
 
 func fetchClashConnectionDetails(
@@ -145,10 +151,14 @@ func matchClashConnections(core []connectionTelemetry, clash []clashConnection) 
 		}
 		usedCore[match.coreIndex] = true
 		usedClash[match.clashIndex] = true
-		metadata := clash[match.clashIndex].Metadata
+		matched := clash[match.clashIndex]
+		metadata := matched.Metadata
 		result[core[match.coreIndex].ID] = clashConnectionDetails{
-			Process: clashProcessName(metadata),
-			Domain:  clashDomain(metadata),
+			Process:     clashProcessName(metadata),
+			Domain:      clashDomain(metadata),
+			Rule:        strings.TrimSpace(matched.Rule),
+			RulePayload: strings.TrimSpace(matched.RulePayload),
+			Chains:      append([]string(nil), matched.Chains...),
 		}
 	}
 	return result

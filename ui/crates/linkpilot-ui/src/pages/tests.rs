@@ -1,12 +1,12 @@
 //! Unit tests for page renderers and source guards.
 
 use super::overview::*;
-use crate::design::{traffic_down_color, traffic_up_color};
+use crate::design::{traffic_down_color, traffic_up_color, OVERVIEW_RATE_HISTORY_MAX};
 use crate::models::*;
 use crate::util::*;
 use crate::UiApp;
 use cpui::Tone;
-use linkpilot_ipc::{AdapterView, EngineSnapshot};
+use linkpilot_ipc::{AdapterView, EngineSnapshot, TrafficRatePoint};
 
 #[test]
 fn overview_engine_phase_maps_missing_and_unknown_to_localized_unavailable() {
@@ -158,6 +158,53 @@ fn overview_speed_display_uses_unavailable_fallback_without_fake_zeros() {
     assert_eq!(display.upload, "—");
     assert!(!display.download.contains("0 B/s"));
     assert!(!display.upload.contains("0 B/s"));
+}
+
+#[test]
+fn overview_speed_chart_keeps_recent_window_and_clamps_samples() {
+    assert!(overview_speed_chart(&[]).is_empty());
+
+    let single = overview_speed_chart(&[TrafficRatePoint {
+        at: "2026-12-22T01:00:00Z".into(),
+        download_bps: 4_000.0,
+        upload_bps: 1_000.0,
+    }]);
+    assert!(!single.is_empty());
+    assert_eq!(single.max_bps, 4_000.0);
+    assert_eq!(single.download, vec![(0.0, 1.0)]);
+    assert_eq!(single.upload, vec![(0.0, 0.25)]);
+
+    let history: Vec<TrafficRatePoint> = (0..130)
+        .map(|index| TrafficRatePoint {
+            at: String::new(),
+            download_bps: index as f64,
+            upload_bps: (130 - index) as f64 / 2.0,
+        })
+        .collect();
+    let chart = overview_speed_chart(&history);
+    assert_eq!(chart.download.len(), OVERVIEW_RATE_HISTORY_MAX);
+    assert_eq!(chart.upload.len(), OVERVIEW_RATE_HISTORY_MAX);
+    assert_eq!(chart.max_bps, 129.0);
+    assert_eq!(chart.download[0].0, 0.0);
+    assert_eq!(chart.download[119].0, 1.0);
+    assert!((chart.download[0].1 - (10.0 / 129.0)).abs() < 1e-6);
+    assert_eq!(chart.download[119].1, 1.0);
+
+    let sanitized = overview_speed_chart(&[
+        TrafficRatePoint {
+            at: String::new(),
+            download_bps: f64::NAN,
+            upload_bps: -1.0,
+        },
+        TrafficRatePoint {
+            at: String::new(),
+            download_bps: f64::INFINITY,
+            upload_bps: f64::NEG_INFINITY,
+        },
+    ]);
+    assert_eq!(sanitized.max_bps, 0.0);
+    assert!(sanitized.download.iter().all(|(_, y)| *y == 0.0));
+    assert!(sanitized.upload.iter().all(|(_, y)| *y == 0.0));
 }
 
 #[test]

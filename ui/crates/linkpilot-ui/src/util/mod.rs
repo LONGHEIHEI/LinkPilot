@@ -229,6 +229,7 @@ pub fn decode_reply<T: DeserializeOwned>(result: Result<Value, IpcError>) -> Res
 mod dns;
 mod formatting;
 mod image;
+mod routing_match;
 mod time;
 mod validation;
 mod widgets;
@@ -236,6 +237,7 @@ mod widgets;
 pub use dns::*;
 pub use formatting::*;
 pub use image::*;
+pub use routing_match::*;
 pub use time::*;
 pub use validation::*;
 pub use widgets::*;

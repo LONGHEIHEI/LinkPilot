@@ -56,6 +56,7 @@ impl UiApp {
         let view_sets = self.routing_ui.view_sets;
         let mut reload_clicked = false;
         let mut save_clicked = false;
+        let mut test_clicked = false;
         let status_text_value = if saving {
             tr(lang, "正在保存…", "Saving…").to_string()
         } else if pending_save {
@@ -70,6 +71,19 @@ impl UiApp {
             tr(lang, "读取当前配置", "Loading current configuration").to_string()
         };
         page_header_with(ui, lang, Page::Routing, |ui| {
+            if ui
+                .button(tr(lang, "测试匹配", "Test match"))
+                .icon(IconName::Search)
+                .outline()
+                .tooltip(tr(
+                    lang,
+                    "用已保存的分流规则和规则集测试一个连接会命中什么规则",
+                    "Test which saved routing rule or rule set a connection matches",
+                ))
+                .clicked()
+            {
+                test_clicked = true;
+            }
             if !view_sets {
                 if ui
                     .button(tr(lang, "重新载入", "Reload"))
@@ -110,6 +124,9 @@ impl UiApp {
         }
         if save_clicked {
             self.routing_save_manual();
+        }
+        if test_clicked {
+            self.routing_test_ui.open = true;
         }
 
         let mut view = view_sets;
@@ -158,6 +175,7 @@ impl UiApp {
 
         if active_view {
             self.rule_sets_panel(ui, true);
+            self.routing_test_match_dialog(ui);
             return;
         }
 

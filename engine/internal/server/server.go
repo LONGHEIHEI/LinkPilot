@@ -547,7 +547,11 @@ func (s *Server) proxyTelemetry(request protocol.Request) protocol.Response {
 			return protocol.Failure(request.ID, "invalid_params", "telemetry params are not valid JSON", nil)
 		}
 	}
-	return protocol.Result(request.ID, s.proxy.Snapshot(params.IncludeConnections))
+	return protocol.Result(request.ID, s.proxy.SnapshotWithOptions(proxy.SnapshotOptions{
+		IncludeConnections:       params.IncludeConnections,
+		IncludeClosedConnections: params.IncludeClosedConnections,
+		IncludeRateHistory:       params.IncludeRateHistory,
+	}))
 }
 
 func (s *Server) resolveDNS(ctx context.Context, request protocol.Request) protocol.Response {

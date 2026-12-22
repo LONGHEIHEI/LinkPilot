@@ -416,6 +416,18 @@ pub(crate) fn field_label(ui: &mut Ui<'_>, text: &str) {
     ui.text(text.to_string()).text_sm().muted().font_medium();
 }
 
+/// Quiet label/value cell for read-only summaries (DNS overview, match test
+/// results). Long values truncate with the full detail behind a tooltip.
+pub(crate) fn summary_cell(ui: &mut Ui<'_>, label: &str, value: &str, detail: &str) {
+    ui.column().gap(2).w_fill().children(|ui| {
+        ui.text(label.to_string()).text_sm().muted();
+        ui.text(value.to_string())
+            .font_medium()
+            .truncate()
+            .tooltip(detail.to_string());
+    });
+}
+
 /// Plain empty state without CPUI's rounded 40×40 icon tile: a quiet inline
 /// icon above the title. Any extra explanation stays behind the title tooltip
 /// so pages keep only their main title and functional data/controls visible.

@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -51,6 +52,35 @@ type ConnectionSnapshot struct {
 	BytesDown uint64    `json:"bytes_down"`
 }
 
+// ClosedConnectionSnapshot describes a completed proxy connection retained in
+// the bounded closed-history ring for session statistics.
+type ClosedConnectionSnapshot struct {
+	ID         uint64    `json:"id"`
+	Protocol   string    `json:"protocol"`
+	Channel    string    `json:"channel,omitempty"`
+	Client     string    `json:"client"`
+	Listener   string    `json:"listener,omitempty"`
+	Target     string    `json:"target,omitempty"`
+	Remote     string    `json:"remote,omitempty"`
+	Adapter    string    `json:"adapter,omitempty"`
+	StartedAt  time.Time `json:"started_at"`
+	EndedAt    time.Time `json:"ended_at"`
+	DurationMS int64     `json:"duration_ms"`
+	BytesUp    uint64    `json:"bytes_up"`
+	BytesDown  uint64    `json:"bytes_down"`
+}
+
+// RatePoint is one sampled aggregate throughput value for the bounded recent
+// rate history exposed to the desktop UI.
+type RatePoint struct {
+	At          time.Time `json:"at"`
+	DownloadBPS float64   `json:"download_bps"`
+	UploadBPS   float64   `json:"upload_bps"`
+}
+
+// TelemetrySnapshot is the engine telemetry payload. History slices are only
+// populated when the request asks for them so high-frequency status polling
+// stays small.
 type TelemetrySnapshot struct {
 	Scheduling        SchedulingTelemetry         `json:"scheduling"`
 	SteamCDN          SteamCDNStatus              `json:"steam_cdn"`
@@ -60,6 +90,8 @@ type TelemetrySnapshot struct {
 	UDPProfile        string                      `json:"udp_profile,omitempty"`
 	Adapters          []AdapterTelemetry          `json:"adapters"`
 	Connections       []ConnectionSnapshot        `json:"active_connections,omitempty"`
+	ClosedConnections []ClosedConnectionSnapshot  `json:"closed_connections,omitempty"`
+	RateHistory       []RatePoint                 `json:"rate_history,omitempty"`
 	DomainQuarantines []DomainQuarantineTelemetry `json:"domain_quarantines,omitempty"`
 	// DomainIsolationExpiry is the policy this run currently applies, so the
 	// desktop can detect a settings change the engine has not received yet.
@@ -105,6 +137,21 @@ type connection struct {
 	bytesDown atomic.Uint64
 }
 
+const (
+	// rateHistoryLimit keeps roughly two minutes of one-second rate samples.
+	rateHistoryLimit = 120
+	// closedHistoryLimit bounds memory and payload for completed-connection stats.
+	closedHistoryLimit = 500
+)
+
+// SnapshotOptions selects optional telemetry sections. High-frequency status
+// readers leave history off to keep responses small.
+type SnapshotOptions struct {
+	IncludeConnections       bool
+	IncludeClosedConnections bool
+	IncludeRateHistory       bool
+}
+
 type registry struct {
 	mu              sync.RWMutex
 	nextID          atomic.Uint64
@@ -115,6 +162,13 @@ type registry struct {
 	directActive    atomic.Uint64
 	directBytesUp   atomic.Uint64
 	directBytesDown atomic.Uint64
+
+	historyMu     sync.Mutex
+	lastRateAt    time.Time
+	lastRateDown  uint64
+	lastRateUp    uint64
+	rateHistory   []RatePoint
+	closedHistory []ClosedConnectionSnapshot
 }
 
 func newRegistry(adapters []Adapter) *registry {
@@ -250,6 +304,98 @@ func (r *registry) Finish(session *connection) {
 	} else if session.direct.Load() {
 		r.directActive.Add(^uint64(0))
 	}
+	endedAt := time.Now().UTC()
+	session.mu.RLock()
+	closed := ClosedConnectionSnapshot{
+		ID:         session.id,
+		Protocol:   session.protocol,
+		Channel:    session.channel,
+		Client:     session.client,
+		Listener:   session.listener,
+		Target:     session.target,
+		Remote:     session.remote,
+		Adapter:    session.adapter,
+		StartedAt:  session.startedAt,
+		EndedAt:    endedAt,
+		DurationMS: endedAt.Sub(session.startedAt).Milliseconds(),
+		BytesUp:    session.bytesUp.Load(),
+		BytesDown:  session.bytesDown.Load(),
+	}
+	session.mu.RUnlock()
+	if closed.DurationMS < 0 {
+		closed.DurationMS = 0
+	}
+	r.historyMu.Lock()
+	r.closedHistory = append(r.closedHistory, closed)
+	if overflow := len(r.closedHistory) - closedHistoryLimit; overflow > 0 {
+		r.closedHistory = append([]ClosedConnectionSnapshot(nil), r.closedHistory[overflow:]...)
+	}
+	r.historyMu.Unlock()
+}
+
+func (r *registry) totalBytes() (down uint64, up uint64) {
+	r.mu.RLock()
+	for _, counters := range r.adapters {
+		down += counters.bytesDown.Load()
+		up += counters.bytesUp.Load()
+	}
+	r.mu.RUnlock()
+	down += r.directBytesDown.Load()
+	up += r.directBytesUp.Load()
+	return down, up
+}
+
+func (r *registry) resetRateBaseline(now time.Time) {
+	down, up := r.totalBytes()
+	r.historyMu.Lock()
+	r.lastRateAt = now
+	r.lastRateDown = down
+	r.lastRateUp = up
+	r.historyMu.Unlock()
+}
+
+// recordRateSample converts the cumulative byte counters into one bounded rate
+// point. It is called once per second by the proxy server's context-bound
+// sampler goroutine.
+func (r *registry) recordRateSample(now time.Time) {
+	down, up := r.totalBytes()
+	r.historyMu.Lock()
+	defer r.historyMu.Unlock()
+	if r.lastRateAt.IsZero() || !now.After(r.lastRateAt) {
+		r.lastRateAt = now
+		r.lastRateDown = down
+		r.lastRateUp = up
+		return
+	}
+	elapsed := now.Sub(r.lastRateAt).Seconds()
+	point := RatePoint{At: now}
+	if down >= r.lastRateDown {
+		point.DownloadBPS = float64(down-r.lastRateDown) / elapsed
+	}
+	if up >= r.lastRateUp {
+		point.UploadBPS = float64(up-r.lastRateUp) / elapsed
+	}
+	r.rateHistory = append(r.rateHistory, point)
+	if overflow := len(r.rateHistory) - rateHistoryLimit; overflow > 0 {
+		r.rateHistory = append([]RatePoint(nil), r.rateHistory[overflow:]...)
+	}
+	r.lastRateAt = now
+	r.lastRateDown = down
+	r.lastRateUp = up
+}
+
+// runRateSampler is bound to the proxy server context and stops with it.
+func (r *registry) runRateSampler(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			r.recordRateSample(now.UTC())
+		}
+	}
 }
 
 func (r *registry) CloseAll() {
@@ -271,6 +417,10 @@ func (r *registry) CloseAll() {
 }
 
 func (r *registry) Snapshot(includeConnections bool) TelemetrySnapshot {
+	return r.SnapshotWithOptions(SnapshotOptions{IncludeConnections: includeConnections})
+}
+
+func (r *registry) SnapshotWithOptions(options SnapshotOptions) TelemetrySnapshot {
 	r.mu.RLock()
 	result := TelemetrySnapshot{
 		StartedAt: r.startedAt,
@@ -298,7 +448,17 @@ func (r *registry) Snapshot(includeConnections bool) TelemetrySnapshot {
 	result.Total.Connections += r.directActive.Load()
 	result.Total.BytesUp += r.directBytesUp.Load()
 	result.Total.BytesDown += r.directBytesDown.Load()
-	if !includeConnections {
+	if options.IncludeRateHistory || options.IncludeClosedConnections {
+		r.historyMu.Lock()
+		if options.IncludeRateHistory && len(r.rateHistory) > 0 {
+			result.RateHistory = append([]RatePoint(nil), r.rateHistory...)
+		}
+		if options.IncludeClosedConnections && len(r.closedHistory) > 0 {
+			result.ClosedConnections = append([]ClosedConnectionSnapshot(nil), r.closedHistory...)
+		}
+		r.historyMu.Unlock()
+	}
+	if !options.IncludeConnections {
 		return result
 	}
 

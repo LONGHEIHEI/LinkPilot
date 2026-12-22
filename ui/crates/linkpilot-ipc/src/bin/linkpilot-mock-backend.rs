@@ -90,6 +90,10 @@ fn engine_snapshot() -> Value {
         "connections": 0,
         "session_bytes": 0,
         "adapters": [],
+        "rate_history": [
+            {"at": "2026-01-01T00:00:58Z", "download_bps": 2048.0, "upload_bps": 512.0},
+            {"at": "2026-01-01T00:00:59Z", "download_bps": 4096.0, "upload_bps": 1024.0}
+        ],
         "sampled_at": "2026-01-01T00:00:00Z"
     })
 }
@@ -180,6 +184,66 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
                 "bytes_down": 2048
             }]
         })),
+        "engine.trafficStats" => Ok(json!({
+            "phase": "running",
+            "mode": "rule",
+            "sampled_at": "2026-01-01T00:02:00Z",
+            "engine_started_at": "2026-01-01T00:00:00Z",
+            "rate_history": [
+                {"at": "2026-01-01T00:01:58Z", "download_bps": 2048.0, "upload_bps": 512.0},
+                {"at": "2026-01-01T00:01:59Z", "download_bps": 4096.0, "upload_bps": 1024.0}
+            ],
+            "session": {"download_bytes": 4096, "upload_bytes": 1024, "total_bytes": 5120},
+            "today": {"download_bytes": 8192, "upload_bytes": 2048, "total_bytes": 10240},
+            "active_connections": 1,
+            "top_domains": [{
+                "key": "example.com",
+                "upload_bytes": 120,
+                "download_bytes": 2048,
+                "total_bytes": 2168,
+                "connections": 1
+            }],
+            "top_processes": [{
+                "key": "mock.exe",
+                "upload_bytes": 120,
+                "download_bytes": 2048,
+                "total_bytes": 2168,
+                "connections": 1
+            }],
+            "top_outbounds": [{
+                "key": "direct",
+                "upload_bytes": 120,
+                "download_bytes": 2048,
+                "total_bytes": 2168,
+                "connections": 1
+            }],
+            "top_rules": [{
+                "key": "default",
+                "upload_bytes": 120,
+                "download_bytes": 2048,
+                "total_bytes": 2168,
+                "connections": 1
+            }],
+            "recent_closed": [{
+                "id": 2,
+                "process": "mock.exe",
+                "protocol": "socks5",
+                "client": "127.0.0.1:50000",
+                "target": "example.com:443",
+                "domain": "example.com",
+                "remote_ip": "203.0.113.7",
+                "remote_port": "443",
+                "adapter": "Ethernet",
+                "outbound": "direct",
+                "matched_by": "rule",
+                "matched_rule": "DOMAIN example.com",
+                "started_at": "2026-01-01T00:01:00Z",
+                "ended_at": "2026-01-01T00:01:30Z",
+                "duration_ms": 30000,
+                "bytes_up": 120,
+                "bytes_down": 2048
+            }]
+        })),
         "engine.trayStatus" => Ok(json!({"running": false, "mode": "rule"})),
         "engine.saveScheduling" => Ok(json!({"adapters": []})),
         "engine.hotspot.adapters" => Ok(json!([])),
@@ -227,6 +291,69 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
             Ok(routing_snapshot(params))
         }
         "routing.validate" => Ok(json!({"valid": true, "errors": []})),
+        "routing.testMatch" => {
+            let domain = params
+                .get("domain")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            let ip = params
+                .get("ip")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            let process = params
+                .get("process_name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            let port = params.get("port").and_then(Value::as_i64);
+            if domain.is_empty() && ip.is_empty() && process.is_empty() {
+                return Err(bad);
+            }
+            if let Some(port) = port {
+                if !(1..=65535).contains(&port) {
+                    return Err(bad);
+                }
+            }
+            if !ip.is_empty() && ip.parse::<std::net::IpAddr>().is_err() {
+                return Err(bad);
+            }
+            let port_ignored = port.is_some();
+            let lowered = domain.trim_end_matches('.').to_ascii_lowercase();
+            let matched = lowered == "example.com" || lowered.ends_with(".example.com");
+            if matched {
+                Ok(json!({
+                    "matched": true,
+                    "matched_by": "rule",
+                    "outbound": "direct",
+                    "default_outbound": "aggregation",
+                    "match_order": ["process", "domain", "ip"],
+                    "rule_index": 1,
+                    "rule": {
+                        "match_type": "domain",
+                        "value": "example.com",
+                        "outbound": "direct"
+                    },
+                    "reason_code": "manual_rule",
+                    "reason": "manual rule #1 matched domain \"example.com\"",
+                    "port_ignored": port_ignored,
+                    "unavailable_rule_sets": []
+                }))
+            } else {
+                Ok(json!({
+                    "matched": false,
+                    "matched_by": "default",
+                    "outbound": "aggregation",
+                    "default_outbound": "aggregation",
+                    "match_order": ["process", "domain", "ip"],
+                    "reason_code": "default",
+                    "reason": "no routing rule or rule set matched; using default outbound \"aggregation\"",
+                    "port_ignored": port_ignored,
+                    "unavailable_rule_sets": []
+                }))
+            }
+        }
         "routing.listProcesses" => Ok(json!(["mock.exe"])),
         "routing.listProcessChoices" => Ok(json!([{"name": "mock.exe"}])),
         "routing.previewBatch" => {
@@ -570,7 +697,7 @@ fn handle(
                         "settings.snapshot", "settings.update", "settings.setAutostart",
                         "settings.setAutoStartEngine",
                         "autostart.get", "autostart.set",
-                        "engine.snapshot", "engine.start", "engine.stop", "engine.restart", "engine.connections",
+                        "engine.snapshot", "engine.start", "engine.stop", "engine.restart", "engine.connections", "engine.trafficStats",
                         "engine.trayStatus", "engine.saveScheduling",
                         "engine.hotspot.adapters", "engine.hotspot.status", "engine.hotspot.preferences",
                         "engine.hotspot.savePreferences", "engine.hotspot.sessionConfig",
@@ -579,8 +706,8 @@ fn handle(
                         "adapter.list", "adapter.refresh", "adapter.saveSelection",
                         "blockedDomains.list", "blockedDomains.add", "blockedDomains.remove",
                         "blockedDomains.clear", "blockedDomains.replaceRuntime",
-                        "routing.snapshot", "routing.save", "routing.validate", "routing.listProcesses",
-                        "routing.listProcessChoices", "routing.previewBatch",
+                        "routing.snapshot", "routing.save", "routing.validate", "routing.testMatch",
+                        "routing.listProcesses", "routing.listProcessChoices", "routing.previewBatch",
                         "routing.import", "routing.export",
                         "ruleSets.list", "ruleSets.entries", "ruleSets.save", "ruleSets.update",
                         "diagnostics.latest", "diagnostics.run", "diagnostics.cancel",

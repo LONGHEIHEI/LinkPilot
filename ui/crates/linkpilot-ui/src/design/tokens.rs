@@ -17,6 +17,9 @@ pub(crate) const OVERVIEW_SLIDER_SINGLE_COL_WIDTH: f32 = 180.0;
 pub(crate) const OVERVIEW_HERO_PADDING: f32 = 16.0;
 pub(crate) const OVERVIEW_HERO_GAP: f32 = 12.0;
 pub(crate) const OVERVIEW_SPEED_VALUE_SIZE: f32 = 30.0;
+pub(crate) const OVERVIEW_SPEED_CHART_WIDTH: f32 = 220.0;
+pub(crate) const OVERVIEW_SPEED_CHART_HEIGHT: f32 = 44.0;
+pub(crate) const OVERVIEW_RATE_HISTORY_MAX: usize = 120;
 pub(crate) const NOTICE_RADIUS: f32 = 6.0;
 pub(crate) const GROUP_PADDING: f32 = 14.0;
 pub(crate) const CONTROL_HEIGHT: f32 = 30.0;
@@ -31,6 +34,14 @@ pub(crate) const APPEARANCE_MATERIAL_WIDE_MIN_WIDTH: f32 = 900.0;
 pub(crate) const SETTINGS_SWITCH_THREE_COLUMN_MIN_WIDTH: f32 = 960.0;
 pub(crate) const DETAIL_POPOVER_WIDTH: f32 = 440.0;
 pub(crate) const SUMMARY_MAX_CHARS: usize = 96;
+pub(crate) const CONNECTIONS_STATS_RANK_TWO_COLUMN_MIN_WIDTH: f32 = 900.0;
+pub(crate) const CONNECTIONS_STATS_RANK_METRIC_WIDTH: f32 = 88.0;
+pub(crate) const CONNECTIONS_STATS_GROUP_TITLE_SIZE: f32 = 15.0;
+pub(crate) const CONNECTIONS_STATS_TOTAL_VALUE_SIZE: f32 = 18.0;
+pub(crate) const CONNECTIONS_STATS_CLOSED_PAGE_SIZE: usize = 15;
+pub(crate) const CONNECTIONS_STATS_CLOSED_PROCESS_WIDTH: f32 = 160.0;
+pub(crate) const CONNECTIONS_STATS_CLOSED_BYTES_WIDTH: f32 = 140.0;
+pub(crate) const CONNECTIONS_STATS_CLOSED_TIME_WIDTH: f32 = 130.0;
 
 /// High-contrast QR modules stay fixed so codes scan reliably on every theme.
 pub(crate) const QR_LIGHT: u32 = 0xffffff;

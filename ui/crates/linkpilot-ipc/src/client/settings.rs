@@ -64,6 +64,16 @@ impl BackendClient {
         )
     }
 
+    /// Reads bounded session/day traffic totals, rankings, recent completed
+    /// connections and recent rate history (`engine.trafficStats`).
+    pub fn engine_traffic_stats(&self) -> Result<TrafficStatsSnapshot, IpcError> {
+        self.phase1(
+            "engine.trafficStats",
+            json!({}),
+            Some(Duration::from_secs(20)),
+        )
+    }
+
     pub fn engine_tray_status(&self) -> Result<Value, IpcError> {
         self.phase1_ok(
             "engine.trayStatus",

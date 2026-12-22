@@ -50,6 +50,40 @@ impl BackendClient {
         )
     }
 
+    /// Evaluates saved routing rules and rule sets for a test connection
+    /// without starting the engine. Empty optional fields are omitted.
+    pub fn routing_test_match(
+        &self,
+        domain: &str,
+        ip: &str,
+        process_name: &str,
+        port: Option<u16>,
+    ) -> Result<RoutingTestMatchResult, IpcError> {
+        validate_routing_test_input(domain, ip, process_name, port)
+            .map_err(IpcError::Validation)?;
+        let mut params = serde_json::Map::new();
+        let domain = domain.trim();
+        if !domain.is_empty() {
+            params.insert("domain".into(), json!(domain));
+        }
+        let ip = ip.trim();
+        if !ip.is_empty() {
+            params.insert("ip".into(), json!(ip));
+        }
+        let process_name = process_name.trim();
+        if !process_name.is_empty() {
+            params.insert("process_name".into(), json!(process_name));
+        }
+        if let Some(port) = port {
+            params.insert("port".into(), json!(port));
+        }
+        self.phase1(
+            "routing.testMatch",
+            Value::Object(params),
+            Some(Duration::from_secs(20)),
+        )
+    }
+
     pub fn routing_list_processes(&self) -> Result<Vec<String>, IpcError> {
         self.phase1(
             "routing.listProcesses",

@@ -182,6 +182,9 @@ func (s *Server) Start() (Endpoints, error) {
 	go func(ctx context.Context) { defer s.wg.Done(); s.performance.run(ctx) }(s.ctx)
 	s.wg.Add(1)
 	go func(ctx context.Context) { defer s.wg.Done(); s.udpPerformance.run(ctx) }(s.ctx)
+	s.registry.resetRateBaseline(time.Now().UTC())
+	s.wg.Add(1)
+	go func(ctx context.Context) { defer s.wg.Done(); s.registry.runRateSampler(ctx) }(s.ctx)
 
 	if len(s.config.Channels) > 0 {
 		return s.startChannelListeners()
@@ -307,7 +310,11 @@ func (s *Server) UpdateDomainQuarantines(update DomainQuarantineUpdate) {
 }
 
 func (s *Server) Snapshot(includeConnections bool) TelemetrySnapshot {
-	result := s.registry.Snapshot(includeConnections)
+	return s.SnapshotWithOptions(SnapshotOptions{IncludeConnections: includeConnections})
+}
+
+func (s *Server) SnapshotWithOptions(options SnapshotOptions) TelemetrySnapshot {
+	result := s.registry.SnapshotWithOptions(options)
 	domainExpiry := s.health.domainExpiryEnabled()
 	result.DomainIsolationExpiry = &domainExpiry
 	result.Scheduling = s.scheduler.performanceSnapshot()

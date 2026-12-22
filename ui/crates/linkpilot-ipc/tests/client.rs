@@ -580,6 +580,74 @@ fn dns_test_resolve_round_trips_and_validates_domain() {
 }
 
 #[test]
+fn traffic_stats_snapshot_tolerates_missing_optional_fields() {
+    let legacy: linkpilot_ipc::TrafficStatsSnapshot = serde_json::from_value(json!({
+        "phase": "stopped",
+        "mode": "proxy",
+        "session": null,
+        "today": null,
+        "rate_history": null,
+        "recent_closed": null
+    }))
+    .expect("deserialize partial traffic stats");
+    assert_eq!(legacy.phase, "stopped");
+    assert_eq!(legacy.session.total_bytes, 0);
+    assert!(legacy.rate_history.is_empty());
+    assert!(legacy.top_domains.is_empty());
+    assert!(legacy.recent_closed.is_empty());
+    assert!(legacy.engine_started_at.is_empty());
+}
+
+#[test]
+fn routing_test_match_round_trips_and_validates_input() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    client.handshake();
+
+    let matched = client
+        .routing_test_match("  www.example.com  ", "", "", Some(443))
+        .expect("routing.testMatch matched");
+    assert!(matched.matched);
+    assert_eq!(matched.matched_by, "rule");
+    assert_eq!(matched.outbound, "direct");
+    assert_eq!(matched.default_outbound, "aggregation");
+    assert_eq!(matched.rule_index, 1);
+    assert_eq!(
+        matched.rule.as_ref().map(|rule| rule.value.as_str()),
+        Some("example.com")
+    );
+    assert_eq!(matched.reason_code, "manual_rule");
+    assert!(matched.port_ignored);
+    assert!(matched.unavailable_rule_sets.is_empty());
+
+    let fallback = client
+        .routing_test_match("", "203.0.113.9", "", None)
+        .expect("routing.testMatch fallback");
+    assert!(!fallback.matched);
+    assert_eq!(fallback.matched_by, "default");
+    assert_eq!(fallback.outbound, "aggregation");
+    assert_eq!(fallback.reason_code, "default");
+    assert!(fallback.rule.is_none());
+    assert!(!fallback.port_ignored);
+
+    for (domain, ip, process, port) in [
+        ("", "", "", None),
+        ("bad domain", "", "", None),
+        ("", "203.0.113.0/24", "", None),
+        ("", "", "C:\\tool.exe", None),
+        ("example.com", "", "", Some(0)),
+    ] {
+        assert!(
+            matches!(
+                client.routing_test_match(domain, ip, process, port),
+                Err(IpcError::Validation(_))
+            ),
+            "expected validation error for {domain:?}/{ip:?}/{process:?}/{port:?}"
+        );
+    }
+    client.shutdown();
+}
+
+#[test]
 fn dns_clear_cache_returns_mock_result() {
     let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
     let result = client.dns_clear_cache().expect("dns.clearCache");
@@ -632,6 +700,15 @@ fn phase1_typed_helpers_round_trip_against_mock() {
     let connections = client.engine_connections().expect("engine.connections");
     assert_eq!(connections["phase"], "running");
     assert_eq!(connections["connections"][0]["process"], "mock.exe");
+    let stats = client.engine_traffic_stats().expect("engine.trafficStats");
+    assert_eq!(stats.phase, "running");
+    assert_eq!(stats.mode, "rule");
+    assert_eq!(stats.active_connections, 1);
+    assert_eq!(stats.today.total_bytes, 10240);
+    assert_eq!(stats.rate_history.len(), 2);
+    assert_eq!(stats.top_domains[0].key, "example.com");
+    assert_eq!(stats.recent_closed[0].matched_by, "rule");
+    assert_eq!(stats.recent_closed[0].duration_ms, 30000);
     assert!(client.engine_tray_status().is_ok());
     assert!(client.engine_save_scheduling("rule", None, &[]).is_ok());
     assert!(client.engine_start(None).is_ok());
