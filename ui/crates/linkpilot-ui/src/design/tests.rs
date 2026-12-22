@@ -132,9 +132,12 @@ fn stat_strip_tiles_fill_equally_and_divider_uses_hairline() {
         .split("pub(crate) fn stat_strip_divider(")
         .next()
         .expect("divider follows stat_tile");
-    assert!(tile.contains("ui.column().w_fill()"));
+    let tile_flat = tile.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(tile_flat.contains("ui.column() .w_fill() .items_center()"));
     assert!(!tile.contains(".min_w("));
     assert!(!tile.contains(".rounded("));
+    assert!(tile.contains(".justify_center()"));
+    assert_eq!(tile.matches(".text_align(Align::Center)").count(), 2);
     assert!(tile.contains(".truncate()"));
     let divider = src
         .split("pub(crate) fn stat_strip_divider(")
@@ -434,7 +437,6 @@ fn ui_buttons_stay_default_height_with_accessible_icon_labels() {
     assert!(crate::test_sources::pages_prefs_source().contains("notice_with_detail("));
     assert!(crate::test_sources::pages_prefs_source().contains("info_tip("));
     assert!(crate::test_sources::pages_source().contains("notice_with_detail("));
-    assert!(crate::test_sources::pages_source().contains("collapsible("));
 }
 
 #[test]

@@ -503,6 +503,34 @@ fn dns_domain_rules_round_trip_against_mock() {
 }
 
 #[test]
+fn adapter_view_ip_lists_are_optional_and_backward_compatible() {
+    let legacy: linkpilot_ipc::AdapterView =
+        serde_json::from_value(json!({"address": "10.0.0.143"})).expect("legacy adapter");
+    assert!(legacy.ipv4_addresses.is_empty());
+    assert!(legacy.ipv6_addresses.is_empty());
+
+    let with_lists: linkpilot_ipc::AdapterView = serde_json::from_value(json!({
+        "address": "10.0.0.143",
+        "ipv4_addresses": ["10.0.0.143"],
+        "ipv6_addresses": ["2001:db8::143", "fe80::143"]
+    }))
+    .expect("adapter with IP lists");
+    assert_eq!(with_lists.ipv4_addresses, vec!["10.0.0.143".to_string()]);
+    assert_eq!(
+        with_lists.ipv6_addresses,
+        vec!["2001:db8::143".to_string(), "fe80::143".to_string()]
+    );
+
+    let null_lists: linkpilot_ipc::AdapterView = serde_json::from_value(json!({
+        "ipv4_addresses": null,
+        "ipv6_addresses": null
+    }))
+    .expect("null adapter IP lists default");
+    assert!(null_lists.ipv4_addresses.is_empty());
+    assert!(null_lists.ipv6_addresses.is_empty());
+}
+
+#[test]
 fn dns_records_and_clear_round_trip_against_mock() {
     let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
     client.handshake();

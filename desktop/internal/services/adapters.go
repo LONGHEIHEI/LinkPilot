@@ -14,6 +14,8 @@ type AdapterView struct {
 	Address        string   `json:"address"`
 	PrefixLength   int      `json:"prefix_length"`
 	SourceIPv6     string   `json:"source_ipv6,omitempty"`
+	IPv4Addresses  []string `json:"ipv4_addresses,omitempty"`
+	IPv6Addresses  []string `json:"ipv6_addresses,omitempty"`
 	IfIndex        int      `json:"if_index"`
 	IPv6IfIndex    int      `json:"ipv6_if_index,omitempty"`
 	Gateway        string   `json:"gateway,omitempty"`
@@ -60,6 +62,7 @@ func (s *AdapterService) List() ([]AdapterView, error) {
 			continue
 		}
 		var ipv4, ipv6 string
+		var ipv4Addresses, ipv6Addresses []string
 		prefixLength := 0
 		for _, address := range addresses {
 			ip, network, parseErr := net.ParseCIDR(address.String())
@@ -67,6 +70,10 @@ func (s *AdapterService) List() ([]AdapterView, error) {
 				continue
 			}
 			if value := ip.To4(); value != nil {
+				if ip.IsMulticast() {
+					continue
+				}
+				ipv4Addresses = appendUniqueAddress(ipv4Addresses, value.String())
 				if value[0] == 169 && value[1] == 254 {
 					continue
 				}
@@ -76,10 +83,15 @@ func (s *AdapterService) List() ([]AdapterView, error) {
 						prefixLength = ones
 					}
 				}
-			} else if !ip.IsLinkLocalUnicast() && !ip.IsMulticast() && !ip.IsPrivate() && ipv6 == "" {
-				// Without platform metadata there is no IPv6 gateway to prove that
-				// a unique local address (fc00::/7) reaches the Internet.
-				ipv6 = ip.String()
+			} else {
+				if !ip.IsMulticast() {
+					ipv6Addresses = appendUniqueAddress(ipv6Addresses, ip.String())
+				}
+				if !ip.IsLinkLocalUnicast() && !ip.IsMulticast() && !ip.IsPrivate() && ipv6 == "" {
+					// Without platform metadata there is no IPv6 gateway to prove that
+					// a unique local address (fc00::/7) reaches the Internet.
+					ipv6 = ip.String()
+				}
 			}
 		}
 		id := item.Name
@@ -106,6 +118,8 @@ func (s *AdapterService) List() ([]AdapterView, error) {
 		if ipv4 == "" && ipv6 == "" {
 			continue
 		}
+		ipv4Addresses = appendUniqueAddress(ipv4Addresses, ipv4)
+		ipv6Addresses = appendUniqueAddress(ipv6Addresses, ipv6)
 		if details.Description != "" {
 			description = details.Description
 		}
@@ -116,6 +130,8 @@ func (s *AdapterService) List() ([]AdapterView, error) {
 			Address:        ipv4,
 			PrefixLength:   prefixLength,
 			SourceIPv6:     ipv6,
+			IPv4Addresses:  ipv4Addresses,
+			IPv6Addresses:  ipv6Addresses,
 			IfIndex:        item.Index,
 			IPv6IfIndex:    details.IPv6IfIndex,
 			Gateway:        details.Gateway,
@@ -139,6 +155,19 @@ func (s *AdapterService) List() ([]AdapterView, error) {
 		return strings.ToLower(result[i].Name) < strings.ToLower(result[j].Name)
 	})
 	return result, nil
+}
+
+func appendUniqueAddress(addresses []string, value string) []string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return addresses
+	}
+	for _, existing := range addresses {
+		if existing == value {
+			return addresses
+		}
+	}
+	return append(addresses, value)
 }
 
 func isLinkPilotManagedAdapter(name string) bool {
