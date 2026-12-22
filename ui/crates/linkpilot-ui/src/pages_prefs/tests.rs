@@ -3,7 +3,7 @@
 use super::appearance_validation::*;
 use super::*;
 use crate::util::*;
-use linkpilot_ipc::{AdapterView, AppSettings, DnsDomainRule, DnsHost};
+use linkpilot_ipc::{AdapterView, AppSettings, DnsDomainRule, DnsHost, DnsRewriteRule};
 use serde_json::json;
 
 fn valid_settings() -> AppSettings {
@@ -895,8 +895,18 @@ fn dns_hosts_validation_normalizes_deduplicates_and_validates() {
         ]
     );
     assert!(normalize_dns_hosts(&vec![raw[0].clone(); MAX_DNS_HOSTS + 1]).is_err());
-    assert!(dns_host_error_label(Lang::Zh, "host-domain-wildcard").contains("通配符"));
-    assert!(dns_host_error_label(Lang::En, "host-ip-invalid").contains("unicast"));
+    let wildcard_err = normalize_dns_hosts(&[DnsHost {
+        domain: "*.example.com".into(),
+        ip: "203.0.113.7".into(),
+    }])
+    .unwrap_err();
+    assert!(wildcard_err.contains("wildcards"));
+    let ip_err = normalize_dns_hosts(&[DnsHost {
+        domain: "example.com".into(),
+        ip: "224.0.0.1".into(),
+    }])
+    .unwrap_err();
+    assert!(ip_err.contains("unicast"));
 
     let mut settings = valid_settings();
     settings.dns_hosts = normalized;
@@ -946,20 +956,273 @@ fn dns_hosts_validation_normalizes_deduplicates_and_validates() {
 }
 
 #[test]
+fn dns_rewrite_validation_projection_and_dirty_helpers() {
+    assert_eq!(
+        normalize_dns_rewrite_pattern(" EXAMPLE.com. "),
+        Ok(("example.com".into(), false, "example.com".into()))
+    );
+    assert_eq!(
+        normalize_dns_rewrite_pattern("*.Sub.Example.COM."),
+        Ok(("sub.example.com".into(), true, "*.sub.example.com".into()))
+    );
+    assert_eq!(
+        normalize_dns_rewrite_pattern(".example.com"),
+        Ok(("example.com".into(), true, "*.example.com".into()))
+    );
+    for bad in [
+        "",
+        "*",
+        "*.",
+        "*example.com",
+        "a.*.example.com",
+        "203.0.113.7",
+        "bad/domain",
+        "a..example.com",
+        "-bad.example.com",
+        "bad-.example.com",
+        "bad_host.example.com",
+        "示例.com",
+    ] {
+        assert!(
+            normalize_dns_rewrite_pattern(bad).is_err(),
+            "{bad} should be rejected as a rewrite pattern"
+        );
+    }
+    let long_domain = (0..60)
+        .map(|i| "a".repeat(4) + &i.to_string())
+        .collect::<Vec<_>>()
+        .join(".");
+    assert!(normalize_dns_rewrite_pattern(&long_domain).is_err());
+
+    assert_eq!(
+        normalize_dns_rewrite_targets(&[
+            " 2001:0db8::0001 ".into(),
+            "203.0.113.7".into(),
+            "::ffff:203.0.113.7".into(),
+        ]),
+        Ok(vec!["2001:db8::1".into(), "203.0.113.7".into()])
+    );
+    assert_eq!(
+        normalize_dns_rewrite_targets(&[]),
+        Err(DnsRewriteError::EmptyTargets)
+    );
+    assert_eq!(
+        normalize_dns_rewrite_targets(&[" ".into()]),
+        Err(DnsRewriteError::EmptyTarget)
+    );
+    for bad in [
+        "not-an-ip",
+        "0.0.0.0",
+        "224.0.0.1",
+        "fe80::1%eth0",
+        "ff02::1",
+    ] {
+        assert!(
+            normalize_dns_rewrite_targets(&[bad.into()]).is_err(),
+            "{bad} should be rejected as a rewrite target"
+        );
+    }
+    assert_eq!(
+        parse_dns_rewrite_targets_input(" 203.0.113.8, 203.0.113.7 2001:db8::1 "),
+        Ok(vec![
+            "2001:db8::1".into(),
+            "203.0.113.7".into(),
+            "203.0.113.8".into()
+        ])
+    );
+    assert_eq!(
+        parse_dns_rewrite_targets_input("203.0.113.7, 203.0.113.7"),
+        Err(DnsRewriteError::DuplicateTarget("203.0.113.7".into()))
+    );
+    assert_eq!(
+        parse_dns_rewrite_targets_input(" , "),
+        Err(DnsRewriteError::EmptyTargets)
+    );
+
+    let base_rule = DnsRewriteRule {
+        pattern: "example.com".into(),
+        targets: vec!["203.0.113.7".into()],
+        enabled: true,
+    };
+    let wildcard_rule = DnsRewriteRule {
+        pattern: "*.wild.example".into(),
+        targets: vec!["2001:db8::1".into(), "203.0.113.8".into()],
+        enabled: true,
+    };
+    assert_eq!(
+        normalize_dns_rewrites(&[base_rule.clone(), wildcard_rule.clone()]),
+        Ok(vec![
+            base_rule.clone(),
+            DnsRewriteRule {
+                pattern: "*.wild.example".into(),
+                targets: vec!["2001:db8::1".into(), "203.0.113.8".into()],
+                enabled: true,
+            }
+        ])
+    );
+    assert_eq!(
+        normalize_dns_rewrites(&[
+            wildcard_rule.clone(),
+            DnsRewriteRule {
+                pattern: ".wild.example".into(),
+                targets: vec!["203.0.113.8".into()],
+                enabled: true,
+            }
+        ]),
+        Err(DnsRewriteError::Duplicate("*.wild.example".into()))
+    );
+    assert_eq!(
+        normalize_dns_rewrites(&[DnsRewriteRule {
+            pattern: "example.com".into(),
+            targets: Vec::new(),
+            enabled: true,
+        }]),
+        Err(DnsRewriteError::EmptyTargets)
+    );
+    assert_eq!(
+        normalize_dns_rewrites(&[base_rule.clone(), base_rule.clone()]),
+        Err(DnsRewriteError::Duplicate("example.com".into()))
+    );
+    assert_eq!(
+        normalize_dns_rewrites(&vec![base_rule.clone(); MAX_DNS_REWRITES + 1]),
+        Err(DnsRewriteError::Limit)
+    );
+    assert!(
+        dns_rewrite_error_label(Lang::Zh, &DnsRewriteError::InvalidWildcard).contains("通配符")
+    );
+    assert!(dns_rewrite_error_label(
+        Lang::En,
+        &DnsRewriteError::DuplicateTarget("203.0.113.7".into())
+    )
+    .contains("203.0.113.7"));
+    assert!(dns_rewrite_mode_label(Lang::Zh, "wildcard").contains("通配"));
+
+    let disabled_exact = DnsRewriteRule {
+        pattern: "disabled.example".into(),
+        targets: vec!["203.0.113.9".into()],
+        enabled: false,
+    };
+    let rules = vec![
+        DnsRewriteRule {
+            pattern: "example.com".into(),
+            targets: vec!["2001:db8::7".into(), "203.0.113.7".into()],
+            enabled: true,
+        },
+        wildcard_rule.clone(),
+        disabled_exact.clone(),
+    ];
+    let projected = project_dns_hosts_from_rewrites(&rules);
+    assert_eq!(
+        projected,
+        vec![
+            DnsHost {
+                domain: "example.com".into(),
+                ip: "2001:db8::7".into(),
+            },
+            DnsHost {
+                domain: "example.com".into(),
+                ip: "203.0.113.7".into(),
+            },
+        ]
+    );
+    let migrated = dns_rewrites_from_legacy_hosts(&[
+        DnsHost {
+            domain: "Example.com.".into(),
+            ip: "203.0.113.7".into(),
+        },
+        DnsHost {
+            domain: "example.com".into(),
+            ip: "2001:db8::7".into(),
+        },
+        DnsHost {
+            domain: "b.example.com".into(),
+            ip: "203.0.113.8".into(),
+        },
+    ]);
+    assert_eq!(migrated.len(), 2);
+    assert_eq!(migrated[0].pattern, "b.example.com");
+    assert_eq!(migrated[1].pattern, "example.com");
+    assert_eq!(
+        migrated[1].targets,
+        vec!["2001:db8::7".to_string(), "203.0.113.7".to_string()]
+    );
+    assert!(migrated.iter().all(|rule| rule.enabled));
+
+    let mut settings = valid_settings();
+    settings.dns_rewrites = rules.clone();
+    settings.dns_hosts = projected.clone();
+    assert!(validate_settings_draft(&settings).is_ok());
+    settings.dns_rewrites = vec![base_rule.clone(), base_rule.clone()];
+    assert!(validate_settings_draft(&settings).is_err());
+    settings.dns_rewrites = vec![DnsRewriteRule {
+        pattern: "example.com".into(),
+        targets: Vec::new(),
+        enabled: true,
+    }];
+    settings.dns_hosts = Vec::new();
+    assert!(validate_settings_draft(&settings).is_err());
+
+    let base = valid_settings();
+    let mut canonical = valid_settings();
+    canonical.dns_rewrites = rules.clone();
+    canonical.dns_hosts = projected.clone();
+    let mut same_canonical = valid_settings();
+    same_canonical.dns_rewrites = vec![
+        DnsRewriteRule {
+            pattern: "EXAMPLE.COM.".into(),
+            targets: vec!["203.0.113.7".into(), "2001:db8::7".into()],
+            enabled: true,
+        },
+        DnsRewriteRule {
+            pattern: "*.WILD.example.".into(),
+            targets: vec!["2001:db8::1".into(), "203.0.113.8".into()],
+            enabled: true,
+        },
+        disabled_exact.clone(),
+    ];
+    same_canonical.dns_hosts = projected.clone();
+    assert!(crate::settings_dirty_fields(&base, &canonical).contains(&"dns_rewrites"));
+    assert!(crate::settings_dirty_fields(&canonical, &same_canonical).is_empty());
+    let mut changed = canonical.clone();
+    changed.dns_rewrites[0].enabled = false;
+    changed.dns_hosts = project_dns_hosts_from_rewrites(&changed.dns_rewrites);
+    assert!(crate::settings_dirty_fields(&canonical, &changed).contains(&"dns_rewrites"));
+    assert!(crate::settings_dirty_fields(&canonical, &changed).contains(&"dns_hosts"));
+    let mut merged = valid_settings();
+    crate::copy_settings_field(&mut merged, &changed, "dns_rewrites");
+    assert_eq!(merged.dns_rewrites, changed.dns_rewrites);
+}
+
+#[test]
 fn dns_page_exposes_hosts_cache_filters_and_export() {
     let src = crate::test_sources::pages_prefs_source();
     let dns_start = src.find("// DNS page").unwrap();
     let dns_end = src.find("pub(crate) fn page_appearance").unwrap();
     let dns = &src[dns_start..dns_end];
     for marker in [
-        "自定义 Hosts",
-        "Custom Hosts",
-        "normalize_dns_host_domain",
-        "normalize_dns_host_ip",
-        "normalize_dns_hosts",
-        "MAX_DNS_HOSTS",
-        "dns_host_error_label",
-        "dns_hosts = hosts",
+        "DNS 重写 / 自动 Hosts",
+        "DNS rewrites / automatic Hosts",
+        "normalize_dns_rewrite_pattern",
+        "normalize_dns_rewrite_targets",
+        "normalize_dns_rewrites",
+        "parse_dns_rewrite_targets_input",
+        "project_dns_hosts_from_rewrites",
+        "dns_rewrites_from_legacy_hosts",
+        "MAX_DNS_REWRITES",
+        "dns_rewrite_error_label",
+        "dns_rewrite_mode_label",
+        "dns_rewrite_rule_summary",
+        "dns_rewrite_targets_summary",
+        "draft.dns_rewrites = rules",
+        "draft.dns_hosts = project_dns_hosts_from_rewrites(&draft.dns_rewrites)",
+        "RewriteEdit::Toggle",
+        "RewriteEdit::RemoveRule",
+        "RewriteEdit::RemoveTarget",
+        "RewriteEdit::AddTargets",
+        "当前 DNS 策略为系统 DNS",
+        "The System DNS policy bypasses engine resolution",
+        "修改后需重启 TUN 生效",
+        "Restart TUN after changes",
         "查看缓存",
         "View cache",
         "DnsAction::OpenDnsCache",

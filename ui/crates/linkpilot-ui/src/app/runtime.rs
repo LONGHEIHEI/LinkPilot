@@ -110,9 +110,10 @@ impl UiApp {
             dns_domain_rule_server: String::new(),
             dns_domain_rule_address_family: "auto".into(),
             dns_domain_rule_err: None,
-            dns_host_domain: String::new(),
-            dns_host_ip: String::new(),
-            dns_host_err: None,
+            dns_rewrite_pattern: String::new(),
+            dns_rewrite_targets: String::new(),
+            dns_rewrite_err: None,
+            dns_rewrite_rule_target_inputs: Vec::new(),
             dns_history_query: String::new(),
             dns_history_type: DnsRecordTypeFilter::All,
             dns_history_outcome: DnsOutcomeFilter::All,
@@ -226,9 +227,10 @@ impl UiApp {
         self.dns_domain_rule_server.clear();
         self.dns_domain_rule_address_family = "auto".into();
         self.dns_domain_rule_err = None;
-        self.dns_host_domain.clear();
-        self.dns_host_ip.clear();
-        self.dns_host_err = None;
+        self.dns_rewrite_pattern.clear();
+        self.dns_rewrite_targets.clear();
+        self.dns_rewrite_err = None;
+        self.dns_rewrite_rule_target_inputs.clear();
         self.dns_history_query.clear();
         self.dns_history_type = DnsRecordTypeFilter::All;
         self.dns_history_outcome = DnsOutcomeFilter::All;
@@ -532,9 +534,10 @@ impl UiApp {
         self.dns_domain_rule_server.clear();
         self.dns_domain_rule_address_family = "auto".into();
         self.dns_domain_rule_err = None;
-        self.dns_host_domain.clear();
-        self.dns_host_ip.clear();
-        self.dns_host_err = None;
+        self.dns_rewrite_pattern.clear();
+        self.dns_rewrite_targets.clear();
+        self.dns_rewrite_err = None;
+        self.dns_rewrite_rule_target_inputs.clear();
     }
 
     pub(crate) fn sync_settings_texts_to_draft(&mut self) -> Result<(), String> {

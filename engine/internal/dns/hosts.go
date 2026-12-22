@@ -80,33 +80,3 @@ func normalizeHostMappings(values []HostMapping) ([]HostMapping, map[string][]pa
 	})
 	return canonical, byDomain, nil
 }
-
-// hostsResult returns the matching Hosts addresses for one record family.
-// A domain mapped only to the other family falls through to the configured
-// upstreams instead of fabricating an empty answer.
-func hostsResult(domain string, recordType RecordType, hosts map[string][]parsedHostMapping) (Result, bool) {
-	entries := hosts[domain]
-	if len(entries) == 0 {
-		return Result{}, false
-	}
-	want6 := recordType == RecordAAAA
-	addresses := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.addr.Is6() != want6 {
-			continue
-		}
-		addresses = append(addresses, entry.addr.String())
-	}
-	if len(addresses) == 0 {
-		return Result{}, false
-	}
-	sort.Strings(addresses)
-	return Result{
-		Domain:     domain,
-		RecordType: recordType,
-		Address:    addresses[0],
-		Addresses:  addresses,
-		Transport:  "hosts",
-		Server:     "hosts",
-	}, true
-}

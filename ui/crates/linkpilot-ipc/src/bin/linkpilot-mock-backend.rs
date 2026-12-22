@@ -120,7 +120,7 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
     match method {
         "settings.snapshot" => Ok(json!({
             "config_path": "/mock/settings.json",
-            "settings": {"language": "en", "mode": "rule", "socks_port": 7890, "http_port": 7891, "dns_mode": "fakeip", "dns_domain_rules": [], "dns_hosts": []}
+            "settings": {"language": "en", "mode": "rule", "socks_port": 7890, "http_port": 7891, "dns_mode": "fakeip", "dns_domain_rules": [], "dns_hosts": [], "dns_rewrites": []}
         })),
         "settings.update" => {
             let fields = params
@@ -139,6 +139,8 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
                 map.entry("dns_domain_rules".to_string())
                     .or_insert_with(|| json!([]));
                 map.entry("dns_hosts".to_string())
+                    .or_insert_with(|| json!([]));
+                map.entry("dns_rewrites".to_string())
                     .or_insert_with(|| json!([]));
             }
             Ok(json!({

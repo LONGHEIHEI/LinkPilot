@@ -5,7 +5,7 @@
 // ---------------------------------------------------------------------------
 
 use cpui::{IconName, Tone, Ui};
-use linkpilot_ipc::{DNSRecord, DnsDomainRule, DnsHost};
+use linkpilot_ipc::{DNSRecord, DnsDomainRule, DnsRewriteRule};
 
 use crate::design::*;
 use crate::pages::{alert_error, field_label, loading_row};
@@ -14,12 +14,13 @@ use crate::{LoadKind, OpTag, UiApp};
 use linkpilot_ipc::DNSTestResolveResult;
 
 use super::validation::{
-    dns_adapter_options, dns_host_error_label, domain_rule_error_label,
-    normalize_dns_domain_address_family, normalize_dns_domain_pattern, normalize_dns_domain_rules,
-    normalize_dns_host_domain, normalize_dns_host_ip, normalize_dns_hosts,
-    parse_dns_domain_rule_upstream, select_options, ALLOWED_DNS_MODES, ALLOWED_DNS_POLICIES,
-    ALLOWED_EGRESS_MODES, DNS_ADDRESS_FAMILY_OPTIONS, DNS_EGRESS_OPTIONS, DNS_MODE_OPTIONS,
-    DNS_POLICY_OPTIONS, MAX_DNS_HOSTS,
+    dns_adapter_options, dns_rewrite_error_label, dns_rewrites_from_legacy_hosts,
+    domain_rule_error_label, normalize_dns_domain_address_family, normalize_dns_domain_pattern,
+    normalize_dns_domain_rules, normalize_dns_rewrite_pattern, normalize_dns_rewrite_targets,
+    normalize_dns_rewrites, parse_dns_domain_rule_upstream, parse_dns_rewrite_targets_input,
+    project_dns_hosts_from_rewrites, select_options, DnsRewriteError, ALLOWED_DNS_MODES,
+    ALLOWED_DNS_POLICIES, ALLOWED_EGRESS_MODES, DNS_ADDRESS_FAMILY_OPTIONS, DNS_EGRESS_OPTIONS,
+    DNS_MODE_OPTIONS, DNS_POLICY_OPTIONS, MAX_DNS_REWRITES,
 };
 
 fn build_dns_domain_rule(
@@ -69,6 +70,8 @@ fn dns_test_result_view(ui: &mut Ui<'_>, lang: Lang, result: &DNSTestResolveResu
         result.domain.trim()
     };
     let record_type = result.record_type.trim();
+    let resolved_ips = dns_test_resolved_ips(result);
+    let nodata = dns_test_is_nodata(result);
     ui.row()
         .w_fill()
         .items_center()
@@ -79,19 +82,30 @@ fn dns_test_result_view(ui: &mut Ui<'_>, lang: Lang, result: &DNSTestResolveResu
             if !record_type.is_empty() {
                 tag(ui, record_type, Tone::Neutral);
             }
+            if !result.rewrite_rule.trim().is_empty() {
+                tag(ui, tr(lang, "DNS 重写", "DNS rewrite"), Tone::Accent);
+            }
             if result.blocked {
                 tag(ui, tr(lang, "已拦截", "Blocked"), Tone::Warning);
             } else if result.success {
-                tag(ui, tr(lang, "解析成功", "Resolved"), Tone::Success);
-                tag(
-                    ui,
-                    if result.cached {
-                        tr(lang, "缓存命中", "Cache hit")
-                    } else {
-                        tr(lang, "实时解析", "Fresh lookup")
-                    },
-                    Tone::Neutral,
-                );
+                if nodata {
+                    tag(
+                        ui,
+                        tr(lang, "无数据 (NODATA)", "No data (NODATA)"),
+                        Tone::Neutral,
+                    );
+                } else {
+                    tag(ui, tr(lang, "解析成功", "Resolved"), Tone::Success);
+                    tag(
+                        ui,
+                        if result.cached {
+                            tr(lang, "缓存命中", "Cache hit")
+                        } else {
+                            tr(lang, "实时解析", "Fresh lookup")
+                        },
+                        Tone::Neutral,
+                    );
+                }
             } else {
                 tag(ui, tr(lang, "解析失败", "Resolution failed"), Tone::Danger);
             }
@@ -128,7 +142,11 @@ fn dns_test_result_view(ui: &mut Ui<'_>, lang: Lang, result: &DNSTestResolveResu
         notice(ui, Tone::Danger, None, &message);
         return;
     }
-    let ips = dns_test_resolved_ips(result);
+    let ips = if nodata {
+        tr(lang, "无数据 (NODATA)", "No data (NODATA)").to_string()
+    } else {
+        resolved_ips
+    };
     let source_primary = if !result.provider.trim().is_empty() {
         result.provider.trim()
     } else if !result.server.trim().is_empty() {
@@ -153,6 +171,12 @@ fn dns_test_result_view(ui: &mut Ui<'_>, lang: Lang, result: &DNSTestResolveResu
     } else {
         result.matched_rule.trim().to_string()
     };
+    let rewrite_rule = if result.rewrite_rule.trim().is_empty() {
+        String::new()
+    } else {
+        dns_rewrite_rule_summary(lang, &result.rewrite_rule, &result.rewrite_mode)
+    };
+    let rewrite_targets = dns_rewrite_targets_summary(&result.rewrite_targets);
     let address_family = dns_address_family_label(lang, &result.address_family);
     ui.grid_cols(2).w_fill().gap(8).children(|ui| {
         summary_cell(ui, tr(lang, "解析结果", "Resolved IPs"), &ips, &ips);
@@ -181,6 +205,20 @@ fn dns_test_result_view(ui: &mut Ui<'_>, lang: Lang, result: &DNSTestResolveResu
             &address_family,
             &address_family,
         );
+        if !rewrite_rule.is_empty() {
+            summary_cell(
+                ui,
+                tr(lang, "重写规则", "Rewrite rule"),
+                &rewrite_rule,
+                &rewrite_rule,
+            );
+            summary_cell(
+                ui,
+                tr(lang, "重写目标", "Rewrite targets"),
+                &rewrite_targets,
+                &rewrite_targets,
+            );
+        }
     });
 }
 
@@ -203,6 +241,13 @@ fn dns_record_row(ui: &mut Ui<'_>, lang: Lang, record: &DNSRecord) {
             "{} {}",
             tr(lang, "规则", "Rule"),
             record.matched_rule.trim()
+        ));
+    }
+    if !record.rewrite_rule.trim().is_empty() {
+        secondary_parts.push(format!(
+            "{} {}",
+            tr(lang, "重写", "Rewrite"),
+            dns_rewrite_rule_summary(lang, &record.rewrite_rule, &record.rewrite_mode)
         ));
     }
     let family = record.address_family.trim().to_ascii_lowercase();
@@ -231,6 +276,8 @@ fn dns_record_row(ui: &mut Ui<'_>, lang: Lang, record: &DNSRecord) {
         tr(lang, "已按策略拦截", "Blocked by policy").to_string()
     } else if !record.success && !error.is_empty() {
         error.clone()
+    } else if dns_record_is_nodata(record) {
+        tr(lang, "无数据 (NODATA)", "No data (NODATA)").to_string()
     } else if record.cached {
         tr(lang, "复用缓存", "Served from cache").to_string()
     } else {
@@ -828,14 +875,20 @@ impl UiApp {
                 .unwrap_or_else(|_| "auto".into());
         let mut domain_rule_err = self.dns_domain_rule_err.clone();
         let mut remove_domain_rule: Option<usize> = None;
-        let mut host_domain = self.dns_host_domain.clone();
-        let mut host_ip = self.dns_host_ip.clone();
-        let mut host_err = self.dns_host_err.clone();
-        let mut hosts: Vec<DnsHost> = match normalize_dns_hosts(&draft.dns_hosts) {
-            Ok(normalized) => normalized,
-            Err(_) => draft.dns_hosts.clone(),
-        };
-        let mut remove_host: Option<usize> = None;
+        let mut rewrite_pattern = self.dns_rewrite_pattern.clone();
+        let mut rewrite_targets_input = self.dns_rewrite_targets.clone();
+        let mut rewrite_err = self.dns_rewrite_err.clone();
+        let mut rules: Vec<DnsRewriteRule> =
+            if draft.dns_rewrites.is_empty() && !draft.dns_hosts.is_empty() {
+                dns_rewrites_from_legacy_hosts(&draft.dns_hosts)
+            } else {
+                match normalize_dns_rewrites(&draft.dns_rewrites) {
+                    Ok(normalized) => normalized,
+                    Err(_) => draft.dns_rewrites.clone(),
+                }
+            };
+        let mut rule_target_inputs = self.dns_rewrite_rule_target_inputs.clone();
+        rule_target_inputs.resize(rules.len(), String::new());
         let mut history_query = self.dns_history_query.clone();
         let mut history_type = self.dns_history_type;
         let mut history_outcome = self.dns_history_outcome;
@@ -1353,7 +1406,22 @@ impl UiApp {
             }
         });
 
-        section_header(ui, tr(lang, "自定义 Hosts", "Custom Hosts"));
+        enum RewriteEdit {
+            Toggle(usize, bool),
+            RemoveRule(usize),
+            RemoveTarget(usize, usize),
+            AddTargets(usize, Vec<String>),
+        }
+        let mut rewrite_edits: Vec<RewriteEdit> = Vec::new();
+
+        section_header(
+            ui,
+            tr(
+                lang,
+                "DNS 重写 / 自动 Hosts",
+                "DNS rewrites / automatic Hosts",
+            ),
+        );
         group_surface(ui, |ui| {
             ui.row()
                 .w_fill()
@@ -1361,195 +1429,394 @@ impl UiApp {
                 .gap(8)
                 .flex_wrap()
                 .children(|ui| {
-                    ui.text(tr(lang, "Hosts 映射", "Host mappings")).font_semibold();
+                    ui.text(tr(lang, "重写规则", "Rewrite rules")).font_semibold();
                     info_tip(
                         ui,
-                        tr(lang, "Hosts 优先级", "Hosts priority"),
+                        tr(lang, "DNS 重写规则说明", "DNS rewrite rule help"),
                         tr(
                             lang,
-                            "仅支持精确域名到 IPv4 或 IPv6 的映射；解析时优先于缓存与上游，命中会写入解析记录（来源为自定义 Hosts），但不会写入 DNS 缓存。系统 DNS 策略不经过引擎解析，不会应用 Hosts。修改后需重启 TUN 生效。",
-                            "Maps exact domains to an IPv4 or IPv6 literal; lookups check Hosts before cache and upstreams, record hits in history with the Custom Hosts source, and never cache them. The System DNS policy bypasses engine resolution and does not apply Hosts. Restart TUN after changes.",
+                            "规则按域名模式匹配：精确规则优先于通配规则；通配规则中后缀更长的优先；长度相同时按添加顺序取第一条。仅返回最具体的一条启用规则的全部目标：A 查询返回 IPv4 目标，AAAA 查询返回 IPv6 目标，缺少对应地址族时返回空结果（NODATA）而不会回落到缓存或上游。严格地址族策略会阻断另一地址族并过滤目标；命中会写入解析记录（来源 Hosts），不写入 DNS 缓存。系统 DNS 策略不经过引擎解析，不会应用重写规则；修改后需重启 TUN 生效。",
+                            "Patterns match from most specific to least: exact rules win over wildcards, longer wildcard suffixes win over shorter ones, and equal-length wildcards keep add order; only the single most-specific enabled rule's full target list is used. A lookups return IPv4 targets and AAAA returns IPv6 targets; a missing family returns no data (NODATA) without falling back to cache or upstreams. Strict address-family policies block the other family and filter targets; hits are recorded in history with the Hosts source and are never cached. The System DNS policy bypasses engine resolution and does not apply rewrites. Restart TUN after changes.",
                         ),
                     );
-                    if !hosts.is_empty() {
+                    if !rules.is_empty() {
+                        let enabled_count = rules.iter().filter(|rule| rule.enabled).count();
                         let count_label = match lang {
-                            Lang::Zh => hosts.len().to_string() + " 条映射",
+                            Lang::Zh => {
+                                format!(
+                                    "{} 条规则（{} 条启用）",
+                                    rules.len(),
+                                    enabled_count
+                                )
+                            }
                             Lang::En => {
-                                hosts.len().to_string()
-                                    + if hosts.len() == 1 {
-                                        " mapping"
-                                    } else {
-                                        " mappings"
-                                    }
+                                format!(
+                                    "{} {} ({} enabled)",
+                                    rules.len(),
+                                    if rules.len() == 1 { "rule" } else { "rules" },
+                                    enabled_count
+                                )
                             }
                         };
                         ui.text(count_label).text_sm().muted();
                     }
                 });
-            for (index, host) in hosts.iter().enumerate() {
-                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    ui.text(host.domain.clone())
-                        .mono()
-                        .text_sm()
-                        .w_fill()
-                        .truncate()
-                        .tooltip(host.domain.clone());
-                    ui.text("→").text_sm().muted();
-                    ui.text(host.ip.clone())
-                        .mono()
-                        .text_sm()
-                        .w_fill()
-                        .truncate()
-                        .tooltip(host.ip.clone());
-                    if ui
-                        .button(tr(lang, "删除", "Remove"))
-                        .ghost()
-                        .icon(IconName::Trash)
-                        .icon_only()
-                        .tooltip(tr(lang, "删除 Hosts 映射", "Remove Hosts mapping"))
-                        .clicked()
-                    {
-                        remove_host = Some(index);
-                    }
-                });
+            ui.text(tr(
+                lang,
+                "精确域名仅匹配自身；*.example.com 仅匹配子域名，不含根域名（.example.com 会规范为 *.example.com）。修改后需重启 TUN 生效。",
+                "Exact domains match only themselves; *.example.com matches subdomains only, not the apex (.example.com is normalized to *.example.com). Restart TUN after changes.",
+            ))
+            .text_sm()
+            .muted()
+            .w_fill();
+            if dns_policy == "system" {
+                notice(
+                    ui,
+                    Tone::Warning,
+                    None,
+                    tr(
+                        lang,
+                        "当前 DNS 策略为系统 DNS：查询不经过引擎解析，重写规则不会生效。",
+                        "The System DNS policy bypasses engine resolution, so rewrite rules do not apply.",
+                    ),
+                );
             }
-            if let Some(index) = remove_host.take() {
-                if index < hosts.len() {
-                    hosts.remove(index);
-                    hosts = normalize_dns_hosts(&hosts).unwrap_or_else(|_| hosts.clone());
-                    host_err = None;
+            if rules.is_empty() {
+                ui.text(tr(
+                    lang,
+                    "尚未配置重写规则；旧版 Hosts 映射会自动显示为精确规则。",
+                    "No rewrite rules yet; legacy Hosts mappings are shown automatically as exact rules.",
+                ))
+                .text_sm()
+                .muted();
+            }
+            for (index, rule) in rules.iter().enumerate() {
+                let pattern = rule.pattern.clone();
+                let wildcard = matches!(normalize_dns_rewrite_pattern(&pattern), Ok((_, true, _)));
+                let mode = if wildcard { "wildcard" } else { "exact" };
+                let mode_label = dns_rewrite_mode_label(lang, mode);
+                let mut enabled = rule.enabled;
+                let toggle_tip = if enabled {
+                    tr(lang, "点击停用该规则", "Click to disable this rule")
+                } else {
+                    tr(lang, "点击启用该规则", "Click to enable this rule")
+                };
+                ui.column().w_fill().gap(6).py(4).children(|ui| {
+                    ui.row()
+                        .w_fill()
+                        .items_center()
+                        .gap(8)
+                        .flex_wrap()
+                        .children(|ui| {
+                            if ui
+                                .switch(&mut enabled, "")
+                                .aria_label(format!(
+                                    "{} {}",
+                                    tr(lang, "启用重写规则", "Enable rewrite rule"),
+                                    pattern
+                                ))
+                                .tooltip(toggle_tip)
+                                .changed()
+                            {
+                                rewrite_edits.push(RewriteEdit::Toggle(index, enabled));
+                            }
+                            ui.text(pattern.clone())
+                                .mono()
+                                .text_sm()
+                                .font_medium()
+                                .truncate()
+                                .tooltip(pattern.clone());
+                            tag(
+                                ui,
+                                &mode_label,
+                                if wildcard {
+                                    Tone::Accent
+                                } else {
+                                    Tone::Neutral
+                                },
+                            );
+                            ui.spacer();
+                            if ui
+                                .button(tr(lang, "删除", "Remove"))
+                                .ghost()
+                                .icon(IconName::Trash)
+                                .icon_only()
+                                .tooltip(tr(lang, "删除重写规则", "Remove rewrite rule"))
+                                .aria_label(format!(
+                                    "{} {}",
+                                    tr(lang, "删除重写规则", "Remove rewrite rule"),
+                                    pattern
+                                ))
+                                .clicked()
+                            {
+                                rewrite_edits.push(RewriteEdit::RemoveRule(index));
+                            }
+                        });
+                    ui.row()
+                        .w_fill()
+                        .items_center()
+                        .gap(6)
+                        .flex_wrap()
+                        .children(|ui| {
+                            for (target_index, target) in rule.targets.iter().enumerate() {
+                                let chip_bg = ui.theme().muted;
+                                ui.row()
+                                    .items_center()
+                                    .gap(2)
+                                    .pl(8)
+                                    .pr(2)
+                                    .py(2)
+                                    .rounded_full()
+                                    .bg(chip_bg)
+                                    .children(|ui| {
+                                        ui.text(target.clone()).mono().text_sm();
+                                        if ui
+                                            .button("")
+                                            .ghost()
+                                            .icon(IconName::Close)
+                                            .icon_only()
+                                            .tooltip(format!(
+                                                "{} {}",
+                                                tr(lang, "移除目标", "Remove target"),
+                                                target
+                                            ))
+                                            .aria_label(format!(
+                                                "{} {} ({})",
+                                                tr(lang, "移除目标", "Remove target"),
+                                                target,
+                                                pattern
+                                            ))
+                                            .clicked()
+                                        {
+                                            rewrite_edits.push(RewriteEdit::RemoveTarget(
+                                                index,
+                                                target_index,
+                                            ));
+                                        }
+                                    });
+                            }
+                            let mut target_input = rule_target_inputs[index].clone();
+                            let changed = ui
+                                .text_input(&mut target_input)
+                                .placeholder(tr(lang, "添加 IPv4 / IPv6", "Add IPv4 / IPv6"))
+                                .mono()
+                                .clearable()
+                                .aria_label(format!(
+                                    "{} {}",
+                                    tr(lang, "添加目标 IP", "Add target IP"),
+                                    pattern
+                                ))
+                                .tooltip(tr(
+                                    lang,
+                                    "输入一个或多个 IPv4/IPv6 地址，以逗号或空格分隔；每条规则至少保留一个目标。",
+                                    "Enter one or more IPv4/IPv6 addresses separated by commas or spaces; each rule keeps at least one target.",
+                                ))
+                                .w(200.0)
+                                .changed();
+                            if changed {
+                                rule_target_inputs[index] = target_input;
+                            }
+                            if ui
+                                .button(tr(lang, "添加", "Add"))
+                                .ghost()
+                                .icon(IconName::Plus)
+                                .clicked()
+                            {
+                                match parse_dns_rewrite_targets_input(&rule_target_inputs[index]) {
+                                    Err(error) => {
+                                        rewrite_err = Some(format!(
+                                            "{}: {}",
+                                            pattern,
+                                            dns_rewrite_error_label(lang, &error)
+                                        ));
+                                    }
+                                    Ok(parsed) => {
+                                        let duplicate = parsed
+                                            .iter()
+                                            .find(|target| rule.targets.contains(target))
+                                            .cloned();
+                                        if let Some(target) = duplicate {
+                                            let error = DnsRewriteError::DuplicateTarget(target);
+                                            rewrite_err = Some(format!(
+                                                "{}: {}",
+                                                pattern,
+                                                dns_rewrite_error_label(lang, &error)
+                                            ));
+                                        } else {
+                                            let mut merged = rule.targets.clone();
+                                            merged.extend(parsed);
+                                            match normalize_dns_rewrite_targets(&merged) {
+                                                Ok(normalized) => {
+                                                    rewrite_edits.push(RewriteEdit::AddTargets(
+                                                        index, normalized,
+                                                    ));
+                                                    rule_target_inputs[index].clear();
+                                                    rewrite_err = None;
+                                                }
+                                                Err(error) => {
+                                                    rewrite_err = Some(format!(
+                                                        "{}: {}",
+                                                        pattern,
+                                                        dns_rewrite_error_label(lang, &error)
+                                                    ));
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if changed {
+                                rewrite_err = None;
+                            }
+                        });
+                });
+                if index + 1 < rules.len() {
+                    ui.separator();
                 }
             }
+            for edit in rewrite_edits.drain(..) {
+                match edit {
+                    RewriteEdit::Toggle(index, enabled) => {
+                        if let Some(rule) = rules.get_mut(index) {
+                            rule.enabled = enabled;
+                            rewrite_err = None;
+                        }
+                    }
+                    RewriteEdit::RemoveRule(index) => {
+                        if index < rules.len() {
+                            rules.remove(index);
+                            if index < rule_target_inputs.len() {
+                                rule_target_inputs.remove(index);
+                            }
+                            rewrite_err = None;
+                        }
+                    }
+                    RewriteEdit::RemoveTarget(index, target_index) => {
+                        if let Some(rule) = rules.get_mut(index) {
+                            if rule.targets.len() <= 1 {
+                                rewrite_err = Some(format!(
+                                    "{}: {}",
+                                    rule.pattern,
+                                    dns_rewrite_error_label(lang, &DnsRewriteError::EmptyTargets)
+                                ));
+                            } else if target_index < rule.targets.len() {
+                                rule.targets.remove(target_index);
+                                rewrite_err = None;
+                            }
+                        }
+                    }
+                    RewriteEdit::AddTargets(index, targets) => {
+                        if let Some(rule) = rules.get_mut(index) {
+                            rule.targets = targets;
+                            rewrite_err = None;
+                        }
+                    }
+                }
+            }
+            if let Ok(normalized) = normalize_dns_rewrites(&rules) {
+                rules = normalized;
+            }
+            rule_target_inputs.resize(rules.len(), String::new());
+            ui.separator();
             ui.row()
                 .w_fill()
                 .items_center()
                 .gap(8)
                 .flex_wrap()
                 .children(|ui| {
-                    let domain_changed = ui
-                        .text_input(&mut host_domain)
-                        .placeholder("example.com")
+                    let pattern_changed = ui
+                        .text_input(&mut rewrite_pattern)
+                        .placeholder("example.com / *.example.com")
                         .mono()
                         .clearable()
-                        .aria_label(tr(lang, "Hosts 域名", "Hosts domain"))
+                        .aria_label(tr(lang, "重写域名模式", "Rewrite domain pattern"))
+                        .tooltip(tr(
+                            lang,
+                            "精确域名仅匹配自身；*.example.com 匹配任意层级子域名但不含根域名；.example.com 会规范为 *.example.com。",
+                            "Exact domains match only themselves; *.example.com matches subdomains at any depth but not the apex; .example.com is normalized to *.example.com.",
+                        ))
                         .w(220.0)
                         .changed();
-                    let ip_changed = ui
-                        .text_input(&mut host_ip)
-                        .placeholder("203.0.113.10 / 2001:db8::10")
+                    let targets_changed = ui
+                        .text_input(&mut rewrite_targets_input)
+                        .placeholder("203.0.113.10, 2001:db8::10")
                         .mono()
                         .clearable()
-                        .aria_label(tr(lang, "Hosts IP 地址", "Hosts IP address"))
+                        .aria_label(tr(lang, "重写目标 IP", "Rewrite target IPs"))
+                        .tooltip(tr(
+                            lang,
+                            "支持多个 IPv4/IPv6 地址，以逗号或空格分隔；A 查询返回 IPv4 目标，AAAA 查询返回 IPv6 目标。",
+                            "Supports multiple IPv4/IPv6 addresses separated by commas or spaces; A lookups return IPv4 targets and AAAA lookups return IPv6 targets.",
+                        ))
                         .w_fill()
                         .changed();
-                    let add_clicked = ui
+                    if ui
                         .button(tr(lang, "添加", "Add"))
                         .icon(IconName::Plus)
-                        .clicked();
-                    if add_clicked {
-                        match (
-                            normalize_dns_host_domain(&host_domain),
-                            normalize_dns_host_ip(&host_ip),
-                        ) {
-                            (Err(key), _) | (_, Err(key)) => {
-                                host_err = Some(dns_host_error_label(lang, key).to_string());
+                        .clicked()
+                    {
+                        match normalize_dns_rewrite_pattern(&rewrite_pattern) {
+                            Err(error) => {
+                                rewrite_err =
+                                    Some(dns_rewrite_error_label(lang, &error));
                             }
-                            (Ok(domain), Ok(ip)) => {
-                                if hosts
-                                    .iter()
-                                    .any(|host| host.domain == domain && host.ip == ip)
-                                {
-                                    host_err = Some(
-                                        tr(
-                                            lang,
-                                            "该域名到 IP 的映射已存在",
-                                            "This domain-to-IP mapping already exists",
-                                        )
-                                        .to_string(),
-                                    );
-                                } else if hosts.len() >= MAX_DNS_HOSTS {
-                                    host_err =
-                                        Some(dns_host_error_label(lang, "hosts-limit").to_string());
+                            Ok((_, _, canonical)) => {
+                                if rules.len() >= MAX_DNS_REWRITES {
+                                    rewrite_err = Some(dns_rewrite_error_label(
+                                        lang,
+                                        &DnsRewriteError::Limit,
+                                    ));
+                                } else if rules.iter().any(|rule| {
+                                    matches!(
+                                        normalize_dns_rewrite_pattern(&rule.pattern),
+                                        Ok((_, _, existing)) if existing == canonical
+                                    )
+                                }) {
+                                    rewrite_err = Some(dns_rewrite_error_label(
+                                        lang,
+                                        &DnsRewriteError::Duplicate(canonical),
+                                    ));
                                 } else {
-                                    let mut next = hosts.clone();
-                                    next.push(DnsHost { domain, ip });
-                                    match normalize_dns_hosts(&next) {
-                                        Ok(normalized) => {
-                                            hosts = normalized;
-                                            host_domain.clear();
-                                            host_ip.clear();
-                                            host_err = None;
+                                    match parse_dns_rewrite_targets_input(
+                                        &rewrite_targets_input,
+                                    ) {
+                                        Err(error) => {
+                                            rewrite_err = Some(dns_rewrite_error_label(
+                                                lang, &error,
+                                            ));
                                         }
-                                        Err(_) => {
-                                            host_err = Some(
-                                                dns_host_error_label(lang, "hosts-limit")
-                                                    .to_string(),
-                                            );
+                                        Ok(targets) => {
+                                            let mut next = rules.clone();
+                                            next.push(DnsRewriteRule {
+                                                pattern: canonical,
+                                                targets,
+                                                enabled: true,
+                                            });
+                                            match normalize_dns_rewrites(&next) {
+                                                Ok(normalized) => {
+                                                    rules = normalized;
+                                                    rule_target_inputs.push(String::new());
+                                                    rewrite_pattern.clear();
+                                                    rewrite_targets_input.clear();
+                                                    rewrite_err = None;
+                                                }
+                                                Err(error) => {
+                                                    rewrite_err = Some(
+                                                        dns_rewrite_error_label(lang, &error),
+                                                    );
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    } else if domain_changed || ip_changed {
-                        host_err = None;
+                    } else if pattern_changed || targets_changed {
+                        rewrite_err = None;
                     }
                 });
-            if let Some(error) = host_err.clone() {
+            if let Some(error) = rewrite_err.clone() {
                 let danger = ui.theme().danger;
                 ui.text(error).text_sm().text_color(danger);
-            }
-            let mut grouped: Vec<(String, Vec<String>)> = Vec::new();
-            for host in &hosts {
-                if let Some((_, ips)) = grouped
-                    .iter_mut()
-                    .find(|(domain, _)| domain == &host.domain)
-                {
-                    if !ips.contains(&host.ip) {
-                        ips.push(host.ip.clone());
-                    }
-                } else {
-                    grouped.push((host.domain.clone(), vec![host.ip.clone()]));
-                }
-            }
-            let conflicts: Vec<(String, Vec<String>)> = grouped
-                .into_iter()
-                .filter(|(_, ips)| ips.len() > 1)
-                .collect();
-            if !conflicts.is_empty() {
-                let lines: Vec<String> = conflicts
-                    .iter()
-                    .take(3)
-                    .map(|(domain, ips)| domain.clone() + " → " + &ips.join(", "))
-                    .collect();
-                let mut body = lines.join("\n");
-                if conflicts.len() > 3 {
-                    let extra = conflicts.len() - 3;
-                    let suffix = match lang {
-                        Lang::Zh => {
-                            "另有 ".to_string() + &extra.to_string() + " 个域名存在多个 IP 映射"
-                        }
-                        Lang::En => {
-                            "and ".to_string()
-                                + &extra.to_string()
-                                + if extra == 1 {
-                                    " more domain has multiple IP mappings"
-                                } else {
-                                    " more domains have multiple IP mappings"
-                                }
-                        }
-                    };
-                    body = body + "\n" + &suffix;
-                }
-                notice(
-                    ui,
-                    Tone::Warning,
-                    Some(tr(
-                        lang,
-                        "同一域名映射到多个 IP",
-                        "Multiple IPs configured for one domain",
-                    )),
-                    &body,
-                );
             }
         });
 
@@ -1816,7 +2083,8 @@ impl UiApp {
         draft.dns_egress_mode = dns_egress_mode;
         draft.dns_server = dns_server;
         draft.dns_domain_rules = domain_rules;
-        draft.dns_hosts = hosts;
+        draft.dns_rewrites = rules;
+        draft.dns_hosts = project_dns_hosts_from_rewrites(&draft.dns_rewrites);
 
         if ui
             .alert_dialog(
@@ -1849,9 +2117,10 @@ impl UiApp {
         self.dns_domain_rule_server = domain_rule_server;
         self.dns_domain_rule_address_family = domain_rule_family;
         self.dns_domain_rule_err = domain_rule_err;
-        self.dns_host_domain = host_domain;
-        self.dns_host_ip = host_ip;
-        self.dns_host_err = host_err;
+        self.dns_rewrite_pattern = rewrite_pattern;
+        self.dns_rewrite_targets = rewrite_targets_input;
+        self.dns_rewrite_err = rewrite_err;
+        self.dns_rewrite_rule_target_inputs = rule_target_inputs;
         self.dns_history_query = history_query;
         self.dns_history_type = history_type;
         self.dns_history_outcome = history_outcome;

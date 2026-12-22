@@ -70,16 +70,24 @@
 | `prefer_ipv4` | 不拦截任何地址族；引擎内部连接优先 IPv4，仅在 IPv4 不可用/答案为空/连接失败时回退 IPv6。 |
 | `prefer_ipv6` | 不拦截任何地址族；引擎内部连接优先 IPv6，仅在不可用/空/失败时回退 IPv4。 |
 
-- **严格拦截优先级**：`ipv4`/`ipv6` 的拦截在引擎 Resolver 中先于自定义 Hosts、缓存、inflight 与上游查询执行，且不受 Hosts 中另一地址族映射影响（Hosts 不能绕过严格拦截，也不能覆盖规则优先级）。被拦截查询作为成功空结果写入解析记录与 `dns.testResolve` 结果：`success=true`、地址为空、`transport="rule"`、`provider="Domain rule"`、`matched_rule`、`address_family`、`blocked=true`，不写缓存、不误记为未命中规则/上游失败，且 `queries` 计数仍递增。
+- **严格拦截优先级**：`ipv4`/`ipv6` 的拦截在引擎 Resolver 中先于 DNS 重写/自定义 Hosts、缓存、inflight 与上游查询执行，且不受重写/Hosts 中另一地址族映射影响（重写/Hosts 不能绕过严格拦截，也不能覆盖规则优先级）。被拦截查询作为成功空结果写入解析记录与 `dns.testResolve` 结果：`success=true`、地址为空、`transport="rule"`、`provider="Domain rule"`、`matched_rule`、`address_family`、`blocked=true`，不写缓存、不误记为未命中规则/上游失败，且 `queries` 计数仍递增。
 - **偏好与内部连接**：`prefer_*` 由引擎内部拨号逻辑先尝试首选地址族，再按需回退次选族；选择仍遵守候选网卡能力、健康状态、显式路由与 NAT64（例如无可用 IPv6 时不会强求 IPv6）。`auto` 保持既有双栈并发/回退竞速语义。
 - **解析结果归属**：普通规则命中的解析结果与记录会携带 `matched_rule` 与 `address_family`（未命中时 `address_family` 为 `auto`，`matched_rule` 为空）；`dns.testResolve` 与 `dns.records` 同步返回 `blocked`。`dns.testResolve` 省略 `record_type` 时仍先探测 A 再按既有回退 AAAA；严格规则对不允许的族返回上述成功空结果而不是失败。
 - **TUN 行为**：sing-box DNS 配置为严格规则生成先匹配的 `query_type` 拦截（如 `ipv4` 规则拦截 AAAA；若更具体规则允许该族，则从更宽规则的拦截条件中排除，保持与引擎 Resolver 一致的最具体优先）；启用引擎 DNS 监听时被拦截查询转发到 `dns-local` 以记录规则与拦截结果，否则由 sing-box 直接返回 `NOERROR` 空答案。FakeIP 的 `resolve` 规则按策略生成 `ipv4_only`/`ipv6_only`/`prefer_ipv4`/`prefer_ipv6`（按当前网卡能力选择可用族，避免请求不可用族）；Redir-Host 直接返回真实地址。空白上游的纯策略规则不绑定额外 server。
 - **外部应用与查询顺序限制**：以上策略只约束引擎内部解析/拨号与 TUN DNS 配置，不能强制系统/浏览器先查哪个地址族；系统或浏览器自行选择地址族时查询顺序无法保证，外部程序仍可能直接使用另一地址族（以及自己缓存的答案）。严格策略拦截的是经过引擎/TUN DNS 的另一族查询并记录为 blocked，不宣称阻止外部应用绕过引擎建立连接。
 
+## DNS 重写 / 自动 Hosts（与域名规则、TUN 的交互）
+
+- 设置字段 `dns_rewrites` 保存规范化规则列表（每条 `{pattern, targets[], enabled}`，缺省 `enabled=true` 且始终写出），`dns_hosts` 保留为启用精确规则的派生投影；旧配置缺少 `dns_rewrites` 时从 `dns_hosts` 迁移且不丢映射。旧客户端仅写 `dns_hosts` 时替换启用精确规则并保留通配/禁用规则；同时提交时 `dns_rewrites` 优先。
+- 匹配语义同引擎：精确规则先于通配，通配按后缀标签数降序、同长保持添加顺序，仅最具体的一条启用规则生效；`*.example.com`/`.example.com` 仅匹配任意深度子域，不匹配 apex。目标按 `A`/`AAAA` 过滤；命中规则但允许族无目标返回成功空结果（NODATA），不回退缓存/上游；命中不缓存并记录 `rewrite_rule`/`rewrite_mode`/`rewrite_targets`，来源 `Hosts`。
+- 严格 `ipv4`/`ipv6` 拦截先于重写/Hosts；`system` 策略绕过引擎解析、从不应用重写；其他非 `system` 策略在缓存/上游前应用。
+- TUN 配置仅在 `dnsPolicy != "system"` 且启用引擎 DNS 监听时生成重写规则：精确 `domain:[base]`、通配 `domain_suffix:["."+base]`，均指向 `dns-local`，插入在严格地址族拦截与 FakeIP catch-all 之间，保证被重写域名（含 FakeIP 模式）返回真实目标或 NODATA；非 `system` 且未启用引擎监听时拒绝生成配置；`system` 仅校验不生成。Redir-Host/FakeIP 下重写均优先于上游与 FakeIP 池，不被 `resolve` 忽略。
+- 规则集清单新增 `dns_rewrites_hash`（只哈希启用且规范化排序后的规则，禁用规则忽略，空为空串）；重启原因优先级 `dns_mode_changed` → `dns_domain_rules_changed` → `dns_rewrites_changed` → 其余；修改后需重启 TUN。headless `routingSettingsKey` 同时包含 `dns_rewrites`。
+
 ## TUN/DNS 配置生成与模式差异
 
 - DNS server 生成顺序：基础 upstream（单一 `dns-local` 或 pool 的 `dns-pool-N`）→ 域名规则独立 server `dns-rule-N` → FakeIP server（仅在需要 FakeIP 时）。`dns.final` 与 `default_domain_resolver` 保持原有默认回退语义。
-- DNS `rules` 顺序：FakeIP 规则（仅在需要 FakeIP 时，始终带 `protocol: ["dns"]`）→ 用户域名规则 → pool 的 `evaluate`/`respond` 规则。域名命中优先于 pool；未命中域名走原 DNS 策略/池。
+- DNS `rules` 顺序：严格地址族拦截规则 → DNS 重写/Hosts 规则（启用重写且引擎监听可用时，指向 `dns-local`）→ FakeIP 规则（仅在需要 FakeIP 时，始终带 `protocol: ["dns"]`）→ 用户域名规则 → pool 的 `evaluate`/`respond` 规则。重写命中优先于 FakeIP/上游与 pool；域名命中优先于 pool；未命中域名走原 DNS 策略/池。
 - **Redir-Host**：命中域名的 DNS 查询由指定 server 返回真实解析结果；其余走原 `dns_policy`/pool；不生成 FakeIP server/规则、不设置 `reverse_mapping`/`store_fakeip`，manifest `uses_fakeip=false`；规则集 manifest 记录域名规则指纹。
 - **FakeIP**：命中域名的拦截 A/AAAA 查询仍返回 FakeIP（保持域名分流与连接域名恢复），FakeIP 规则带 `protocol: ["dns"]`，不会拦截 `route` 的 `resolve` 动作；当存在 DNS pool 或域名规则时，`resolve` 规则省略固定 `server`，让 `resolve` 按 DNS 规则使用指定 server 解析真实目标；无 pool/规则时保留原有 `server: "dns-local"`。`reverse_mapping`、`store_fakeip`、manifest `uses_fakeip` 与缓存行为保持不变。
 - **与 DNS pool 共存**：`DNSUpstreams > 0` 时 pool 默认仍用于未命中域名，designated server 独立于 pool 创建；`DNSUpstreams` 为空（单一 `dns-local`）时域名规则同样生效。
@@ -88,10 +96,10 @@
 
 ## 热更新与重启提示
 
-- 规则集 manifest（`rule-set-manifest.json`）新增 `dns_domain_rules_hash`：对规范化排序后的规则列表计算 SHA-256 十六进制摘要；无规则时为空字符串。
-- 修改域名规则后，下一次快照/规则集刷新报告 `restartRequired=true` 且 `restartReason="dns_domain_rules_changed"`，提示用户重启 TUN 生效。
-- 重启原因优先级：`dns_mode_changed` → `dns_domain_rules_changed` → 外部规则/出口/优先级变更 → `enable_fakeip`；等价规则（大小写、空白、默认端口/协议写法不同）指纹一致不会误报，域名规则变化也不会被错误标记为 `enable_fakeip`。
-- headless 路由变化键同时包含 `dns_mode` 与 `dns_domain_rules`，设置更新会触发 `settings.changed` 与 `routing.changed`（在无真实 TUN/引擎操作的前提下）。
+- 规则集 manifest（`rule-set-manifest.json`）新增 `dns_domain_rules_hash` 与 `dns_rewrites_hash`：分别对规范化排序后的域名规则列表、启用且规范化排序后的重写规则列表计算 SHA-256 十六进制摘要；无规则时为空字符串。
+- 修改域名规则或重写规则后，下一次快照/规则集刷新报告 `restartRequired=true`，`restartReason` 分别为 `dns_domain_rules_changed` 或 `dns_rewrites_changed`，提示用户重启 TUN 生效。
+- 重启原因优先级：`dns_mode_changed` → `dns_domain_rules_changed` → `dns_rewrites_changed` → 外部规则/出口/优先级变更 → `enable_fakeip`；等价规则（大小写、空白、默认端口/协议写法不同）指纹一致不会误报，域名/重写规则变化也不会被错误标记为 `enable_fakeip`。
+- headless 路由变化键同时包含 `dns_mode`、`dns_domain_rules` 与 `dns_rewrites`，设置更新会触发 `settings.changed` 与 `routing.changed`（在无真实 TUN/引擎操作的前提下）。
 
 ## 限制
 
@@ -99,13 +107,14 @@
 - 域名上游仅支持 `https://` DoH；仍需通过 Core 传统 DNS 引导解析域名（不递归调用 DoH，缓存/TTL 与全局 DoH 主机引导一致）；DoT/TCP/UDP 域名上游仍不支持。
 - 最多 64 条规则；域名最大 253 字符、单标签最大 63 字符；服务器字符串最大 512 字符；服务器可为空仅限非 `auto` 地址族策略。
 - 规则无单独启用开关，删除即停止使用。
-- `off`/`system` 策略下不劫持系统 DNS，因此普通应用查询不会走指定 server；地址族策略对引擎内部解析/连接仍生效，但系统/浏览器自行发起的查询顺序与地址族不受引擎保证。
-- 真实 Windows TUN 网卡、路由、WFP、系统 DNS、TUN 下严格地址族拦截/偏好策略与真实公网上游未在云主机 RDP 环境执行。
+- `off`/`system` 策略下不劫持系统 DNS，因此普通应用查询不会走指定 server；地址族策略对引擎内部解析/连接仍生效，但系统/浏览器自行发起的查询顺序与地址族不受引擎保证。`system` 下 DNS 重写规则只校验不生效。
+- 真实 Windows TUN 网卡、路由、WFP、系统 DNS、TUN 下严格地址族拦截/偏好策略、DNS 重写/FakeIP 回环与真实公网上游未在云主机 RDP 环境执行。
 
 ## 测试与验证结果
 
 - 域名/地址族校验测试：`desktop/internal/services/dns_domain_rules_test.go` 覆盖默认值、旧配置/全量写入/部分更新/迁移/回滚/非法规则拒绝、域名与服务器归一化/校验、`address_family` 归一化与非法值拒绝、空白服务器仅限非 `auto`、去重覆盖 server+family、排序与指纹、DNS server/rule 生成、adapter 绑定、排除与可用性。
-- 地址族与 TUN 回环测试：`desktop/internal/services/tun_dns_family_test.go`、`tun_dns_family_config_windows_test.go` 覆盖严格拦截规则的最具体优先排除、FakeIP resolve strategy 选择、网卡能力/IPv6 可用性/NAT64 回退以及 TUN 配置生成；`engine/internal/dns/domain_family_test.go`、`engine/internal/proxy/dns_family_test.go` 覆盖宿主 Resolver 的严格拦截先于 Hosts/缓存/上游、成功空结果与记录归属、empty-type 回退、偏好地址族顺序/失败回退/健康跳过/取消、NAT64 与适配器能力约束。
+- 地址族与 TUN 回环测试：`desktop/internal/services/tun_dns_family_test.go`、`tun_dns_family_config_windows_test.go` 覆盖严格拦截规则的最具体优先排除、FakeIP resolve strategy 选择、网卡能力/IPv6 可用性/NAT64 回退以及 TUN 配置生成；`engine/internal/dns/domain_family_test.go`、`engine/internal/proxy/dns_family_test.go` 覆盖宿主 Resolver 的严格拦截先于重写/Hosts/缓存/上游、成功空结果与记录归属、empty-type 回退、偏好地址族顺序/失败回退/健康跳过/取消、NAT64 与适配器能力约束。
+- DNS 重写测试：`engine/internal/dns/rewrites_test.go`、`engine/internal/proxy/dns_rewrite_test.go` 覆盖规则校验/默认启用、精确/通配优先级、多目标 A/AAAA 过滤、NODATA、不缓存与历史归属、严格地址族先于重写、`system` 绕过及旧 Hosts 合并；`desktop/internal/services/dns_rewrites_test.go`、`dns_rewrites_restart_test.go`、`dns_rewrites_tun_config_windows_test.go` 覆盖设置持久化/迁移/投影、指纹/重启优先级、TUN 重写规则生成与模式差异；`desktop/internal/headless/dns_rewrites_test.go` 覆盖 headless 往返/校验/路由变化键。
 - 重启提示测试：`desktop/internal/services/dns_domain_rules_restart_test.go` 覆盖 manifest 指纹、等价规则不误报、`dns_domain_rules_changed` 与 `enable_fakeip` 优先级、路由快照重启要求；地址族变化同样改变指纹。
 - TUN 配置矩阵：`desktop/internal/services/dns_domain_rules_tun_config_windows_test.go` 覆盖 `FakeIP`/`Redir-Host` × `auto`/`custom`/`dot`/`off`/`system`/`alidns` × 单 upstream/pool × 有/无域名规则共 48 组，逐个使用 bundled `bin/sing-box.exe check` 校验生成的 JSON，并断言 DNS servers/rules 顺序、resolve 行为、路由排除、off/system 行为与 manifest 状态；另覆盖域名 DoH 规则的引导 IP 写入、TLS `server_name` 保留、路由排除与 IPv4-only 回退配置检查。
 - 域名 DoH 引导测试：`desktop/internal/services/dns_domain_rules_bootstrap_test.go` 使用假解析回调验证仅对去重后的 `https://` 域名主机按网卡地址族（A/AAAA）查询一次、过滤不兼容地址并汇总引导失败；`dns_domain_rules_test.go` 覆盖域名格式校验、规范化/指纹、引导地址选择/地址族错误与排除生成。

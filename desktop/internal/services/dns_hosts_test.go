@@ -52,8 +52,10 @@ func TestDNSHostsSettingsDefaultsCompatibilityAndPersistence(t *testing.T) {
 		t.Fatalf("settings.json did not persist dns_hosts: %s", data)
 	}
 
-	// Legacy full writes that omit dns_hosts keep persisted mappings.
+	// Legacy full writes that omit both canonical rewrites and dns_hosts keep
+	// persisted mappings.
 	legacy := service.Get()
+	legacy.DNSRewrites = nil
 	legacy.DNSHosts = nil
 	legacy.Language = "en"
 	saved, err = service.Update(legacy)
@@ -63,8 +65,9 @@ func TestDNSHostsSettingsDefaultsCompatibilityAndPersistence(t *testing.T) {
 	if !reflect.DeepEqual(saved.DNSHosts, want) {
 		t.Fatalf("legacy update lost dns_hosts: %#v", saved.DNSHosts)
 	}
-	// Explicit [] clears.
+	// Explicit [] from a legacy client clears enabled exact rules.
 	cleared := service.Get()
+	cleared.DNSRewrites = nil
 	cleared.DNSHosts = []DNSHost{}
 	saved, err = service.Update(cleared)
 	if err != nil {

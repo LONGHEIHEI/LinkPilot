@@ -88,16 +88,22 @@ func TestResolverPrioritizesHostsBeforeUpstreamAndHistory(t *testing.T) {
 		t.Fatalf("history = %#v", records)
 	}
 
-	// The mapped domain has only an IPv6 answer; an A lookup must fall through
-	// to the configured upstream instead of fabricating an empty hosts answer.
+	// The mapped domain has only an IPv6 target; an A lookup is authoritative
+	// NODATA instead of falling through to the configured upstream.
 	fallback, err := resolver.Resolve(context.Background(), Query{
 		Domain: "v6.example", RecordType: RecordA, Binding: loopbackBinding,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dials.Load() == 0 || fallback.Transport == "hosts" || fallback.Address != "192.0.2.99" {
-		t.Fatalf("A should fall through to upstream: dials=%d result=%+v", dials.Load(), fallback)
+	if dials.Load() != 0 || fallback.Transport != "hosts" || fallback.Server != "hosts" ||
+		fallback.Address != "" || len(fallback.Addresses) != 0 ||
+		fallback.RewriteRule != "v6.example" || fallback.RewriteMode != RewriteModeExact ||
+		len(fallback.RewriteTargets) != 1 || fallback.RewriteTargets[0] != "2001:db8::10" {
+		t.Fatalf("A should be authoritative NODATA: dials=%d result=%+v", dials.Load(), fallback)
+	}
+	if status := resolver.Status(); status.CacheEntries != 0 {
+		t.Fatalf("NODATA hosts answer entered cache: %+v", status)
 	}
 
 	v6Result, err := resolver.Resolve(context.Background(), Query{
@@ -129,4 +135,3 @@ func TestResolverSkipsHostsForSystemPolicy(t *testing.T) {
 		t.Fatalf("system policy must bypass hosts: dials=%d result=%+v", dials.Load(), result)
 	}
 }
-

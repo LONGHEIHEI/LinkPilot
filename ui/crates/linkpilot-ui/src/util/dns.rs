@@ -45,7 +45,7 @@ pub fn format_dns_latency(duration_ms: f64) -> String {
     }
 }
 
-/// Protocol label for the resolver path that answered a lookup.
+/// Localized label for a resolver transport or rewrite source token.
 pub fn format_dns_transport(transport: &str) -> String {
     let normalized = transport.trim().to_ascii_lowercase();
     match normalized.as_str() {
@@ -57,6 +57,44 @@ pub fn format_dns_transport(transport: &str) -> String {
         "rule" => "Rule".into(),
         "hosts" => "Hosts".into(),
         other => other.to_ascii_uppercase(),
+    }
+}
+
+/// Localized label for the matched DNS rewrite mode (`exact` / `wildcard`).
+pub fn dns_rewrite_mode_label(lang: Lang, mode: &str) -> String {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "exact" => tr(lang, "精确", "Exact").to_string(),
+        "wildcard" => tr(lang, "通配子域", "Wildcard subdomains").to_string(),
+        "" => "—".into(),
+        other => other.to_string(),
+    }
+}
+
+/// Combined matched rewrite rule and mode for summaries and details.
+pub fn dns_rewrite_rule_summary(lang: Lang, rule: &str, mode: &str) -> String {
+    let rule = rule.trim();
+    if rule.is_empty() {
+        return "—".into();
+    }
+    let mode = mode.trim();
+    if mode.is_empty() {
+        rule.to_string()
+    } else {
+        format!("{rule} · {}", dns_rewrite_mode_label(lang, mode))
+    }
+}
+
+/// Joined rewrite target list for summaries and details.
+pub fn dns_rewrite_targets_summary(targets: &[String]) -> String {
+    let values: Vec<&str> = targets
+        .iter()
+        .map(|target| target.trim())
+        .filter(|target| !target.is_empty())
+        .collect();
+    if values.is_empty() {
+        "—".into()
+    } else {
+        values.join(", ")
     }
 }
 
@@ -109,6 +147,17 @@ pub fn dns_record_ips(record: &DNSRecord) -> String {
 /// Resolved addresses returned by one test lookup.
 pub fn dns_test_resolved_ips(result: &DNSTestResolveResult) -> String {
     join_dns_addresses(&result.addresses, &result.address)
+}
+
+/// True when a successful lookup matched a rule (for example a DNS rewrite)
+/// that has no target in the requested address family (NODATA).
+pub fn dns_test_is_nodata(result: &DNSTestResolveResult) -> bool {
+    result.success && !result.blocked && matches!(dns_test_resolved_ips(result).trim(), "—" | "-")
+}
+
+/// True when a successful history record is a NODATA answer.
+pub fn dns_record_is_nodata(record: &DNSRecord) -> bool {
+    record.success && !record.blocked && matches!(dns_record_ips(record).trim(), "—" | "-")
 }
 
 /// Secondary detail for a test lookup source: protocol, server and DoH path.
@@ -168,6 +217,8 @@ pub fn dns_record_status_label(lang: Lang, record: &DNSRecord) -> String {
     }
     if record.cached {
         tr(lang, "缓存命中", "Cache hit").to_string()
+    } else if dns_record_is_nodata(record) {
+        tr(lang, "无数据 (NODATA)", "No data (NODATA)").to_string()
     } else {
         tr(lang, "成功", "Success").to_string()
     }
@@ -230,6 +281,20 @@ pub fn format_dns_record_details(lang: Lang, record: &DNSRecord) -> String {
             "{}: {}",
             tr(lang, "匹配规则", "Matched rule"),
             record.matched_rule.trim()
+        ));
+    }
+    if !record.rewrite_rule.trim().is_empty() {
+        lines.push(format!(
+            "{}: {}",
+            tr(lang, "重写规则", "Rewrite rule"),
+            dns_rewrite_rule_summary(lang, &record.rewrite_rule, &record.rewrite_mode)
+        ));
+    }
+    if !record.rewrite_targets.is_empty() {
+        lines.push(format!(
+            "{}: {}",
+            tr(lang, "重写目标", "Rewrite targets"),
+            dns_rewrite_targets_summary(&record.rewrite_targets)
         ));
     }
     lines.push(format!(

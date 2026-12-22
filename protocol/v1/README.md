@@ -134,15 +134,41 @@ query order outside the engine. A blank upstream is valid only when
 upstreams". Matching follows the domain rules' most-specific-first precedence;
 `auto` keeps the existing global DNS policy.
 
-`engine.start.dns.hosts` accepts an additive list of `{domain, ip}` custom
-Hosts overrides (exact domains, usable unicast IPv4/IPv6). For all non-`system`
-policies the engine resolver consults Hosts before cache and upstream queries
-(including proxy-internal lookups, `dns.testResolve` and the TUN loopback DNS
-listener) and records hits in `dns.records` with transport `hosts` and provider
-`Hosts` without caching the answer. Policy `system` keeps native/system DNS
-semantics and never applies Hosts; TUN `system` bypasses the engine listener.
-Only mappings matching the requested record family are returned, and Hosts
-cannot bypass a strict domain-rule family block.
+`engine.start.dns.rewrites` accepts an additive list of
+`{pattern, targets, enabled}` DNS rewrite / automatic Hosts rules. `pattern` is
+an exact domain (`example.com`) or wildcard subdomain pattern
+(`*.example.com`, with `.example.com` canonicalized to `*.example.com`);
+global `*`, partial-label wildcards and regex are rejected. `targets` is one or
+more usable unicast IPv4/IPv6 literals; `enabled` defaults to true when omitted
+and is always serialized. The engine resolver validates and canonicalizes the
+rules, then matches the single most-specific enabled rule: exact rules before
+wildcard rules, longer wildcard suffixes before shorter ones, and equal-length
+wildcards in add order. A matched rule is authoritative: A returns its IPv4
+targets, AAAA returns its IPv6 targets, and a missing allowed-family target
+returns a successful empty/NODATA answer rather than falling through. Hits are
+recorded in `dns.records` and `dns.testResolve` with transport `hosts`, server
+`hosts`, provider `Hosts`, `rewrite_rule`, `rewrite_mode` (`exact`/`wildcard`)
+and `rewrite_targets` (the rule's full canonical target list), without caching.
+Policy `system` keeps native/system DNS semantics and never applies rewrites;
+TUN `system` bypasses the engine listener. Strict domain-rule `ipv4`/`ipv6`
+blocking runs before rewrites, so a rewrite cannot bypass the family block and
+only targets from the allowed family are returned.
+
+`engine.start.dns.hosts` (legacy exact `{domain, ip}` mappings) remains accepted
+and is merged as enabled exact rules; an explicit exact rewrite rule for the
+same domain is authoritative. Desktop `AppSettings` persists the canonical
+`dns_rewrites` list (always present, `[]` when empty) and keeps `dns_hosts` as a
+derived projection of enabled exact rules. Settings without a `dns_rewrites`
+key migrate legacy `dns_hosts` on load without losing mappings. Legacy
+`dns_hosts` writes replace enabled exact rules while preserving wildcard and
+disabled rules; when both fields are sent, canonical `dns_rewrites` wins.
+DNS rewrite changes are baked into the TUN configuration, so the desktop
+reports `restartRequired` with `restartReason` `dns_rewrites_changed` (after
+`dns_domain_rules_changed` and before general rule/outbound changes) and
+requires a TUN restart to apply. Non-`system` TUN configurations route matched
+rewrite names to the engine DNS listener (including in FakeIP mode, before the
+FakeIP catch-all) so matched names receive real rewrite targets or NODATA;
+`system` policy validates rules but never applies them.
 
 `dns.cacheEntries` accepts an optional `{max}` (bounded to the resolver limit,
 default 500) and returns `{entries, total, sampled_at}` where each entry carries

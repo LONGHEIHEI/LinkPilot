@@ -42,6 +42,7 @@ type tunConfigOptions struct {
 	DNSPolicy       string
 	DNSMode         string
 	DNSDomainRules  []DNSDomainRule
+	DNSRewrites     []DNSRewriteRule
 	// Resolved bootstrap addresses for domain-host https:// DNS rules, keyed by
 	// the canonical lowercase hostname. The persisted rule keeps the hostname.
 	DNSDomainRuleHosts map[string][]string
@@ -195,9 +196,16 @@ func writeSingBoxConfigWithOptions(
 	if err != nil {
 		return "", "", clashAPIConfig{}, err
 	}
+	normalizedRewrites, err := normalizeDNSRewrites(options.DNSRewrites)
+	if err != nil {
+		return "", "", clashAPIConfig{}, fmt.Errorf("DNS 重写规则无效：%w", err)
+	}
+	if len(normalizedRewrites) > 0 && dnsPolicy != "system" && !useEngineDNSListener {
+		return "", "", clashAPIConfig{}, fmt.Errorf("DNS 重写规则需要聚合核心 DNS 监听端点，无法在当前 TUN 配置中生效")
+	}
 	usesFakeIP := proxyDNSMode == DNSModeFakeIP && tunDNSNeedsFakeIP(dnsPolicy, rules, options.RuleSets)
-	ruleSetPlan, err := writeSingBoxRuleSetPlanWithDNSDomainRules(
-		rules, options.RuleSets, ruleSetOutbounds, usesFakeIP, proxyDNSMode, options.DNSDomainRules,
+	ruleSetPlan, err := writeSingBoxRuleSetPlanWithDNSRules(
+		rules, options.RuleSets, ruleSetOutbounds, usesFakeIP, proxyDNSMode, options.DNSDomainRules, options.DNSRewrites,
 	)
 	if err != nil {
 		return "", "", clashAPIConfig{}, err
@@ -297,6 +305,17 @@ func writeSingBoxConfigWithOptions(
 	// sing-box block rules are needed there.
 	if dnsPolicy != "system" && (!useEngineDNSListener || usesFakeIP) {
 		dnsRules = append(dnsRules, buildTUNDomainBlockRules(domainRouting.Compiled, useEngineDNSListener)...)
+	}
+	if dnsPolicy != "system" && useEngineDNSListener && len(normalizedRewrites) > 0 {
+		// Rewrite/Hosts matches are resolved authoritatively by the engine
+		// resolver. Route both A and AAAA to the engine listener before the
+		// FakeIP catch-all so matched names get real rewrite targets (or NODATA)
+		// instead of FakeIP addresses or upstream answers.
+		rewriteRules, rewriteErr := buildTUNDNSRewriteRules(normalizedRewrites)
+		if rewriteErr != nil {
+			return "", "", clashAPIConfig{}, rewriteErr
+		}
+		dnsRules = append(dnsRules, rewriteRules...)
 	}
 	if usesFakeIP {
 		fakeServer := map[string]any{

@@ -13,26 +13,29 @@ import (
 // mirrors the resolver history entry so the DNS page can show the actual
 // upstream, egress adapter, latency, cache state and history attribution.
 type DNSTestOutcome struct {
-	Success       bool
-	Error         string
-	Domain        string
-	RecordType    dns.RecordType
-	Address       string
-	Addresses     []string
-	Policy        string
-	Adapter       string
-	Transport     string
-	Provider      string
-	Server        string
-	DoHPath       string
-	MatchedRule   string
-	AddressFamily string
-	Blocked       bool
-	Cached        bool
-	DurationMS    float64
-	ExpiresAt     *time.Time
-	Recorded      bool
-	RecordID      uint64
+	Success        bool
+	Error          string
+	Domain         string
+	RecordType     dns.RecordType
+	Address        string
+	Addresses      []string
+	Policy         string
+	Adapter        string
+	Transport      string
+	Provider       string
+	Server         string
+	DoHPath        string
+	MatchedRule    string
+	AddressFamily  string
+	RewriteRule    string
+	RewriteMode    string
+	RewriteTargets []string
+	Blocked        bool
+	Cached         bool
+	DurationMS     float64
+	ExpiresAt      *time.Time
+	Recorded       bool
+	RecordID       uint64
 }
 
 // TestResolveDNS resolves a domain through the same resolver binding the TUN
@@ -128,6 +131,18 @@ func (s *Server) TestResolveDNS(
 	outcome.MatchedRule = record.MatchedRule
 	if outcome.MatchedRule == "" {
 		outcome.MatchedRule = result.MatchedRule
+	}
+	outcome.RewriteRule = record.RewriteRule
+	if outcome.RewriteRule == "" {
+		outcome.RewriteRule = result.RewriteRule
+	}
+	outcome.RewriteMode = record.RewriteMode
+	if outcome.RewriteMode == "" {
+		outcome.RewriteMode = result.RewriteMode
+	}
+	outcome.RewriteTargets = append([]string(nil), record.RewriteTargets...)
+	if len(outcome.RewriteTargets) == 0 {
+		outcome.RewriteTargets = append([]string(nil), result.RewriteTargets...)
 	}
 	if record.AddressFamily != "" {
 		outcome.AddressFamily = record.AddressFamily

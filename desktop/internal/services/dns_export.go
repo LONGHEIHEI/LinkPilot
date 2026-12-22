@@ -40,6 +40,7 @@ func (s *EngineService) ExportDNSRecords(records []DNSRecord, format string, pat
 	copy(exported, records)
 	for index := range exported {
 		exported[index].Addresses = append([]string(nil), exported[index].Addresses...)
+		exported[index].RewriteTargets = append([]string(nil), exported[index].RewriteTargets...)
 	}
 	var data []byte
 	var err error
@@ -91,7 +92,8 @@ func marshalDNSRecordsCSV(records []DNSRecord) ([]byte, error) {
 	if err := writer.Write([]string{
 		"timestamp", "domain", "record_type", "address", "addresses", "adapter",
 		"policy", "transport", "provider", "server", "doh_path", "cached",
-		"duration_ms", "success", "error",
+		"duration_ms", "success", "error", "rewrite_rule", "rewrite_mode",
+		"rewrite_targets",
 	}); err != nil {
 		return nil, err
 	}
@@ -116,6 +118,9 @@ func marshalDNSRecordsCSV(records []DNSRecord) ([]byte, error) {
 			strconv.FormatFloat(record.DurationMS, 'f', -1, 64),
 			strconv.FormatBool(record.Success),
 			record.Error,
+			record.RewriteRule,
+			record.RewriteMode,
+			strings.Join(record.RewriteTargets, ";"),
 		}
 		if err := writer.Write(row); err != nil {
 			return nil, err

@@ -13,25 +13,28 @@ const maxResolutionRecords = 300
 // Record describes one completed resolver-path lookup. Cached hits keep the
 // original transport/server attribution from the cached answer.
 type Record struct {
-	ID            uint64     `json:"id"`
-	Timestamp     time.Time  `json:"timestamp"`
-	Domain        string     `json:"domain"`
-	RecordType    RecordType `json:"record_type"`
-	Address       string     `json:"address,omitempty"`
-	Addresses     []string   `json:"addresses,omitempty"`
-	Adapter       string     `json:"adapter,omitempty"`
-	Policy        string     `json:"policy,omitempty"`
-	Transport     string     `json:"transport,omitempty"`
-	Provider      string     `json:"provider,omitempty"`
-	Server        string     `json:"server,omitempty"`
-	DoHPath       string     `json:"doh_path,omitempty"`
-	MatchedRule   string     `json:"matched_rule,omitempty"`
-	AddressFamily string     `json:"address_family,omitempty"`
-	Blocked       bool       `json:"blocked,omitempty"`
-	Cached        bool       `json:"cached"`
-	DurationMS    float64    `json:"duration_ms"`
-	Success       bool       `json:"success"`
-	Error         string     `json:"error,omitempty"`
+	ID             uint64     `json:"id"`
+	Timestamp      time.Time  `json:"timestamp"`
+	Domain         string     `json:"domain"`
+	RecordType     RecordType `json:"record_type"`
+	Address        string     `json:"address,omitempty"`
+	Addresses      []string   `json:"addresses,omitempty"`
+	Adapter        string     `json:"adapter,omitempty"`
+	Policy         string     `json:"policy,omitempty"`
+	Transport      string     `json:"transport,omitempty"`
+	Provider       string     `json:"provider,omitempty"`
+	Server         string     `json:"server,omitempty"`
+	DoHPath        string     `json:"doh_path,omitempty"`
+	MatchedRule    string     `json:"matched_rule,omitempty"`
+	AddressFamily  string     `json:"address_family,omitempty"`
+	RewriteRule    string     `json:"rewrite_rule,omitempty"`
+	RewriteMode    string     `json:"rewrite_mode,omitempty"`
+	RewriteTargets []string   `json:"rewrite_targets,omitempty"`
+	Blocked        bool       `json:"blocked,omitempty"`
+	Cached         bool       `json:"cached"`
+	DurationMS     float64    `json:"duration_ms"`
+	Success        bool       `json:"success"`
+	Error          string     `json:"error,omitempty"`
 }
 
 // Records returns captured resolutions newest first. The returned slice and
@@ -43,6 +46,7 @@ func (r *Resolver) Records() []Record {
 	for index := len(r.history) - 1; index >= 0; index-- {
 		record := r.history[index]
 		record.Addresses = append([]string(nil), record.Addresses...)
+		record.RewriteTargets = append([]string(nil), record.RewriteTargets...)
 		records = append(records, record)
 	}
 	return records
@@ -62,6 +66,7 @@ func (r *Resolver) recordResolution(record Record) Record {
 	record.ID = 0
 	record.Domain = strings.TrimSpace(record.Domain)
 	record.Addresses = append([]string(nil), record.Addresses...)
+	record.RewriteTargets = append([]string(nil), record.RewriteTargets...)
 	if record.Error != "" {
 		record.Error = limitText(record.Error, 512)
 	}
@@ -98,22 +103,25 @@ func resolutionRecord(result Result, binding Binding, policy string, cached bool
 		addressFamily = AddressFamilyAuto
 	}
 	return Record{
-		Domain:        result.Domain,
-		RecordType:    result.RecordType,
-		Address:       result.Address,
-		Addresses:     result.Addresses,
-		Adapter:       binding.Name,
-		Policy:        policy,
-		Transport:     result.Transport,
-		Provider:      providerLabel(result.Transport, result.Server),
-		Server:        result.Server,
-		DoHPath:       result.DoHPath,
-		MatchedRule:   result.MatchedRule,
-		AddressFamily: addressFamily,
-		Blocked:       result.Blocked,
-		Cached:        cached,
-		DurationMS:    durationMS,
-		Success:       true,
+		Domain:         result.Domain,
+		RecordType:     result.RecordType,
+		Address:        result.Address,
+		Addresses:      result.Addresses,
+		Adapter:        binding.Name,
+		Policy:         policy,
+		Transport:      result.Transport,
+		Provider:       providerLabel(result.Transport, result.Server),
+		Server:         result.Server,
+		DoHPath:        result.DoHPath,
+		MatchedRule:    result.MatchedRule,
+		AddressFamily:  addressFamily,
+		RewriteRule:    result.RewriteRule,
+		RewriteMode:    result.RewriteMode,
+		RewriteTargets: append([]string(nil), result.RewriteTargets...),
+		Blocked:        result.Blocked,
+		Cached:         cached,
+		DurationMS:     durationMS,
+		Success:        true,
 	}
 }
 

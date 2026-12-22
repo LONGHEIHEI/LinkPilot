@@ -145,6 +145,10 @@ fn default_dns_address_family() -> String {
     "auto".to_string()
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct DnsDomainRule {
@@ -170,6 +174,29 @@ impl Default for DnsDomainRule {
 pub struct DnsHost {
     pub domain: String,
     pub ip: String,
+}
+
+/// One local DNS rewrite / automatic Hosts rule: an exact domain or wildcard
+/// subdomain pattern mapped to one or more IPv4/IPv6 literal targets. `enabled`
+/// defaults to true when omitted by older or hand-written payloads.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct DnsRewriteRule {
+    pub pattern: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub targets: Vec<String>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+impl Default for DnsRewriteRule {
+    fn default() -> Self {
+        Self {
+            pattern: String::new(),
+            targets: Vec::new(),
+            enabled: true,
+        }
+    }
 }
 
 /// Mirrors `services.AppSettings` (all fields the UI reads; extras ignored).
@@ -199,6 +226,8 @@ pub struct AppSettings {
     pub dns_domain_rules: Vec<DnsDomainRule>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub dns_hosts: Vec<DnsHost>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub dns_rewrites: Vec<DnsRewriteRule>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wfp_compatibility_state: Option<WfpCompatibilityState>,
     pub force_tun_connectivity_bypass: bool,
@@ -248,6 +277,7 @@ impl Default for AppSettings {
             dns_mode: default_dns_mode(),
             dns_domain_rules: Vec::new(),
             dns_hosts: Vec::new(),
+            dns_rewrites: Vec::new(),
             wfp_compatibility_state: None,
             force_tun_connectivity_bypass: false,
             blocked_domain_bypass: false,
@@ -623,6 +653,10 @@ pub struct DNSRecord {
     pub matched_rule: String,
     #[serde(default = "default_dns_address_family")]
     pub address_family: String,
+    pub rewrite_rule: String,
+    pub rewrite_mode: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub rewrite_targets: Vec<String>,
     pub blocked: bool,
     pub cached: bool,
     pub duration_ms: f64,
@@ -647,6 +681,9 @@ impl Default for DNSRecord {
             doh_path: String::new(),
             matched_rule: String::new(),
             address_family: default_dns_address_family(),
+            rewrite_rule: String::new(),
+            rewrite_mode: String::new(),
+            rewrite_targets: Vec::new(),
             blocked: false,
             cached: false,
             duration_ms: 0.0,
@@ -744,6 +781,10 @@ pub struct DNSTestResolveResult {
     pub matched_rule: String,
     #[serde(default = "default_dns_address_family")]
     pub address_family: String,
+    pub rewrite_rule: String,
+    pub rewrite_mode: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub rewrite_targets: Vec<String>,
     pub blocked: bool,
     pub cached: bool,
     pub duration_ms: f64,
@@ -773,6 +814,9 @@ impl Default for DNSTestResolveResult {
             doh_path: String::new(),
             matched_rule: String::new(),
             address_family: default_dns_address_family(),
+            rewrite_rule: String::new(),
+            rewrite_mode: String::new(),
+            rewrite_targets: Vec::new(),
             blocked: false,
             cached: false,
             duration_ms: 0.0,

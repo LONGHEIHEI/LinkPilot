@@ -276,8 +276,9 @@ func TestDomainFamilyStrictBlockBypassesHostsCacheAndUpstream(t *testing.T) {
 		t.Fatalf("Hosts AAAA result = %+v, err=%v", result, err)
 	}
 
-	// Preference rules never strict-block; Hosts only supplies a matching
-	// family and otherwise the upstream answer is used.
+	// Preference rules never strict-block; a matched Hosts/rewrite rule stays
+	// authoritative for both families, returning NODATA for a missing family
+	// instead of falling through to the upstream.
 	result, record, err = resolver.ResolveWithRecord(context.Background(), Query{
 		Domain: "prefer.example", RecordType: RecordAAAA, Binding: loopbackBinding,
 	})
@@ -287,20 +288,22 @@ func TestDomainFamilyStrictBlockBypassesHostsCacheAndUpstream(t *testing.T) {
 	result, record, err = resolver.ResolveWithRecord(context.Background(), Query{
 		Domain: "prefer.example", RecordType: RecordA, Binding: loopbackBinding,
 	})
-	if err != nil || result.Address != "192.0.2.82" || result.Transport != "udp" || record.MatchedRule != "prefer.example" ||
-		record.AddressFamily != AddressFamilyPreferIPv4 {
-		t.Fatalf("prefer upstream A = %+v record=%+v err=%v", result, record, err)
+	if err != nil || result.Address != "" || len(result.Addresses) != 0 || result.Transport != "hosts" ||
+		result.MatchedRule != "prefer.example" || result.AddressFamily != AddressFamilyPreferIPv4 ||
+		result.RewriteRule != "prefer.example" || record.MatchedRule != "prefer.example" ||
+		record.AddressFamily != AddressFamilyPreferIPv4 || !record.Success {
+		t.Fatalf("prefer NODATA A = %+v record=%+v err=%v", result, record, err)
 	}
 
 	status := resolver.Status()
-	if status.CacheEntries != 1 || status.CacheHits != 0 || status.LegacyFailures != 0 || status.LegacySuccesses != 1 {
-		t.Fatalf("blocked lookups touched cache/counters: %+v", status)
+	if status.CacheEntries != 0 || status.CacheHits != 0 || status.LegacyFailures != 0 || status.LegacySuccesses != 0 {
+		t.Fatalf("strict/rewrite lookups touched cache/counters: %+v", status)
 	}
 	dialer.mu.Lock()
 	dials := append([]string(nil), dialer.dials...)
 	dialer.mu.Unlock()
-	if len(dials) != 1 || !strings.Contains(dials[0], "192.0.2.53:53") {
-		t.Fatalf("unexpected upstream dials for strict/prefer rules: %#v", dials)
+	if len(dials) != 0 {
+		t.Fatalf("unexpected upstream dials for strict/rewrite rules: %#v", dials)
 	}
 	if status.Queries != 7 {
 		t.Fatalf("queries = %d, want 7", status.Queries)

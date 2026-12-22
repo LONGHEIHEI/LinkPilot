@@ -227,6 +227,90 @@ fn dns_record_formatting_helpers() {
 }
 
 #[test]
+fn dns_rewrite_metadata_and_nodata_formatting() {
+    assert_eq!(dns_rewrite_mode_label(Lang::En, "exact"), "Exact");
+    assert_eq!(
+        dns_rewrite_mode_label(Lang::En, "wildcard"),
+        "Wildcard subdomains"
+    );
+    assert_eq!(dns_rewrite_mode_label(Lang::Zh, "wildcard"), "通配子域");
+    assert_eq!(
+        dns_rewrite_rule_summary(Lang::En, "*.example.com", "wildcard"),
+        "*.example.com · Wildcard subdomains"
+    );
+    assert_eq!(
+        dns_rewrite_rule_summary(Lang::En, "example.com", ""),
+        "example.com"
+    );
+    assert_eq!(dns_rewrite_rule_summary(Lang::En, "", "exact"), "—");
+    assert_eq!(
+        dns_rewrite_targets_summary(&["203.0.113.7".into(), "2001:db8::7".into()]),
+        "203.0.113.7, 2001:db8::7"
+    );
+    assert_eq!(dns_rewrite_targets_summary(&[]), "—");
+
+    let record = DNSRecord {
+        timestamp: "2026-12-22T01:02:03Z".into(),
+        domain: "api.example.com".into(),
+        record_type: "AAAA".into(),
+        transport: "hosts".into(),
+        provider: "Hosts".into(),
+        server: "hosts".into(),
+        success: true,
+        rewrite_rule: "*.example.com".into(),
+        rewrite_mode: "wildcard".into(),
+        rewrite_targets: vec!["203.0.113.7".into()],
+        ..Default::default()
+    };
+    assert!(dns_record_is_nodata(&record));
+    assert_eq!(
+        dns_record_status_label(Lang::En, &record),
+        "No data (NODATA)"
+    );
+    assert_eq!(dns_record_source_primary(&record), "Hosts");
+    assert_eq!(dns_record_source_secondary(&record), "Hosts · hosts");
+    let details = format_dns_record_details(Lang::En, &record);
+    for marker in [
+        "DNS source: Hosts",
+        "Protocol: Hosts",
+        "Rewrite rule: *.example.com · Wildcard subdomains",
+        "Rewrite targets: 203.0.113.7",
+        "Status: No data (NODATA)",
+    ] {
+        assert!(
+            details.contains(marker),
+            "rewrite details missing {marker}: {details}"
+        );
+    }
+
+    let result = DNSTestResolveResult {
+        success: true,
+        domain: "api.example.com".into(),
+        record_type: "AAAA".into(),
+        transport: "hosts".into(),
+        provider: "Hosts".into(),
+        server: "hosts".into(),
+        rewrite_rule: "api.example.com".into(),
+        rewrite_mode: "exact".into(),
+        rewrite_targets: vec!["203.0.113.7".into()],
+        ..Default::default()
+    };
+    assert!(dns_test_is_nodata(&result));
+    let answered = DNSTestResolveResult {
+        address: "192.0.2.10".into(),
+        addresses: vec!["192.0.2.10".into()],
+        ..result.clone()
+    };
+    assert!(!dns_test_is_nodata(&answered));
+    assert_eq!(dns_test_resolved_ips(&answered), "192.0.2.10");
+    let failed = DNSTestResolveResult {
+        success: false,
+        ..result
+    };
+    assert!(!dns_test_is_nodata(&failed));
+}
+
+#[test]
 fn dns_takeover_summary_and_test_result_helpers() {
     assert!(!dns_takeover_active("proxy", "auto"));
     assert!(!dns_takeover_active("tun", "system"));

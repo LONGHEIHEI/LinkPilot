@@ -2,7 +2,7 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use linkpilot_ipc::{AdapterView, AppSettings, DnsDomainRule, DnsHost};
+use linkpilot_ipc::{AdapterView, AppSettings, DnsDomainRule, DnsHost, DnsRewriteRule};
 
 use crate::util::*;
 
@@ -14,6 +14,7 @@ pub(super) const ALLOWED_EGRESS_MODES: [&str; 3] = ["auto", "system", "adapter"]
 pub(super) const ALLOWED_DNS_MODES: [&str; 2] = ["fakeip", "redir-host"];
 pub(crate) const MAX_DNS_DOMAIN_RULES: usize = 64;
 pub(crate) const MAX_DNS_HOSTS: usize = 512;
+pub(crate) const MAX_DNS_REWRITES: usize = 512;
 pub(super) const ALLOWED_LANGUAGES: [&str; 2] = ["zh", "en"];
 pub(super) const ALLOWED_UPDATE_CHANNELS: [&str; 2] = ["stable", "preview"];
 
@@ -843,44 +844,6 @@ pub(super) fn dns_host_error_message(key: &str) -> &'static str {
     }
 }
 
-pub(super) fn dns_host_error_label(lang: Lang, key: &str) -> &'static str {
-    match key {
-        "host-domain-empty" => tr(lang, "域名不能为空", "Domain is required"),
-        "host-domain-wildcard" => tr(
-            lang,
-            "Hosts 仅支持精确域名，不支持通配符",
-            "Hosts only supports exact domains without wildcards",
-        ),
-        "host-domain-ip" => tr(
-            lang,
-            "请输入域名而不是 IP 地址",
-            "Enter a domain, not an IP address",
-        ),
-        "host-domain-too-long" => tr(lang, "域名过长", "Domain is too long"),
-        "host-domain-invalid" => tr(lang, "域名格式无效", "Host domain is invalid"),
-        "host-ip-empty" => tr(
-            lang,
-            "请输入 IPv4 或 IPv6 地址",
-            "Enter an IPv4 or IPv6 address",
-        ),
-        "host-ip-invalid" => tr(
-            lang,
-            "IP 地址无效，请输入合法单播 IPv4 或 IPv6 地址",
-            "Enter a valid unicast IPv4 or IPv6 address",
-        ),
-        "hosts-limit" => tr(
-            lang,
-            "最多可配置 512 条自定义 Hosts 映射",
-            "At most 512 custom Hosts mappings are allowed",
-        ),
-        _ => tr(
-            lang,
-            "自定义 Hosts 格式无效",
-            "Custom Hosts mapping is invalid",
-        ),
-    }
-}
-
 /// Validates, canonicalizes, de-duplicates and orders custom Hosts mappings
 /// the same way as the backend: exact lowercase domains, canonical IPs, sorted
 /// by domain then IP.
@@ -938,6 +901,385 @@ pub(crate) fn canonical_dns_hosts_for_compare(hosts: &[DnsHost]) -> Vec<(String,
             raw
         }
     }
+}
+
+/// Validation/canonicalization failure for a DNS rewrite rule or target list.
+/// The UI maps this to bilingual copy while settings draft validation emits
+/// the English message for the toast/log path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DnsRewriteError {
+    EmptyPattern,
+    InvalidWildcard,
+    InvalidDomain,
+    IpPattern,
+    DomainTooLong,
+    LabelInvalid,
+    Limit,
+    EmptyTargets,
+    EmptyTarget,
+    InvalidTarget,
+    UnicastTarget,
+    Duplicate(String),
+    DuplicateTarget(String),
+}
+
+impl DnsRewriteError {
+    pub(crate) fn english(&self) -> String {
+        match self {
+            Self::EmptyPattern => "rewrite domain is required".into(),
+            Self::InvalidWildcard => {
+                "only *.example.com wildcards are supported (subdomains only, not the apex)".into()
+            }
+            Self::InvalidDomain => "rewrite domain format is invalid".into(),
+            Self::IpPattern => "enter a domain, not an IP address".into(),
+            Self::DomainTooLong => "rewrite domain must be at most 253 characters".into(),
+            Self::LabelInvalid => "rewrite domain label format is invalid".into(),
+            Self::Limit => {
+                format!("at most {MAX_DNS_REWRITES} DNS rewrite rules are supported")
+            }
+            Self::EmptyTargets => "add at least one IPv4 or IPv6 target address".into(),
+            Self::EmptyTarget => "target IP address is required".into(),
+            Self::InvalidTarget => "enter a valid IPv4 or IPv6 target address".into(),
+            Self::UnicastTarget => "target must be a usable unicast IPv4 or IPv6 address".into(),
+            Self::Duplicate(pattern) => {
+                format!("duplicate DNS rewrite rule for {pattern}: keep only one rule per pattern")
+            }
+            Self::DuplicateTarget(target) => {
+                format!("duplicate DNS rewrite target {target} in one rule")
+            }
+        }
+    }
+}
+
+/// Bilingual detail text for a rewrite validation error shown under the rule
+/// editor. Mirrors the backend's rules and explains wildcard semantics.
+pub(crate) fn dns_rewrite_error_label(lang: Lang, error: &DnsRewriteError) -> String {
+    match error {
+        DnsRewriteError::EmptyPattern => {
+            tr(lang, "重写域名不能为空", "Rewrite domain is required").to_string()
+        }
+        DnsRewriteError::InvalidWildcard => tr(
+            lang,
+            "通配符仅支持 *.example.com（匹配任意层级子域名，不含根域名）",
+            "Only *.example.com wildcards are supported (subdomains of any depth, not the apex)",
+        )
+        .to_string(),
+        DnsRewriteError::InvalidDomain => tr(
+            lang,
+            "域名格式无效（仅支持 ASCII 域名标签）",
+            "Domain format is invalid (ASCII domain labels only)",
+        )
+        .to_string(),
+        DnsRewriteError::IpPattern => tr(
+            lang,
+            "请输入域名而不是 IP 地址",
+            "Enter a domain, not an IP address",
+        )
+        .to_string(),
+        DnsRewriteError::DomainTooLong => tr(
+            lang,
+            "域名长度不能超过 253 个字符",
+            "Domain must be at most 253 characters",
+        )
+        .to_string(),
+        DnsRewriteError::LabelInvalid => tr(
+            lang,
+            "域名标签格式无效（标签 1–63 个字符，不能以连字符开头或结尾）",
+            "Domain label is invalid (1–63 characters, no leading/trailing hyphen)",
+        )
+        .to_string(),
+        DnsRewriteError::Limit => tr(
+            lang,
+            "最多可配置 512 条 DNS 重写规则",
+            "At most 512 DNS rewrite rules are allowed",
+        )
+        .to_string(),
+        DnsRewriteError::EmptyTargets => tr(
+            lang,
+            "至少需要填写一个 IPv4 或 IPv6 目标地址",
+            "Add at least one IPv4 or IPv6 target address",
+        )
+        .to_string(),
+        DnsRewriteError::EmptyTarget => tr(
+            lang,
+            "目标 IP 地址不能为空",
+            "Target IP address is required",
+        )
+        .to_string(),
+        DnsRewriteError::InvalidTarget => tr(
+            lang,
+            "目标 IP 地址无效，请输入合法 IPv4 或 IPv6 地址",
+            "Enter a valid IPv4 or IPv6 target address",
+        )
+        .to_string(),
+        DnsRewriteError::UnicastTarget => tr(
+            lang,
+            "目标 IP 必须是可用的单播 IPv4 或 IPv6 地址",
+            "Target must be a usable unicast IPv4 or IPv6 address",
+        )
+        .to_string(),
+        DnsRewriteError::Duplicate(pattern) => match lang {
+            Lang::Zh => "相同域名规则只能保留一条：".to_string() + pattern,
+            Lang::En => "Keep only one DNS rewrite rule per pattern: ".to_string() + pattern,
+        },
+        DnsRewriteError::DuplicateTarget(target) => match lang {
+            Lang::Zh => "同一规则内目标 IP 不能重复：".to_string() + target,
+            Lang::En => "This target IP is already in the rule: ".to_string() + target,
+        },
+    }
+}
+
+/// Validates and canonicalizes a DNS rewrite pattern the same way as the
+/// backend: exact domains stay exact, `*.example.com` and `.example.com`
+/// become wildcard-only suffix rules (`*.example.com`), and a trailing dot is
+/// accepted. Returns `(base_domain, wildcard, canonical_pattern)`.
+pub(crate) fn normalize_dns_rewrite_pattern(
+    value: &str,
+) -> Result<(String, bool, String), DnsRewriteError> {
+    let mut rest = value.trim();
+    if rest.is_empty() {
+        return Err(DnsRewriteError::EmptyPattern);
+    }
+    let mut wildcard = false;
+    if let Some(after) = rest.strip_prefix("*.") {
+        wildcard = true;
+        rest = after;
+        if rest.is_empty() || rest.starts_with('.') {
+            return Err(DnsRewriteError::InvalidWildcard);
+        }
+    } else if rest.starts_with('*') {
+        return Err(DnsRewriteError::InvalidWildcard);
+    } else if let Some(after) = rest.strip_prefix('.') {
+        wildcard = true;
+        rest = after;
+    }
+    rest = rest.strip_suffix('.').unwrap_or(rest);
+    if rest.is_empty() {
+        return Err(DnsRewriteError::EmptyPattern);
+    }
+    if rest.starts_with('.') || rest.ends_with('.') {
+        return Err(DnsRewriteError::InvalidDomain);
+    }
+    if rest.contains('*') {
+        return Err(DnsRewriteError::InvalidWildcard);
+    }
+    if rest.chars().any(|ch| {
+        ch.is_control()
+            || ch.is_whitespace()
+            || !ch.is_ascii()
+            || matches!(ch, '/' | '\\' | ':' | '@' | '?' | '#' | '%')
+    }) {
+        return Err(DnsRewriteError::InvalidDomain);
+    }
+    if rest.parse::<IpAddr>().is_ok() || rest.chars().all(|ch| ch.is_ascii_digit() || ch == '.') {
+        return Err(DnsRewriteError::IpPattern);
+    }
+    let domain = rest.to_ascii_lowercase();
+    if domain.len() > 253 {
+        return Err(DnsRewriteError::DomainTooLong);
+    }
+    if domain.parse::<IpAddr>().is_ok() || domain.chars().all(|ch| ch.is_ascii_digit() || ch == '.')
+    {
+        return Err(DnsRewriteError::IpPattern);
+    }
+    for label in domain.split('.') {
+        if label.is_empty() || label.len() > 63 || label.starts_with('-') || label.ends_with('-') {
+            return Err(DnsRewriteError::LabelInvalid);
+        }
+        if !label
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        {
+            return Err(DnsRewriteError::InvalidDomain);
+        }
+    }
+    let canonical = if wildcard {
+        format!("*.{domain}")
+    } else {
+        domain.clone()
+    };
+    Ok((domain, wildcard, canonical))
+}
+
+/// Validates, canonicalizes, de-duplicates and sorts IPv4/IPv6 rewrite targets
+/// the same way as the backend (IPv4-mapped IPv6 is unmapped, zones/default or
+/// non-unicast addresses are rejected).
+pub(crate) fn normalize_dns_rewrite_targets(
+    values: &[String],
+) -> Result<Vec<String>, DnsRewriteError> {
+    if values.is_empty() {
+        return Err(DnsRewriteError::EmptyTargets);
+    }
+    let mut targets: Vec<String> = Vec::with_capacity(values.len());
+    for value in values {
+        let text = value.trim();
+        if text.is_empty() {
+            return Err(DnsRewriteError::EmptyTarget);
+        }
+        if text.contains('%') {
+            return Err(DnsRewriteError::UnicastTarget);
+        }
+        let ip: IpAddr = text.parse().map_err(|_| DnsRewriteError::InvalidTarget)?;
+        let ip = match ip {
+            IpAddr::V4(v4) => IpAddr::V4(v4),
+            IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+                Some(v4) => IpAddr::V4(v4),
+                None => IpAddr::V6(v6),
+            },
+        };
+        if !valid_unicast_ip(ip) {
+            return Err(DnsRewriteError::UnicastTarget);
+        }
+        let canonical = ip.to_string();
+        if !targets.contains(&canonical) {
+            targets.push(canonical);
+        }
+    }
+    targets.sort();
+    Ok(targets)
+}
+
+/// Parses the comma/semicolon/whitespace-separated multi-target input from the
+/// editor into canonical, sorted, duplicate-free targets. Explicit duplicates
+/// are rejected so the UI can surface them instead of silently dropping input.
+pub(crate) fn parse_dns_rewrite_targets_input(text: &str) -> Result<Vec<String>, DnsRewriteError> {
+    let tokens: Vec<&str> = text
+        .split(|ch: char| ch == ',' || ch == ';' || ch.is_whitespace())
+        .filter(|token| !token.is_empty())
+        .collect();
+    if tokens.is_empty() {
+        return Err(DnsRewriteError::EmptyTargets);
+    }
+    let mut targets: Vec<String> = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        let normalized = normalize_dns_rewrite_targets(&[token.to_string()])?;
+        let canonical = normalized
+            .into_iter()
+            .next()
+            .ok_or(DnsRewriteError::EmptyTarget)?;
+        if targets.contains(&canonical) {
+            return Err(DnsRewriteError::DuplicateTarget(canonical));
+        }
+        targets.push(canonical);
+    }
+    targets.sort();
+    Ok(targets)
+}
+
+/// Validates, canonicalizes and de-duplicates rewrite rules while preserving
+/// add order (which is the tie-breaker for equal-length wildcard rules). Each
+/// rule requires at least one target, even while disabled, and duplicate
+/// canonical patterns are rejected.
+pub(crate) fn normalize_dns_rewrites(
+    rules: &[DnsRewriteRule],
+) -> Result<Vec<DnsRewriteRule>, DnsRewriteError> {
+    if rules.len() > MAX_DNS_REWRITES {
+        return Err(DnsRewriteError::Limit);
+    }
+    let mut result: Vec<DnsRewriteRule> = Vec::with_capacity(rules.len());
+    let mut seen: Vec<String> = Vec::with_capacity(rules.len());
+    for rule in rules {
+        let (_, _, canonical) = normalize_dns_rewrite_pattern(&rule.pattern)?;
+        if seen.contains(&canonical) {
+            return Err(DnsRewriteError::Duplicate(canonical));
+        }
+        let targets = normalize_dns_rewrite_targets(&rule.targets)?;
+        seen.push(canonical.clone());
+        result.push(DnsRewriteRule {
+            pattern: canonical,
+            targets,
+            enabled: rule.enabled,
+        });
+    }
+    Ok(result)
+}
+
+/// Canonical value used by settings dirty detection. Falls back to trimmed
+/// raw fields for malformed in-progress drafts so dirty state never hides.
+pub(crate) fn canonical_dns_rewrites_for_compare(
+    rules: &[DnsRewriteRule],
+) -> Vec<(String, Vec<String>, bool)> {
+    match normalize_dns_rewrites(rules) {
+        Ok(normalized) => normalized
+            .into_iter()
+            .map(|rule| (rule.pattern, rule.targets, rule.enabled))
+            .collect(),
+        Err(_) => rules
+            .iter()
+            .map(|rule| {
+                (
+                    rule.pattern.trim().to_ascii_lowercase(),
+                    rule.targets
+                        .iter()
+                        .map(|target| target.trim().to_string())
+                        .collect(),
+                    rule.enabled,
+                )
+            })
+            .collect(),
+    }
+}
+
+/// Legacy `dns_hosts` projection of enabled exact rewrite rules (mirrors the
+/// backend so legacy clients and the compatibility field stay consistent).
+pub(crate) fn project_dns_hosts_from_rewrites(rules: &[DnsRewriteRule]) -> Vec<DnsHost> {
+    let mut result: Vec<DnsHost> = Vec::new();
+    for rule in rules {
+        if !rule.enabled {
+            continue;
+        }
+        let Ok((base, wildcard, _)) = normalize_dns_rewrite_pattern(&rule.pattern) else {
+            continue;
+        };
+        if wildcard {
+            continue;
+        }
+        for target in &rule.targets {
+            result.push(DnsHost {
+                domain: base.clone(),
+                ip: target.clone(),
+            });
+        }
+    }
+    result.sort_by(|left, right| {
+        left.domain
+            .cmp(&right.domain)
+            .then_with(|| left.ip.cmp(&right.ip))
+    });
+    result
+}
+
+/// Converts legacy exact `dns_hosts` mappings into one enabled exact rule per
+/// domain with all targets preserved, used when an older snapshot does not
+/// carry canonical `dns_rewrites`.
+pub(crate) fn dns_rewrites_from_legacy_hosts(hosts: &[DnsHost]) -> Vec<DnsRewriteRule> {
+    let Ok(normalized) = normalize_dns_hosts(hosts) else {
+        return Vec::new();
+    };
+    let mut grouped: Vec<(String, Vec<String>)> = Vec::new();
+    for host in normalized {
+        if let Some((_, targets)) = grouped
+            .iter_mut()
+            .find(|(domain, _)| domain == &host.domain)
+        {
+            targets.push(host.ip);
+        } else {
+            grouped.push((host.domain, vec![host.ip]));
+        }
+    }
+    grouped.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut result = Vec::with_capacity(grouped.len());
+    for (domain, targets) in grouped {
+        let Ok(targets) = normalize_dns_rewrite_targets(&targets) else {
+            continue;
+        };
+        result.push(DnsRewriteRule {
+            pattern: domain,
+            targets,
+            enabled: true,
+        });
+    }
+    result
 }
 
 fn validate_dns_settings(settings: &AppSettings) -> Result<(), String> {
@@ -1022,6 +1364,7 @@ pub(crate) fn validate_settings_draft(draft: &AppSettings) -> Result<(), String>
     }
     normalize_dns_domain_rules(&draft.dns_domain_rules)?;
     normalize_dns_hosts(&draft.dns_hosts)?;
+    normalize_dns_rewrites(&draft.dns_rewrites).map_err(|error| error.english())?;
     allowed_or_err(
         &draft.dns_egress_mode,
         &ALLOWED_EGRESS_MODES,

@@ -38,7 +38,8 @@ func routingSettingsKey(settings services.AppSettings) string {
 		Order          []string
 		DNSMode        string
 		DNSDomainRules []services.DNSDomainRule
-	}{settings.RoutingRules, settings.RoutingMatchOrder, settings.DNSMode, settings.DNSDomainRules})
+		DNSRewrites    []services.DNSRewriteRule
+	}{settings.RoutingRules, settings.RoutingMatchOrder, settings.DNSMode, settings.DNSDomainRules, settings.DNSRewrites})
 }
 
 func diagnosticProgressKey(snapshot services.DiagnosticSnapshot) string {

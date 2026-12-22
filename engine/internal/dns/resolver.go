@@ -37,19 +37,22 @@ type Query struct {
 }
 
 type Result struct {
-	Addresses     []string   `json:"addresses,omitempty"`
-	Domain        string     `json:"domain"`
-	Address       string     `json:"address"`
-	RecordType    RecordType `json:"record_type"`
-	Adapter       string     `json:"adapter"`
-	Transport     string     `json:"transport"`
-	Server        string     `json:"server"`
-	DoHPath       string     `json:"doh_path,omitempty"`
-	MatchedRule   string     `json:"matched_rule,omitempty"`
-	AddressFamily string     `json:"address_family,omitempty"`
-	Blocked       bool       `json:"blocked,omitempty"`
-	Cached        bool       `json:"cached"`
-	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
+	Addresses      []string   `json:"addresses,omitempty"`
+	Domain         string     `json:"domain"`
+	Address        string     `json:"address"`
+	RecordType     RecordType `json:"record_type"`
+	Adapter        string     `json:"adapter"`
+	Transport      string     `json:"transport"`
+	Server         string     `json:"server"`
+	DoHPath        string     `json:"doh_path,omitempty"`
+	MatchedRule    string     `json:"matched_rule,omitempty"`
+	AddressFamily  string     `json:"address_family,omitempty"`
+	RewriteRule    string     `json:"rewrite_rule,omitempty"`
+	RewriteMode    string     `json:"rewrite_mode,omitempty"`
+	RewriteTargets []string   `json:"rewrite_targets,omitempty"`
+	Blocked        bool       `json:"blocked,omitempty"`
+	Cached         bool       `json:"cached"`
+	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
 }
 
 type Status struct {
@@ -112,7 +115,7 @@ type Resolver struct {
 	dial        DialFunc
 	now         func() time.Time
 	domainRules []parsedDomainRule
-	hosts       map[string][]parsedHostMapping
+	rewrites    []compiledRewriteRule
 
 	historyMu       sync.Mutex
 	historySequence uint64
@@ -166,13 +169,17 @@ func New(root context.Context, config Config, dial DialFunc) (*Resolver, error) 
 	if err != nil {
 		return nil, err
 	}
+	rewrites, err := compileRewriteMatcher(normalized.Rewrites, hosts)
+	if err != nil {
+		return nil, err
+	}
 	resolver := &Resolver{
 		root:            root,
 		config:          normalized,
 		dial:            dial,
 		now:             time.Now,
 		domainRules:     domainRules,
-		hosts:           hosts,
+		rewrites:        rewrites,
 		cache:           make(map[cacheKey]cacheEntry),
 		inflight:        make(map[cacheKey]*lookup),
 		strictFailures:  make(map[string]int),
@@ -246,12 +253,15 @@ func (r *Resolver) ResolveWithRecord(ctx context.Context, query Query) (Result, 
 		record := r.recordResolution(resolutionRecord(result, binding, r.config.Policy, false, durationMilliseconds(started)))
 		return result, record, nil
 	}
-	// Custom Hosts override cache and upstream lookups for every query served
-	// by the engine resolver (proxy internals, testResolve and the TUN wire
-	// listener). PolicySystem keeps its native/system DNS semantics intact and
-	// never consults Hosts; TUN system mode bypasses this listener entirely.
+	// DNS rewrites (including legacy exact Hosts) override cache and upstream
+	// lookups for every query served by the engine resolver (proxy internals,
+	// testResolve and the TUN wire listener). A matching rule is authoritative:
+	// a missing target family returns a successful empty/NODATA result and
+	// never enters cache. PolicySystem keeps native/system DNS semantics and
+	// never consults rewrites; TUN system mode bypasses this listener entirely.
 	if r.config.Policy != PolicySystem {
-		if result, ok := hostsResult(domain, recordType, r.hosts); ok {
+		if rule := r.matchRewrite(domain); rule != nil {
+			result := rewriteResult(domain, recordType, rule)
 			result.Adapter = binding.Name
 			result = applyDomainRuleMetadata(result, matchedRule)
 			record := r.recordResolution(resolutionRecord(result, binding, r.config.Policy, false, durationMilliseconds(started)))

@@ -471,12 +471,20 @@ fn app_settings_defaults_dns_mode_and_domain_rules_for_old_snapshots() {
     let null_hosts: linkpilot_ipc::AppSettings =
         serde_json::from_value(json!({"dns_hosts": null})).expect("deserialize null hosts");
     assert!(null_hosts.dns_hosts.is_empty());
+    assert!(legacy.dns_rewrites.is_empty());
+    assert!(linkpilot_ipc::AppSettings::default()
+        .dns_rewrites
+        .is_empty());
+    let null_rewrites: linkpilot_ipc::AppSettings =
+        serde_json::from_value(json!({"dns_rewrites": null})).expect("deserialize null rewrites");
+    assert!(null_rewrites.dns_rewrites.is_empty());
 
     let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
     let snapshot = client.settings_snapshot().expect("settings.snapshot");
     assert_eq!(snapshot.settings.dns_mode, "fakeip");
     assert!(snapshot.settings.dns_domain_rules.is_empty());
     assert!(snapshot.settings.dns_hosts.is_empty());
+    assert!(snapshot.settings.dns_rewrites.is_empty());
     client.shutdown();
 }
 
@@ -646,6 +654,101 @@ fn dns_hosts_round_trip_against_mock() {
         .expect("settings.update");
     assert_eq!(updated.settings.dns_hosts, hosts);
     client.shutdown();
+}
+
+#[test]
+fn dns_rewrites_round_trip_against_mock_and_default_enabled() {
+    let omitted: linkpilot_ipc::DnsRewriteRule = serde_json::from_value(json!({
+        "pattern": "*.example.com",
+        "targets": ["203.0.113.7", "2001:db8::7"]
+    }))
+    .expect("omitted enabled defaults true");
+    assert!(omitted.enabled);
+    assert!(linkpilot_ipc::DnsRewriteRule::default().enabled);
+    let explicit_false: linkpilot_ipc::DnsRewriteRule = serde_json::from_value(json!({
+        "pattern": "example.com",
+        "targets": ["203.0.113.7"],
+        "enabled": false
+    }))
+    .expect("explicit disabled");
+    assert!(!explicit_false.enabled);
+    let null_targets: linkpilot_ipc::DnsRewriteRule = serde_json::from_value(json!({
+        "pattern": "example.com",
+        "targets": null
+    }))
+    .expect("null targets default empty");
+    assert!(null_targets.targets.is_empty());
+    let encoded = serde_json::to_value(&omitted).expect("serialize rewrite rule");
+    assert_eq!(encoded["enabled"], true);
+    assert_eq!(encoded["targets"].as_array().map(Vec::len), Some(2));
+
+    let mut settings = linkpilot_ipc::AppSettings::default();
+    let rules = vec![
+        linkpilot_ipc::DnsRewriteRule {
+            pattern: "example.com".into(),
+            targets: vec!["203.0.113.7".into(), "2001:db8::7".into()],
+            enabled: true,
+        },
+        linkpilot_ipc::DnsRewriteRule {
+            pattern: "*.example.net".into(),
+            targets: vec!["203.0.113.8".into()],
+            enabled: false,
+        },
+    ];
+    settings.dns_rewrites = rules.clone();
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    let updated = client
+        .settings_update(&settings, &["dns_rewrites"])
+        .expect("settings.update");
+    assert_eq!(updated.settings.dns_rewrites, rules);
+    client.shutdown();
+}
+
+#[test]
+fn dns_rewrite_metadata_deserializes_with_legacy_defaults() {
+    let record: linkpilot_ipc::DNSRecord = serde_json::from_value(json!({
+        "domain": "www.example.com",
+        "record_type": "A",
+        "success": true,
+        "transport": "hosts",
+        "provider": "Hosts",
+        "rewrite_rule": "*.example.com",
+        "rewrite_mode": "wildcard",
+        "rewrite_targets": ["203.0.113.7", "2001:db8::7"]
+    }))
+    .expect("record with rewrite metadata");
+    assert_eq!(record.rewrite_rule, "*.example.com");
+    assert_eq!(record.rewrite_mode, "wildcard");
+    assert_eq!(
+        record.rewrite_targets,
+        vec!["203.0.113.7".to_string(), "2001:db8::7".to_string()]
+    );
+    let legacy_record: linkpilot_ipc::DNSRecord = serde_json::from_value(json!({
+        "domain": "legacy.example",
+        "record_type": "A",
+        "success": true
+    }))
+    .expect("legacy record");
+    assert!(legacy_record.rewrite_rule.is_empty());
+    assert!(legacy_record.rewrite_mode.is_empty());
+    assert!(legacy_record.rewrite_targets.is_empty());
+
+    let result: linkpilot_ipc::DNSTestResolveResult = serde_json::from_value(json!({
+        "engine_running": true,
+        "success": true,
+        "domain": "www.example.com",
+        "rewrite_rule": "*.example.com",
+        "rewrite_mode": "wildcard",
+        "rewrite_targets": ["203.0.113.7"]
+    }))
+    .expect("test resolve with rewrite metadata");
+    assert_eq!(result.rewrite_rule, "*.example.com");
+    assert_eq!(result.rewrite_mode, "wildcard");
+    assert_eq!(result.rewrite_targets, vec!["203.0.113.7".to_string()]);
+    let legacy_result: linkpilot_ipc::DNSTestResolveResult =
+        serde_json::from_value(json!({"domain": "legacy.example"})).expect("legacy result");
+    assert!(legacy_result.rewrite_rule.is_empty());
+    assert!(legacy_result.rewrite_targets.is_empty());
 }
 
 #[test]

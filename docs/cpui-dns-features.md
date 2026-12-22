@@ -1,11 +1,12 @@
-# CPUI DNS features: custom Hosts, cache inspection, history export, Redir-Host and domain-specific DNS
+# CPUI DNS features: DNS rewrites, cache inspection, history export, Redir-Host and domain-specific DNS
 
 This note covers the CPUI dedicated DNS page integration (moved out of
 Settings) layered on top of the
 backend commits `45d9fac` (DNS cache clear), `ab85d2e` (Redir-Host DNS mode) and
-`e49e800` (domain-specific DNS), plus the DNS custom Hosts, cache inspection and
-history export follow-up. The page lives at `Page::Dns` / `LINKPILOT_UI_PAGE=dns`
-in the sidebar Network & Tools group; Settings no longer contains DNS controls.
+`e49e800` (domain-specific DNS), plus the DNS custom Hosts, cache inspection,
+history export and DNS rewrite/automatic Hosts follow-ups. The page lives at
+`Page::Dns` / `LINKPILOT_UI_PAGE=dns` in the sidebar Network & Tools group;
+Settings no longer contains DNS controls.
 
 ## Dedicated DNS page
 
@@ -43,17 +44,53 @@ in the sidebar Network & Tools group; Settings no longer contains DNS controls.
     family/blocked);
   - long explanations (match order, mode differences, restart requirement) live
     in an `info_tip`, keeping the surface compact.
-- **Custom Hosts (`hosts`)** — domain → IPv4/IPv6 mappings inside the DNS page:
-  - multiple mappings per domain are allowed; add/delete rows with domain and IP
-    validation, dedupe, conflict hints and persistence through the shared
-    settings draft (`settings.update`);
-  - engine resolver checks Hosts before cache/inflight/upstream for every policy
-    except explicit `system`; matching family only (A→IPv4, AAAA→IPv6); Hosts
-    answers are uncached, returned with `Transport:"hosts"`, `Server:"hosts"`,
-    `Provider:"Hosts"`, and recorded in history with `Cached:false` and source
-    `Hosts` without being counted as remote cache hits;
-  - `off`/`system` semantic rules are preserved; TUN/loopback DNS reuse the same
-    engine resolver path.
+- **DNS rewrites / automatic Hosts (`dns_rewrites`)** — flat rule list inside
+  the DNS page:
+  - each saved rule is one compact row: enabled switch, domain pattern editor,
+    mode chip (`Exact` / `Wildcard subdomains`), target chips with a per-target
+    remove button, an inline per-rule add-target input/button and a delete
+    button (all icon-only buttons carry tooltips and accessible names). Rules
+    keep their order, and the add-rule form accepts a pattern plus multiple
+    comma/semicolon/whitespace-separated IPv4/IPv6 targets;
+  - patterns: exact `example.com` matches only itself; `*.example.com` (and its
+    alias `.example.com`) matches subdomains at any depth but not the apex;
+    global `*`, partial-label wildcards, IP literals, regex/invalid labels and
+    >512 rules are rejected with bilingual inline errors. Targets must be
+    usable unicast IPv4/IPv6 literals; empty, invalid, non-unicast and duplicate
+    targets in one rule, and duplicate canonical patterns, are rejected;
+  - priority and matching: exact rules before wildcards, longer wildcard suffix
+    before shorter, equal-length wildcards keep add order; only the single
+    most-specific enabled matching rule's full target list applies. A returns
+    its IPv4 targets, AAAA its IPv6 targets; a matched rule with no target in
+    the requested family returns successful NODATA and never falls through to
+    cache or upstream. Hits are uncached and recorded/displayed with source
+    `Hosts`/`hosts`, `rewrite_rule`, `rewrite_mode`, `rewrite_targets` and a
+    `No data (NODATA)` status when empty;
+  - context and help tooltips explain the wildcard/priority rules, that strict
+    per-domain `ipv4`/`ipv6` policies block the other family before rewrites,
+    that the `system` DNS policy bypasses engine resolution and never applies
+    rewrites, and that TUN must restart after rewrite changes;
+  - legacy `dns_hosts` exact mappings stay valid: on load without a
+    `dns_rewrites` key the desktop migrates them into enabled exact rules; the
+    UI also falls back to converting legacy `draft.dns_hosts` when
+    `draft.dns_rewrites` is empty. Edits always write canonical `dns_rewrites`
+    and keep `dns_hosts` as the derived projection of enabled exact rules;
+    legacy `dns_hosts` updates preserve wildcard/disabled rules, and canonical
+    `dns_rewrites` wins when both are supplied;
+  - `dns_rewrites` is part of the settings draft, dirty-field detection,
+    canonical comparison (pattern case/trailing dot, sorted targets, enabled
+    state) and `SETTINGS_FIELDS` merge/copy, so Save/Discard/Reload behave like
+    other settings;
+  - engine resolver checks the matched rewrite before cache/inflight/upstream
+    for every policy except explicit `system` (including proxy-internal
+    lookups, `dns.testResolve` and the TUN loopback DNS listener). TUN
+    configuration routes enabled rewrite patterns to the engine listener before
+    the FakeIP catch-all so matched names get real targets/NODATA in both
+    Redir-Host and FakeIP modes; non-`system` TUN without the engine listener
+    rejects rewrite rules, while `system` validates rules but emits none.
+    Manifest `dns_rewrites_hash` tracks enabled canonical rules and changes
+    surface `restartReason="dns_rewrites_changed"` after
+    `dns_domain_rules_changed`.
 - **DNS cache inspection and clear** — compact row at the bottom of the DNS
   group with a `Clear DNS cache` button (busy/spinner while the RPC runs),
   `View cache` (opens a compact dialog listing bounded entries with expiry/TTL
@@ -70,38 +107,46 @@ in the sidebar Network & Tools group; Settings no longer contains DNS controls.
   friendly no-match state. Export writes the filtered or full list as JSON or
   CSV through a validated absolute path with a timestamped default filename,
   bounded to 300 records. JSON format is
-  `{format:"linkpilot-dns-records", exported_at, count, records}`; CSV has 15
-  columns. Success/failure toasts are bilingual and reuse the diagnostics export
-  pattern.
+  `{format:"linkpilot-dns-records", exported_at, count, records}`; CSV has 18
+  columns (including `rewrite_rule`, `rewrite_mode`, `rewrite_targets`).
+  Success/failure toasts are bilingual and reuse the diagnostics export pattern.
 
 ## DNS page groups
 
 The dedicated DNS page keeps flat single-layer groups (no nested cards):
 Resolution & upstreams (mode, policy, default/upstream servers, egress),
 Domain-specific DNS (rule list + add row, validated/deduped/sorted as before),
-Custom Hosts (mapping rows + add row), DNS cache (view/clear actions,
-status/error line), and DNS lookup history (filters, export, records). Save/
-Reload/Discard in the page header operate on the shared settings draft with the
-same dirty-field and confirmation flow as Settings.
+DNS Rewrites / Automatic Hosts (compact rule rows + multi-target add row),
+DNS cache (view/clear actions, status/error line), and DNS lookup history
+(filters, export, records). Save/Reload/Discard in the page header operate on
+the shared settings draft with the same dirty-field and confirmation flow as
+Settings.
 
 ## Validation and tests
 
 - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets
-  --offline --locked -- -D warnings`, and `cargo test -p linkpilot-ui --offline
-  --locked` pass (150 UI tests at the last full UI run).
-- Go targeted tests cover Hosts validation/normalization/precedence, per-rule
-  address-family normalization/strict blocking/preference/TUN configuration,
-  cache snapshot/delete, history export JSON/CSV and headless RPC
-  handlers/validation; IPC client/mock tests cover domain-rule `address_family`
-  defaults/round-trips, records/testResolve `matched_rule`/`address_family`/
-  `blocked`, cache entries, delete and export round-trips and input validation.
+  --offline -- -D warnings`, and `cargo test -p linkpilot-ui --offline
+  --bin linkpilot-ui` pass (152 UI tests at the last full UI run).
+- Go targeted tests cover DNS rewrite validation/normalization, exact/wildcard
+  matching and priority, multi-target family filtering, NODATA, uncached
+  history attribution, legacy Hosts merge/migration, per-rule address-family
+  normalization/strict blocking/preference, TUN rewrite rule generation
+  (Redir-Host/FakeIP, `system` bypass, non-system listener requirement),
+  manifest hash/restart reason, settings persistence/projection, cache
+  snapshot/delete, history export JSON/CSV and headless RPC
+  handlers/validation; IPC client/mock tests cover rewrite rule defaults and
+  round-trips, records/testResolve `rewrite_rule`/`rewrite_mode`/
+  `rewrite_targets` metadata, cache entries, delete and export round-trips and
+  input validation.
 - Unit tests cover DNS mode/domain-rule validation, normalization, dedupe,
   ordering, per-rule address-family selection/reset/help, canonical server forms,
-  max-rule limit, dirty-field/copy behavior (including address family), custom
-  Hosts UI validation/dedupe/conflict hints, DNS page vs Settings control
-  placement, records/testResolve attribution and blocked display in both
-  languages, cache result copy, cache snapshot/delete state, history
-  filters/export, and DNS cache result/error/reset state handling.
+  max-rule limit, dirty-field/copy behavior (including address family and
+  rewrites), DNS rewrite validation/projection/legacy migration, multi-target
+  parsing and duplicate detection, rewrite mode/target/NODATA formatting,
+  DNS page vs Settings control placement, records/testResolve attribution and
+  blocked/NODATA display in both languages, cache result copy, cache
+  snapshot/delete state, history filters/export, and DNS cache result/error/
+  reset state handling.
 
 ## Not yet verified
 
@@ -109,8 +154,10 @@ same dirty-field and confirmation flow as Settings.
   rules/hosts) and resource measurements were not rerun in the DNS follow-up.
 - Real TUN DNS behavior for Redir-Host/FakeIP, per-domain address-family strict
   blocking/preference (including FakeIP resolve strategy and TUN DNS hijack),
-  custom Hosts under TUN/loopback hijack, real upstream UDP/DoT/DoH queries, and
-  Windows system DNS effects remain unverified on the cloud RDP host; they need
-  local desktop acceptance. Engine-internal address-family selection, resolver
-  blocking/records and proxy dialing were verified by unit tests only; real TUN
-  and system/browser address-family selection are explicitly not guaranteed.
+  DNS rewrites/automatic Hosts under TUN/loopback hijack and FakeIP
+  route-resolution, real upstream UDP/DoT/DoH queries, and Windows system DNS
+  effects remain unverified on the cloud RDP host; they need local desktop
+  acceptance. Engine-internal address-family selection, resolver
+  blocking/rewrite records and proxy dialing were verified by unit tests only;
+  real TUN and system/browser address-family selection are explicitly not
+  guaranteed.

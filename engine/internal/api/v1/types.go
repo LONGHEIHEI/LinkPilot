@@ -217,6 +217,7 @@ type DNSStartConfig struct {
 	EgressAdapter  string            `json:"egress_adapter,omitempty"`
 	DomainRules    []dns.DomainRule  `json:"domain_rules,omitempty"`
 	Hosts          []dns.HostMapping `json:"hosts,omitempty"`
+	Rewrites       []dns.RewriteRule `json:"rewrites,omitempty"`
 }
 
 func (c DNSStartConfig) ResolverConfig() dns.Config {
@@ -230,6 +231,7 @@ func (c DNSStartConfig) ResolverConfig() dns.Config {
 		Strict:        c.Strict,
 		DomainRules:   append([]dns.DomainRule(nil), c.DomainRules...),
 		Hosts:         append([]dns.HostMapping(nil), c.Hosts...),
+		Rewrites:      append([]dns.RewriteRule(nil), c.Rewrites...),
 	}
 }
 
@@ -331,26 +333,29 @@ type DNSTestResolveParams struct {
 // engine resolver. Resolution failures are reported in-band with success
 // false, and are still visible in dns.records.
 type DNSTestResolveResult struct {
-	Success       bool           `json:"success"`
-	Error         string         `json:"error,omitempty"`
-	Domain        string         `json:"domain"`
-	RecordType    dns.RecordType `json:"record_type,omitempty"`
-	Address       string         `json:"address,omitempty"`
-	Addresses     []string       `json:"addresses,omitempty"`
-	Policy        string         `json:"policy,omitempty"`
-	Adapter       string         `json:"adapter,omitempty"`
-	Transport     string         `json:"transport,omitempty"`
-	Provider      string         `json:"provider,omitempty"`
-	Server        string         `json:"server,omitempty"`
-	DoHPath       string         `json:"doh_path,omitempty"`
-	MatchedRule   string         `json:"matched_rule,omitempty"`
-	AddressFamily string         `json:"address_family,omitempty"`
-	Blocked       bool           `json:"blocked,omitempty"`
-	Cached        bool           `json:"cached"`
-	DurationMS    float64        `json:"duration_ms"`
-	ExpiresAt     *time.Time     `json:"expires_at,omitempty"`
-	Recorded      bool           `json:"recorded"`
-	RecordID      uint64         `json:"record_id,omitempty"`
+	Success        bool           `json:"success"`
+	Error          string         `json:"error,omitempty"`
+	Domain         string         `json:"domain"`
+	RecordType     dns.RecordType `json:"record_type,omitempty"`
+	Address        string         `json:"address,omitempty"`
+	Addresses      []string       `json:"addresses,omitempty"`
+	Policy         string         `json:"policy,omitempty"`
+	Adapter        string         `json:"adapter,omitempty"`
+	Transport      string         `json:"transport,omitempty"`
+	Provider       string         `json:"provider,omitempty"`
+	Server         string         `json:"server,omitempty"`
+	DoHPath        string         `json:"doh_path,omitempty"`
+	MatchedRule    string         `json:"matched_rule,omitempty"`
+	AddressFamily  string         `json:"address_family,omitempty"`
+	RewriteRule    string         `json:"rewrite_rule,omitempty"`
+	RewriteMode    string         `json:"rewrite_mode,omitempty"`
+	RewriteTargets []string       `json:"rewrite_targets,omitempty"`
+	Blocked        bool           `json:"blocked,omitempty"`
+	Cached         bool           `json:"cached"`
+	DurationMS     float64        `json:"duration_ms"`
+	ExpiresAt      *time.Time     `json:"expires_at,omitempty"`
+	Recorded       bool           `json:"recorded"`
+	RecordID       uint64         `json:"record_id,omitempty"`
 }
 
 type DNSFallbackRequiredData struct {

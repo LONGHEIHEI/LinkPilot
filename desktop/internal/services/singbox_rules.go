@@ -37,6 +37,7 @@ type singBoxRuleSetManifest struct {
 	UsesFakeIP         bool     `json:"uses_fakeip"`
 	DNSMode            string   `json:"dns_mode,omitempty"`
 	DNSDomainRulesHash string   `json:"dns_domain_rules_hash,omitempty"`
+	DNSRewritesHash    string   `json:"dns_rewrites_hash,omitempty"`
 	CustomPriority     bool     `json:"custom_priority"`
 	// ExternalSets lists the external rule-sets the pinned main configuration
 	// declares route rules for. A refresh may only recompose these, because the
@@ -151,7 +152,7 @@ func writeSingBoxRuleSetPlan(rules []RoutingRule, sets []RuleSet, outbounds []st
 	if mode != DNSModeFakeIP {
 		usesFakeIP = false
 	}
-	plan, _, err := writeSingBoxRuleSetPlanLocked(rules, sets, outbounds, true, usesFakeIP, mode, "", replaceSingBoxRuleSet)
+	plan, _, err := writeSingBoxRuleSetPlanLocked(rules, sets, outbounds, true, usesFakeIP, mode, "", "", replaceSingBoxRuleSet)
 	return plan, err
 }
 
@@ -165,6 +166,21 @@ func writeSingBoxRuleSetPlanWithDNSDomainRules(
 	dnsMode string,
 	domainRules []DNSDomainRule,
 ) (singBoxRuleSetPlan, error) {
+	return writeSingBoxRuleSetPlanWithDNSRules(rules, sets, outbounds, usesFakeIP, dnsMode, domainRules, nil)
+}
+
+// writeSingBoxRuleSetPlanWithDNSRules records both per-domain DNS rules and
+// DNS rewrite/Hosts rules, which are baked into the pinned sing-box config, so
+// changing either surfaces a TUN restart requirement.
+func writeSingBoxRuleSetPlanWithDNSRules(
+	rules []RoutingRule,
+	sets []RuleSet,
+	outbounds []string,
+	usesFakeIP bool,
+	dnsMode string,
+	domainRules []DNSDomainRule,
+	rewrites []DNSRewriteRule,
+) (singBoxRuleSetPlan, error) {
 	singBoxRuleSetMu.Lock()
 	defer singBoxRuleSetMu.Unlock()
 	mode := DNSModeFakeIP
@@ -175,7 +191,8 @@ func writeSingBoxRuleSetPlanWithDNSDomainRules(
 		usesFakeIP = false
 	}
 	plan, _, err := writeSingBoxRuleSetPlanLocked(
-		rules, sets, outbounds, true, usesFakeIP, mode, dnsDomainRulesFingerprint(domainRules), replaceSingBoxRuleSet,
+		rules, sets, outbounds, true, usesFakeIP, mode,
+		dnsDomainRulesFingerprint(domainRules), dnsRewritesFingerprint(rewrites), replaceSingBoxRuleSet,
 	)
 	return plan, err
 }
@@ -188,6 +205,7 @@ func writeSingBoxRuleSetPlanLocked(
 	usesFakeIP bool,
 	dnsMode string,
 	dnsDomainRulesHash string,
+	dnsRewritesHash string,
 	replace func(string, []byte, os.FileMode) error,
 ) (singBoxRuleSetPlan, func() error, error) {
 	directory := ruleSetDirectory()
@@ -279,7 +297,7 @@ func writeSingBoxRuleSetPlanLocked(
 		}
 		manifest, err := json.MarshalIndent(singBoxRuleSetManifest{
 			Version: singBoxRuleSetManifestVersion, Outbounds: outbounds, UsesFakeIP: usesFakeIP,
-			DNSMode: dnsMode, DNSDomainRulesHash: dnsDomainRulesHash,
+			DNSMode: dnsMode, DNSDomainRulesHash: dnsDomainRulesHash, DNSRewritesHash: dnsRewritesHash,
 			CustomPriority: true, ExternalSets: externalRuleSetRecords(external),
 		}, "", "  ")
 		if err != nil {
@@ -487,7 +505,8 @@ func refreshSingBoxRuleSetsAndCommitLocked(rules []RoutingRule, sets []RuleSet, 
 		return fmt.Errorf("读取 sing-box 规则集清单失败：%w", err)
 	}
 	_, rollback, err := writeSingBoxRuleSetPlanLocked(
-		rules, sets, manifest.Outbounds, false, manifest.UsesFakeIP, manifest.DNSMode, manifest.DNSDomainRulesHash, replaceSingBoxRuleSet,
+		rules, sets, manifest.Outbounds, false, manifest.UsesFakeIP, manifest.DNSMode,
+		manifest.DNSDomainRulesHash, manifest.DNSRewritesHash, replaceSingBoxRuleSet,
 	)
 	if err != nil {
 		return err
@@ -561,7 +580,7 @@ func singBoxRuleSetRestartRequirement(rules []RoutingRule, sets []RuleSet, dnsMo
 			mode = normalized
 		}
 	}
-	return singBoxRuleSetRestartRequirementLocked(rules, sets, mode, nil)
+	return singBoxRuleSetRestartRequirementLocked(rules, sets, mode, nil, nil)
 }
 
 func singBoxRuleSetRestartRequirementWithDNSDomainRules(
@@ -570,13 +589,23 @@ func singBoxRuleSetRestartRequirementWithDNSDomainRules(
 	dnsMode string,
 	domainRules []DNSDomainRule,
 ) (bool, string) {
+	return singBoxRuleSetRestartRequirementWithDNSRules(rules, sets, dnsMode, domainRules, nil)
+}
+
+func singBoxRuleSetRestartRequirementWithDNSRules(
+	rules []RoutingRule,
+	sets []RuleSet,
+	dnsMode string,
+	domainRules []DNSDomainRule,
+	rewrites []DNSRewriteRule,
+) (bool, string) {
 	singBoxRuleSetMu.Lock()
 	defer singBoxRuleSetMu.Unlock()
 	mode := DNSModeFakeIP
 	if normalized, modeErr := normalizeDNSMode(dnsMode); modeErr == nil {
 		mode = normalized
 	}
-	return singBoxRuleSetRestartRequirementLocked(rules, sets, mode, domainRules)
+	return singBoxRuleSetRestartRequirementLocked(rules, sets, mode, domainRules, rewrites)
 }
 
 func singBoxRuleSetRestartRequirementLocked(
@@ -584,6 +613,7 @@ func singBoxRuleSetRestartRequirementLocked(
 	sets []RuleSet,
 	currentMode string,
 	domainRules []DNSDomainRule,
+	rewrites []DNSRewriteRule,
 ) (bool, string) {
 	manifest, err := readSingBoxRuleSetManifest()
 	if err != nil {
@@ -598,6 +628,9 @@ func singBoxRuleSetRestartRequirementLocked(
 	}
 	if manifest.DNSDomainRulesHash != dnsDomainRulesFingerprint(domainRules) {
 		return true, "dns_domain_rules_changed"
+	}
+	if manifest.DNSRewritesHash != dnsRewritesFingerprint(rewrites) {
+		return true, "dns_rewrites_changed"
 	}
 	live := liveExternalRuleSets(ruleSetDirectory(), sets)
 	// An older manifest carries no declaration list, so any enabled list is a
