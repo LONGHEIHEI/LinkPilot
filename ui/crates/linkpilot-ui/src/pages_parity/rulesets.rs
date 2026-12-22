@@ -16,7 +16,7 @@ impl UiApp {
         page_header_with(ui, lang, Page::RuleSets, |ui| {
             if ui
                 .button(tr(lang, "刷新", "Refresh"))
-                .outline()
+                .ghost()
                 .icon(IconName::Refresh)
                 .clicked()
             {
@@ -89,15 +89,21 @@ impl UiApp {
                     ),
                 );
             });
+            let disabled = loading
+                || load_failed
+                || !priority_valid
+                || !busy_id.is_empty()
+                || draft_name.trim().is_empty()
+                || draft_url.trim().is_empty();
             form_row(ui, |ui| {
-                ui.column().gap(4).w(190.0).children(|ui| {
+                ui.column().gap(6).w(170.0).children(|ui| {
                     field_label(ui, tr(lang, "名称", "Name"));
                     ui.text_input(&mut draft_name)
                         .placeholder(tr(lang, "例如 Steam", "e.g. Steam"))
                         .aria_label(tr(lang, "名称", "Name"))
                         .w_fill();
                 });
-                ui.column().gap(4).w_fill().min_w(260.0).children(|ui| {
+                ui.column().gap(6).w_fill().min_w(240.0).children(|ui| {
                     field_label(ui, tr(lang, "订阅地址", "Subscription URL"));
                     ui.text_input(&mut draft_url)
                         .placeholder(tr(
@@ -109,13 +115,13 @@ impl UiApp {
                         .mono()
                         .w_fill();
                 });
-                ui.column().gap(4).w(190.0).children(|ui| {
+                ui.column().gap(6).w(160.0).children(|ui| {
                     field_label(ui, tr(lang, "出口通道", "Egress"));
                     ui.select(&mut draft_outbound, &outbound_options)
                         .aria_label(tr(lang, "出口通道", "Egress"))
                         .w_fill();
                 });
-                ui.column().gap(4).w(120.0).children(|ui| {
+                ui.column().gap(6).w(110.0).children(|ui| {
                     field_label(ui, tr(lang, "优先级", "Priority"));
                     ui.text_input(&mut draft_priority)
                         .placeholder("0–999")
@@ -132,23 +138,24 @@ impl UiApp {
                         .text_color(danger);
                     }
                 });
-            });
-            let disabled = loading
-                || load_failed
-                || !priority_valid
-                || !busy_id.is_empty()
-                || draft_name.trim().is_empty()
-                || draft_url.trim().is_empty();
-            action_row_end(ui, |ui| {
                 button_group(ui, |ui| {
-                    if ui
-                        .button(tr(lang, "添加规则集", "Add rule set"))
-                        .primary()
-                        .icon(IconName::Plus)
-                        .loading(busy_id == "draft")
-                        .disabled(disabled)
-                        .clicked()
-                    {
+                    let add_rule_clicked = if disabled {
+                        ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                            ui.button(tr(lang, "添加规则集", "Add rule set"))
+                                .primary()
+                                .icon(IconName::Plus)
+                                .loading(busy_id == "draft")
+                                .disabled(true)
+                                .clicked()
+                        })
+                    } else {
+                        ui.button(tr(lang, "添加规则集", "Add rule set"))
+                            .primary()
+                            .icon(IconName::Plus)
+                            .loading(busy_id == "draft")
+                            .clicked()
+                    };
+                    if add_rule_clicked {
                         add_clicked = true;
                     }
                 });
@@ -477,6 +484,17 @@ impl UiApp {
                     });
                 }
             });
+        } else {
+            empty_state(
+                ui,
+                IconName::Layers,
+                tr(lang, "尚未添加订阅", "No subscriptions yet"),
+                tr(
+                    lang,
+                    "填写上方订阅地址并点击添加订阅。",
+                    "Fill in a subscription URL above and click Add subscription.",
+                ),
+            );
         }
 
         self.rulesets_ui.draft_name = draft_name;

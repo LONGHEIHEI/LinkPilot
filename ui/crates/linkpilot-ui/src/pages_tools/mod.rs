@@ -9,7 +9,8 @@ use cpui::{IconName, TableColumn, Tone, Ui};
 use crate::design::{
     button_group, danger_button_theme, disabled_button_theme, empty_state, excerpt, form_row,
     group_surface, health_tun_columns, info_tip, meta_pair, notice, notice_auto,
-    notice_with_detail, page_header_with, split_row, status_text, SUMMARY_MAX_CHARS,
+    notice_with_detail, page_header_with, split_row, status_text, status_text_tip,
+    SUMMARY_MAX_CHARS,
 };
 use crate::pages::{alert_error, field_label, loading_row};
 use crate::util::*;

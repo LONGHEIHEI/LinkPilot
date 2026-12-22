@@ -123,6 +123,16 @@ pub(crate) fn danger_button_theme(theme: &Theme) -> Theme {
     scoped
 }
 
+/// Scoped theme for form rows: CPUI derives medium control height from
+/// `control_height`, so scoping it to `FORM_CONTROL_HEIGHT` keeps select,
+/// input and button controls in the same row exactly the same height without
+/// changing the global 30 px control size used by headers and tabs.
+pub(crate) fn form_control_theme(theme: &Theme) -> Theme {
+    let mut scoped = *theme;
+    scoped.control_height = crate::design::FORM_CONTROL_HEIGHT;
+    scoped
+}
+
 /// Scoped theme for disabled action buttons: uniform neutral semi-transparent
 /// fill with secondary text instead of a faded accent/red button.
 pub(crate) fn disabled_button_theme(theme: &Theme) -> Theme {

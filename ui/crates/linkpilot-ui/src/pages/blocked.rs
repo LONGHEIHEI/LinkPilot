@@ -15,6 +15,7 @@ impl UiApp {
         page_header_with(ui, lang, page, |ui| {
             if ui
                 .button(tr(lang, "刷新", "Refresh"))
+                .ghost()
                 .icon(IconName::Refresh)
                 .clicked()
             {
@@ -133,62 +134,57 @@ impl UiApp {
         }
         group_surface(ui, |ui| {
             ui.heading(tr(lang, "添加拦截域名", "Add blocked domain"));
-            ui.row()
-                .w_fill()
-                .gap(10)
-                .items_end()
-                .flex_wrap()
-                .children(|ui| {
-                    ui.column().gap(4).children(|ui| {
-                        field_label(ui, tr(lang, "网卡", "Adapter"));
-                        if adapter_choices.is_empty() {
-                            ui.text(tr(lang, "无可用网卡", "No adapters"))
-                                .muted()
-                                .w(220.0);
-                        } else {
-                            let options: Vec<(String, String)> = adapter_choices
-                                .iter()
-                                .map(|id| (id.clone(), id.clone()))
-                                .collect();
-                            let mut current = self.blocked_adapter_draft.clone();
-                            if ui.select(&mut current, &options).w(240).changed() {
-                                self.blocked_adapter_draft = current;
-                            }
-                        }
-                    });
-                    ui.column().gap(4).w(260.0).children(|ui| {
-                        field_label(ui, tr(lang, "域名", "Domain"));
-                        ui.text_input(&mut self.blocked_domain_draft)
-                            .placeholder("example.com")
-                            .icon(IconName::Globe)
-                            .clearable()
-                            .tooltip(tr(
-                                lang,
-                                "仅接受裸主机名（例如 example.com），不接受协议、路径或空格。",
-                                "Enter a bare hostname only (for example example.com); schemes, paths and spaces are rejected.",
-                            ))
-                            .w_fill();
-                    });
-                    if ui
-                        .button(tr(lang, "添加", "Add"))
-                        .primary()
-                        .icon(IconName::Plus)
-                        .clicked()
-                    {
-                        if self.blocked_adapter_draft.trim().is_empty() {
-                            self.toast_error(tr(lang, "请选择网卡", "Select an adapter first"));
-                        } else {
-                            match validate_domain_input(&self.blocked_domain_draft) {
-                                Ok(domain) => {
-                                    let adapter = self.blocked_adapter_draft.clone();
-                                    self.blocked_domain_draft.clear();
-                                    self.start_op(OpTag::BlockedAdd { adapter, domain });
-                                }
-                                Err(error) => self.toast_error(error),
-                            }
+            form_row(ui, |ui| {
+                ui.column().gap(6).children(|ui| {
+                    field_label(ui, tr(lang, "网卡", "Adapter"));
+                    if adapter_choices.is_empty() {
+                        ui.text(tr(lang, "无可用网卡", "No adapters"))
+                            .muted()
+                            .w(220.0);
+                    } else {
+                        let options: Vec<(String, String)> = adapter_choices
+                            .iter()
+                            .map(|id| (id.clone(), id.clone()))
+                            .collect();
+                        let mut current = self.blocked_adapter_draft.clone();
+                        if ui.select(&mut current, &options).w(240).changed() {
+                            self.blocked_adapter_draft = current;
                         }
                     }
                 });
+                ui.column().gap(6).w(260.0).children(|ui| {
+                    field_label(ui, tr(lang, "域名", "Domain"));
+                    ui.text_input(&mut self.blocked_domain_draft)
+                        .placeholder("example.com")
+                        .icon(IconName::Globe)
+                        .clearable()
+                        .tooltip(tr(
+                            lang,
+                            "仅接受裸主机名（例如 example.com），不接受协议、路径或空格。",
+                            "Enter a bare hostname only (for example example.com); schemes, paths and spaces are rejected.",
+                        ))
+                        .w_fill();
+                });
+                if ui
+                    .button(tr(lang, "添加", "Add"))
+                    .primary()
+                    .icon(IconName::Plus)
+                    .clicked()
+                {
+                    if self.blocked_adapter_draft.trim().is_empty() {
+                        self.toast_error(tr(lang, "请选择网卡", "Select an adapter first"));
+                    } else {
+                        match validate_domain_input(&self.blocked_domain_draft) {
+                            Ok(domain) => {
+                                let adapter = self.blocked_adapter_draft.clone();
+                                self.blocked_domain_draft.clear();
+                                self.start_op(OpTag::BlockedAdd { adapter, domain });
+                            }
+                            Err(error) => self.toast_error(error),
+                        }
+                    }
+                }
+            });
         });
 
         ui.row().w_fill().gap(10).items_center().children(|ui| {
@@ -196,7 +192,7 @@ impl UiApp {
                 .placeholder(tr(lang, "过滤网卡或域名", "Filter adapter or domain"))
                 .icon(IconName::Search)
                 .clearable()
-                .w_fill();
+                .w(280.0);
         });
 
         let Some(snapshot) = self.blocked.clone() else {

@@ -67,9 +67,10 @@ pub(crate) fn overview_start_mode_selection(mode: &str, draft: Option<&str>) -> 
 pub(crate) fn overview_engine_phase_display(lang: Lang, phase: &str) -> (Tone, String) {
     match phase.trim() {
         "" | "unknown" => (Tone::Warning, tr(lang, "不可用", "Unavailable").to_string()),
-        "running" => (Tone::Success, "running".to_string()),
-        "starting" | "stopping" => (Tone::Warning, phase.trim().to_string()),
-        other => (Tone::Neutral, other.to_string()),
+        "running" => (Tone::Success, localize_runtime_state(lang, "running")),
+        "starting" => (Tone::Warning, localize_runtime_state(lang, "starting")),
+        "stopping" => (Tone::Warning, localize_runtime_state(lang, "stopping")),
+        other => (Tone::Neutral, localize_runtime_state(lang, other)),
     }
 }
 
@@ -469,27 +470,29 @@ impl UiApp {
             |ui| {
                 ui.row()
                     .w_fill()
-                    .items_center()
+                    .items_stretch()
                     .justify_between()
                     .gap(24)
                     .flex_wrap()
                     .children(|ui| {
                         // Left column: start-mode tags above the engine buttons.
-                        ui.column().gap(10).children(|ui| {
+                        ui.column().gap(10).justify_end().children(|ui| {
                             if let Some(engine) = &self.engine {
                                 ui.row().gap(10).items_center().flex_wrap().children(|ui| {
-                                    status_text(
+                                    let core_raw = if engine.core_connected {
+                                        "core ok"
+                                    } else {
+                                        "core offline"
+                                    };
+                                    status_text_tip(
                                         ui,
                                         if engine.core_connected {
                                             Tone::Success
                                         } else {
                                             Tone::Neutral
                                         },
-                                        if engine.core_connected {
-                                            "core ok"
-                                        } else {
-                                            "core offline"
-                                        },
+                                        &localize_runtime_state(lang, core_raw),
+                                        core_raw,
                                     );
                                     if engine.core_elevated {
                                         let t = ui.theme();
@@ -589,7 +592,7 @@ impl UiApp {
                             });
                         });
                         // Right column: live speed aligned to the right edge.
-                        ui.column().items_end().children(|ui| {
+                        ui.column().items_end().justify_end().children(|ui| {
                             overview_speed_strip(ui, lang, &speed);
                             render_overview_speed_chart(ui, lang, &rate_chart, &speed);
                         });
@@ -696,7 +699,7 @@ impl UiApp {
                 if mode == "tun" {
                     "TUN".to_string()
                 } else {
-                    "Proxy".to_string()
+                    tr(lang, "系统代理", "Proxy").to_string()
                 },
                 Tone::Accent,
             ),

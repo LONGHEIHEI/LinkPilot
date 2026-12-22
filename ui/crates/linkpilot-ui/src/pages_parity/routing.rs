@@ -74,7 +74,7 @@ impl UiApp {
             if ui
                 .button(tr(lang, "测试匹配", "Test match"))
                 .icon(IconName::Search)
-                .outline()
+                .ghost()
                 .tooltip(tr(
                     lang,
                     "用已保存的分流规则和规则集测试一个连接会命中什么规则",
@@ -87,7 +87,7 @@ impl UiApp {
             if !view_sets {
                 if ui
                     .button(tr(lang, "重新载入", "Reload"))
-                    .outline()
+                    .ghost()
                     .disabled(saving || loading)
                     .clicked()
                 {
@@ -107,15 +107,19 @@ impl UiApp {
                     {
                         save_clicked = true;
                     }
-                } else if ui
-                    .button(save_label)
-                    .icon(IconName::Save)
-                    .loading(saving)
-                    .outline()
-                    .disabled(save_disabled)
-                    .clicked()
-                {
-                    save_clicked = true;
+                } else {
+                    let save_clicked_disabled =
+                        ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                            ui.button(save_label)
+                                .icon(IconName::Save)
+                                .loading(saving)
+                                .ghost()
+                                .disabled(save_disabled)
+                                .clicked()
+                        });
+                    if save_clicked_disabled {
+                        save_clicked = true;
+                    }
                 }
             }
         });
@@ -138,25 +142,43 @@ impl UiApp {
             ),
         ];
         let mut view_changed = false;
-        ui.tabs(&mut view, &view_tabs).line().changed();
+        ui.row()
+            .w_fill()
+            .items_center()
+            .justify_between()
+            .gap(12)
+            .flex_wrap()
+            .children(|ui| {
+                ui.tabs(&mut view, &view_tabs).line().changed();
+                if engine_mode != "tun" {
+                    ui.row().items_center().gap(6).children(|ui| {
+                        status_text(
+                            ui,
+                            Tone::Warning,
+                            tr(lang, "仅 TUN 模式生效", "TUN mode only"),
+                        );
+                        info_tip(
+                            ui,
+                            tr(lang, "分流规则生效范围", "Routing rule scope"),
+                            tr(
+                                lang,
+                                "分流规则仅由 TUN 模式加载；当前系统代理流量不会根据这些规则切换出口或拒绝连接。",
+                                "Routing rules are loaded only in TUN mode; current system-proxy traffic is not routed or blocked by these rules.",
+                            ),
+                        );
+                    });
+                }
+            });
         if view != view_sets {
             self.routing_ui.view_sets = view;
             view_changed = true;
         }
         let active_view = if view_changed { view } else { view_sets };
 
-        if engine_mode != "tun" {
-            notice(
-                ui,
-                Tone::Accent,
-                None,
-                tr(
-                    lang,
-                    "分流规则仅由 TUN 模式加载；当前系统代理流量不会根据这些规则切换出口或拒绝连接。",
-                    "Routing rules are loaded only in TUN mode; current system-proxy traffic is not routed or blocked by these rules.",
-                ),
-            );
-        } else if (engine_phase == "running" || engine_phase == "degraded") && restart_required {
+        if engine_mode == "tun"
+            && (engine_phase == "running" || engine_phase == "degraded")
+            && restart_required
+        {
             let message = if restart_reason == "enable_fakeip" {
                 tr(
                     lang,
@@ -456,13 +478,15 @@ impl UiApp {
                     )
                 };
                 empty_state(ui, IconName::Globe, &title, &description);
-                ui.row().w_fill().justify_center().children(|ui| {
-                    let _ = ui
-                        .button(tr(lang, "添加第一条规则", "Add first rule"))
+                let add_first_clicked = ui.row().w_fill().justify_center().children(|ui| {
+                    ui.button(tr(lang, "添加第一条规则", "Add first rule"))
                         .primary()
                         .icon(IconName::Plus)
-                        .clicked();
+                        .clicked()
                 });
+                if add_first_clicked {
+                    self.routing_add_rule();
+                }
             }
         } else {
             let mut select_all = !selected.is_empty()

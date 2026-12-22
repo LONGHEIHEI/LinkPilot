@@ -30,7 +30,7 @@ const SETTINGS_TABS: [SettingsTab; 3] = [
 pub(super) fn settings_tab_label(lang: Lang, tab: SettingsTab) -> &'static str {
     match tab {
         SettingsTab::General => tr(lang, "常规", "General"),
-        SettingsTab::Appearance => tr(lang, "主题", "Appearance"),
+        SettingsTab::Appearance => tr(lang, "外观", "Appearance"),
         SettingsTab::About => tr(lang, "关于与更新", "About & Updates"),
     }
 }
@@ -82,20 +82,13 @@ impl UiApp {
             .as_ref()
             .map(|progress| progress.state == "downloading")
             .unwrap_or(false);
+        let appearance_doc = self.appearance.clone();
         let mut general_actions: Vec<SettingsAction> = Vec::new();
         let mut appearance_actions: Vec<AppearanceAction> = Vec::new();
         let mut about_actions: Vec<AboutAction> = Vec::new();
         page_header_with(ui, lang, page, |ui| {
             button_group(ui, |ui| match active_tab {
                 SettingsTab::General => {
-                    if ui
-                        .button(tr(lang, "保存设置", "Save settings"))
-                        .primary()
-                        .icon(IconName::Save)
-                        .clicked()
-                    {
-                        general_actions.push(SettingsAction::Save);
-                    }
                     if ui
                         .button(tr(lang, "重新加载", "Reload"))
                         .ghost()
@@ -121,6 +114,14 @@ impl UiApp {
                     if discard_clicked {
                         ui.open_dialog("confirm-settings-discard");
                     }
+                    if ui
+                        .button(tr(lang, "保存设置", "Save settings"))
+                        .primary()
+                        .icon(IconName::Save)
+                        .clicked()
+                    {
+                        general_actions.push(SettingsAction::Save);
+                    }
                 }
                 SettingsTab::Appearance => {
                     if appearance_loading {
@@ -134,14 +135,6 @@ impl UiApp {
                         }
                     } else {
                         if ui
-                            .button(tr(lang, "保存外观", "Save appearance"))
-                            .primary()
-                            .icon(IconName::Save)
-                            .clicked()
-                        {
-                            appearance_actions.push(AppearanceAction::Save);
-                        }
-                        if ui
                             .button(tr(lang, "重新读取", "Reload"))
                             .ghost()
                             .icon(IconName::Refresh)
@@ -152,6 +145,14 @@ impl UiApp {
                             } else {
                                 appearance_actions.push(AppearanceAction::Reload);
                             }
+                        }
+                        if ui
+                            .button(tr(lang, "保存外观", "Save appearance"))
+                            .primary()
+                            .icon(IconName::Save)
+                            .clicked()
+                        {
+                            appearance_actions.push(AppearanceAction::Save);
                         }
                     }
                 }
@@ -181,10 +182,54 @@ impl UiApp {
             .iter()
             .map(|tab| (*tab, settings_tab_label(lang, *tab).to_string()))
             .collect();
-        if ui.tabs(&mut active_tab, &settings_tabs).line().changed() {
-            self.settings_ui.active_tab = active_tab;
-            self.load_settings_tab(active_tab);
-        }
+        ui.row()
+            .w_fill()
+            .items_center()
+            .justify_between()
+            .gap(12)
+            .flex_wrap()
+            .children(|ui| {
+                if ui.tabs(&mut active_tab, &settings_tabs).line().changed() {
+                    self.settings_ui.active_tab = active_tab;
+                    self.load_settings_tab(active_tab);
+                }
+                if active_tab == SettingsTab::Appearance && !appearance_loading {
+                    ui.row().items_center().gap(10).flex_wrap().children(|ui| {
+                        status_text(
+                            ui,
+                            if appearance_dirty {
+                                Tone::Warning
+                            } else {
+                                Tone::Success
+                            },
+                            if appearance_dirty {
+                                tr(lang, "有未保存的更改", "Unsaved changes")
+                            } else {
+                                tr(lang, "已同步", "Synced")
+                            },
+                        );
+                        if let Some(doc) = &appearance_doc {
+                            ui.text(format!("v{}", doc.version))
+                                .text_sm()
+                                .mono()
+                                .muted();
+                            if let Some(file) = &doc.background_file {
+                                if !file.is_empty() {
+                                    ui.text(format!(
+                                        "{}: {}",
+                                        tr(lang, "背景文件", "Background file"),
+                                        truncate_chars(file, 32)
+                                    ))
+                                    .text_sm()
+                                    .mono()
+                                    .muted()
+                                    .tooltip(file.clone());
+                                }
+                            }
+                        }
+                    });
+                }
+            });
         match self.settings_ui.active_tab {
             SettingsTab::General => self.settings_general_tab(ui, general_actions),
             SettingsTab::Appearance => self.page_appearance(ui, appearance_actions),
@@ -310,8 +355,9 @@ impl UiApp {
         let channel_options = select_options(&UPDATE_CHANNEL_OPTIONS, lang);
         section_header(ui, tr(lang, "通用", "General"));
         group_surface(ui, |ui| {
+            ui.with_theme(form_control_theme(&ui.theme()), |ui| {
             ui.grid_cols(3).w_fill().gap(10).children(|ui| {
-                ui.column().gap(4).children(|ui| {
+                ui.column().gap(6).children(|ui| {
                     field_label(ui, tr(lang, "界面语言", "Interface language"));
                     if ui
                         .select(&mut language, &language_options)
@@ -321,7 +367,7 @@ impl UiApp {
                         actions_changed_marker();
                     }
                 });
-                ui.column().gap(4).children(|ui| {
+                ui.column().gap(6).children(|ui| {
                     field_label(ui, tr(lang, "更新渠道", "Update channel"));
                     if ui
                         .select(&mut update_channel, &channel_options)
@@ -331,7 +377,7 @@ impl UiApp {
                         channel_changed = true;
                     }
                 });
-                ui.column().gap(4).children(|ui| {
+                ui.column().gap(6).children(|ui| {
                     field_label(ui, tr(lang, "默认出口", "Default outbound"));
                     ui.text_input(&mut default_outbound)
                         .placeholder("aggregation / direct / reject / nic_ethernet")
@@ -345,21 +391,26 @@ impl UiApp {
                         .w_fill();
                 });
             });
-            ui.separator();
-            ui.grid_cols(2).w_fill().gap(10).children(|ui| {
-                let _ = ui
-                    .switch(
-                        &mut close_to_tray,
-                        tr(lang, "关闭窗口时最小化到托盘", "Close to tray"),
-                    )
-                    .changed();
-                let _ = ui
-                    .switch(
-                        &mut hide_virtual_adapters,
-                        tr(lang, "隐藏虚拟网卡", "Hide virtual adapters"),
-                    )
-                    .changed();
             });
+            ui.separator();
+            let switch_columns = settings_switch_columns(ui.available_width());
+            ui.grid_cols(switch_columns)
+                .w_fill()
+                .gap(10)
+                .children(|ui| {
+                    let _ = ui
+                        .switch(
+                            &mut close_to_tray,
+                            tr(lang, "关闭窗口时最小化到托盘", "Close to tray"),
+                        )
+                        .changed();
+                    let _ = ui
+                        .switch(
+                            &mut hide_virtual_adapters,
+                            tr(lang, "隐藏虚拟网卡", "Hide virtual adapters"),
+                        )
+                        .changed();
+                });
         });
         draft.language = language;
         if channel_changed {
@@ -503,37 +554,39 @@ impl UiApp {
         let tun_options = select_options(&TUN_STACK_OPTIONS, lang);
         section_header(ui, tr(lang, "网络", "Network"));
         group_surface(ui, |ui| {
-            ui.grid_cols(3).w_fill().gap(10).children(|ui| {
-                ui.column().gap(4).children(|ui| {
-                    field_label(
-                        ui,
-                        tr(lang, "SOCKS5 端口 (1-65534)", "SOCKS5 port (1-65534)"),
-                    );
-                    ui.text_input(&mut socks_text)
-                        .placeholder("10800")
-                        .mono()
-                        .clearable()
-                        .w_fill();
-                });
-                ui.column().gap(4).children(|ui| {
-                    field_label(ui, tr(lang, "HTTP 端口 (1-65534)", "HTTP port (1-65534)"));
-                    ui.text_input(&mut http_text)
-                        .placeholder("10801")
-                        .mono()
-                        .clearable()
-                        .w_fill();
-                });
-                ui.column().gap(4).children(|ui| {
-                    field_label(ui, tr(lang, "TUN 协议栈", "TUN stack"));
-                    let _ = ui
-                        .select(&mut tun_stack, &tun_options)
-                        .tooltip(tr(
-                            lang,
-                            "启动或切换模式时可能需要重启引擎。",
-                            "Starting or switching modes may require an engine restart.",
-                        ))
-                        .w_fill()
-                        .changed();
+            ui.with_theme(form_control_theme(&ui.theme()), |ui| {
+                ui.grid_cols(3).w_fill().gap(10).children(|ui| {
+                    ui.column().gap(6).children(|ui| {
+                        field_label(
+                            ui,
+                            tr(lang, "SOCKS5 端口 (1-65534)", "SOCKS5 port (1-65534)"),
+                        );
+                        ui.text_input(&mut socks_text)
+                            .placeholder("10800")
+                            .mono()
+                            .clearable()
+                            .w_fill();
+                    });
+                    ui.column().gap(6).children(|ui| {
+                        field_label(ui, tr(lang, "HTTP 端口 (1-65534)", "HTTP port (1-65534)"));
+                        ui.text_input(&mut http_text)
+                            .placeholder("10801")
+                            .mono()
+                            .clearable()
+                            .w_fill();
+                    });
+                    ui.column().gap(6).children(|ui| {
+                        field_label(ui, tr(lang, "TUN 协议栈", "TUN stack"));
+                        let _ = ui
+                            .select(&mut tun_stack, &tun_options)
+                            .tooltip(tr(
+                                lang,
+                                "启动或切换模式时可能需要重启引擎。",
+                                "Starting or switching modes may require an engine restart.",
+                            ))
+                            .w_fill()
+                            .changed();
+                    });
                 });
             });
             ui.separator();

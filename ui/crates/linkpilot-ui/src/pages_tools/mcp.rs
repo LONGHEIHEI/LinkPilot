@@ -144,7 +144,7 @@ impl UiApp {
                 });
                 let mut read_only = self.mcp_read_only;
                 if ui
-                    .checkbox(&mut read_only, tr(lang, "只读模式", "Read-only mode"))
+                    .switch(&mut read_only, tr(lang, "只读模式", "Read-only mode"))
                     .disabled(enabled)
                     .changed()
                 {

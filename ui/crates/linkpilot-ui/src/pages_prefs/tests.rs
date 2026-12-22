@@ -764,10 +764,13 @@ fn dns_controls_live_on_dns_page_not_settings() {
         assert!(src.contains(marker), "DNS source is missing {marker}");
     }
 
+    let header_start = dns
+        .find("page_header_with(ui, lang, page, |ui| {")
+        .expect("DNS page header");
     let header_end = dns
-        .find("let Some(snapshot) = self.settings.clone()")
-        .expect("DNS page snapshot guard");
-    let header = &dns[..header_end];
+        .find("let mut active_tab = self.dns_ui.active_tab;")
+        .expect("DNS page tabs state");
+    let header = &dns[header_start..header_end];
     let clear_cache_button = ".button(tr(lang, \"清除 DNS 缓存\", \"Clear DNS cache\"))";
     assert!(
         header.contains("button_group(ui, |ui| {"),
@@ -775,8 +778,20 @@ fn dns_controls_live_on_dns_page_not_settings() {
     );
     assert!(
         header.contains(".button(tr(lang, \"保存设置\", \"Save settings\"))")
-            && header.contains(clear_cache_button),
-        "Clear DNS cache should share the DNS header row with Save"
+            && header.contains(".button(tr(lang, \"重新加载\", \"Reload\"))")
+            && !header.contains(clear_cache_button),
+        "DNS header keeps Reload/Discard/Save; cache tools live in the tabs row"
+    );
+    let tail = &dns[header_end..];
+    let tools_end = tail
+        .find("let Some(snapshot) = self.settings.clone()")
+        .expect("DNS page snapshot guard");
+    let tools = &tail[..tools_end];
+    assert!(
+        tools.contains(clear_cache_button)
+            && tools.contains(".button(tr(lang, \"测试 DNS 解析\", \"Test DNS\"))")
+            && tools.contains(".button(tr(lang, \"查看缓存\", \"View cache\"))"),
+        "DNS cache/test tools should sit beside the line tabs"
     );
     assert!(
         !dns.contains("缓存管理")
@@ -797,7 +812,7 @@ fn dns_controls_live_on_dns_page_not_settings() {
         .expect("domain-specific DNS section follows resolution fields");
     let grid = &dns[grid_start..grid_end];
     assert_eq!(
-        grid.matches("ui.column().gap(4).children(|ui| {").count(),
+        grid.matches("ui.column().gap(6).children(|ui| {").count(),
         8,
         "all DNS resolution fields should share the uniform two-column grid"
     );
@@ -1730,18 +1745,27 @@ fn settings_layout_groups_switches_without_migration_ui() {
         !settings.contains(".column().gap(6).w_fill()"),
         "Settings still stacks controls in a vertical one-per-row column"
     );
-    assert!(settings.contains("ui.grid_cols(2).w_fill().gap(10)"));
+    assert_eq!(
+        settings.matches("ui.grid_cols(3).w_fill().gap(10)").count(),
+        2,
+        "General and Network form grids should stay three columns wide"
+    );
     assert_eq!(
         settings
             .matches("settings_switch_columns(ui.available_width())")
             .count(),
-        2,
-        "Startup and Network switches should both use the responsive switch grid"
+        3,
+        "Startup, Tray and Network switches should use the responsive switch grid"
     );
     assert_eq!(
         settings.matches("ui.grid_cols(switch_columns)").count(),
+        3,
+        "Startup, Tray and Network switches should render through the grid"
+    );
+    assert_eq!(
+        settings.matches("form_control_theme(&ui.theme())").count(),
         2,
-        "Startup and Network switches should render through the grid"
+        "General and Network form grids should share scoped form control sizing"
     );
 
     assert!(
@@ -1757,7 +1781,7 @@ fn settings_layout_groups_switches_without_migration_ui() {
         "Settings should not keep the removed migration action row"
     );
     assert!(
-        !settings.contains("ui.column().gap(6)"),
+        !settings.contains(".column().gap(6).w_fill()"),
         "Settings should not keep any old vertical control stack"
     );
 
@@ -1777,7 +1801,7 @@ fn settings_page_merges_appearance_and_about_into_line_tabs() {
         "SettingsTab::Appearance",
         "SettingsTab::About",
         "tr(lang, \"常规\", \"General\")",
-        "tr(lang, \"主题\", \"Appearance\")",
+        "tr(lang, \"外观\", \"Appearance\")",
         "tr(lang, \"关于与更新\", \"About & Updates\")",
         "ui.tabs(&mut active_tab, &settings_tabs).line().changed()",
         "self.settings_ui.active_tab = active_tab;",

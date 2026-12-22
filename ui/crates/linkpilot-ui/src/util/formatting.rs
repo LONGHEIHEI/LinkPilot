@@ -14,6 +14,49 @@ pub fn truncate_chars(text: &str, max: usize) -> String {
     out
 }
 
+/// Display-layer localization for raw backend runtime state tokens. English
+/// keeps the original token, Chinese maps known tokens and passes unknown
+/// values through unchanged so backend values are never hidden.
+pub fn localize_runtime_state(lang: Lang, value: &str) -> String {
+    let trimmed = value.trim();
+    if lang == Lang::En {
+        return trimmed.to_string();
+    }
+    let zh = match trimmed.to_ascii_lowercase().as_str() {
+        "running" => "运行中",
+        "starting" => "启动中",
+        "stopping" => "停止中",
+        "stopped" => "已停止",
+        "degraded" => "降级",
+        "idle" => "空闲",
+        "ready" => "已就绪",
+        "not ready" => "未就绪",
+        "completed" => "已完成",
+        "error" => "错误",
+        "failed" => "失败",
+        "core ok" => "核心正常",
+        "core offline" => "核心离线",
+        "proxy" => "系统代理",
+        "weighted" => "加权",
+        "baseline" => "基线",
+        "solid" | "opaque" => "纯色",
+        "transparent" => "透明",
+        "mica" => "云母",
+        "mica-alt" => "云母 (Alt)",
+        "acrylic" => "亚克力",
+        "blur" => "模糊",
+        "system" => "系统",
+        "repaired" => "已修复",
+        "not repaired" => "未修复",
+        "available" => "可用",
+        "limited" => "受限",
+        "ok" => "正常",
+        "fail" => "失败",
+        _ => return trimmed.to_string(),
+    };
+    zh.to_string()
+}
+
 /// Returns whether a backend timestamp is present and non-zero.
 pub fn has_timestamp(value: &str) -> bool {
     let trimmed = value.trim();

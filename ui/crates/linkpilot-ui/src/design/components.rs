@@ -99,12 +99,15 @@ pub(crate) fn action_row_end<R>(ui: &mut Ui<'_>, f: impl FnOnce(&mut Ui<'_>) -> 
 /// Wrapping form row whose fields keep compact fixed widths and let flexible
 /// fields fill the line; wrapped fields stay left-aligned as whole columns.
 pub(crate) fn form_row<R>(ui: &mut Ui<'_>, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {
-    ui.row()
-        .w_fill()
-        .gap(FORM_ROW_GAP)
-        .items_end()
-        .flex_wrap()
-        .children(f)
+    let theme = form_control_theme(&ui.theme());
+    ui.with_theme(theme, |ui| {
+        ui.row()
+            .w_fill()
+            .gap(FORM_ROW_GAP)
+            .items_end()
+            .flex_wrap()
+            .children(f)
+    })
 }
 
 /// Compact horizontal action group that wraps as one unit only at the parent
@@ -232,6 +235,19 @@ pub(crate) fn status_text(ui: &mut Ui<'_>, tone: Tone, text: &str) {
         ui.text(text.to_string())
             .text_sm()
             .text_color(t.muted_foreground);
+    });
+}
+
+/// Inline dot + short status text carrying the raw backend value in a tooltip
+/// when the visible label is localized.
+pub(crate) fn status_text_tip(ui: &mut Ui<'_>, tone: Tone, text: &str, raw: &str) {
+    let t = ui.theme();
+    ui.row().items_center().gap(5).children(|ui| {
+        status_dot(ui, tone);
+        ui.text(text.to_string())
+            .text_sm()
+            .text_color(t.muted_foreground)
+            .tooltip(raw.to_string());
     });
 }
 
@@ -487,7 +503,11 @@ pub(crate) fn loading_row(ui: &mut Ui<'_>, lang: Lang, animate: bool) {
 }
 
 pub(crate) fn field_label(ui: &mut Ui<'_>, text: &str) {
-    ui.text(text.to_string()).text_sm().muted().font_medium();
+    ui.text(text.to_string())
+        .text_sm()
+        .muted()
+        .font_medium()
+        .line_height(16.0);
 }
 
 /// Quiet label/value cell for read-only summaries (DNS overview, match test
@@ -617,7 +637,8 @@ fn swatch(ui: &mut Ui<'_>, label: &str, color: Color, selected: bool) {
                     .w(if selected { 24 } else { 26 })
                     .h(if selected { 24 } else { 26 })
                     .rounded_full()
-                    .bg(color);
+                    .bg(color)
+                    .border(1, t.border_strong.alpha(0.6));
             });
         ui.text(label.to_string())
             .text_size(11.0)

@@ -95,7 +95,9 @@ fn overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940() {
     assert!(!overview.contains("overview_side_columns("));
     assert!(!overview.contains("overview_stat_columns("));
     assert!(!overview.contains("ui.grid_cols("));
-    assert!(!overview.contains(".items_stretch()"));
+    // Only the hero row stretches its columns to a shared bottom edge; the
+    // page itself stays single-column with no grid.
+    assert_eq!(overview.matches(".items_stretch()").count(), 1);
     assert!(overview.contains("overview_adapter_slider_width(columns)"));
     assert!(!overview.contains(".col_span("));
     // The tray/close-behavior and runtime cards are gone from Overview.

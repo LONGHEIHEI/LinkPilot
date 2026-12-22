@@ -32,16 +32,19 @@ fn overview_engine_phase_maps_missing_and_unknown_to_localized_unavailable() {
 
 #[test]
 fn overview_engine_phase_preserves_real_states_and_tray_fallback() {
-    for (phase, tone, label) in [
-        ("running", Tone::Success, "running"),
-        ("starting", Tone::Warning, "starting"),
-        ("stopping", Tone::Warning, "stopping"),
-        ("stopped", Tone::Neutral, "stopped"),
-        ("degraded", Tone::Neutral, "degraded"),
+    for (phase, tone, zh_label, en_label) in [
+        ("running", Tone::Success, "运行中", "running"),
+        ("starting", Tone::Warning, "启动中", "starting"),
+        ("stopping", Tone::Warning, "停止中", "stopping"),
+        ("stopped", Tone::Neutral, "已停止", "stopped"),
+        ("degraded", Tone::Neutral, "降级", "degraded"),
     ] {
         let (actual_tone, actual_label) = overview_engine_phase_display(Lang::Zh, phase);
         assert_eq!(actual_tone, tone);
-        assert_eq!(actual_label, label);
+        assert_eq!(actual_label, zh_label);
+        let (en_tone, en_label) = overview_engine_phase_display(Lang::En, phase);
+        assert_eq!(en_tone, tone);
+        assert_eq!(en_label, en_label);
     }
     assert_eq!(
         overview_engine_raw_phase(Some("running"), Some("stopped")),
@@ -424,10 +427,14 @@ fn overview_quick_stats_live_in_separate_horizontal_divided_card() {
     // Functional values keep the live phase label, run mode, selected
     // adapter ratio, blocked count and connection count placeholders.
     assert!(stats_card.contains("phase_label.clone()"));
-    assert!(stats_card.contains("if mode == \"tun\" {\n                    \"TUN\".to_string()\n                } else {\n                    \"Proxy\".to_string()\n                }"));
+    let stats_normalized = stats_card.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(stats_normalized.contains(
+        "if mode == \"tun\" { \"TUN\".to_string() } else { tr(lang, \"系统代理\", \"Proxy\").to_string() }"
+    ));
     assert!(stats_card.contains("format!(\"{selected}/{}\", self.adapters.len())"));
     assert!(stats_card.contains("blocked.map(|n| n.to_string()).unwrap_or_else(|| \"—\".into())"));
-    assert!(stats_card.contains("connections\n                    .map(|n| n.to_string())\n                    .unwrap_or_else(|| \"—\".into())"));
+    assert!(stats_normalized
+        .contains("connections .map(|n| n.to_string()) .unwrap_or_else(|| \"—\".into())"));
 }
 
 #[test]
@@ -602,11 +609,11 @@ fn overview_hero_stacks_mode_tags_above_buttons_left_and_speed_right() {
         .expect("stats card follows hero");
     let hero_normalized = hero.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(hero_normalized
-        .contains(".w_fill() .items_center() .justify_between() .gap(24) .flex_wrap()"));
+        .contains(".w_fill() .items_stretch() .justify_between() .gap(24) .flex_wrap()"));
     assert!(!hero.contains("ui.select(&mut start_mode"));
     assert!(!hero.contains("field_label(ui, mode_label)"));
     let left_column = hero
-        .find("ui.column().gap(10).children(|ui| {")
+        .find("ui.column().gap(10).justify_end().children(|ui| {")
         .expect("left engine column");
     let segmented = hero
         .find(".segmented(&mut start_mode)")
@@ -624,7 +631,7 @@ fn overview_hero_stacks_mode_tags_above_buttons_left_and_speed_right() {
         .find("tr(lang, \"重启引擎\", \"Restart engine\")")
         .expect("restart engine button");
     let right_column = hero
-        .find("ui.column().items_end().children(|ui| {")
+        .find("ui.column().items_end().justify_end().children(|ui| {")
         .expect("right speed column");
     let speed = hero
         .find("overview_speed_strip(ui, lang, &speed)")
@@ -677,7 +684,7 @@ fn overview_wires_speed_strip_into_engine_card() {
         .split("impl UiApp")
         .next()
         .expect("impl follows speed strip");
-    let design = crate::test_sources::design_source();
+    let design = crate::test_sources::design_source().replace("\r\n", "\n");
     let metric = design
         .split("pub(crate) fn metric_cell(")
         .nth(1)

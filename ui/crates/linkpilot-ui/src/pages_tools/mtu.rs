@@ -62,70 +62,65 @@ impl UiApp {
             );
         }
         group_surface(ui, |ui| {
-            ui.row()
-                .w_fill()
-                .gap(10)
-                .items_end()
-                .flex_wrap()
-                .children(|ui| {
-                    ui.column().gap(4).w(300.0).children(|ui| {
-                        field_label(ui, tr(lang, "网卡", "Adapter"));
-                        let mut adapter_value = self.mtu_adapter_id.clone();
-                        if ui
-                            .select(&mut adapter_value, &adapter_options)
-                            .w_fill()
-                            .changed()
-                        {
-                            self.mtu_adapter_id = adapter_value;
-                            self.mtu_current = None;
-                            self.mtu_result = None;
-                            self.mtu_apply_msg = None;
-                        }
-                    });
-                    ui.column().gap(4).w(180.0).children(|ui| {
-                        field_label(ui, tr(lang, "探测目标", "Probe target"));
-                        ui.text_input(&mut self.mtu_target)
-                            .placeholder("1.1.1.1")
-                            .mono()
-                            .clearable()
-                            .w_fill();
-                    });
+            form_row(ui, |ui| {
+                ui.column().gap(6).w(300.0).children(|ui| {
+                    field_label(ui, tr(lang, "网卡", "Adapter"));
+                    let mut adapter_value = self.mtu_adapter_id.clone();
                     if ui
-                        .button(tr(lang, "读取当前 MTU", "Read current MTU"))
-                        .icon(IconName::Download)
-                        .clicked()
+                        .select(&mut adapter_value, &adapter_options)
+                        .w_fill()
+                        .changed()
                     {
-                        self.mtu_err = None;
-                        self.start_op(OpTag::MtuCurrent {
-                            adapter_id: self.mtu_adapter_id.clone(),
-                        });
-                    }
-                    if ui
-                        .button(tr(lang, "探测 MTU", "Detect MTU"))
-                        .primary()
-                        .icon(IconName::Wifi)
-                        .clicked()
-                    {
-                        match validate_mtu_target(&self.mtu_target) {
-                            Ok(target) => {
-                                self.mtu_err = None;
-                                self.start_op(OpTag::MtuDetect {
-                                    adapter_id: self.mtu_adapter_id.clone(),
-                                    target,
-                                });
-                            }
-                            Err(error) => self.toast_error(error),
-                        }
-                    }
-                    if ui
-                        .button(tr(lang, "取消探测", "Cancel detection"))
-                        .ghost()
-                        .icon(IconName::Stop)
-                        .clicked()
-                    {
-                        self.start_op(OpTag::MtuCancel);
+                        self.mtu_adapter_id = adapter_value;
+                        self.mtu_current = None;
+                        self.mtu_result = None;
+                        self.mtu_apply_msg = None;
                     }
                 });
+                ui.column().gap(6).w(180.0).children(|ui| {
+                    field_label(ui, tr(lang, "探测目标", "Probe target"));
+                    ui.text_input(&mut self.mtu_target)
+                        .placeholder("1.1.1.1")
+                        .mono()
+                        .clearable()
+                        .w_fill();
+                });
+                if ui
+                    .button(tr(lang, "读取当前 MTU", "Read current MTU"))
+                    .icon(IconName::Download)
+                    .clicked()
+                {
+                    self.mtu_err = None;
+                    self.start_op(OpTag::MtuCurrent {
+                        adapter_id: self.mtu_adapter_id.clone(),
+                    });
+                }
+                if ui
+                    .button(tr(lang, "探测 MTU", "Detect MTU"))
+                    .primary()
+                    .icon(IconName::Wifi)
+                    .clicked()
+                {
+                    match validate_mtu_target(&self.mtu_target) {
+                        Ok(target) => {
+                            self.mtu_err = None;
+                            self.start_op(OpTag::MtuDetect {
+                                adapter_id: self.mtu_adapter_id.clone(),
+                                target,
+                            });
+                        }
+                        Err(error) => self.toast_error(error),
+                    }
+                }
+                if ui
+                    .button(tr(lang, "取消探测", "Cancel detection"))
+                    .ghost()
+                    .icon(IconName::Stop)
+                    .clicked()
+                {
+                    self.start_op(OpTag::MtuCancel);
+                }
+            });
         });
 
         if let Some(info) = self.mtu_current.clone() {

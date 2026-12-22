@@ -57,7 +57,8 @@ impl UiApp {
                         } else {
                             Tone::Warning
                         };
-                        status_text(ui, tone, if tun.ready { "ready" } else { "not ready" });
+                        let tun_raw = if tun.ready { "ready" } else { "not ready" };
+                        status_text_tip(ui, tone, &localize_runtime_state(lang, tun_raw), tun_raw);
                         if has_timestamp(&tun.checked_at) {
                             ui.text(format!(
                                 "{}: {}",
@@ -307,18 +308,20 @@ impl UiApp {
                                 ),
                             );
                         }
-                        status_text(
+                        let repair_raw = if repair.repaired {
+                            "repaired"
+                        } else {
+                            "not repaired"
+                        };
+                        status_text_tip(
                             ui,
                             if repair.repaired {
                                 Tone::Success
                             } else {
                                 Tone::Warning
                             },
-                            if repair.repaired {
-                                "repaired"
-                            } else {
-                                "not repaired"
-                            },
+                            &localize_runtime_state(lang, repair_raw),
+                            repair_raw,
                         );
                     });
                 if !repair.detail.is_empty() {

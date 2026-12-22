@@ -10,7 +10,7 @@ pub(crate) const CONTENT_PADDING: f32 = 22.0;
 pub(crate) const CONTENT_GAP: f32 = 14.0;
 pub(crate) const PAGE_HEADER_TITLE: f32 = 28.0;
 pub(crate) const STAT_VALUE_SIZE: f32 = 24.0;
-pub(crate) const KV_LABEL_WIDTH: f32 = 190.0;
+pub(crate) const KV_LABEL_WIDTH: f32 = 150.0;
 pub(crate) const OVERVIEW_TWO_COLUMN_MIN_WIDTH: f32 = 900.0;
 pub(crate) const OVERVIEW_SLIDER_TWO_COL_WIDTH: f32 = 112.0;
 pub(crate) const OVERVIEW_SLIDER_SINGLE_COL_WIDTH: f32 = 180.0;
@@ -23,6 +23,9 @@ pub(crate) const OVERVIEW_RATE_HISTORY_MAX: usize = 120;
 pub(crate) const NOTICE_RADIUS: f32 = 6.0;
 pub(crate) const GROUP_PADDING: f32 = 14.0;
 pub(crate) const CONTROL_HEIGHT: f32 = 30.0;
+/// Unified height for controls sharing a form row (select, input, button).
+/// Kept equal to `ACTION_HEIGHT` so form controls line up edge to edge.
+pub(crate) const FORM_CONTROL_HEIGHT: f32 = 32.0;
 pub(crate) const ACTION_GAP: f32 = 8.0;
 pub(crate) const ACTION_HEIGHT: f32 = 32.0;
 pub(crate) const FORM_ROW_GAP: f32 = 10.0;

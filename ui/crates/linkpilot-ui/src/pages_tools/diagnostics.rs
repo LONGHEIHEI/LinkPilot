@@ -41,7 +41,7 @@ impl UiApp {
                     } else {
                         Tone::Neutral
                     };
-                    status_text(ui, tone, &state);
+                    status_text_tip(ui, tone, &localize_runtime_state(lang, &state), &state);
                     if let Some(snapshot) = self.diagnostics.clone() {
                         if has_timestamp(&snapshot.started_at) {
                             ui.text(format!(
@@ -241,14 +241,16 @@ impl UiApp {
                             } else {
                                 Tone::Neutral
                             };
-                            status_text(
+                            let raw_status = if result.status.is_empty() {
+                                "unknown"
+                            } else {
+                                &result.status
+                            };
+                            status_text_tip(
                                 ui,
                                 status_tone,
-                                if result.status.is_empty() {
-                                    "unknown"
-                                } else {
-                                    &result.status
-                                },
+                                &localize_runtime_state(lang, raw_status),
+                                raw_status,
                             );
                             ui.text(format!("#{}", result.adapter_id))
                                 .text_sm()
@@ -294,7 +296,8 @@ impl UiApp {
                                 tr(lang, "收发", "Sent/recv"),
                                 &format!("{}/{}", result.sent, result.received),
                             );
-                            status_text(
+                            let tcp_raw = if result.bound_tcp_ok { "ok" } else { "fail" };
+                            status_text_tip(
                                 ui,
                                 if result.bound_tcp_ok {
                                     Tone::Success
@@ -304,7 +307,12 @@ impl UiApp {
                                 &format!(
                                     "{}: {}",
                                     tr(lang, "绑定 TCP 连通性", "Bound TCP"),
-                                    if result.bound_tcp_ok { "ok" } else { "fail" }
+                                    localize_runtime_state(lang, tcp_raw)
+                                ),
+                                &format!(
+                                    "{}: {}",
+                                    tr(lang, "绑定 TCP 连通性", "Bound TCP"),
+                                    tcp_raw
                                 ),
                             );
                             if !result.target_ip.is_empty() {
@@ -396,6 +404,7 @@ impl UiApp {
                     }
                     if ui
                         .button(tr(lang, "打开日志目录", "Open log directory"))
+                        .ghost()
                         .icon(IconName::FolderOpen)
                         .clicked()
                     {
@@ -408,39 +417,34 @@ impl UiApp {
             if let Some(error) = self.logs_open_err.clone() {
                 alert_error(ui, lang, "导出路径无效", "Invalid export path", &error);
             }
-            ui.row()
-                .w_fill()
-                .gap(10)
-                .items_end()
-                .flex_wrap()
-                .children(|ui| {
-                    ui.column().gap(4).w(440.0).children(|ui| {
-                        field_label(ui, tr(lang, "导出到文件", "Export to file"));
-                        ui.text_input(&mut self.logs_export_path)
-                            .placeholder("C:\\logs\\linkpilot-support.log")
-                            .mono()
-                            .clearable()
-                            .w_fill();
-                    });
-                    if ui
-                        .button(tr(lang, "导出日志", "Export logs"))
-                        .primary()
-                        .icon(IconName::Download)
-                        .clicked()
-                    {
-                        let path = self.logs_export_path.trim().to_string();
-                        match linkpilot_ipc::validate_path(&path) {
-                            Ok(()) => {
-                                self.logs_open_err = None;
-                                self.start_op(OpTag::DiagnosticsExportLogs { path });
-                            }
-                            Err(error) => {
-                                self.logs_open_err = Some(error.clone());
-                                self.toast_error(error);
-                            }
+            form_row(ui, |ui| {
+                ui.column().gap(6).w(440.0).children(|ui| {
+                    field_label(ui, tr(lang, "导出到文件", "Export to file"));
+                    ui.text_input(&mut self.logs_export_path)
+                        .placeholder("C:\\logs\\linkpilot-support.log")
+                        .mono()
+                        .clearable()
+                        .w_fill();
+                });
+                if ui
+                    .button(tr(lang, "导出日志", "Export logs"))
+                    .primary()
+                    .icon(IconName::Download)
+                    .clicked()
+                {
+                    let path = self.logs_export_path.trim().to_string();
+                    match linkpilot_ipc::validate_path(&path) {
+                        Ok(()) => {
+                            self.logs_open_err = None;
+                            self.start_op(OpTag::DiagnosticsExportLogs { path });
+                        }
+                        Err(error) => {
+                            self.logs_open_err = Some(error.clone());
+                            self.toast_error(error);
                         }
                     }
-                });
+                }
+            });
             if let Some(logs) = self.logs.clone() {
                 ui.row()
                     .w_fill()
@@ -455,7 +459,8 @@ impl UiApp {
                         ))
                         .text_sm()
                         .mono()
-                        .muted();
+                        .muted()
+                        .tooltip(logs.path.clone());
                         meta_pair(
                             ui,
                             tr(lang, "会话上限", "Max sessions"),
@@ -500,8 +505,10 @@ impl UiApp {
                             } else {
                                 session.mode.clone()
                             });
-                            row.text(truncate_chars(&session.started_at, 20));
-                            row.text(truncate_chars(&session.ended_at, 20));
+                            row.text(format_local_clock_time(&session.started_at, lang))
+                                .tooltip(session.started_at.clone());
+                            row.text(format_local_clock_time(&session.ended_at, lang))
+                                .tooltip(session.ended_at.clone());
                             row.text(if session.adapters.is_empty() {
                                 "—".to_string()
                             } else {
@@ -594,7 +601,8 @@ impl UiApp {
                                 ui.text(truncate_chars(&entry.summary, 160))
                                     .text_sm()
                                     .muted()
-                                    .mono();
+                                    .mono()
+                                    .tooltip(entry.summary.clone());
                             }
                         });
                     });

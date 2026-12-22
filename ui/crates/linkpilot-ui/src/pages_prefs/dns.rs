@@ -797,7 +797,7 @@ impl UiApp {
             tr(lang, "关闭", "Close"),
             |ui| {
                 ui.grid_cols(2).w_fill().gap(8).children(|ui| {
-                    ui.column().gap(4).children(|ui| {
+                    ui.column().gap(6).children(|ui| {
                         field_label(ui, format_label);
                         ui.segmented(&mut format)
                             .aria_label(format_label)
@@ -806,7 +806,7 @@ impl UiApp {
                                 group.item("csv".to_string(), "CSV");
                             });
                     });
-                    ui.column().gap(4).children(|ui| {
+                    ui.column().gap(6).children(|ui| {
                         field_label(ui, scope_label);
                         ui.segmented(&mut scope)
                             .w_fill()
@@ -920,14 +920,6 @@ impl UiApp {
         page_header_with(ui, lang, page, |ui| {
             button_group(ui, |ui| {
                 if ui
-                    .button(tr(lang, "保存设置", "Save settings"))
-                    .primary()
-                    .icon(IconName::Save)
-                    .clicked()
-                {
-                    header_actions.push(DnsAction::Save);
-                }
-                if ui
                     .button(tr(lang, "重新加载", "Reload"))
                     .ghost()
                     .icon(IconName::Refresh)
@@ -953,35 +945,12 @@ impl UiApp {
                     ui.open_dialog("confirm-settings-discard");
                 }
                 if ui
-                    .button(tr(lang, "测试 DNS 解析", "Test DNS"))
-                    .ghost()
-                    .icon(IconName::Globe)
+                    .button(tr(lang, "保存设置", "Save settings"))
+                    .primary()
+                    .icon(IconName::Save)
                     .clicked()
                 {
-                    header_actions.push(DnsAction::OpenDnsTest);
-                }
-                if ui
-                    .button(tr(lang, "查看缓存", "View cache"))
-                    .ghost()
-                    .icon(IconName::Search)
-                    .clicked()
-                {
-                    header_actions.push(DnsAction::OpenDnsCache);
-                }
-                let clear_cache_clicked = if cache_busy {
-                    ui.button(tr(lang, "清除 DNS 缓存", "Clear DNS cache"))
-                        .ghost()
-                        .icon(IconName::Refresh)
-                        .loading(true)
-                        .clicked()
-                } else {
-                    ui.button(tr(lang, "清除 DNS 缓存", "Clear DNS cache"))
-                        .ghost()
-                        .icon(IconName::Refresh)
-                        .clicked()
-                };
-                if clear_cache_clicked {
-                    header_actions.push(DnsAction::ClearDnsCache);
+                    header_actions.push(DnsAction::Save);
                 }
             });
         });
@@ -990,9 +959,50 @@ impl UiApp {
             .iter()
             .map(|tab| (*tab, dns_tab_label(lang, *tab).to_string()))
             .collect();
-        if ui.tabs(&mut active_tab, &dns_tabs).line().changed() {
-            self.dns_ui.active_tab = active_tab;
-        }
+        ui.row()
+            .w_fill()
+            .items_center()
+            .justify_between()
+            .gap(12)
+            .flex_wrap()
+            .children(|ui| {
+                if ui.tabs(&mut active_tab, &dns_tabs).line().changed() {
+                    self.dns_ui.active_tab = active_tab;
+                }
+                button_group(ui, |ui| {
+                    if ui
+                        .button(tr(lang, "测试 DNS 解析", "Test DNS"))
+                        .ghost()
+                        .icon(IconName::Globe)
+                        .clicked()
+                    {
+                        header_actions.push(DnsAction::OpenDnsTest);
+                    }
+                    if ui
+                        .button(tr(lang, "查看缓存", "View cache"))
+                        .ghost()
+                        .icon(IconName::Search)
+                        .clicked()
+                    {
+                        header_actions.push(DnsAction::OpenDnsCache);
+                    }
+                    let clear_cache_clicked = if cache_busy {
+                        ui.button(tr(lang, "清除 DNS 缓存", "Clear DNS cache"))
+                            .ghost()
+                            .icon(IconName::Refresh)
+                            .loading(true)
+                            .clicked()
+                    } else {
+                        ui.button(tr(lang, "清除 DNS 缓存", "Clear DNS cache"))
+                            .ghost()
+                            .icon(IconName::Refresh)
+                            .clicked()
+                    };
+                    if clear_cache_clicked {
+                        header_actions.push(DnsAction::ClearDnsCache);
+                    }
+                });
+            });
         let Some(snapshot) = self.settings.clone() else {
             if let Some(error) = self.settings_err.clone() {
                 alert_error(
@@ -1191,8 +1201,9 @@ impl UiApp {
                 });
 
                 group_surface(ui, |ui| {
+                    ui.with_theme(form_control_theme(&ui.theme()), |ui| {
                     ui.grid_cols(2).w_fill().gap(10).children(|ui| {
-                ui.column().gap(4).children(|ui| {
+                ui.column().gap(6).children(|ui| {
                     field_label(ui, tr(lang, "代理 DNS 模式", "Proxy DNS mode"));
                     if ui
                         .select(&mut dns_mode, &mode_options)
@@ -1205,7 +1216,7 @@ impl UiApp {
                         .changed()
                     {}
                 });
-                ui.column().gap(4).children(|ui| {
+                ui.column().gap(6).children(|ui| {
                     field_label(ui, tr(lang, "解析策略", "Resolution policy"));
                     if ui
                         .select(&mut dns_policy, &policy_options)
@@ -1213,7 +1224,7 @@ impl UiApp {
                         .changed()
                     {}
                 });
-                ui.column().gap(4).children(|ui| {
+                ui.column().gap(6).children(|ui| {
                     field_label(
                         ui,
                         tr(
@@ -1228,7 +1239,7 @@ impl UiApp {
                         .clearable()
                         .w_fill();
                 });
-                ui.column().gap(4).children(|ui| {
+                ui.column().gap(6).children(|ui| {
                     field_label(
                         ui,
                         tr(
@@ -1243,7 +1254,7 @@ impl UiApp {
                         .clearable()
                         .w_fill();
                 });
-                ui.column().gap(4).children(|ui| {
+                ui.column().gap(6).children(|ui| {
                     field_label(
                         ui,
                         tr(
@@ -1263,7 +1274,7 @@ impl UiApp {
                         ))
                         .w_fill();
                 });
-                ui.column().gap(4).children(|ui| {
+                ui.column().gap(6).children(|ui| {
                     field_label(
                         ui,
                         tr(
@@ -1283,7 +1294,7 @@ impl UiApp {
                         ))
                         .w_fill();
                 });
-                ui.column().gap(4).children(|ui| {
+                ui.column().gap(6).children(|ui| {
                     field_label(ui, tr(lang, "DNS 出口模式", "DNS egress mode"));
                     if ui
                         .select(&mut dns_egress_mode, &egress_options)
@@ -1291,7 +1302,7 @@ impl UiApp {
                         .changed()
                     {}
                 });
-                ui.column().gap(4).children(|ui| {
+                ui.column().gap(6).children(|ui| {
                     field_label(ui, tr(lang, "DNS 出口网卡", "DNS egress adapter"));
                     if ui
                         .select(&mut dns_adapter_selection, &adapter_options)
@@ -1307,6 +1318,7 @@ impl UiApp {
                     }
                 });
             });
+                    });
                 });
                 draft.dns_mode = dns_mode;
                 draft.dns_policy = dns_policy;
@@ -1421,80 +1433,75 @@ impl UiApp {
                             domain_rule_err = None;
                         }
                     }
-                    ui.row()
-                        .w_fill()
-                        .items_center()
-                        .gap(8)
-                        .flex_wrap()
-                        .children(|ui| {
-                            let domain_changed = ui
-                                .text_input(&mut domain_rule_domain)
-                                .placeholder("example.com")
-                                .mono()
-                                .clearable()
-                                .aria_label(tr(lang, "域名或后缀", "Domain or suffix"))
-                                .w(220.0)
-                                .changed();
-                            let server_changed = ui
-                                .text_input(&mut domain_rule_server)
-                                .placeholder(tr(
-                                    lang,
-                                    "1.1.1.1 / tls://1.1.1.1（非自动地址族可留空）",
-                                    "1.1.1.1 / tls://1.1.1.1 (optional for non-Auto)",
-                                ))
-                                .mono()
-                                .clearable()
-                                .aria_label(tr(lang, "DNS 服务器", "DNS server"))
-                                .w_fill()
-                                .changed();
-                            let family_changed = ui
-                                .select(&mut domain_rule_family, &address_family_options)
-                                .aria_label(tr(lang, "地址族策略", "Address-family policy"))
-                                .tooltip(dns_address_family_help(lang))
-                                .w(132.0)
-                                .changed();
-                            let add_clicked = ui
-                                .button(tr(lang, "添加", "Add"))
-                                .icon(IconName::Plus)
-                                .clicked();
-                            if add_clicked {
-                                match build_dns_domain_rule(
-                                    &domain_rule_domain,
-                                    &domain_rule_server,
-                                    &domain_rule_family,
-                                ) {
-                                    Err(key) => {
-                                        domain_rule_err =
-                                            Some(domain_rule_error_label(lang, key).to_string());
-                                    }
-                                    Ok(rule) => {
-                                        let mut next = domain_rules.clone();
-                                        next.push(rule);
-                                        match normalize_dns_domain_rules(&next) {
-                                            Ok(normalized) => {
-                                                domain_rules = normalized;
-                                                domain_rule_domain.clear();
-                                                domain_rule_server.clear();
-                                                domain_rule_family = "auto".into();
-                                                domain_rule_err = None;
-                                            }
-                                            Err(_) => {
-                                                domain_rule_err = Some(
-                                                    tr(
-                                                        lang,
-                                                        "最多 64 条规则",
-                                                        "At most 64 rules are allowed",
-                                                    )
-                                                    .to_string(),
-                                                );
-                                            }
+                    form_row(ui, |ui| {
+                        let domain_changed = ui
+                            .text_input(&mut domain_rule_domain)
+                            .placeholder("example.com")
+                            .mono()
+                            .clearable()
+                            .aria_label(tr(lang, "域名或后缀", "Domain or suffix"))
+                            .w(220.0)
+                            .changed();
+                        let server_changed = ui
+                            .text_input(&mut domain_rule_server)
+                            .placeholder(tr(
+                                lang,
+                                "1.1.1.1 / tls://1.1.1.1（非自动地址族可留空）",
+                                "1.1.1.1 / tls://1.1.1.1 (optional for non-Auto)",
+                            ))
+                            .mono()
+                            .clearable()
+                            .aria_label(tr(lang, "DNS 服务器", "DNS server"))
+                            .w_fill()
+                            .changed();
+                        let family_changed = ui
+                            .select(&mut domain_rule_family, &address_family_options)
+                            .aria_label(tr(lang, "地址族策略", "Address-family policy"))
+                            .tooltip(dns_address_family_help(lang))
+                            .w(132.0)
+                            .changed();
+                        let add_clicked = ui
+                            .button(tr(lang, "添加", "Add"))
+                            .icon(IconName::Plus)
+                            .clicked();
+                        if add_clicked {
+                            match build_dns_domain_rule(
+                                &domain_rule_domain,
+                                &domain_rule_server,
+                                &domain_rule_family,
+                            ) {
+                                Err(key) => {
+                                    domain_rule_err =
+                                        Some(domain_rule_error_label(lang, key).to_string());
+                                }
+                                Ok(rule) => {
+                                    let mut next = domain_rules.clone();
+                                    next.push(rule);
+                                    match normalize_dns_domain_rules(&next) {
+                                        Ok(normalized) => {
+                                            domain_rules = normalized;
+                                            domain_rule_domain.clear();
+                                            domain_rule_server.clear();
+                                            domain_rule_family = "auto".into();
+                                            domain_rule_err = None;
+                                        }
+                                        Err(_) => {
+                                            domain_rule_err = Some(
+                                                tr(
+                                                    lang,
+                                                    "最多 64 条规则",
+                                                    "At most 64 rules are allowed",
+                                                )
+                                                .to_string(),
+                                            );
                                         }
                                     }
                                 }
-                            } else if domain_changed || server_changed || family_changed {
-                                domain_rule_err = None;
                             }
-                        });
+                        } else if domain_changed || server_changed || family_changed {
+                            domain_rule_err = None;
+                        }
+                    });
                     if let Some(error) = domain_rule_err.clone() {
                         let danger = ui.theme().danger;
                         ui.text(error).text_sm().text_color(danger);
@@ -1577,14 +1584,6 @@ impl UiApp {
                         ui.text(count_label).text_sm().muted();
                     }
                 });
-                    ui.text(tr(
-                lang,
-                "精确域名仅匹配自身；*.example.com 仅匹配子域名，不含根域名（.example.com 会规范为 *.example.com）。修改后需重启 TUN 生效。",
-                "Exact domains match only themselves; *.example.com matches subdomains only, not the apex (.example.com is normalized to *.example.com). Restart TUN after changes.",
-            ))
-            .text_sm()
-            .muted()
-            .w_fill();
                     if dns_policy == "system" {
                         notice(
                     ui,
@@ -1837,13 +1836,8 @@ impl UiApp {
                     }
                     rule_target_inputs.resize(rules.len(), String::new());
                     ui.separator();
-                    ui.row()
-                .w_fill()
-                .items_center()
-                .gap(8)
-                .flex_wrap()
-                .children(|ui| {
-                    let pattern_changed = ui
+                    form_row(ui, |ui| {
+                        let pattern_changed = ui
                         .text_input(&mut rewrite_pattern)
                         .placeholder("example.com / *.example.com")
                         .mono()
@@ -1854,9 +1848,9 @@ impl UiApp {
                             "精确域名仅匹配自身；*.example.com 匹配任意层级子域名但不含根域名；.example.com 会规范为 *.example.com。",
                             "Exact domains match only themselves; *.example.com matches subdomains at any depth but not the apex; .example.com is normalized to *.example.com.",
                         ))
-                        .w(220.0)
+                        .w(260.0)
                         .changed();
-                    let targets_changed = ui
+                        let targets_changed = ui
                         .text_input(&mut rewrite_targets_input)
                         .placeholder("203.0.113.10, 2001:db8::10")
                         .mono()
@@ -1869,75 +1863,78 @@ impl UiApp {
                         ))
                         .w_fill()
                         .changed();
-                    if ui
-                        .button(tr(lang, "添加", "Add"))
-                        .icon(IconName::Plus)
-                        .clicked()
-                    {
-                        match normalize_dns_rewrite_pattern(&rewrite_pattern) {
-                            Err(error) => {
-                                rewrite_err =
-                                    Some(dns_rewrite_error_label(lang, &error));
-                            }
-                            Ok((_, _, canonical)) => {
-                                if rules.len() >= MAX_DNS_REWRITES {
-                                    rewrite_err = Some(dns_rewrite_error_label(
-                                        lang,
-                                        &DnsRewriteError::Limit,
-                                    ));
-                                } else if rules.iter().any(|rule| {
-                                    matches!(
-                                        normalize_dns_rewrite_pattern(&rule.pattern),
-                                        Ok((_, _, existing)) if existing == canonical
-                                    )
-                                }) {
-                                    rewrite_err = Some(dns_rewrite_error_label(
-                                        lang,
-                                        &DnsRewriteError::Duplicate(canonical),
-                                    ));
-                                } else {
-                                    match parse_dns_rewrite_targets_input(
-                                        &rewrite_targets_input,
-                                    ) {
-                                        Err(error) => {
-                                            rewrite_err = Some(dns_rewrite_error_label(
-                                                lang, &error,
-                                            ));
-                                        }
-                                        Ok(targets) => {
-                                            let mut next = rules.clone();
-                                            next.push(DnsRewriteRule {
-                                                pattern: canonical,
-                                                targets,
-                                                enabled: true,
-                                            });
-                                            match normalize_dns_rewrites(&next) {
-                                                Ok(normalized) => {
-                                                    rules = normalized;
-                                                    rule_target_inputs.push(String::new());
-                                                    rewrite_pattern.clear();
-                                                    rewrite_targets_input.clear();
-                                                    rewrite_err = None;
-                                                }
-                                                Err(error) => {
-                                                    rewrite_err = Some(
-                                                        dns_rewrite_error_label(lang, &error),
-                                                    );
+                        if ui
+                            .button(tr(lang, "添加", "Add"))
+                            .icon(IconName::Plus)
+                            .clicked()
+                        {
+                            match normalize_dns_rewrite_pattern(&rewrite_pattern) {
+                                Err(error) => {
+                                    rewrite_err = Some(dns_rewrite_error_label(lang, &error));
+                                }
+                                Ok((_, _, canonical)) => {
+                                    if rules.len() >= MAX_DNS_REWRITES {
+                                        rewrite_err = Some(dns_rewrite_error_label(
+                                            lang,
+                                            &DnsRewriteError::Limit,
+                                        ));
+                                    } else if rules.iter().any(|rule| {
+                                        matches!(
+                                            normalize_dns_rewrite_pattern(&rule.pattern),
+                                            Ok((_, _, existing)) if existing == canonical
+                                        )
+                                    }) {
+                                        rewrite_err = Some(dns_rewrite_error_label(
+                                            lang,
+                                            &DnsRewriteError::Duplicate(canonical),
+                                        ));
+                                    } else {
+                                        match parse_dns_rewrite_targets_input(
+                                            &rewrite_targets_input,
+                                        ) {
+                                            Err(error) => {
+                                                rewrite_err =
+                                                    Some(dns_rewrite_error_label(lang, &error));
+                                            }
+                                            Ok(targets) => {
+                                                let mut next = rules.clone();
+                                                next.push(DnsRewriteRule {
+                                                    pattern: canonical,
+                                                    targets,
+                                                    enabled: true,
+                                                });
+                                                match normalize_dns_rewrites(&next) {
+                                                    Ok(normalized) => {
+                                                        rules = normalized;
+                                                        rule_target_inputs.push(String::new());
+                                                        rewrite_pattern.clear();
+                                                        rewrite_targets_input.clear();
+                                                        rewrite_err = None;
+                                                    }
+                                                    Err(error) => {
+                                                        rewrite_err = Some(
+                                                            dns_rewrite_error_label(lang, &error),
+                                                        );
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
                             }
+                        } else if pattern_changed || targets_changed {
+                            rewrite_err = None;
                         }
-                    } else if pattern_changed || targets_changed {
-                        rewrite_err = None;
-                    }
-                });
+                    });
                     if let Some(error) = rewrite_err.clone() {
                         let danger = ui.theme().danger;
                         ui.text(error).text_sm().text_color(danger);
                     }
+                    status_text(
+                        ui,
+                        Tone::Warning,
+                        tr(lang, "需重启 TUN 生效", "Restart TUN to apply"),
+                    );
                 });
                 draft.dns_rewrites = rules;
                 draft.dns_hosts = project_dns_hosts_from_rewrites(&draft.dns_rewrites);

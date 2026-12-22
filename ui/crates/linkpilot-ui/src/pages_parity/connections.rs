@@ -118,7 +118,7 @@ impl UiApp {
             ui.switch(&mut new_live, tr(lang, "实时刷新", "Live"));
             if ui
                 .button(tr(lang, "刷新", "Refresh"))
-                .outline()
+                .ghost()
                 .icon(IconName::Refresh)
                 .loading(refreshing)
                 .disabled(refreshing)
@@ -128,17 +128,17 @@ impl UiApp {
             }
         });
         let mut new_view = view;
-        ui.row().w_fill().items_center().children(|ui| {
-            ui.segmented(&mut new_view)
-                .aria_label(tr(lang, "连接视图", "Connections view"))
-                .children(|group| {
-                    group.item(ConnectionsView::Active, tr(lang, "活动连接", "Active"));
-                    group.item(
-                        ConnectionsView::Statistics,
-                        tr(lang, "流量统计", "Statistics"),
-                    );
-                });
-        });
+        let view_tabs = vec![
+            (
+                ConnectionsView::Active,
+                tr(lang, "活动连接", "Active").to_string(),
+            ),
+            (
+                ConnectionsView::Statistics,
+                tr(lang, "流量统计", "Statistics").to_string(),
+            ),
+        ];
+        ui.tabs(&mut new_view, &view_tabs).line();
         if new_query != self.connections_ui.query {
             self.connections_ui.query = new_query;
             self.connections_ui.page = 0;
