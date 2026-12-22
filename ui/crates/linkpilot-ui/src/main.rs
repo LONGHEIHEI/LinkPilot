@@ -5780,6 +5780,10 @@ mod tests {
         settings
     }
 
+    fn normalize_source_newlines(source: &str) -> String {
+        source.replace("\r\n", "\n")
+    }
+
     #[test]
     fn settings_dirty_fields_detects_changes_and_normalizes_lists() {
         let base = settings_with(|s| {
@@ -6147,7 +6151,7 @@ mod tests {
 
     #[test]
     fn dns_page_is_wired_into_sidebar_and_navigation() {
-        let main = include_str!("main.rs");
+        let main = normalize_source_newlines(include_str!("main.rs"));
         assert!(
             main.contains("Page::Dns => {\n                self.start_load(LoadKind::Settings);")
         );
@@ -6159,8 +6163,18 @@ mod tests {
             .next()
             .expect("sidebar ends");
         assert!(sidebar.contains("Page::Dns,"));
-        let pages = include_str!("pages.rs");
+        let pages = normalize_source_newlines(include_str!("pages.rs"));
         assert!(pages.contains("Page::Dns => self.page_dns(ui)"));
+    }
+
+    #[test]
+    fn source_guard_normalization_accepts_crlf_checkout() {
+        let crlf = "Page::Dns => {\r\n                self.start_load(LoadKind::Settings);";
+        assert!(
+            !crlf.contains("Page::Dns => {\n                self.start_load(LoadKind::Settings);")
+        );
+        assert!(normalize_source_newlines(crlf)
+            .contains("Page::Dns => {\n                self.start_load(LoadKind::Settings);"));
     }
 
     #[test]
