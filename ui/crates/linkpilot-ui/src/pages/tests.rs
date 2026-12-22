@@ -187,6 +187,8 @@ fn overview_wires_preserved_controls_and_actions() {
     assert!(overview.contains("self.start_load(LoadKind::Adapters);"));
     // Engine start mode select, start action and stop confirmation dialog.
     assert!(overview.contains("tr(lang, \"启动模式\", \"Start mode\")"));
+    assert!(overview.contains("tr(lang, \"系统代理\", \"System Proxy\")"));
+    assert!(!overview.contains("系统代理模式"));
     assert!(overview.contains("ui.select(&mut start_mode, &options).w(160)"));
     assert!(overview.contains("OpTag::EngineStart"));
     assert!(overview.contains("OpTag::EngineRestart"));

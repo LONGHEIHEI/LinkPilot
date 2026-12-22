@@ -149,6 +149,10 @@ func TestCPUIPackageScriptStagingTempDir(t *testing.T) {
 		t.Fatalf("package staging failed: %v\n%s", err, output)
 	}
 
+	expectedVersion := strings.TrimSpace(readRepoFile(t, "desktop/VERSION"))
+	if expectedVersion == "" {
+		t.Fatal("desktop/VERSION is empty")
+	}
 	expectedStaged := map[string]string{
 		"linkpilot-ui.exe":         "ui",
 		"linkpilot-backend.exe":    "backend",
@@ -166,12 +170,12 @@ func TestCPUIPackageScriptStagingTempDir(t *testing.T) {
 			t.Fatalf("staged file %s has wrong content: %q", rel, got)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(outputRoot, "LinkPilot-CPUI-Setup-0.1.0.exe")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(outputRoot, "LinkPilot-CPUI-Setup-"+expectedVersion+".exe")); !os.IsNotExist(err) {
 		t.Fatalf("staging-only run created an installer: %v", err)
 	}
 
 	manifest := readManifest(t, outputRoot)
-	if manifest.SchemaVersion != 1 || manifest.Product != "LinkPilot CPUI" || manifest.Version != "0.1.0" || manifest.Arch != "amd64" || manifest.InstallScope != "machine" {
+	if manifest.SchemaVersion != 1 || manifest.Product != "LinkPilot CPUI" || manifest.Version != expectedVersion || manifest.Arch != "amd64" || manifest.InstallScope != "machine" {
 		t.Fatalf("unexpected manifest header: %+v", manifest)
 	}
 	if manifest.Installer.Built || manifest.Installer.Reason != "installer_skipped" {

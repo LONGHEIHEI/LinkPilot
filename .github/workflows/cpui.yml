@@ -2,7 +2,7 @@ name: Build CPUI Desktop
 
 on:
   push:
-    branches: [main, LONGHEIHEI/cpui-refactor]
+    branches: [main]
     paths:
       - 'ui/**'
       - 'desktop/**'

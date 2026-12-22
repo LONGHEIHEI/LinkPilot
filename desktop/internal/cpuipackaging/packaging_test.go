@@ -570,16 +570,41 @@ func TestCPUIReleaseWorkflowStaticContract(t *testing.T) {
 	)
 }
 
+func readRepoRustSource(t *testing.T, rel string) string {
+	t.Helper()
+	path := filepath.Join(repoRoot(t), filepath.FromSlash(rel))
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat %s: %v", rel, err)
+	}
+	if !info.IsDir() {
+		return readRepoFile(t, rel)
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		t.Fatalf("read directory %s: %v", rel, err)
+	}
+	var combined strings.Builder
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".rs") {
+			continue
+		}
+		combined.WriteString(readRepoFile(t, rel+"/"+entry.Name()))
+		combined.WriteString("\n")
+	}
+	return combined.String()
+}
+
 func TestCPUIUpdateChannelEditionStaticContract(t *testing.T) {
-	client := readRepoFile(t, "ui/crates/linkpilot-ipc/src/client.rs")
-	requireContainsAll(t, "client.rs", client,
+	client := readRepoRustSource(t, "ui/crates/linkpilot-ipc/src/client")
+	requireContainsAll(t, "client/*.rs", client,
 		`.env("LINKPILOT_EDITION", "cpui")`,
 	)
-	pages := readRepoFile(t, "ui/crates/linkpilot-ui/src/pages_prefs.rs")
-	requireContainsAll(t, "pages_prefs.rs", pages,
+	pages := readRepoRustSource(t, "ui/crates/linkpilot-ui/src/pages_prefs")
+	requireContainsAll(t, "pages_prefs/*.rs", pages,
 		"CPUI 独立更新通道",
 		"CPUI update channel",
-		"仅检查 linkpilot-cpui-update-channel",
+		"点击“检查更新”从 linkpilot-cpui-update-channel 读取最新版本，并只下载 LinkPilot-CPUI-Setup-<版本>.exe 与 SHA-256 校验值，不会下载 Wails 安装包。",
 		"LinkPilot-CPUI-Setup-<版本>.exe",
 		"Wails installers are never downloaded",
 		"下载 CPUI 安装包",
@@ -592,8 +617,9 @@ func TestCPUIUpdateChannelEditionStaticContract(t *testing.T) {
 		"不会安装 Wails 版本",
 		"no Wails installer is used",
 	)
-	main := readRepoFile(t, "ui/crates/linkpilot-ui/src/main.rs")
-	requireContainsAll(t, "main.rs", main,
+	main := readRepoRustSource(t, "ui/crates/linkpilot-ui/src/main.rs") + "\n" +
+		readRepoRustSource(t, "ui/crates/linkpilot-ui/src/app")
+	requireContainsAll(t, "main.rs + app/*.rs", main,
 		"CPUI 安装包已下载",
 		"CPUI installer downloaded",
 		"正在启动 CPUI 安装程序",

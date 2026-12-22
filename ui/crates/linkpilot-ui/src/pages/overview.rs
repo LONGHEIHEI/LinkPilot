@@ -302,7 +302,7 @@ impl UiApp {
                                     ),
                                     (
                                         "proxy".to_string(),
-                                        tr(lang, "系统代理模式", "Proxy mode").to_string(),
+                                        tr(lang, "系统代理", "System Proxy").to_string(),
                                     ),
                                 ];
                                 let _ = ui.select(&mut start_mode, &options).w(160);
