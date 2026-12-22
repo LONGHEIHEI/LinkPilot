@@ -1174,10 +1174,10 @@ impl UiApp {
         // Config file & migration status.
         group_surface_with(
             ui,
-            |style| style.py(8).gap(4),
+            |style| style.py(12).gap(4),
             |ui| {
                 ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    ui.column().w_fill().min_w(0.0).gap(2).children(|ui| {
+                    ui.column().w_fill().min_w(0.0).gap(4).children(|ui| {
                         ui.row()
                             .w_fill()
                             .items_center()
