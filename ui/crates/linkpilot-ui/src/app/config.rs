@@ -249,8 +249,6 @@ pub(crate) struct UiApp {
     pub(crate) tun_err: Option<String>,
     pub(crate) wfp_result: Option<WFPRepairResult>,
     pub(crate) wfp_err: Option<String>,
-    pub(crate) dns_cache_result: Option<DNSCacheClearResult>,
-    pub(crate) dns_cache_err: Option<String>,
     pub(crate) dns_cache_busy: bool,
     pub(crate) dns_domain_rule_domain: String,
     pub(crate) dns_domain_rule_server: String,

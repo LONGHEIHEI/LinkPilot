@@ -662,39 +662,6 @@ pub(crate) fn canonical_dns_domain_rules_for_compare(
     }
 }
 
-pub(crate) fn format_dns_cache_clear_result(
-    lang: Lang,
-    result: &crate::models::DNSCacheClearResult,
-) -> String {
-    if result.persistent_pending {
-        return tr(
-            lang,
-            "内存缓存已清除；持久缓存将在停止 TUN 后清理",
-            "Memory cache cleared; persistent cache will be removed after TUN stops",
-        )
-        .to_string();
-    }
-    if result.persistent_cleared {
-        return match lang {
-            Lang::Zh => format!(
-                "已清除 {} 条内存缓存，持久缓存已清理",
-                result.memory_cleared.max(0)
-            ),
-            Lang::En => format!(
-                "Cleared {} memory entries; persistent cache deleted",
-                result.memory_cleared.max(0)
-            ),
-        };
-    }
-    match lang {
-        Lang::Zh => format!("已清除 {} 条内存缓存", result.memory_cleared.max(0)),
-        Lang::En => format!(
-            "Cleared {} memory cache entries",
-            result.memory_cleared.max(0)
-        ),
-    }
-}
-
 fn validate_dns_settings(settings: &AppSettings) -> Result<(), String> {
     let dns_servers: Vec<String> = match &settings.dns_servers {
         Some(list) => list.clone(),

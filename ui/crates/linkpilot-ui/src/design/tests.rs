@@ -109,7 +109,8 @@ fn overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940() {
     assert!(overview.contains(concat!("Engine unavailable", ".")));
     assert!(!overview.contains(concat!(".w(", "360.0)")));
     assert!(!overview.contains(concat!(".min_w(", "300.0)")));
-    let engine = overview.find("\"引擎\", \"Engine\"").expect("engine panel");
+    let engine = overview.find("// Hero surface").expect("engine hero panel");
+    assert!(!overview.contains("ui.heading(tr(lang, \"引擎\", \"Engine\"))"));
     let stats = overview
         .find("// Full-width quick metrics card")
         .expect("quick stats card");

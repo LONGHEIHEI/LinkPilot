@@ -117,7 +117,9 @@ fn overview_wires_localized_phase_and_warning_detail() {
     assert!(overview.contains("overview_engine_raw_phase("));
     assert!(overview.contains("overview_engine_phase_display(lang, &phase)"));
     assert!(overview.contains("phase_label.clone()"));
-    assert!(overview.contains("status_text(ui, phase_tone, &phase_label)"));
+    assert!(overview.contains("phase_tone,"));
+    assert!(!overview.contains("ui.heading(tr(lang, \"引擎\", \"Engine\"))"));
+    assert!(!overview.contains("status_text(ui, phase_tone, &phase_label)"));
     assert!(overview.contains("self.engine_err.clone()"));
     assert!(overview.contains("if self.engine_unavailable"));
     assert!(overview.contains("notice_with_detail("));
@@ -133,42 +135,29 @@ fn overview_speed_display_formats_live_download_and_upload() {
         upload_bps: 512.0,
         ..EngineSnapshot::default()
     };
-    let en = overview_speed_display(Lang::En, Some(&engine));
-    assert!(en.available);
-    assert_eq!(en.download, "2.0 KiB/s");
-    assert_eq!(en.upload, "512.0 B/s");
-    assert_eq!(en.status, "Live speed");
-
-    let zh = overview_speed_display(Lang::Zh, Some(&engine));
-    assert!(zh.available);
-    assert_eq!(zh.download, "2.0 KiB/s");
-    assert_eq!(zh.upload, "512.0 B/s");
-    assert_eq!(zh.status, "实时速率");
+    let display = overview_speed_display(Some(&engine));
+    assert!(display.available);
+    assert_eq!(display.download, "2.0 KiB/s");
+    assert_eq!(display.upload, "512.0 B/s");
 
     let fast = EngineSnapshot {
         download_bps: 5.0 * 1024.0 * 1024.0,
         upload_bps: 1.5 * 1024.0 * 1024.0,
         ..EngineSnapshot::default()
     };
-    let fast = overview_speed_display(Lang::En, Some(&fast));
+    let fast = overview_speed_display(Some(&fast));
     assert_eq!(fast.download, "5.0 MiB/s");
     assert_eq!(fast.upload, "1.5 MiB/s");
 }
 
 #[test]
 fn overview_speed_display_uses_unavailable_fallback_without_fake_zeros() {
-    for (lang, status) in [
-        (Lang::Zh, "实时速率不可用"),
-        (Lang::En, "Live speed unavailable"),
-    ] {
-        let display = overview_speed_display(lang, None);
-        assert!(!display.available);
-        assert_eq!(display.download, "—");
-        assert_eq!(display.upload, "—");
-        assert_eq!(display.status, status);
-        assert!(!display.download.contains("0 B/s"));
-        assert!(!display.upload.contains("0 B/s"));
-    }
+    let display = overview_speed_display(None);
+    assert!(!display.available);
+    assert_eq!(display.download, "—");
+    assert_eq!(display.upload, "—");
+    assert!(!display.download.contains("0 B/s"));
+    assert!(!display.upload.contains("0 B/s"));
 }
 
 #[test]
@@ -575,8 +564,10 @@ fn overview_wires_speed_strip_into_engine_card() {
         .split("fn page_blocked(")
         .next()
         .expect("page_blocked follows page_overview");
-    assert!(overview.contains("overview_speed_display(lang, self.engine.as_ref())"));
+    assert!(overview.contains("overview_speed_display(self.engine.as_ref())"));
     assert!(overview.contains("overview_speed_strip(ui, lang, &speed)"));
+    assert!(!overview.contains("tr(lang, \"采样时间\", \"Sampled at\")"));
+    assert!(!overview.contains("engine.sampled_at"));
     let strip = src
         .split("fn overview_speed_strip(")
         .nth(1)
@@ -594,6 +585,9 @@ fn overview_wires_speed_strip_into_engine_card() {
     assert!(strip.contains("overview_speed_colors(&t, speed.available)"));
     assert!(strip.contains("tr(lang, \"下行\", \"Down\")"));
     assert!(strip.contains("tr(lang, \"上行\", \"Up\")"));
+    assert!(!strip.contains("status_text"));
+    assert!(!src.contains("实时速率"));
+    assert!(!src.contains("Live speed"));
     assert_eq!(metric.matches(".text_color(color)").count(), 3);
     assert!(!metric.contains("t.foreground"));
     let down = strip.find("IconName::ArrowDown").expect("down metric");

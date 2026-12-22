@@ -377,53 +377,6 @@ fn settings_validator_checks_dns_mode_and_domain_rules() {
 }
 
 #[test]
-fn dns_cache_clear_result_formatting() {
-    use crate::models::DNSCacheClearResult;
-    let pending = DNSCacheClearResult {
-        memory_cleared: 3,
-        persistent_cleared: false,
-        persistent_pending: true,
-        tun_running: true,
-    };
-    assert_eq!(
-        format_dns_cache_clear_result(Lang::Zh, &pending),
-        "内存缓存已清除；持久缓存将在停止 TUN 后清理"
-    );
-    assert_eq!(
-        format_dns_cache_clear_result(Lang::En, &pending),
-        "Memory cache cleared; persistent cache will be removed after TUN stops"
-    );
-    let cleared = DNSCacheClearResult {
-        memory_cleared: 5,
-        persistent_cleared: true,
-        persistent_pending: false,
-        tun_running: false,
-    };
-    assert_eq!(
-        format_dns_cache_clear_result(Lang::Zh, &cleared),
-        "已清除 5 条内存缓存，持久缓存已清理"
-    );
-    assert_eq!(
-        format_dns_cache_clear_result(Lang::En, &cleared),
-        "Cleared 5 memory entries; persistent cache deleted"
-    );
-    let memory_only = DNSCacheClearResult {
-        memory_cleared: 2,
-        persistent_cleared: false,
-        persistent_pending: false,
-        tun_running: false,
-    };
-    assert_eq!(
-        format_dns_cache_clear_result(Lang::Zh, &memory_only),
-        "已清除 2 条内存缓存"
-    );
-    assert_eq!(
-        format_dns_cache_clear_result(Lang::En, &memory_only),
-        "Cleared 2 memory cache entries"
-    );
-}
-
-#[test]
 fn appearance_hex_color_and_presets() {
     assert_eq!(validate_hex_color("#1677d2").unwrap(), "#1677D2");
     assert!(validate_hex_color("1677D2").is_err());
@@ -674,7 +627,6 @@ fn dns_controls_live_on_dns_page_not_settings() {
         "dns_domain_rules",
         "normalize_dns_domain_rules",
         "parse_dns_domain_rule_server",
-        "DNS cache",
         "Clear DNS cache",
         "OpTag::DnsClearCache",
         "DNS resolution history",
@@ -706,20 +658,32 @@ fn dns_controls_live_on_dns_page_not_settings() {
             && header.contains(clear_cache_button),
         "Clear DNS cache should share the DNS header row with Save"
     );
-    let cache_start = dns
-        .find("section_header(ui, tr(lang, \"缓存管理\", \"Cache management\"));")
-        .expect("Cache management section");
-    let records_start = dns
-        .find("section_header(ui, tr(lang, \"解析记录\", \"DNS resolution history\"));")
-        .expect("DNS resolution history section");
-    let cache_section = &dns[cache_start..records_start];
     assert!(
-        !cache_section.contains(clear_cache_button),
-        "Cache management section should not keep the moved clear-cache button"
+        !dns.contains("缓存管理")
+            && !dns.contains("Cache management")
+            && !dns.contains("缓存清除说明")
+            && !dns.contains("Cache clear details"),
+        "DNS page should not render the empty cache management card"
     );
     assert!(
         !dns.contains("placeholder(\"nic_ethernet\")"),
         "DNS egress adapter should use the adapter selector, not free-text id input"
+    );
+    let grid_start = dns
+        .find("ui.grid_cols(2).w_fill().gap(10)")
+        .expect("DNS resolution fields should use a uniform grid");
+    let grid_end = dns
+        .find("section_header(ui, tr(lang, \"域名指定 DNS\", \"Domain-specific DNS\"));")
+        .expect("domain-specific DNS section follows resolution fields");
+    let grid = &dns[grid_start..grid_end];
+    assert_eq!(
+        grid.matches("ui.column().gap(4).children(|ui| {").count(),
+        8,
+        "all DNS resolution fields should share the uniform two-column grid"
+    );
+    assert!(
+        !grid.contains(".w("),
+        "DNS resolution grid cells should stay equal-width instead of fixed widths"
     );
 }
 
@@ -834,6 +798,12 @@ fn prefs_pages_keep_main_titles_without_descriptive_copy() {
         "Override upstream DNS per domain or suffix",
         "清理 Core 内存与持久缓存",
         "Clear Core in-memory and persistent cache",
+        "缓存管理",
+        "Cache management",
+        "缓存清除说明",
+        "Cache clear details",
+        "解析与上游",
+        "Resolution & upstreams",
         "最近实际解析的域名、IP 与 DNS 来源",
         "Recent domains, resolved IPs and the DNS source that answered",
         "保存后生效。",
@@ -859,9 +829,7 @@ fn prefs_pages_keep_main_titles_without_descriptive_copy() {
         "section_header(ui, tr(lang, \"通用\", \"General\"));",
         "section_header(ui, tr(lang, \"启动\", \"Startup\"));",
         "section_header(ui, tr(lang, \"网络\", \"Network\"));",
-        "section_header(ui, tr(lang, \"解析与上游\", \"Resolution & upstreams\"));",
         "section_header(ui, tr(lang, \"域名指定 DNS\", \"Domain-specific DNS\"));",
-        "section_header(ui, tr(lang, \"缓存管理\", \"Cache management\"));",
         "section_header(ui, tr(lang, \"解析记录\", \"DNS resolution history\"));",
         "section_header(ui, tr(lang, \"外观与材质\", \"Appearance & materials\"));",
         "更新通道说明",

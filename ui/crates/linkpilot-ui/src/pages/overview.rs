@@ -61,28 +61,22 @@ pub(crate) struct OverviewSpeedDisplay {
     pub available: bool,
     pub download: String,
     pub upload: String,
-    pub status: String,
 }
 
 /// Builds the Overview Download/Upload readout. A missing engine snapshot is
-/// rendered as an explicit localized unavailable state with em-dash values so
-/// safe preview never shows fake zero throughput as if it were live data.
-pub(crate) fn overview_speed_display(
-    lang: Lang,
-    engine: Option<&EngineSnapshot>,
-) -> OverviewSpeedDisplay {
+/// rendered as an explicit unavailable state with em-dash values so safe
+/// preview never shows fake zero throughput as if it were live data.
+pub(crate) fn overview_speed_display(engine: Option<&EngineSnapshot>) -> OverviewSpeedDisplay {
     match engine {
         Some(engine) => OverviewSpeedDisplay {
             available: true,
             download: format_bps(engine.download_bps),
             upload: format_bps(engine.upload_bps),
-            status: tr(lang, "实时速率", "Live speed").to_string(),
         },
         None => OverviewSpeedDisplay {
             available: false,
             download: "—".to_string(),
             upload: "—".to_string(),
-            status: tr(lang, "实时速率不可用", "Live speed unavailable").to_string(),
         },
     }
 }
@@ -124,7 +118,6 @@ fn overview_speed_strip(ui: &mut Ui<'_>, lang: Lang, speed: &OverviewSpeedDispla
     ui.row()
         .w_fill()
         .items_end()
-        .justify_between()
         .gap(20)
         .flex_wrap()
         .children(|ui| {
@@ -144,15 +137,6 @@ fn overview_speed_strip(ui: &mut Ui<'_>, lang: Lang, speed: &OverviewSpeedDispla
                     up_color,
                 );
             });
-            status_text(
-                ui,
-                if speed.available {
-                    Tone::Success
-                } else {
-                    Tone::Warning
-                },
-                &speed.status,
-            );
         });
 }
 
@@ -257,7 +241,7 @@ impl UiApp {
                     .and_then(|snapshot| snapshot.settings.strategy.clone())
             })
             .unwrap_or_else(|| "round-robin".into());
-        let speed = overview_speed_display(lang, self.engine.as_ref());
+        let speed = overview_speed_display(self.engine.as_ref());
 
         // Hero surface: engine summary, actions and live speed.
         group_surface_with(
@@ -272,10 +256,6 @@ impl UiApp {
                     .flex_wrap()
                     .children(|ui| {
                         ui.column().gap(4).children(|ui| {
-                            ui.row().items_center().gap(8).flex_wrap().children(|ui| {
-                                ui.heading(tr(lang, "引擎", "Engine"));
-                                status_text(ui, phase_tone, &phase_label);
-                            });
                             if let Some(engine) = &self.engine {
                                 ui.row().gap(10).items_center().flex_wrap().children(|ui| {
                                     status_text(
@@ -414,7 +394,6 @@ impl UiApp {
                                 tr(lang, "TCP 配置", "TCP profile"),
                                 &engine.tcp_profile.clone().unwrap_or_else(|| "—".into()),
                             );
-                            meta_pair(ui, tr(lang, "采样时间", "Sampled at"), &engine.sampled_at);
                         });
                     if engine.ipv4_only_fallback {
                         ui.text(tr(

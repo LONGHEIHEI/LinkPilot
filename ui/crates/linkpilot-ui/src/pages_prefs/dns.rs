@@ -13,10 +13,10 @@ use crate::util::*;
 use crate::{LoadKind, OpTag, UiApp};
 
 use super::validation::{
-    dns_adapter_options, domain_rule_error_label, format_dns_cache_clear_result,
-    normalize_dns_domain_pattern, normalize_dns_domain_rules, parse_dns_domain_rule_server,
-    select_options, ALLOWED_DNS_MODES, ALLOWED_DNS_POLICIES, ALLOWED_EGRESS_MODES,
-    DNS_EGRESS_OPTIONS, DNS_MODE_OPTIONS, DNS_POLICY_OPTIONS,
+    dns_adapter_options, domain_rule_error_label, normalize_dns_domain_pattern,
+    normalize_dns_domain_rules, parse_dns_domain_rule_server, select_options, ALLOWED_DNS_MODES,
+    ALLOWED_DNS_POLICIES, ALLOWED_EGRESS_MODES, DNS_EGRESS_OPTIONS, DNS_MODE_OPTIONS,
+    DNS_POLICY_OPTIONS,
 };
 
 enum DnsAction {
@@ -241,8 +241,6 @@ impl UiApp {
         }
         let mut dns_server = draft.dns_server.clone();
         let mut domain_rules = draft.dns_domain_rules.clone();
-        let cache_result = self.dns_cache_result.clone();
-        let cache_err = self.dns_cache_err.clone();
         let records_snapshot = self.dns_records_ui.snapshot.clone();
         let records_has_snapshot = self.dns_records_ui.has_snapshot;
         let records_loading = self.dns_records_ui.loading;
@@ -255,136 +253,123 @@ impl UiApp {
         let egress_options = select_options(&DNS_EGRESS_OPTIONS, lang);
         let adapter_options = dns_adapter_options(&adapters, &dns_adapter_selection, lang);
 
-        section_header(ui, tr(lang, "解析与上游", "Resolution & upstreams"));
         group_surface(ui, |ui| {
-            ui.row()
-                .w_fill()
-                .gap(10)
-                .items_end()
-                .flex_wrap()
-                .children(|ui| {
-                    ui.column().gap(4).w(220.0).children(|ui| {
-                        field_label(ui, tr(lang, "代理 DNS 模式", "Proxy DNS mode"));
-                        if ui
-                            .select(&mut dns_mode, &mode_options)
-                            .tooltip(tr(
-                                lang,
-                                "切换后需重启 TUN 生效。FakeIP 返回虚拟 IP 并由映射还原域名；Redir-Host 返回真实 IP，靠嗅探匹配域名，无法嗅探域名的连接仅按 IP 匹配。",
-                                "Restart TUN after switching. FakeIP returns virtual IPs mapped back to domains; Redir-Host returns real IPs and matches domains by sniffing, so connections that cannot be sniffed match by IP only.",
-                            ))
-                            .w_fill()
-                            .changed()
-                        {}
-                    });
-                    ui.column().gap(4).w(220.0).children(|ui| {
-                        field_label(ui, tr(lang, "解析策略", "Resolution policy"));
-                        if ui
-                            .select(&mut dns_policy, &policy_options)
-                            .w_fill()
-                            .changed()
-                        {}
-                    });
-                    ui.column().gap(4).w(240.0).children(|ui| {
-                        field_label(
-                            ui,
-                            tr(
-                                lang,
-                                "默认 DNS（列表为空时生效）",
-                                "Default DNS (when list is empty)",
-                            ),
-                        );
-                        ui.text_input(&mut dns_server)
-                            .placeholder("1.1.1.1")
-                            .mono()
-                            .clearable()
-                            .w_fill();
-                    });
-                    ui.column().gap(4).w(240.0).children(|ui| {
-                        field_label(ui, tr(lang, "DNS 出口模式", "DNS egress mode"));
-                        if ui
-                            .select(&mut dns_egress_mode, &egress_options)
-                            .w_fill()
-                            .changed()
-                        {}
-                    });
+            ui.grid_cols(2).w_fill().gap(10).children(|ui| {
+                ui.column().gap(4).children(|ui| {
+                    field_label(ui, tr(lang, "代理 DNS 模式", "Proxy DNS mode"));
+                    if ui
+                        .select(&mut dns_mode, &mode_options)
+                        .tooltip(tr(
+                            lang,
+                            "切换后需重启 TUN 生效。FakeIP 返回虚拟 IP 并由映射还原域名；Redir-Host 返回真实 IP，靠嗅探匹配域名，无法嗅探域名的连接仅按 IP 匹配。",
+                            "Restart TUN after switching. FakeIP returns virtual IPs mapped back to domains; Redir-Host returns real IPs and matches domains by sniffing, so connections that cannot be sniffed match by IP only.",
+                        ))
+                        .w_fill()
+                        .changed()
+                    {}
                 });
-            ui.column().gap(4).w_fill().children(|ui| {
-                field_label(
-                    ui,
-                    tr(
-                        lang,
-                        "DNS 服务器列表（逗号分隔）",
-                        "DNS server list (comma separated)",
-                    ),
-                );
-                ui.text_input(&mut dns_servers_text)
-                    .placeholder("1.1.1.1, 8.8.8.8")
-                    .mono()
-                    .clearable()
-                    .w_fill();
+                ui.column().gap(4).children(|ui| {
+                    field_label(ui, tr(lang, "解析策略", "Resolution policy"));
+                    if ui
+                        .select(&mut dns_policy, &policy_options)
+                        .w_fill()
+                        .changed()
+                    {}
+                });
+                ui.column().gap(4).children(|ui| {
+                    field_label(
+                        ui,
+                        tr(
+                            lang,
+                            "默认 DNS（列表为空时生效）",
+                            "Default DNS (when list is empty)",
+                        ),
+                    );
+                    ui.text_input(&mut dns_server)
+                        .placeholder("1.1.1.1")
+                        .mono()
+                        .clearable()
+                        .w_fill();
+                });
+                ui.column().gap(4).children(|ui| {
+                    field_label(
+                        ui,
+                        tr(
+                            lang,
+                            "DNS 服务器列表（逗号分隔）",
+                            "DNS server list (comma separated)",
+                        ),
+                    );
+                    ui.text_input(&mut dns_servers_text)
+                        .placeholder("1.1.1.1, 8.8.8.8")
+                        .mono()
+                        .clearable()
+                        .w_fill();
+                });
+                ui.column().gap(4).children(|ui| {
+                    field_label(
+                        ui,
+                        tr(
+                            lang,
+                            "DoH 服务器列表（HTTPS，逗号分隔）",
+                            "DoH servers (HTTPS, comma separated)",
+                        ),
+                    );
+                    ui.text_input(&mut doh_servers_text)
+                        .placeholder("https://dns.google/dns-query")
+                        .mono()
+                        .clearable()
+                        .tooltip(tr(
+                            lang,
+                            "自定义 DoH 策略至少需要一个 HTTPS 地址。",
+                            "Custom DoH needs at least one HTTPS URL.",
+                        ))
+                        .w_fill();
+                });
+                ui.column().gap(4).children(|ui| {
+                    field_label(
+                        ui,
+                        tr(
+                            lang,
+                            "DoT 服务器列表（tls://，逗号分隔）",
+                            "DoT servers (tls://, comma separated)",
+                        ),
+                    );
+                    ui.text_input(&mut dot_servers_text)
+                        .placeholder("tls://dns.google")
+                        .mono()
+                        .clearable()
+                        .tooltip(tr(
+                            lang,
+                            "DoT 策略至少需要一个 tls:// 地址。",
+                            "DoT needs at least one tls:// server.",
+                        ))
+                        .w_fill();
+                });
+                ui.column().gap(4).children(|ui| {
+                    field_label(ui, tr(lang, "DNS 出口模式", "DNS egress mode"));
+                    if ui
+                        .select(&mut dns_egress_mode, &egress_options)
+                        .w_fill()
+                        .changed()
+                    {}
+                });
+                ui.column().gap(4).children(|ui| {
+                    field_label(ui, tr(lang, "DNS 出口网卡", "DNS egress adapter"));
+                    if ui
+                        .select(&mut dns_adapter_selection, &adapter_options)
+                        .tooltip(tr(
+                            lang,
+                            "指定网卡出口时选择网卡；不指定时使用默认出口。",
+                            "Select an adapter for adapter egress; leave unset to use the default egress.",
+                        ))
+                        .w_fill()
+                        .changed()
+                    {
+                        dns_adapter_id_text = dns_adapter_selection.clone();
+                    }
+                });
             });
-            ui.row()
-                .w_fill()
-                .gap(10)
-                .items_end()
-                .flex_wrap()
-                .children(|ui| {
-                    ui.column().gap(4).w(300.0).children(|ui| {
-                        field_label(
-                            ui,
-                            tr(
-                                lang,
-                                "DoH 服务器列表（HTTPS，逗号分隔）",
-                                "DoH servers (HTTPS, comma separated)",
-                            ),
-                        );
-                        ui.text_input(&mut doh_servers_text)
-                            .placeholder("https://dns.google/dns-query")
-                            .mono()
-                            .clearable()
-                            .tooltip(tr(
-                                lang,
-                                "自定义 DoH 策略至少需要一个 HTTPS 地址。",
-                                "Custom DoH needs at least one HTTPS URL.",
-                            ))
-                            .w_fill();
-                    });
-                    ui.column().gap(4).w(280.0).children(|ui| {
-                        field_label(
-                            ui,
-                            tr(
-                                lang,
-                                "DoT 服务器列表（tls://，逗号分隔）",
-                                "DoT servers (tls://, comma separated)",
-                            ),
-                        );
-                        ui.text_input(&mut dot_servers_text)
-                            .placeholder("tls://dns.google")
-                            .mono()
-                            .clearable()
-                            .tooltip(tr(
-                                lang,
-                                "DoT 策略至少需要一个 tls:// 地址。",
-                                "DoT needs at least one tls:// server.",
-                            ))
-                            .w_fill();
-                    });
-                    ui.column().gap(4).w(240.0).children(|ui| {
-                        field_label(ui, tr(lang, "DNS 出口网卡", "DNS egress adapter"));
-                        if ui
-                            .select(&mut dns_adapter_selection, &adapter_options)
-                            .tooltip(tr(
-                                lang,
-                                "指定网卡出口时选择网卡；不指定时使用默认出口。",
-                                "Select an adapter for adapter egress; leave unset to use the default egress.",
-                            ))
-                            .w_fill()
-                            .changed()
-                        {
-                            dns_adapter_id_text = dns_adapter_selection.clone();
-                        }
-                    });
-                });
         });
 
         section_header(ui, tr(lang, "域名指定 DNS", "Domain-specific DNS"));
@@ -508,42 +493,6 @@ impl UiApp {
                 let danger = ui.theme().danger;
                 ui.text(error).text_sm().text_color(danger);
             }
-        });
-
-        section_header(ui, tr(lang, "缓存管理", "Cache management"));
-        group_surface(ui, |ui| {
-            ui.column().gap(4).w_fill().children(|ui| {
-                ui.row()
-                    .w_fill()
-                    .items_center()
-                    .gap(8)
-                    .flex_wrap()
-                    .children(|ui| {
-                        ui.text(tr(lang, "DNS 缓存", "DNS cache")).font_semibold();
-                        info_tip(
-                            ui,
-                            tr(lang, "缓存清除说明", "Cache clear details"),
-                            tr(
-                                lang,
-                                "清理 Core 内存 DNS 缓存与持久 FakeIP/规则集缓存。TUN 运行时会标记并在停止或下次启动前清理；不会清除 Windows 系统 DNS 缓存或其他应用的缓存。",
-                                "Clears the Core in-memory DNS cache and persistent FakeIP/rule-set cache. While TUN runs, clearing is deferred until it stops or before the next start; it does not clear the Windows system DNS cache or other apps' caches.",
-                            ),
-                        );
-                    });
-                if let Some(error) = cache_err.clone() {
-                    alert_error(
-                        ui,
-                        lang,
-                        "清除 DNS 缓存失败",
-                        "Failed to clear DNS cache",
-                        &error,
-                    );
-                }
-                if let Some(result) = cache_result.clone() {
-                    let text = format_dns_cache_clear_result(lang, &result);
-                    status_text(ui, Tone::Success, &text);
-                }
-            });
         });
 
         section_header(ui, tr(lang, "解析记录", "DNS resolution history"));
@@ -774,8 +723,6 @@ impl UiApp {
                 }
                 DnsAction::ClearDnsCache => {
                     if self.connected() {
-                        self.dns_cache_result = None;
-                        self.dns_cache_err = None;
                         self.dns_cache_busy = true;
                         self.start_op(OpTag::DnsClearCache);
                     }
