@@ -574,6 +574,20 @@ pub(crate) struct DnsExportUi {
     pub error: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum DnsTab {
+    #[default]
+    General,
+    DomainRules,
+    Rewrites,
+    History,
+}
+
+#[derive(Default)]
+pub(crate) struct DnsUi {
+    pub active_tab: DnsTab,
+}
+
 static NEXT_UI_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn new_ui_id() -> String {

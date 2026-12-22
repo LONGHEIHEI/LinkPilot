@@ -242,6 +242,7 @@ pub(crate) struct UiApp {
     pub(crate) connections_ui: ConnectionsUi,
     pub(crate) dns_records_ui: DnsRecordsUi,
     pub(crate) dns_test_ui: DnsTestUi,
+    pub(crate) dns_ui: DnsUi,
     pub(crate) blocked: Option<BlockedDomainSnapshot>,
     pub(crate) blocked_err: Option<String>,
     pub(crate) blocked_filter: String,

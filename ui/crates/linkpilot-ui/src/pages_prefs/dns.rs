@@ -5,22 +5,23 @@
 // ---------------------------------------------------------------------------
 
 use cpui::{IconName, Tone, Ui};
-use linkpilot_ipc::{DNSRecord, DnsDomainRule, DnsRewriteRule};
+use linkpilot_ipc::{AppSettings, DNSRecord, DnsDomainRule, DnsRewriteRule};
 
 use crate::design::*;
 use crate::pages::{alert_error, field_label, loading_row};
 use crate::util::*;
-use crate::{LoadKind, OpTag, UiApp};
+use crate::{DnsTab, LoadKind, OpTag, UiApp};
 use linkpilot_ipc::DNSTestResolveResult;
 
 use super::validation::{
     dns_adapter_options, dns_rewrite_error_label, dns_rewrites_from_legacy_hosts,
     domain_rule_error_label, normalize_dns_domain_address_family, normalize_dns_domain_pattern,
-    normalize_dns_domain_rules, normalize_dns_rewrite_pattern, normalize_dns_rewrite_targets,
-    normalize_dns_rewrites, parse_dns_domain_rule_upstream, parse_dns_rewrite_targets_input,
-    project_dns_hosts_from_rewrites, select_options, DnsRewriteError, ALLOWED_DNS_MODES,
-    ALLOWED_DNS_POLICIES, ALLOWED_EGRESS_MODES, DNS_ADDRESS_FAMILY_OPTIONS, DNS_EGRESS_OPTIONS,
-    DNS_MODE_OPTIONS, DNS_POLICY_OPTIONS, MAX_DNS_REWRITES,
+    normalize_dns_domain_rules, normalize_dns_hosts, normalize_dns_rewrite_pattern,
+    normalize_dns_rewrite_targets, normalize_dns_rewrites, parse_dns_domain_rule_upstream,
+    parse_dns_rewrite_targets_input, project_dns_hosts_from_rewrites, select_options,
+    DnsRewriteError, ALLOWED_DNS_MODES, ALLOWED_DNS_POLICIES, ALLOWED_EGRESS_MODES,
+    DNS_ADDRESS_FAMILY_OPTIONS, DNS_EGRESS_OPTIONS, DNS_MODE_OPTIONS, DNS_POLICY_OPTIONS,
+    MAX_DNS_REWRITES,
 };
 
 fn build_dns_domain_rule(
@@ -36,6 +37,50 @@ fn build_dns_domain_rule(
         server,
         address_family: family,
     })
+}
+
+const DNS_TABS: [DnsTab; 4] = [
+    DnsTab::General,
+    DnsTab::DomainRules,
+    DnsTab::Rewrites,
+    DnsTab::History,
+];
+
+pub(super) fn dns_tab_label(lang: Lang, tab: DnsTab) -> &'static str {
+    match tab {
+        DnsTab::General => tr(lang, "概览", "General"),
+        DnsTab::DomainRules => tr(lang, "域名规则", "Domain rules"),
+        DnsTab::Rewrites => tr(lang, "DNS 重写", "Rewrites"),
+        DnsTab::History => tr(lang, "解析记录", "History"),
+    }
+}
+
+/// Picks the DNS tab that owns a whole-draft save error so saving from any
+/// tab reveals the invalid group instead of failing silently.
+pub(super) fn dns_tab_for_save_error(error: &str, draft: Option<&AppSettings>) -> DnsTab {
+    let lower = error.to_ascii_lowercase();
+    if lower.contains("dns domain rule") || lower.contains("domain-specific dns rules") {
+        return DnsTab::DomainRules;
+    }
+    if lower.contains("rewrite")
+        || lower.contains("hosts")
+        || lower.contains("target ip")
+        || lower.contains("target address")
+        || lower.contains("wildcard")
+    {
+        return DnsTab::Rewrites;
+    }
+    if let Some(draft) = draft {
+        if normalize_dns_domain_rules(&draft.dns_domain_rules).is_err() {
+            return DnsTab::DomainRules;
+        }
+        if normalize_dns_rewrites(&draft.dns_rewrites).is_err()
+            || normalize_dns_hosts(&draft.dns_hosts).is_err()
+        {
+            return DnsTab::Rewrites;
+        }
+    }
+    DnsTab::General
 }
 
 enum DnsAction {
@@ -840,6 +885,25 @@ impl UiApp {
         }
     }
 
+    pub(crate) fn dns_save(&mut self) {
+        if let Some(error) = self.dns_domain_rule_err.clone() {
+            self.dns_ui.active_tab = DnsTab::DomainRules;
+            self.toast_error(error);
+            return;
+        }
+        if let Some(error) = self.dns_rewrite_err.clone() {
+            self.dns_ui.active_tab = DnsTab::Rewrites;
+            self.toast_error(error);
+            return;
+        }
+        if let Err(error) = self.sync_settings_texts_to_draft() {
+            self.dns_ui.active_tab = dns_tab_for_save_error(&error, self.settings_draft.as_ref());
+            self.toast_error(error);
+            return;
+        }
+        self.begin_settings_save();
+    }
+
     pub(crate) fn page_dns(&mut self, ui: &mut Ui<'_>) {
         self.dns_test_dialog(ui);
         self.dns_cache_dialog(ui);
@@ -921,6 +985,14 @@ impl UiApp {
                 }
             });
         });
+        let mut active_tab = self.dns_ui.active_tab;
+        let dns_tabs: Vec<(DnsTab, String)> = DNS_TABS
+            .iter()
+            .map(|tab| (*tab, dns_tab_label(lang, *tab).to_string()))
+            .collect();
+        if ui.tabs(&mut active_tab, &dns_tabs).line().changed() {
+            self.dns_ui.active_tab = active_tab;
+        }
         let Some(snapshot) = self.settings.clone() else {
             if let Some(error) = self.settings_err.clone() {
                 alert_error(
@@ -956,101 +1028,70 @@ impl UiApp {
             .settings_draft
             .clone()
             .unwrap_or_else(|| snapshot.settings.clone());
-        let mut dns_servers_text = self.dns_servers_text.clone();
-        let mut doh_servers_text = self.doh_servers_text.clone();
-        let mut dot_servers_text = self.dot_servers_text.clone();
-        let mut dns_adapter_id_text = self.dns_adapter_id_text.clone();
-        let mut dns_adapter_selection = dns_adapter_id_text.trim().to_string();
-        let adapters = self.adapters.clone();
-        let mut domain_rule_domain = self.dns_domain_rule_domain.clone();
-        let mut domain_rule_server = self.dns_domain_rule_server.clone();
-        let mut domain_rule_family =
-            normalize_dns_domain_address_family(&self.dns_domain_rule_address_family)
-                .unwrap_or_else(|_| "auto".into());
-        let mut domain_rule_err = self.dns_domain_rule_err.clone();
-        let mut remove_domain_rule: Option<usize> = None;
-        let mut rewrite_pattern = self.dns_rewrite_pattern.clone();
-        let mut rewrite_targets_input = self.dns_rewrite_targets.clone();
-        let mut rewrite_err = self.dns_rewrite_err.clone();
-        let mut rules: Vec<DnsRewriteRule> =
-            if draft.dns_rewrites.is_empty() && !draft.dns_hosts.is_empty() {
-                dns_rewrites_from_legacy_hosts(&draft.dns_hosts)
-            } else {
-                match normalize_dns_rewrites(&draft.dns_rewrites) {
-                    Ok(normalized) => normalized,
-                    Err(_) => draft.dns_rewrites.clone(),
-                }
-            };
-        let mut rule_target_inputs = self.dns_rewrite_rule_target_inputs.clone();
-        rule_target_inputs.resize(rules.len(), String::new());
-        let mut history_query = self.dns_history_query.clone();
-        let mut history_type = self.dns_history_type;
-        let mut history_outcome = self.dns_history_outcome;
         let mut actions: Vec<DnsAction> = header_actions;
 
-        let mut dns_policy = draft.dns_policy.clone();
-        if !ALLOWED_DNS_POLICIES.contains(&dns_policy.as_str()) {
-            dns_policy = "auto".into();
-        }
-        let mut dns_mode = draft.dns_mode.clone();
-        if dns_mode.is_empty() || !ALLOWED_DNS_MODES.contains(&dns_mode.as_str()) {
-            dns_mode = "fakeip".into();
-        }
-        let mut dns_egress_mode = draft.dns_egress_mode.clone();
-        if !ALLOWED_EGRESS_MODES.contains(&dns_egress_mode.as_str()) {
-            dns_egress_mode = "auto".into();
-        }
-        let mut dns_server = draft.dns_server.clone();
-        let mut domain_rules = draft.dns_domain_rules.clone();
-        let records_snapshot = self.dns_records_ui.snapshot.clone();
-        let records_has_snapshot = self.dns_records_ui.has_snapshot;
-        let records_loading = self.dns_records_ui.loading;
-        let records_refreshing = self.dns_records_ui.refreshing;
-        let records_clearing = self.dns_records_ui.clearing;
-        let records_load_error = self.dns_records_ui.load_error.clone();
-        let records_clear_error = self.dns_records_ui.clear_error.clone();
-        let policy_options = select_options(&DNS_POLICY_OPTIONS, lang);
-        let mode_options = select_options(&DNS_MODE_OPTIONS, lang);
-        let egress_options = select_options(&DNS_EGRESS_OPTIONS, lang);
-        let address_family_options = select_options(&DNS_ADDRESS_FAMILY_OPTIONS, lang);
-        let adapter_options = dns_adapter_options(&adapters, &dns_adapter_selection, lang);
-        let engine_running = self
-            .engine
-            .as_ref()
-            .map(|engine| engine.phase.trim() == "running")
-            .unwrap_or(false);
-        let engine_mode = self
-            .engine
-            .as_ref()
-            .filter(|_| engine_running)
-            .map(|engine| engine.mode.trim().to_string())
-            .filter(|mode| !mode.is_empty())
-            .unwrap_or_else(|| snapshot.settings.mode.trim().to_string());
-        let summary = dns_saved_summary(
-            &snapshot.settings,
-            engine_running,
-            &engine_mode,
-            &self.adapters,
-        );
-        let (summary_headline, summary_tag) = dns_takeover_labels(lang, summary.state);
+        match self.dns_ui.active_tab {
+            DnsTab::General => {
+                let mut dns_servers_text = self.dns_servers_text.clone();
+                let mut doh_servers_text = self.doh_servers_text.clone();
+                let mut dot_servers_text = self.dot_servers_text.clone();
+                let mut dns_adapter_id_text = self.dns_adapter_id_text.clone();
+                let mut dns_adapter_selection = dns_adapter_id_text.trim().to_string();
+                let adapters = self.adapters.clone();
+                let mut dns_policy = draft.dns_policy.clone();
+                if !ALLOWED_DNS_POLICIES.contains(&dns_policy.as_str()) {
+                    dns_policy = "auto".into();
+                }
+                let mut dns_mode = draft.dns_mode.clone();
+                if dns_mode.is_empty() || !ALLOWED_DNS_MODES.contains(&dns_mode.as_str()) {
+                    dns_mode = "fakeip".into();
+                }
+                let mut dns_egress_mode = draft.dns_egress_mode.clone();
+                if !ALLOWED_EGRESS_MODES.contains(&dns_egress_mode.as_str()) {
+                    dns_egress_mode = "auto".into();
+                }
+                let mut dns_server = draft.dns_server.clone();
+                let policy_options = select_options(&DNS_POLICY_OPTIONS, lang);
+                let mode_options = select_options(&DNS_MODE_OPTIONS, lang);
+                let egress_options = select_options(&DNS_EGRESS_OPTIONS, lang);
+                let adapter_options = dns_adapter_options(&adapters, &dns_adapter_selection, lang);
+                let engine_running = self
+                    .engine
+                    .as_ref()
+                    .map(|engine| engine.phase.trim() == "running")
+                    .unwrap_or(false);
+                let engine_mode = self
+                    .engine
+                    .as_ref()
+                    .filter(|_| engine_running)
+                    .map(|engine| engine.mode.trim().to_string())
+                    .filter(|mode| !mode.is_empty())
+                    .unwrap_or_else(|| snapshot.settings.mode.trim().to_string());
+                let summary = dns_saved_summary(
+                    &snapshot.settings,
+                    engine_running,
+                    &engine_mode,
+                    &self.adapters,
+                );
+                let (summary_headline, summary_tag) = dns_takeover_labels(lang, summary.state);
 
-        section_header(ui, tr(lang, "DNS 接管概览", "DNS takeover overview"));
-        group_surface(ui, |ui| {
-            let state_tone = match summary.state {
-                DnsTakeoverState::TunTakeover => Tone::Accent,
-                _ => Tone::Neutral,
-            };
-            ui.row()
-                .w_fill()
-                .items_center()
-                .gap(8)
-                .flex_wrap()
-                .children(|ui| {
-                    ui.text(summary_headline).font_semibold();
-                    tag(ui, summary_tag, state_tone);
-                });
-            let t = ui.theme();
-            ui.row().w_fill().items_start().gap(6).children(|ui| {
+                section_header(ui, tr(lang, "DNS 接管概览", "DNS takeover overview"));
+                group_surface(ui, |ui| {
+                    let state_tone = match summary.state {
+                        DnsTakeoverState::TunTakeover => Tone::Accent,
+                        _ => Tone::Neutral,
+                    };
+                    ui.row()
+                        .w_fill()
+                        .items_center()
+                        .gap(8)
+                        .flex_wrap()
+                        .children(|ui| {
+                            ui.text(summary_headline).font_semibold();
+                            tag(ui, summary_tag, state_tone);
+                        });
+                    let t = ui.theme();
+                    ui.row().w_fill().items_start().gap(6).children(|ui| {
                 ui.icon(IconName::Info)
                     .size(14)
                     .text_color(t.muted_foreground);
@@ -1063,94 +1104,94 @@ impl UiApp {
                 .text_color(t.muted_foreground)
                 .w_fill();
             });
-            let default_label = if summary.default_server.is_empty() {
-                "—".to_string()
-            } else {
-                summary.default_server.clone()
-            };
-            let default_detail = if summary.servers.is_empty() {
-                default_label.clone()
-            } else {
-                format!(
-                    "{}\n{}: {}",
-                    default_label,
-                    tr(lang, "服务器列表", "Server list"),
-                    summary.servers
-                )
-            };
-            let doh = if summary.doh_servers.is_empty() {
-                "—".to_string()
-            } else {
-                summary.doh_servers.clone()
-            };
-            let dot = if summary.dot_servers.is_empty() {
-                "—".to_string()
-            } else {
-                summary.dot_servers.clone()
-            };
-            let policy_text = dns_policy_label(lang, &summary.policy);
-            let mode_text = dns_mode_label(&summary.dns_mode);
-            let egress_text = dns_egress_mode_label(lang, &summary.egress_mode);
-            let adapter_text = if summary.egress_adapter.is_empty() {
-                if summary.egress_mode == "adapter" {
-                    tr(lang, "未指定", "Not specified").to_string()
-                } else {
-                    "—".to_string()
-                }
-            } else {
-                summary.egress_adapter.clone()
-            };
-            let rule_count_text = match lang {
-                Lang::Zh => format!("{} 条", summary.domain_rule_count),
-                Lang::En => format!(
-                    "{} {}",
-                    summary.domain_rule_count,
-                    if summary.domain_rule_count == 1 {
-                        "rule"
+                    let default_label = if summary.default_server.is_empty() {
+                        "—".to_string()
                     } else {
-                        "rules"
-                    }
-                ),
-            };
-            ui.grid_cols(2).w_fill().gap(8).children(|ui| {
-                summary_cell(
-                    ui,
-                    tr(lang, "解析策略", "Resolution policy"),
-                    &policy_text,
-                    &policy_text,
-                );
-                summary_cell(ui, tr(lang, "DNS 模式", "DNS mode"), &mode_text, &mode_text);
-                summary_cell(
-                    ui,
-                    tr(lang, "默认上游", "Default upstream"),
-                    &default_label,
-                    &default_detail,
-                );
-                summary_cell(ui, tr(lang, "DoH 上游", "DoH upstream"), &doh, &doh);
-                summary_cell(ui, tr(lang, "DoT 上游", "DoT upstream"), &dot, &dot);
-                summary_cell(
-                    ui,
-                    tr(lang, "域名规则", "Domain rules"),
-                    &rule_count_text,
-                    &rule_count_text,
-                );
-                summary_cell(
-                    ui,
-                    tr(lang, "DNS 出口模式", "DNS egress mode"),
-                    &egress_text,
-                    &egress_text,
-                );
-                summary_cell(
-                    ui,
-                    tr(lang, "DNS 出口网卡", "DNS egress adapter"),
-                    &adapter_text,
-                    &adapter_text,
-                );
-            });
-        });
+                        summary.default_server.clone()
+                    };
+                    let default_detail = if summary.servers.is_empty() {
+                        default_label.clone()
+                    } else {
+                        format!(
+                            "{}\n{}: {}",
+                            default_label,
+                            tr(lang, "服务器列表", "Server list"),
+                            summary.servers
+                        )
+                    };
+                    let doh = if summary.doh_servers.is_empty() {
+                        "—".to_string()
+                    } else {
+                        summary.doh_servers.clone()
+                    };
+                    let dot = if summary.dot_servers.is_empty() {
+                        "—".to_string()
+                    } else {
+                        summary.dot_servers.clone()
+                    };
+                    let policy_text = dns_policy_label(lang, &summary.policy);
+                    let mode_text = dns_mode_label(&summary.dns_mode);
+                    let egress_text = dns_egress_mode_label(lang, &summary.egress_mode);
+                    let adapter_text = if summary.egress_adapter.is_empty() {
+                        if summary.egress_mode == "adapter" {
+                            tr(lang, "未指定", "Not specified").to_string()
+                        } else {
+                            "—".to_string()
+                        }
+                    } else {
+                        summary.egress_adapter.clone()
+                    };
+                    let rule_count_text = match lang {
+                        Lang::Zh => format!("{} 条", summary.domain_rule_count),
+                        Lang::En => format!(
+                            "{} {}",
+                            summary.domain_rule_count,
+                            if summary.domain_rule_count == 1 {
+                                "rule"
+                            } else {
+                                "rules"
+                            }
+                        ),
+                    };
+                    ui.grid_cols(2).w_fill().gap(8).children(|ui| {
+                        summary_cell(
+                            ui,
+                            tr(lang, "解析策略", "Resolution policy"),
+                            &policy_text,
+                            &policy_text,
+                        );
+                        summary_cell(ui, tr(lang, "DNS 模式", "DNS mode"), &mode_text, &mode_text);
+                        summary_cell(
+                            ui,
+                            tr(lang, "默认上游", "Default upstream"),
+                            &default_label,
+                            &default_detail,
+                        );
+                        summary_cell(ui, tr(lang, "DoH 上游", "DoH upstream"), &doh, &doh);
+                        summary_cell(ui, tr(lang, "DoT 上游", "DoT upstream"), &dot, &dot);
+                        summary_cell(
+                            ui,
+                            tr(lang, "域名规则", "Domain rules"),
+                            &rule_count_text,
+                            &rule_count_text,
+                        );
+                        summary_cell(
+                            ui,
+                            tr(lang, "DNS 出口模式", "DNS egress mode"),
+                            &egress_text,
+                            &egress_text,
+                        );
+                        summary_cell(
+                            ui,
+                            tr(lang, "DNS 出口网卡", "DNS egress adapter"),
+                            &adapter_text,
+                            &adapter_text,
+                        );
+                    });
+                });
 
-        group_surface(ui, |ui| {
-            ui.grid_cols(2).w_fill().gap(10).children(|ui| {
+                group_surface(ui, |ui| {
+                    ui.grid_cols(2).w_fill().gap(10).children(|ui| {
                 ui.column().gap(4).children(|ui| {
                     field_label(ui, tr(lang, "代理 DNS 模式", "Proxy DNS mode"));
                     if ui
@@ -1266,11 +1307,30 @@ impl UiApp {
                     }
                 });
             });
-        });
+                });
+                draft.dns_mode = dns_mode;
+                draft.dns_policy = dns_policy;
+                draft.dns_egress_mode = dns_egress_mode;
+                draft.dns_server = dns_server;
+                self.dns_servers_text = dns_servers_text;
+                self.doh_servers_text = doh_servers_text;
+                self.dot_servers_text = dot_servers_text;
+                self.dns_adapter_id_text = dns_adapter_id_text;
+            }
+            DnsTab::DomainRules => {
+                let mut domain_rules = draft.dns_domain_rules.clone();
+                let mut domain_rule_domain = self.dns_domain_rule_domain.clone();
+                let mut domain_rule_server = self.dns_domain_rule_server.clone();
+                let mut domain_rule_family =
+                    normalize_dns_domain_address_family(&self.dns_domain_rule_address_family)
+                        .unwrap_or_else(|_| "auto".into());
+                let mut domain_rule_err = self.dns_domain_rule_err.clone();
+                let mut remove_domain_rule: Option<usize> = None;
+                let address_family_options = select_options(&DNS_ADDRESS_FAMILY_OPTIONS, lang);
 
-        section_header(ui, tr(lang, "域名指定 DNS", "Domain-specific DNS"));
-        group_surface(ui, |ui| {
-            ui.row()
+                section_header(ui, tr(lang, "域名指定 DNS", "Domain-specific DNS"));
+                group_surface(ui, |ui| {
+                    ui.row()
                 .w_fill()
                 .items_center()
                 .gap(8)
@@ -1287,177 +1347,199 @@ impl UiApp {
                         ),
                     );
                 });
-            for index in 0..domain_rules.len() {
-                let domain = domain_rules[index].domain.clone();
-                let server = domain_rules[index].server.clone();
-                let rule_family =
-                    normalize_dns_domain_address_family(&domain_rules[index].address_family)
+                    for index in 0..domain_rules.len() {
+                        let domain = domain_rules[index].domain.clone();
+                        let server = domain_rules[index].server.clone();
+                        let rule_family = normalize_dns_domain_address_family(
+                            &domain_rules[index].address_family,
+                        )
                         .unwrap_or_else(|_| "auto".into());
-                let mut family_value = rule_family;
-                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    ui.text(domain.clone())
-                        .mono()
-                        .text_sm()
-                        .w_fill()
-                        .truncate()
-                        .tooltip(domain.clone());
-                    ui.text("→").text_sm().muted();
-                    if server.is_empty() {
-                        ui.text(tr(lang, "默认上游", "Default upstream"))
-                            .text_sm()
-                            .muted()
-                            .w_fill()
-                            .truncate()
-                            .tooltip(tr(
-                                lang,
-                                "上游留空：按全局 DNS 上游解析。",
-                                "Blank upstream: resolve through global DNS upstreams.",
-                            ));
-                    } else {
-                        ui.text(server.clone())
-                            .mono()
-                            .text_sm()
-                            .w_fill()
-                            .truncate()
-                            .tooltip(server.clone());
-                    }
-                    if ui
-                        .select(&mut family_value, &address_family_options)
-                        .aria_label(tr(lang, "地址族策略", "Address-family policy"))
-                        .tooltip(dns_address_family_help(lang))
-                        .w(132.0)
-                        .changed()
-                    {
-                        match parse_dns_domain_rule_upstream(&server, &family_value) {
-                            Ok(server) => {
-                                if let Some(rule) = domain_rules.get_mut(index) {
-                                    rule.address_family = family_value;
-                                    rule.server = server;
-                                }
-                                domain_rule_err = None;
+                        let mut family_value = rule_family;
+                        ui.row().w_fill().items_center().gap(8).children(|ui| {
+                            ui.text(domain.clone())
+                                .mono()
+                                .text_sm()
+                                .w_fill()
+                                .truncate()
+                                .tooltip(domain.clone());
+                            ui.text("→").text_sm().muted();
+                            if server.is_empty() {
+                                ui.text(tr(lang, "默认上游", "Default upstream"))
+                                    .text_sm()
+                                    .muted()
+                                    .w_fill()
+                                    .truncate()
+                                    .tooltip(tr(
+                                        lang,
+                                        "上游留空：按全局 DNS 上游解析。",
+                                        "Blank upstream: resolve through global DNS upstreams.",
+                                    ));
+                            } else {
+                                ui.text(server.clone())
+                                    .mono()
+                                    .text_sm()
+                                    .w_fill()
+                                    .truncate()
+                                    .tooltip(server.clone());
                             }
-                            Err(key) => {
-                                domain_rule_err =
-                                    Some(domain_rule_error_label(lang, key).to_string());
-                            }
-                        }
-                    }
-                    if ui
-                        .button(tr(lang, "删除", "Remove"))
-                        .ghost()
-                        .icon(IconName::Trash)
-                        .icon_only()
-                        .tooltip(tr(lang, "删除规则", "Remove rule"))
-                        .clicked()
-                    {
-                        remove_domain_rule = Some(index);
-                    }
-                });
-            }
-            if let Some(index) = remove_domain_rule.take() {
-                if index < domain_rules.len() {
-                    domain_rules.remove(index);
-                    domain_rule_err = None;
-                }
-            }
-            ui.row()
-                .w_fill()
-                .items_center()
-                .gap(8)
-                .flex_wrap()
-                .children(|ui| {
-                    let domain_changed = ui
-                        .text_input(&mut domain_rule_domain)
-                        .placeholder("example.com")
-                        .mono()
-                        .clearable()
-                        .aria_label(tr(lang, "域名或后缀", "Domain or suffix"))
-                        .w(220.0)
-                        .changed();
-                    let server_changed = ui
-                        .text_input(&mut domain_rule_server)
-                        .placeholder(tr(
-                            lang,
-                            "1.1.1.1 / tls://1.1.1.1（非自动地址族可留空）",
-                            "1.1.1.1 / tls://1.1.1.1 (optional for non-Auto)",
-                        ))
-                        .mono()
-                        .clearable()
-                        .aria_label(tr(lang, "DNS 服务器", "DNS server"))
-                        .w_fill()
-                        .changed();
-                    let family_changed = ui
-                        .select(&mut domain_rule_family, &address_family_options)
-                        .aria_label(tr(lang, "地址族策略", "Address-family policy"))
-                        .tooltip(dns_address_family_help(lang))
-                        .w(132.0)
-                        .changed();
-                    let add_clicked = ui
-                        .button(tr(lang, "添加", "Add"))
-                        .icon(IconName::Plus)
-                        .clicked();
-                    if add_clicked {
-                        match build_dns_domain_rule(
-                            &domain_rule_domain,
-                            &domain_rule_server,
-                            &domain_rule_family,
-                        ) {
-                            Err(key) => {
-                                domain_rule_err =
-                                    Some(domain_rule_error_label(lang, key).to_string());
-                            }
-                            Ok(rule) => {
-                                let mut next = domain_rules.clone();
-                                next.push(rule);
-                                match normalize_dns_domain_rules(&next) {
-                                    Ok(normalized) => {
-                                        domain_rules = normalized;
-                                        domain_rule_domain.clear();
-                                        domain_rule_server.clear();
-                                        domain_rule_family = "auto".into();
+                            if ui
+                                .select(&mut family_value, &address_family_options)
+                                .aria_label(tr(lang, "地址族策略", "Address-family policy"))
+                                .tooltip(dns_address_family_help(lang))
+                                .w(132.0)
+                                .changed()
+                            {
+                                match parse_dns_domain_rule_upstream(&server, &family_value) {
+                                    Ok(server) => {
+                                        if let Some(rule) = domain_rules.get_mut(index) {
+                                            rule.address_family = family_value;
+                                            rule.server = server;
+                                        }
                                         domain_rule_err = None;
                                     }
-                                    Err(_) => {
-                                        domain_rule_err = Some(
-                                            tr(
-                                                lang,
-                                                "最多 64 条规则",
-                                                "At most 64 rules are allowed",
-                                            )
-                                            .to_string(),
-                                        );
+                                    Err(key) => {
+                                        domain_rule_err =
+                                            Some(domain_rule_error_label(lang, key).to_string());
                                     }
                                 }
                             }
+                            if ui
+                                .button(tr(lang, "删除", "Remove"))
+                                .ghost()
+                                .icon(IconName::Trash)
+                                .icon_only()
+                                .tooltip(tr(lang, "删除规则", "Remove rule"))
+                                .clicked()
+                            {
+                                remove_domain_rule = Some(index);
+                            }
+                        });
+                    }
+                    if let Some(index) = remove_domain_rule.take() {
+                        if index < domain_rules.len() {
+                            domain_rules.remove(index);
+                            domain_rule_err = None;
                         }
-                    } else if domain_changed || server_changed || family_changed {
-                        domain_rule_err = None;
+                    }
+                    ui.row()
+                        .w_fill()
+                        .items_center()
+                        .gap(8)
+                        .flex_wrap()
+                        .children(|ui| {
+                            let domain_changed = ui
+                                .text_input(&mut domain_rule_domain)
+                                .placeholder("example.com")
+                                .mono()
+                                .clearable()
+                                .aria_label(tr(lang, "域名或后缀", "Domain or suffix"))
+                                .w(220.0)
+                                .changed();
+                            let server_changed = ui
+                                .text_input(&mut domain_rule_server)
+                                .placeholder(tr(
+                                    lang,
+                                    "1.1.1.1 / tls://1.1.1.1（非自动地址族可留空）",
+                                    "1.1.1.1 / tls://1.1.1.1 (optional for non-Auto)",
+                                ))
+                                .mono()
+                                .clearable()
+                                .aria_label(tr(lang, "DNS 服务器", "DNS server"))
+                                .w_fill()
+                                .changed();
+                            let family_changed = ui
+                                .select(&mut domain_rule_family, &address_family_options)
+                                .aria_label(tr(lang, "地址族策略", "Address-family policy"))
+                                .tooltip(dns_address_family_help(lang))
+                                .w(132.0)
+                                .changed();
+                            let add_clicked = ui
+                                .button(tr(lang, "添加", "Add"))
+                                .icon(IconName::Plus)
+                                .clicked();
+                            if add_clicked {
+                                match build_dns_domain_rule(
+                                    &domain_rule_domain,
+                                    &domain_rule_server,
+                                    &domain_rule_family,
+                                ) {
+                                    Err(key) => {
+                                        domain_rule_err =
+                                            Some(domain_rule_error_label(lang, key).to_string());
+                                    }
+                                    Ok(rule) => {
+                                        let mut next = domain_rules.clone();
+                                        next.push(rule);
+                                        match normalize_dns_domain_rules(&next) {
+                                            Ok(normalized) => {
+                                                domain_rules = normalized;
+                                                domain_rule_domain.clear();
+                                                domain_rule_server.clear();
+                                                domain_rule_family = "auto".into();
+                                                domain_rule_err = None;
+                                            }
+                                            Err(_) => {
+                                                domain_rule_err = Some(
+                                                    tr(
+                                                        lang,
+                                                        "最多 64 条规则",
+                                                        "At most 64 rules are allowed",
+                                                    )
+                                                    .to_string(),
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if domain_changed || server_changed || family_changed {
+                                domain_rule_err = None;
+                            }
+                        });
+                    if let Some(error) = domain_rule_err.clone() {
+                        let danger = ui.theme().danger;
+                        ui.text(error).text_sm().text_color(danger);
                     }
                 });
-            if let Some(error) = domain_rule_err.clone() {
-                let danger = ui.theme().danger;
-                ui.text(error).text_sm().text_color(danger);
+                draft.dns_domain_rules = domain_rules;
+                self.dns_domain_rule_domain = domain_rule_domain;
+                self.dns_domain_rule_server = domain_rule_server;
+                self.dns_domain_rule_address_family = domain_rule_family;
+                self.dns_domain_rule_err = domain_rule_err;
             }
-        });
+            DnsTab::Rewrites => {
+                let mut rewrite_pattern = self.dns_rewrite_pattern.clone();
+                let mut rewrite_targets_input = self.dns_rewrite_targets.clone();
+                let mut rewrite_err = self.dns_rewrite_err.clone();
+                let mut rules: Vec<DnsRewriteRule> =
+                    if draft.dns_rewrites.is_empty() && !draft.dns_hosts.is_empty() {
+                        dns_rewrites_from_legacy_hosts(&draft.dns_hosts)
+                    } else {
+                        match normalize_dns_rewrites(&draft.dns_rewrites) {
+                            Ok(normalized) => normalized,
+                            Err(_) => draft.dns_rewrites.clone(),
+                        }
+                    };
+                let mut rule_target_inputs = self.dns_rewrite_rule_target_inputs.clone();
+                rule_target_inputs.resize(rules.len(), String::new());
+                let dns_policy = draft.dns_policy.trim().to_ascii_lowercase();
+                enum RewriteEdit {
+                    Toggle(usize, bool),
+                    RemoveRule(usize),
+                    RemoveTarget(usize, usize),
+                    AddTargets(usize, Vec<String>),
+                }
+                let mut rewrite_edits: Vec<RewriteEdit> = Vec::new();
 
-        enum RewriteEdit {
-            Toggle(usize, bool),
-            RemoveRule(usize),
-            RemoveTarget(usize, usize),
-            AddTargets(usize, Vec<String>),
-        }
-        let mut rewrite_edits: Vec<RewriteEdit> = Vec::new();
-
-        section_header(
-            ui,
-            tr(
-                lang,
-                "DNS 重写 / 自动 Hosts",
-                "DNS rewrites / automatic Hosts",
-            ),
-        );
-        group_surface(ui, |ui| {
-            ui.row()
+                section_header(
+                    ui,
+                    tr(
+                        lang,
+                        "DNS 重写 / 自动 Hosts",
+                        "DNS rewrites / automatic Hosts",
+                    ),
+                );
+                group_surface(ui, |ui| {
+                    ui.row()
                 .w_fill()
                 .items_center()
                 .gap(8)
@@ -1495,7 +1577,7 @@ impl UiApp {
                         ui.text(count_label).text_sm().muted();
                     }
                 });
-            ui.text(tr(
+                    ui.text(tr(
                 lang,
                 "精确域名仅匹配自身；*.example.com 仅匹配子域名，不含根域名（.example.com 会规范为 *.example.com）。修改后需重启 TUN 生效。",
                 "Exact domains match only themselves; *.example.com matches subdomains only, not the apex (.example.com is normalized to *.example.com). Restart TUN after changes.",
@@ -1503,8 +1585,8 @@ impl UiApp {
             .text_sm()
             .muted()
             .w_fill();
-            if dns_policy == "system" {
-                notice(
+                    if dns_policy == "system" {
+                        notice(
                     ui,
                     Tone::Warning,
                     None,
@@ -1514,28 +1596,29 @@ impl UiApp {
                         "The System DNS policy bypasses engine resolution, so rewrite rules do not apply.",
                     ),
                 );
-            }
-            if rules.is_empty() {
-                ui.text(tr(
+                    }
+                    if rules.is_empty() {
+                        ui.text(tr(
                     lang,
                     "尚未配置重写规则；旧版 Hosts 映射会自动显示为精确规则。",
                     "No rewrite rules yet; legacy Hosts mappings are shown automatically as exact rules.",
                 ))
                 .text_sm()
                 .muted();
-            }
-            for (index, rule) in rules.iter().enumerate() {
-                let pattern = rule.pattern.clone();
-                let wildcard = matches!(normalize_dns_rewrite_pattern(&pattern), Ok((_, true, _)));
-                let mode = if wildcard { "wildcard" } else { "exact" };
-                let mode_label = dns_rewrite_mode_label(lang, mode);
-                let mut enabled = rule.enabled;
-                let toggle_tip = if enabled {
-                    tr(lang, "点击停用该规则", "Click to disable this rule")
-                } else {
-                    tr(lang, "点击启用该规则", "Click to enable this rule")
-                };
-                ui.column().w_fill().gap(6).py(4).children(|ui| {
+                    }
+                    for (index, rule) in rules.iter().enumerate() {
+                        let pattern = rule.pattern.clone();
+                        let wildcard =
+                            matches!(normalize_dns_rewrite_pattern(&pattern), Ok((_, true, _)));
+                        let mode = if wildcard { "wildcard" } else { "exact" };
+                        let mode_label = dns_rewrite_mode_label(lang, mode);
+                        let mut enabled = rule.enabled;
+                        let toggle_tip = if enabled {
+                            tr(lang, "点击停用该规则", "Click to disable this rule")
+                        } else {
+                            tr(lang, "点击启用该规则", "Click to enable this rule")
+                        };
+                        ui.column().w_fill().gap(6).py(4).children(|ui| {
                     ui.row()
                         .w_fill()
                         .items_center()
@@ -1703,55 +1786,58 @@ impl UiApp {
                             }
                         });
                 });
-                if index + 1 < rules.len() {
+                        if index + 1 < rules.len() {
+                            ui.separator();
+                        }
+                    }
+                    for edit in rewrite_edits.drain(..) {
+                        match edit {
+                            RewriteEdit::Toggle(index, enabled) => {
+                                if let Some(rule) = rules.get_mut(index) {
+                                    rule.enabled = enabled;
+                                    rewrite_err = None;
+                                }
+                            }
+                            RewriteEdit::RemoveRule(index) => {
+                                if index < rules.len() {
+                                    rules.remove(index);
+                                    if index < rule_target_inputs.len() {
+                                        rule_target_inputs.remove(index);
+                                    }
+                                    rewrite_err = None;
+                                }
+                            }
+                            RewriteEdit::RemoveTarget(index, target_index) => {
+                                if let Some(rule) = rules.get_mut(index) {
+                                    if rule.targets.len() <= 1 {
+                                        rewrite_err = Some(format!(
+                                            "{}: {}",
+                                            rule.pattern,
+                                            dns_rewrite_error_label(
+                                                lang,
+                                                &DnsRewriteError::EmptyTargets
+                                            )
+                                        ));
+                                    } else if target_index < rule.targets.len() {
+                                        rule.targets.remove(target_index);
+                                        rewrite_err = None;
+                                    }
+                                }
+                            }
+                            RewriteEdit::AddTargets(index, targets) => {
+                                if let Some(rule) = rules.get_mut(index) {
+                                    rule.targets = targets;
+                                    rewrite_err = None;
+                                }
+                            }
+                        }
+                    }
+                    if let Ok(normalized) = normalize_dns_rewrites(&rules) {
+                        rules = normalized;
+                    }
+                    rule_target_inputs.resize(rules.len(), String::new());
                     ui.separator();
-                }
-            }
-            for edit in rewrite_edits.drain(..) {
-                match edit {
-                    RewriteEdit::Toggle(index, enabled) => {
-                        if let Some(rule) = rules.get_mut(index) {
-                            rule.enabled = enabled;
-                            rewrite_err = None;
-                        }
-                    }
-                    RewriteEdit::RemoveRule(index) => {
-                        if index < rules.len() {
-                            rules.remove(index);
-                            if index < rule_target_inputs.len() {
-                                rule_target_inputs.remove(index);
-                            }
-                            rewrite_err = None;
-                        }
-                    }
-                    RewriteEdit::RemoveTarget(index, target_index) => {
-                        if let Some(rule) = rules.get_mut(index) {
-                            if rule.targets.len() <= 1 {
-                                rewrite_err = Some(format!(
-                                    "{}: {}",
-                                    rule.pattern,
-                                    dns_rewrite_error_label(lang, &DnsRewriteError::EmptyTargets)
-                                ));
-                            } else if target_index < rule.targets.len() {
-                                rule.targets.remove(target_index);
-                                rewrite_err = None;
-                            }
-                        }
-                    }
-                    RewriteEdit::AddTargets(index, targets) => {
-                        if let Some(rule) = rules.get_mut(index) {
-                            rule.targets = targets;
-                            rewrite_err = None;
-                        }
-                    }
-                }
-            }
-            if let Ok(normalized) = normalize_dns_rewrites(&rules) {
-                rules = normalized;
-            }
-            rule_target_inputs.resize(rules.len(), String::new());
-            ui.separator();
-            ui.row()
+                    ui.row()
                 .w_fill()
                 .items_center()
                 .gap(8)
@@ -1848,37 +1934,55 @@ impl UiApp {
                         rewrite_err = None;
                     }
                 });
-            if let Some(error) = rewrite_err.clone() {
-                let danger = ui.theme().danger;
-                ui.text(error).text_sm().text_color(danger);
-            }
-        });
-
-        section_header(ui, tr(lang, "解析记录", "DNS resolution history"));
-        group_surface(ui, |ui| {
-            let record_count = records_snapshot.records.len();
-            let filtered_records = if record_count == 0 {
-                Vec::new()
-            } else {
-                filter_dns_records(
-                    &records_snapshot.records,
-                    &history_query,
-                    history_type,
-                    history_outcome,
-                )
-            };
-            let count_label = match lang {
-                Lang::Zh => format!("{record_count} 条记录"),
-                Lang::En => format!(
-                    "{record_count} {}",
-                    if record_count == 1 {
-                        "record"
-                    } else {
-                        "records"
+                    if let Some(error) = rewrite_err.clone() {
+                        let danger = ui.theme().danger;
+                        ui.text(error).text_sm().text_color(danger);
                     }
-                ),
-            };
-            ui.row()
+                });
+                draft.dns_rewrites = rules;
+                draft.dns_hosts = project_dns_hosts_from_rewrites(&draft.dns_rewrites);
+                self.dns_rewrite_pattern = rewrite_pattern;
+                self.dns_rewrite_targets = rewrite_targets_input;
+                self.dns_rewrite_err = rewrite_err;
+                self.dns_rewrite_rule_target_inputs = rule_target_inputs;
+            }
+            DnsTab::History => {
+                let mut history_query = self.dns_history_query.clone();
+                let mut history_type = self.dns_history_type;
+                let mut history_outcome = self.dns_history_outcome;
+                let records_snapshot = self.dns_records_ui.snapshot.clone();
+                let records_has_snapshot = self.dns_records_ui.has_snapshot;
+                let records_loading = self.dns_records_ui.loading;
+                let records_refreshing = self.dns_records_ui.refreshing;
+                let records_clearing = self.dns_records_ui.clearing;
+                let records_load_error = self.dns_records_ui.load_error.clone();
+                let records_clear_error = self.dns_records_ui.clear_error.clone();
+
+                section_header(ui, tr(lang, "解析记录", "DNS resolution history"));
+                group_surface(ui, |ui| {
+                    let record_count = records_snapshot.records.len();
+                    let filtered_records = if record_count == 0 {
+                        Vec::new()
+                    } else {
+                        filter_dns_records(
+                            &records_snapshot.records,
+                            &history_query,
+                            history_type,
+                            history_outcome,
+                        )
+                    };
+                    let count_label = match lang {
+                        Lang::Zh => format!("{record_count} 条记录"),
+                        Lang::En => format!(
+                            "{record_count} {}",
+                            if record_count == 1 {
+                                "record"
+                            } else {
+                                "records"
+                            }
+                        ),
+                    };
+                    ui.row()
                 .w_fill()
                 .items_center()
                 .gap(8)
@@ -1960,18 +2064,18 @@ impl UiApp {
                         actions.push(DnsAction::OpenDnsExport);
                     }
                 });
-            if let Some(error) = records_clear_error.clone() {
-                alert_error(
-                    ui,
-                    lang,
-                    "清空解析记录失败",
-                    "Failed to clear DNS records",
-                    &error,
-                );
-            }
-            if !records_load_error.is_empty() {
-                if records_has_snapshot {
-                    notice(
+                    if let Some(error) = records_clear_error.clone() {
+                        alert_error(
+                            ui,
+                            lang,
+                            "清空解析记录失败",
+                            "Failed to clear DNS records",
+                            &error,
+                        );
+                    }
+                    if !records_load_error.is_empty() {
+                        if records_has_snapshot {
+                            notice(
                         ui,
                         Tone::Warning,
                         Some(tr(
@@ -1981,144 +2085,154 @@ impl UiApp {
                         )),
                         &records_load_error,
                     );
-                } else {
-                    alert_error(
-                        ui,
-                        lang,
-                        "解析记录读取失败",
-                        "DNS resolution history failed to load",
-                        &records_load_error,
-                    );
-                }
-            }
-            if record_count > 0 {
-                let matched_label = match lang {
-                    Lang::Zh => {
-                        "显示 ".to_string()
-                            + &filtered_records.len().to_string()
-                            + " / "
-                            + &record_count.to_string()
-                            + " 条"
+                        } else {
+                            alert_error(
+                                ui,
+                                lang,
+                                "解析记录读取失败",
+                                "DNS resolution history failed to load",
+                                &records_load_error,
+                            );
+                        }
                     }
-                    Lang::En => {
-                        filtered_records.len().to_string() + " of " + &record_count.to_string()
+                    if record_count > 0 {
+                        let matched_label = match lang {
+                            Lang::Zh => {
+                                "显示 ".to_string()
+                                    + &filtered_records.len().to_string()
+                                    + " / "
+                                    + &record_count.to_string()
+                                    + " 条"
+                            }
+                            Lang::En => {
+                                filtered_records.len().to_string()
+                                    + " of "
+                                    + &record_count.to_string()
+                            }
+                        };
+                        ui.row()
+                            .w_fill()
+                            .items_center()
+                            .gap(8)
+                            .flex_wrap()
+                            .children(|ui| {
+                                ui.text_input(&mut history_query)
+                                    .placeholder(tr(lang, "按域名筛选", "Filter by domain"))
+                                    .aria_label(tr(
+                                        lang,
+                                        "按域名筛选解析记录",
+                                        "Filter history by domain",
+                                    ))
+                                    .icon(IconName::Search)
+                                    .clearable()
+                                    .w(220.0);
+                                ui.segmented(&mut history_type)
+                                    .aria_label(tr(lang, "记录类型", "Record type"))
+                                    .children(|group| {
+                                        for filter in DNS_RECORD_TYPE_FILTERS {
+                                            group.item(
+                                                filter,
+                                                dns_record_type_filter_label(lang, filter),
+                                            );
+                                        }
+                                    });
+                                ui.segmented(&mut history_outcome)
+                                    .aria_label(tr(lang, "解析结果", "Outcome"))
+                                    .children(|group| {
+                                        for filter in DNS_OUTCOME_FILTERS {
+                                            group.item(
+                                                filter,
+                                                dns_outcome_filter_label(lang, filter),
+                                            );
+                                        }
+                                    });
+                                ui.spacer();
+                                ui.text(matched_label).text_sm().muted();
+                            });
                     }
-                };
-                ui.row()
-                    .w_fill()
-                    .items_center()
-                    .gap(8)
-                    .flex_wrap()
-                    .children(|ui| {
-                        ui.text_input(&mut history_query)
-                            .placeholder(tr(lang, "按域名筛选", "Filter by domain"))
-                            .aria_label(tr(lang, "按域名筛选解析记录", "Filter history by domain"))
-                            .icon(IconName::Search)
-                            .clearable()
-                            .w(220.0);
-                        ui.segmented(&mut history_type)
-                            .aria_label(tr(lang, "记录类型", "Record type"))
-                            .children(|group| {
-                                for filter in DNS_RECORD_TYPE_FILTERS {
-                                    group.item(filter, dns_record_type_filter_label(lang, filter));
-                                }
-                            });
-                        ui.segmented(&mut history_outcome)
-                            .aria_label(tr(lang, "解析结果", "Outcome"))
-                            .children(|group| {
-                                for filter in DNS_OUTCOME_FILTERS {
-                                    group.item(filter, dns_outcome_filter_label(lang, filter));
-                                }
-                            });
-                        ui.spacer();
-                        ui.text(matched_label).text_sm().muted();
-                    });
-            }
-            if !records_has_snapshot && records_loading {
-                ui.row().w_fill().items_center().gap(8).p(8).children(|ui| {
-                    loading_spinner(ui, self.animations_enabled());
-                    ui.text(tr(lang, "正在读取解析记录…", "Loading resolution history…"))
-                        .text_sm()
-                        .muted();
-                });
-            } else if record_count == 0 {
-                if records_load_error.is_empty() {
-                    let stopped = records_has_snapshot && records_snapshot.phase != "running";
-                    let title = if stopped {
-                        tr(lang, "引擎未运行", "Engine is not running")
-                    } else {
-                        tr(lang, "暂无解析记录", "No resolution history yet")
-                    };
-                    let description = if stopped {
-                        tr(
+                    if !records_has_snapshot && records_loading {
+                        ui.row().w_fill().items_center().gap(8).p(8).children(|ui| {
+                            loading_spinner(ui, self.animations_enabled());
+                            ui.text(tr(lang, "正在读取解析记录…", "Loading resolution history…"))
+                                .text_sm()
+                                .muted();
+                        });
+                    } else if record_count == 0 {
+                        if records_load_error.is_empty() {
+                            let stopped =
+                                records_has_snapshot && records_snapshot.phase != "running";
+                            let title = if stopped {
+                                tr(lang, "引擎未运行", "Engine is not running")
+                            } else {
+                                tr(lang, "暂无解析记录", "No resolution history yet")
+                            };
+                            let description = if stopped {
+                                tr(
                             lang,
                             "启动引擎并通过代理访问域名后，这里会显示每次解析实际使用的 DNS 协议与服务器。",
                             "Start the engine and visit domains through the proxy; each lookup will show the DNS protocol and server actually used.",
                         )
-                    } else {
-                        tr(
+                            } else {
+                                tr(
                             lang,
                             "通过代理访问域名后，这里会显示解析结果、DNS 来源与耗时。",
                             "Visit domains through the proxy to see resolved IPs, DNS sources and latency here.",
                         )
-                    };
-                    empty_state(ui, IconName::Globe, title, description);
-                }
-            } else if filtered_records.is_empty() {
-                empty_state(
-                    ui,
-                    IconName::Search,
-                    tr(lang, "没有匹配的解析记录", "No matching history"),
-                    tr(
-                        lang,
-                        "调整域名关键词、记录类型或结果筛选条件。",
-                        "Adjust the domain keyword, record type or outcome filter.",
-                    ),
-                );
-            } else {
-                ui.row()
-                    .w_fill()
-                    .items_center()
-                    .gap(10)
-                    .px(8)
-                    .pt(4)
-                    .pb(2)
-                    .children(|ui| {
-                        ui.column().w(86.0).children(|ui| {
-                            ui.text(tr(lang, "时间", "Time")).text_sm().muted();
-                        });
-                        ui.column().w_fill().children(|ui| {
-                            ui.text(tr(lang, "域名", "Domain")).text_sm().muted();
-                        });
-                        ui.column().w_fill().children(|ui| {
-                            ui.text(tr(lang, "解析结果", "Resolved IPs"))
-                                .text_sm()
-                                .muted();
-                        });
-                        ui.column().w(240.0).children(|ui| {
-                            ui.text(tr(lang, "DNS 来源", "DNS source"))
-                                .text_sm()
-                                .muted();
-                        });
-                        ui.column().w(110.0).children(|ui| {
-                            ui.text(tr(lang, "耗时/状态", "Latency / status"))
-                                .text_sm()
-                                .muted();
-                        });
-                    });
-                for record in &filtered_records {
-                    dns_record_row(ui, lang, record);
-                }
+                            };
+                            empty_state(ui, IconName::Globe, title, description);
+                        }
+                    } else if filtered_records.is_empty() {
+                        empty_state(
+                            ui,
+                            IconName::Search,
+                            tr(lang, "没有匹配的解析记录", "No matching history"),
+                            tr(
+                                lang,
+                                "调整域名关键词、记录类型或结果筛选条件。",
+                                "Adjust the domain keyword, record type or outcome filter.",
+                            ),
+                        );
+                    } else {
+                        ui.row()
+                            .w_fill()
+                            .items_center()
+                            .gap(10)
+                            .px(8)
+                            .pt(4)
+                            .pb(2)
+                            .children(|ui| {
+                                ui.column().w(86.0).children(|ui| {
+                                    ui.text(tr(lang, "时间", "Time")).text_sm().muted();
+                                });
+                                ui.column().w_fill().children(|ui| {
+                                    ui.text(tr(lang, "域名", "Domain")).text_sm().muted();
+                                });
+                                ui.column().w_fill().children(|ui| {
+                                    ui.text(tr(lang, "解析结果", "Resolved IPs"))
+                                        .text_sm()
+                                        .muted();
+                                });
+                                ui.column().w(240.0).children(|ui| {
+                                    ui.text(tr(lang, "DNS 来源", "DNS source"))
+                                        .text_sm()
+                                        .muted();
+                                });
+                                ui.column().w(110.0).children(|ui| {
+                                    ui.text(tr(lang, "耗时/状态", "Latency / status"))
+                                        .text_sm()
+                                        .muted();
+                                });
+                            });
+                        for record in &filtered_records {
+                            dns_record_row(ui, lang, record);
+                        }
+                    }
+                });
+                self.dns_history_query = history_query;
+                self.dns_history_type = history_type;
+                self.dns_history_outcome = history_outcome;
             }
-        });
-
-        draft.dns_mode = dns_mode;
-        draft.dns_policy = dns_policy;
-        draft.dns_egress_mode = dns_egress_mode;
-        draft.dns_server = dns_server;
-        draft.dns_domain_rules = domain_rules;
-        draft.dns_rewrites = rules;
-        draft.dns_hosts = project_dns_hosts_from_rewrites(&draft.dns_rewrites);
+        }
 
         if ui
             .alert_dialog(
@@ -2143,25 +2257,10 @@ impl UiApp {
         }
 
         self.settings_draft = Some(draft);
-        self.dns_servers_text = dns_servers_text;
-        self.doh_servers_text = doh_servers_text;
-        self.dot_servers_text = dot_servers_text;
-        self.dns_adapter_id_text = dns_adapter_id_text;
-        self.dns_domain_rule_domain = domain_rule_domain;
-        self.dns_domain_rule_server = domain_rule_server;
-        self.dns_domain_rule_address_family = domain_rule_family;
-        self.dns_domain_rule_err = domain_rule_err;
-        self.dns_rewrite_pattern = rewrite_pattern;
-        self.dns_rewrite_targets = rewrite_targets_input;
-        self.dns_rewrite_err = rewrite_err;
-        self.dns_rewrite_rule_target_inputs = rule_target_inputs;
-        self.dns_history_query = history_query;
-        self.dns_history_type = history_type;
-        self.dns_history_outcome = history_outcome;
 
         for action in actions {
             match action {
-                DnsAction::Save => self.begin_settings_save(),
+                DnsAction::Save => self.dns_save(),
                 DnsAction::Reload => {
                     self.settings_draft = Some(snapshot.settings.clone());
                     self.sync_texts_from_draft();

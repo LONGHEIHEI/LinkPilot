@@ -99,13 +99,13 @@ Settings no longer contains DNS controls.
   or the scrim preserves the last input and result and does not cancel the
   in-flight reply; reopening restores it. The page no longer renders the inline
   test section.
-- **DNS cache inspection and clear** — compact row at the bottom of the DNS
-  group with a `Clear DNS cache` button (busy/spinner while the RPC runs),
-  `View cache` (opens the shared wide modal, 820 px centered and capped to the
-  window margins, with header count/refresh, domain search, a scrollable list
-  up to 500 px tall that shrinks on the compact 940×620 layout, fixed source/TTL
-  columns and per-entry delete; truncated values carry tooltips) and clear-all
-  behavior. Details live in an `info_tip`.
+- **DNS cache inspection and clear** — `Clear DNS cache` (busy/spinner while the
+  RPC runs) and `View cache` actions live in the DNS page header so they stay
+  visible across tabs. `View cache` opens the shared wide modal, 820 px centered
+  and capped to the window margins, with header count/refresh, domain search, a
+  scrollable list up to 500 px tall that shrinks on the compact 940×620 layout,
+  fixed source/TTL columns and per-entry delete; truncated values carry
+  tooltips. Cache details and errors appear in the dialog and status toasts.
   Success shows one short status line (memory entries cleared, persistent cache
   deleted, or deferred until TUN stops); failures show the error below the row.
   Invokes `dns.clearCache`, `dns.cacheEntries` and `dns.deleteCacheEntry` via
@@ -124,20 +124,33 @@ Settings no longer contains DNS controls.
 
 ## DNS page groups
 
-The dedicated DNS page keeps flat single-layer groups (no nested cards):
-Resolution & upstreams (mode, policy, default/upstream servers, egress),
-Domain-specific DNS (rule list + add row, validated/deduped/sorted as before),
-DNS Rewrites / Automatic Hosts (compact rule rows + multi-target add row),
-DNS cache (view/clear actions, status/error line), and DNS lookup history
-(filters, export, records). Save/Reload/Discard in the page header operate on
-the shared settings draft with the same dirty-field and confirmation flow as
-Settings.
+The dedicated DNS page uses the routing page's horizontal line tab pattern
+(`ui.tabs(...).line()`) directly below the header and renders only the active
+tab. Each tab keeps flat single-layer groups (no nested cards):
+
+- **General** (default): DNS takeover overview plus Resolution & upstreams
+  (mode, policy, default/upstream servers, egress mode/adapter).
+- **Domain rules**: Domain-specific DNS rule list and add row, validated,
+  deduped, sorted and address-family-aware as before.
+- **Rewrites**: DNS Rewrites / Automatic Hosts compact rule rows and
+  multi-target add row.
+- **History**: DNS lookup history filters, export and records.
+
+The active tab lives in `dns_ui.active_tab`, survives snapshot refreshes and
+resets with backend state. Switching tabs preserves all unsaved per-group
+drafts and editor inputs (basic config, domain rules/address family, rewrite
+rules/target inputs, history filters). Header Save/Reload/Discard/Test DNS/
+View cache/Clear DNS cache stay visible across tabs and dialogs remain shared
+modals. Save/Reload/Discard operate on the whole shared settings draft with the
+same dirty-field and confirmation flow as Settings; validation covers every
+group, and saving with an error in a hidden tab switches to that tab and shows
+the error toast instead of failing silently.
 
 ## Validation and tests
 
 - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets
   --offline -- -D warnings`, and `cargo test -p linkpilot-ui --offline
-  --bin linkpilot-ui` pass (154 UI tests at the last full UI run).
+  --bin linkpilot-ui` pass (157 UI tests at the last full UI run).
 - Go targeted tests cover DNS rewrite validation/normalization, exact/wildcard
   matching and priority, multi-target family filtering, NODATA, uncached
   history attribution, legacy Hosts merge/migration, per-rule address-family
@@ -154,8 +167,10 @@ Settings.
   max-rule limit, dirty-field/copy behavior (including address family and
   rewrites), DNS rewrite validation/projection/legacy migration, multi-target
   parsing and duplicate detection, rewrite mode/target/NODATA formatting,
-  DNS page vs Settings control placement, records/testResolve attribution and
-  blocked/NODATA display in both languages, cache result copy, cache
+  DNS page vs Settings control placement, DNS line tabs/default tab, per-tab
+  content exclusion, cross-tab draft preservation and save-validation tab
+  routing, active-tab snapshot persistence, records/testResolve attribution
+  and blocked/NODATA display in both languages, cache result copy, cache
   snapshot/delete state, history filters/export, and DNS cache result/error/
   reset state handling.
 

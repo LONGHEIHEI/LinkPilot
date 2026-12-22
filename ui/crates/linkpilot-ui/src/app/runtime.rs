@@ -79,6 +79,7 @@ impl UiApp {
             connections_ui: ConnectionsUi::default(),
             dns_records_ui: DnsRecordsUi::default(),
             dns_test_ui: DnsTestUi::default(),
+            dns_ui: DnsUi::default(),
             blocked: None,
             blocked_err: None,
             blocked_filter: String::new(),
@@ -206,6 +207,7 @@ impl UiApp {
         self.connections_ui = ConnectionsUi::default();
         self.dns_records_ui = DnsRecordsUi::default();
         self.dns_test_ui = DnsTestUi::default();
+        self.dns_ui = DnsUi::default();
         self.blocked = None;
         self.blocked_err = None;
         self.routing_ui = RoutingUi::default();

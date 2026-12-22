@@ -704,7 +704,7 @@ fn dns_controls_live_on_dns_page_not_settings() {
     let src = crate::test_sources::pages_prefs_source();
     let settings_start = src.find("pub(crate) fn page_settings").unwrap();
     let dns_section = src.find("// DNS page").unwrap();
-    let dns_start = src.find("pub(crate) fn page_dns").unwrap();
+    let dns_start = src.find("pub(crate) fn dns_save").unwrap();
     let appearance_start = src.find("pub(crate) fn page_appearance").unwrap();
     let settings = &src[settings_start..dns_section];
     let dns = &src[dns_start..appearance_start];
@@ -1345,6 +1345,274 @@ fn dns_page_shows_takeover_summary_and_test_resolution() {
         .and_then(|rest| rest.split("Page::Diagnostics =>").next())
         .expect("Page::Dns load arm");
     assert!(dns_page.contains("self.start_load(LoadKind::Engine);"));
+}
+
+#[test]
+fn dns_page_uses_line_tabs_and_keeps_each_group_in_its_tab() {
+    let src = crate::test_sources::pages_prefs_source();
+    let tab_helpers_start = src.find("const DNS_TABS").unwrap();
+    let tab_helpers_end = src.find("pub(super) fn dns_tab_for_save_error").unwrap();
+    let tab_helpers = &src[tab_helpers_start..tab_helpers_end];
+    for marker in [
+        "DnsTab::General",
+        "DnsTab::DomainRules",
+        "DnsTab::Rewrites",
+        "DnsTab::History",
+        "tr(lang, \"概览\", \"General\")",
+        "tr(lang, \"域名规则\", \"Domain rules\")",
+        "tr(lang, \"DNS 重写\", \"Rewrites\")",
+        "tr(lang, \"解析记录\", \"History\")",
+    ] {
+        assert!(
+            tab_helpers.contains(marker),
+            "DNS tab helpers missing {marker}"
+        );
+    }
+
+    let dns_start = src.find("pub(crate) fn page_dns").unwrap();
+    let dns_end = src.find("pub(crate) fn page_appearance").unwrap();
+    let page = &src[dns_start..dns_end];
+
+    let tabs = page
+        .find("ui.tabs(&mut active_tab, &dns_tabs).line().changed()")
+        .expect("DNS page should use the shared line tabs widget");
+    let guard = page
+        .find("let Some(snapshot) = self.settings.clone()")
+        .expect("DNS snapshot guard");
+    let header = &page[..guard];
+    assert!(header.contains("button_group(ui, |ui| {"));
+    for marker in [
+        "Save settings",
+        "Reload",
+        "Test DNS",
+        "View cache",
+        "Clear DNS cache",
+        "DnsAction::OpenDnsTest",
+        "DnsAction::OpenDnsCache",
+        "DnsAction::ClearDnsCache",
+    ] {
+        assert!(
+            header.contains(marker),
+            "DNS header actions should stay visible across tabs: {marker}"
+        );
+    }
+    assert!(
+        page.find("button_group(ui, |ui| {").unwrap() < tabs && tabs < guard,
+        "DNS tabs should render below the page header and header actions"
+    );
+    assert_eq!(
+        page.matches("ui.tabs(").count(),
+        1,
+        "DNS page should keep a single line tab bar"
+    );
+    assert!(
+        page.contains("self.dns_ui.active_tab = active_tab;"),
+        "DNS tab clicks should persist active_tab in UI state"
+    );
+    let match_start = page
+        .find("match self.dns_ui.active_tab {")
+        .expect("DNS page should render only the active tab");
+    let body = &page[match_start..];
+    let general_start = body.find("DnsTab::General => {").unwrap();
+    let domain_start = body.find("DnsTab::DomainRules => {").unwrap();
+    let rewrites_start = body.find("DnsTab::Rewrites => {").unwrap();
+    let history_start = body.find("DnsTab::History => {").unwrap();
+    assert!(general_start < domain_start && domain_start < rewrites_start);
+    assert!(rewrites_start < history_start);
+
+    let general = &body[general_start..domain_start];
+    for marker in [
+        "DNS takeover overview",
+        "Proxy DNS mode",
+        "Resolution policy",
+        "DNS egress mode",
+        "ui.grid_cols(2).w_fill().gap(10)",
+        "draft.dns_server = dns_server;",
+        "self.dns_servers_text = dns_servers_text;",
+        "self.dns_adapter_id_text = dns_adapter_id_text;",
+    ] {
+        assert!(general.contains(marker), "General tab missing {marker}");
+    }
+    for hidden in [
+        "Domain-specific DNS",
+        "DNS rewrites / automatic Hosts",
+        "DNS resolution history",
+    ] {
+        assert!(
+            !general.contains(hidden),
+            "General tab should not render {hidden}"
+        );
+    }
+
+    let domain = &body[domain_start..rewrites_start];
+    for marker in [
+        "Domain-specific DNS",
+        "normalize_dns_domain_rules",
+        "build_dns_domain_rule",
+        "draft.dns_domain_rules = domain_rules;",
+        "self.dns_domain_rule_address_family = domain_rule_family;",
+    ] {
+        assert!(domain.contains(marker), "Domain rules tab missing {marker}");
+    }
+    for hidden in [
+        "DNS takeover overview",
+        "DNS rewrites / automatic Hosts",
+        "DNS resolution history",
+    ] {
+        assert!(
+            !domain.contains(hidden),
+            "Domain rules tab should not render {hidden}"
+        );
+    }
+
+    let rewrites = &body[rewrites_start..history_start];
+    for marker in [
+        "DNS rewrites / automatic Hosts",
+        "RewriteEdit::Toggle",
+        "draft.dns_rewrites = rules;",
+        "draft.dns_hosts = project_dns_hosts_from_rewrites(&draft.dns_rewrites);",
+        "self.dns_rewrite_rule_target_inputs = rule_target_inputs;",
+    ] {
+        assert!(rewrites.contains(marker), "Rewrites tab missing {marker}");
+    }
+    for hidden in [
+        "DNS takeover overview",
+        "Domain-specific DNS",
+        "DNS resolution history",
+    ] {
+        assert!(
+            !rewrites.contains(hidden),
+            "Rewrites tab should not render {hidden}"
+        );
+    }
+    assert!(rewrites.contains("DNS 重写 / 自动 Hosts"));
+
+    let history = &body[history_start..];
+    for marker in [
+        "DNS resolution history",
+        "filter_dns_records",
+        "OpenDnsExport",
+        "self.dns_history_query = history_query;",
+        "self.dns_history_type = history_type;",
+        "self.dns_history_outcome = history_outcome;",
+    ] {
+        assert!(history.contains(marker), "History tab missing {marker}");
+    }
+    for hidden in [
+        "DNS takeover overview",
+        "Domain-specific DNS",
+        "DNS rewrites / automatic Hosts",
+        "RewriteEdit::Toggle",
+    ] {
+        assert!(
+            !history.contains(hidden),
+            "History tab should not render {hidden}"
+        );
+    }
+}
+
+#[test]
+fn dns_tabs_default_and_save_errors_switch_to_owning_tab() {
+    assert_eq!(crate::DnsTab::default(), crate::DnsTab::General);
+    assert_eq!(crate::DnsUi::default().active_tab, crate::DnsTab::General);
+
+    let mut app = crate::UiApp::new(None, None);
+    assert_eq!(app.dns_ui.active_tab, crate::DnsTab::General);
+    app.settings_draft = Some(valid_settings());
+    app.socks_port_text = "10800".into();
+    app.http_port_text = "10801".into();
+
+    app.dns_ui.active_tab = crate::DnsTab::History;
+    app.dns_domain_rule_err = Some("example.com: invalid rule".into());
+    app.dns_save();
+    assert_eq!(app.dns_ui.active_tab, crate::DnsTab::DomainRules);
+    assert!(app
+        .toasts
+        .last()
+        .is_some_and(|(text, _)| text.contains("invalid rule")));
+
+    app.toasts.clear();
+    app.dns_domain_rule_err = None;
+    app.dns_ui.active_tab = crate::DnsTab::General;
+    app.dns_rewrite_err = Some("bad.example: invalid rewrite".into());
+    app.dns_save();
+    assert_eq!(app.dns_ui.active_tab, crate::DnsTab::Rewrites);
+    assert!(app
+        .toasts
+        .last()
+        .is_some_and(|(text, _)| text.contains("invalid rewrite")));
+
+    app.toasts.clear();
+    app.dns_rewrite_err = None;
+    let mut draft = valid_settings();
+    draft.dns_domain_rules = vec![DnsDomainRule {
+        domain: "bad domain".into(),
+        server: String::new(),
+        address_family: "auto".into(),
+    }];
+    app.settings_draft = Some(draft);
+    app.dns_ui.active_tab = crate::DnsTab::General;
+    app.dns_save();
+    assert_eq!(app.dns_ui.active_tab, crate::DnsTab::DomainRules);
+    assert!(app
+        .toasts
+        .last()
+        .is_some_and(|(text, _)| text.contains("DNS domain rule")));
+
+    app.toasts.clear();
+    let mut draft = valid_settings();
+    draft.dns_rewrites = vec![DnsRewriteRule {
+        pattern: "bad pattern".into(),
+        targets: vec!["203.0.113.7".into()],
+        enabled: true,
+    }];
+    app.settings_draft = Some(draft);
+    app.dns_ui.active_tab = crate::DnsTab::DomainRules;
+    app.dns_save();
+    assert_eq!(app.dns_ui.active_tab, crate::DnsTab::Rewrites);
+    assert!(app
+        .toasts
+        .last()
+        .is_some_and(|(text, _)| text.contains("rewrite")));
+
+    app.toasts.clear();
+    let mut draft = valid_settings();
+    draft.dns_server = "not-an-ip".into();
+    app.settings_draft = Some(draft);
+    app.dns_servers_text.clear();
+    app.dns_ui.active_tab = crate::DnsTab::History;
+    app.dns_save();
+    assert_eq!(app.dns_ui.active_tab, crate::DnsTab::General);
+    assert!(app
+        .toasts
+        .last()
+        .is_some_and(|(text, _)| text.contains("DNS server")));
+}
+
+#[test]
+fn dns_active_tab_survives_snapshot_refresh_and_resets_on_backend_reset() {
+    let mut app = crate::UiApp::new(None, None);
+    assert_eq!(app.dns_ui.active_tab, crate::DnsTab::General);
+    app.dns_ui.active_tab = crate::DnsTab::History;
+    app.apply_settings_snapshot(linkpilot_ipc::SettingsSnapshot {
+        config_path: String::new(),
+        settings: valid_settings(),
+        startup_error: None,
+        startup_error_path: None,
+    });
+    assert_eq!(app.dns_ui.active_tab, crate::DnsTab::History);
+    app.dns_ui.active_tab = crate::DnsTab::Rewrites;
+    app.apply_settings_snapshot(linkpilot_ipc::SettingsSnapshot {
+        config_path: String::new(),
+        settings: valid_settings(),
+        startup_error: None,
+        startup_error_path: None,
+    });
+    assert_eq!(app.dns_ui.active_tab, crate::DnsTab::Rewrites);
+    app.sync_texts_from_draft();
+    assert_eq!(app.dns_ui.active_tab, crate::DnsTab::Rewrites);
+    app.reset_backend_state();
+    assert_eq!(app.dns_ui.active_tab, crate::DnsTab::General);
 }
 
 #[test]
