@@ -261,10 +261,8 @@ impl UiApp {
                                 .icon(page.icon());
                         }
                         ui.sidebar_label(tr(lang, "应用", "Application"));
-                        for page in [Page::Settings, Page::Appearance, Page::About] {
-                            ui.sidebar_item(&mut target, page, page.label(lang))
-                                .icon(page.icon());
-                        }
+                        ui.sidebar_item(&mut target, Page::Settings, Page::Settings.label(lang))
+                            .icon(Page::Settings.icon());
                     }
                     ui.spacer();
                     ui.separator();

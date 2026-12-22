@@ -2,11 +2,20 @@
 
 use super::*;
 
+/// Resolves the startup page and, for legacy `appearance` / `about` aliases,
+/// the matching tab inside the merged Settings page.
+pub(crate) fn initial_page_and_tab(raw: Option<&str>) -> (Page, SettingsTab) {
+    let page = raw.and_then(Page::parse).unwrap_or(Page::Overview);
+    let tab = raw
+        .and_then(SettingsTab::from_page_alias)
+        .unwrap_or_default();
+    (page, tab)
+}
+
 impl UiApp {
     pub(crate) fn new(instance: Option<SingleInstance>, instance_error: Option<String>) -> Self {
-        let page = linkpilot_ipc::env_var_string("UI_PAGE")
-            .and_then(|value| Page::parse(&value))
-            .unwrap_or(Page::Overview);
+        let page_env = linkpilot_ipc::env_var_string("UI_PAGE");
+        let (page, settings_tab) = initial_page_and_tab(page_env.as_deref());
         let dark = linkpilot_ipc::env_var_string("UI_DARK")
             .map(|value| parse_dark_env(&value))
             .unwrap_or(false);
@@ -80,6 +89,9 @@ impl UiApp {
             dns_records_ui: DnsRecordsUi::default(),
             dns_test_ui: DnsTestUi::default(),
             dns_ui: DnsUi::default(),
+            settings_ui: SettingsUi {
+                active_tab: settings_tab,
+            },
             blocked: None,
             blocked_err: None,
             blocked_filter: String::new(),
@@ -208,6 +220,7 @@ impl UiApp {
         self.dns_records_ui = DnsRecordsUi::default();
         self.dns_test_ui = DnsTestUi::default();
         self.dns_ui = DnsUi::default();
+        self.settings_ui = SettingsUi::default();
         self.blocked = None;
         self.blocked_err = None;
         self.routing_ui = RoutingUi::default();
@@ -391,11 +404,35 @@ impl UiApp {
             Page::Settings => {
                 self.start_load(LoadKind::Settings);
                 self.start_load(LoadKind::Autostart);
+                self.load_settings_tab(self.settings_ui.active_tab);
             }
-            Page::Appearance => self.start_load(LoadKind::Appearance),
-            Page::About => {
-                self.start_load(LoadKind::About);
-                self.start_load(LoadKind::Updater);
+        }
+    }
+
+    /// Lazily loads the snapshot owned by a Settings tab. General shares the
+    /// Settings/Autostart loads triggered on page entry; Appearance and About
+    /// only fetch their data once their tab is first shown.
+    pub(crate) fn load_settings_tab(&mut self, tab: SettingsTab) {
+        match tab {
+            SettingsTab::General => {}
+            SettingsTab::Appearance => {
+                let appearance_loaded = self.appearance.is_some()
+                    || self
+                        .appearance_base
+                        .as_object()
+                        .map(|map| !map.is_empty())
+                        .unwrap_or(false);
+                if !appearance_loaded {
+                    self.start_load(LoadKind::Appearance);
+                }
+            }
+            SettingsTab::About => {
+                if self.about.is_none() {
+                    self.start_load(LoadKind::About);
+                }
+                if self.update_progress.is_none() && self.update_err.is_none() {
+                    self.start_load(LoadKind::Updater);
+                }
             }
         }
     }

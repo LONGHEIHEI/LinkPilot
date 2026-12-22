@@ -588,6 +588,31 @@ pub(crate) struct DnsUi {
     pub active_tab: DnsTab,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SettingsTab {
+    #[default]
+    General,
+    Appearance,
+    About,
+}
+
+impl SettingsTab {
+    /// Maps legacy `appearance` / `about` / `update` page aliases to the tab
+    /// that hosts them inside the merged Settings page.
+    pub(crate) fn from_page_alias(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "appearance" => Some(SettingsTab::Appearance),
+            "about" | "updates" | "update" => Some(SettingsTab::About),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct SettingsUi {
+    pub active_tab: SettingsTab,
+}
+
 static NEXT_UI_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn new_ui_id() -> String {

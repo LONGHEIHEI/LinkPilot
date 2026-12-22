@@ -9,9 +9,10 @@ use crate::design::*;
 use crate::pages::{alert_error, field_label, loading_row};
 use crate::util::*;
 use crate::{normalize_list, SETTINGS_FIELDS};
-use crate::{LoadKind, OpTag, UiApp};
+use crate::{LoadKind, OpTag, SettingsTab, UiApp};
 
-use super::appearance::actions_changed_marker;
+use super::about::AboutAction;
+use super::appearance::{actions_changed_marker, AppearanceAction};
 use super::validation::{
     select_options, ALLOWED_TUN_STACKS, LANGUAGE_OPTIONS, TUN_STACK_OPTIONS, UPDATE_CHANNEL_OPTIONS,
 };
@@ -19,6 +20,20 @@ use super::validation::{
 // ---------------------------------------------------------------------------
 // Settings page
 // ---------------------------------------------------------------------------
+
+const SETTINGS_TABS: [SettingsTab; 3] = [
+    SettingsTab::General,
+    SettingsTab::Appearance,
+    SettingsTab::About,
+];
+
+pub(super) fn settings_tab_label(lang: Lang, tab: SettingsTab) -> &'static str {
+    match tab {
+        SettingsTab::General => tr(lang, "常规", "General"),
+        SettingsTab::Appearance => tr(lang, "主题", "Appearance"),
+        SettingsTab::About => tr(lang, "关于与更新", "About & Updates"),
+    }
+}
 
 enum SettingsAction {
     Save,
@@ -49,49 +64,136 @@ impl UiApp {
     pub(crate) fn page_settings(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
         let page = self.page;
+        let active_tab = self.settings_ui.active_tab;
         let header_dirty = self
             .settings
             .as_ref()
             .map(|snapshot| self.settings_texts_dirty(snapshot))
             .unwrap_or(false);
-        let mut header_actions: Vec<SettingsAction> = Vec::new();
+        let appearance_loading = self.appearance.is_none()
+            && self
+                .appearance_base
+                .as_object()
+                .map(|map| map.is_empty())
+                .unwrap_or(true);
+        let appearance_dirty = self.appearance_dirty || self.appearance_editor_dirty;
+        let downloading = self
+            .update_progress
+            .as_ref()
+            .map(|progress| progress.state == "downloading")
+            .unwrap_or(false);
+        let mut general_actions: Vec<SettingsAction> = Vec::new();
+        let mut appearance_actions: Vec<AppearanceAction> = Vec::new();
+        let mut about_actions: Vec<AboutAction> = Vec::new();
         page_header_with(ui, lang, page, |ui| {
-            button_group(ui, |ui| {
-                if ui
-                    .button(tr(lang, "保存设置", "Save settings"))
-                    .primary()
-                    .icon(IconName::Save)
-                    .clicked()
-                {
-                    header_actions.push(SettingsAction::Save);
-                }
-                if ui
-                    .button(tr(lang, "重新加载", "Reload"))
-                    .ghost()
-                    .icon(IconName::Refresh)
-                    .clicked()
-                {
-                    header_actions.push(SettingsAction::Reload);
-                }
-                let discard_clicked = if header_dirty {
-                    ui.button(tr(lang, "放弃更改", "Discard changes"))
-                        .ghost()
-                        .icon(IconName::RotateCcw)
+            button_group(ui, |ui| match active_tab {
+                SettingsTab::General => {
+                    if ui
+                        .button(tr(lang, "保存设置", "Save settings"))
+                        .primary()
+                        .icon(IconName::Save)
                         .clicked()
-                } else {
-                    ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                    {
+                        general_actions.push(SettingsAction::Save);
+                    }
+                    if ui
+                        .button(tr(lang, "重新加载", "Reload"))
+                        .ghost()
+                        .icon(IconName::Refresh)
+                        .clicked()
+                    {
+                        general_actions.push(SettingsAction::Reload);
+                    }
+                    let discard_clicked = if header_dirty {
                         ui.button(tr(lang, "放弃更改", "Discard changes"))
                             .ghost()
                             .icon(IconName::RotateCcw)
-                            .disabled(true)
                             .clicked()
-                    })
-                };
-                if discard_clicked {
-                    ui.open_dialog("confirm-settings-discard");
+                    } else {
+                        ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                            ui.button(tr(lang, "放弃更改", "Discard changes"))
+                                .ghost()
+                                .icon(IconName::RotateCcw)
+                                .disabled(true)
+                                .clicked()
+                        })
+                    };
+                    if discard_clicked {
+                        ui.open_dialog("confirm-settings-discard");
+                    }
+                }
+                SettingsTab::Appearance => {
+                    if appearance_loading {
+                        if ui
+                            .button(tr(lang, "重新读取", "Retry"))
+                            .ghost()
+                            .icon(IconName::Refresh)
+                            .clicked()
+                        {
+                            appearance_actions.push(AppearanceAction::Reload);
+                        }
+                    } else {
+                        if ui
+                            .button(tr(lang, "保存外观", "Save appearance"))
+                            .primary()
+                            .icon(IconName::Save)
+                            .clicked()
+                        {
+                            appearance_actions.push(AppearanceAction::Save);
+                        }
+                        if ui
+                            .button(tr(lang, "重新读取", "Reload"))
+                            .ghost()
+                            .icon(IconName::Refresh)
+                            .clicked()
+                        {
+                            if appearance_dirty {
+                                ui.open_dialog("confirm-appearance-reload");
+                            } else {
+                                appearance_actions.push(AppearanceAction::Reload);
+                            }
+                        }
+                    }
+                }
+                SettingsTab::About => {
+                    let check_clicked = if downloading {
+                        ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                            ui.button(tr(lang, "检查更新", "Check for updates"))
+                                .primary()
+                                .icon(IconName::Refresh)
+                                .disabled(true)
+                                .clicked()
+                        })
+                    } else {
+                        ui.button(tr(lang, "检查更新", "Check for updates"))
+                            .primary()
+                            .icon(IconName::Refresh)
+                            .clicked()
+                    };
+                    if check_clicked {
+                        about_actions.push(AboutAction::Check);
+                    }
                 }
             });
         });
+        let mut active_tab = self.settings_ui.active_tab;
+        let settings_tabs: Vec<(SettingsTab, String)> = SETTINGS_TABS
+            .iter()
+            .map(|tab| (*tab, settings_tab_label(lang, *tab).to_string()))
+            .collect();
+        if ui.tabs(&mut active_tab, &settings_tabs).line().changed() {
+            self.settings_ui.active_tab = active_tab;
+            self.load_settings_tab(active_tab);
+        }
+        match self.settings_ui.active_tab {
+            SettingsTab::General => self.settings_general_tab(ui, general_actions),
+            SettingsTab::Appearance => self.page_appearance(ui, appearance_actions),
+            SettingsTab::About => self.page_about(ui, about_actions),
+        }
+    }
+
+    fn settings_general_tab(&mut self, ui: &mut Ui<'_>, header_actions: Vec<SettingsAction>) {
+        let lang = self.lang;
         let Some(snapshot) = self.settings.clone() else {
             if let Some(error) = self.settings_err.clone() {
                 alert_error(ui, lang, "设置读取失败", "Settings failed to load", &error);

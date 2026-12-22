@@ -417,11 +417,13 @@ fn sidebar_restores_grouped_page_navigation() {
         "Page::Mtu,",
         "Page::Mcp,",
         "Page::Settings,",
-        "Page::Appearance,",
-        "Page::About",
     ] {
         assert!(sidebar.contains(page), "sidebar lost {page}");
     }
+    assert!(
+        !main.contains("Page::Appearance") && !main.contains("Page::About"),
+        "merged pages should no longer exist as standalone Page variants"
+    );
     let workspace = sidebar
         .find("ui.sidebar_label(tr(lang, \"工作台\", \"Workspace\"))")
         .expect("Workspace group label restored");
@@ -474,12 +476,68 @@ fn sidebar_restores_grouped_page_navigation() {
         .split("ui.spacer()")
         .next()
         .expect("sidebar footer follows application group");
-    for page in ["Page::Settings,", "Page::Appearance,", "Page::About"] {
-        assert!(
-            application_pages.contains(page),
-            "application group lost {page}"
+    assert!(
+        application_pages.contains("Page::Settings,"),
+        "application group lost Page::Settings"
+    );
+    assert!(
+        !application_pages.contains("Page::Appearance")
+            && !application_pages.contains("Page::About"),
+        "application group should only keep Settings"
+    );
+    assert_eq!(
+        application_pages.matches("sidebar_item(").count(),
+        1,
+        "application group should render a single Settings entry"
+    );
+}
+
+#[test]
+fn settings_tab_defaults_aliases_and_resets_with_backend() {
+    assert_eq!(SettingsTab::default(), SettingsTab::General);
+    assert_eq!(SettingsUi::default().active_tab, SettingsTab::General);
+    assert_eq!(SettingsTab::from_page_alias("settings"), None);
+    assert_eq!(
+        SettingsTab::from_page_alias(" Appearance "),
+        Some(SettingsTab::Appearance)
+    );
+    for alias in ["about", "updates", "UPDATE"] {
+        assert_eq!(
+            SettingsTab::from_page_alias(alias),
+            Some(SettingsTab::About)
         );
     }
+    assert_eq!(
+        initial_page_and_tab(None),
+        (Page::Overview, SettingsTab::General)
+    );
+    assert_eq!(
+        initial_page_and_tab(Some("settings")),
+        (Page::Settings, SettingsTab::General)
+    );
+    assert_eq!(
+        initial_page_and_tab(Some("appearance")),
+        (Page::Settings, SettingsTab::Appearance)
+    );
+    for alias in ["about", "updates", "update"] {
+        assert_eq!(
+            initial_page_and_tab(Some(alias)),
+            (Page::Settings, SettingsTab::About)
+        );
+    }
+
+    let mut app = UiApp::new(None, None);
+    assert_eq!(app.settings_ui.active_tab, SettingsTab::General);
+    app.settings_ui.active_tab = SettingsTab::About;
+    app.apply_settings_snapshot(linkpilot_ipc::SettingsSnapshot {
+        config_path: String::new(),
+        settings: AppSettings::default(),
+        startup_error: None,
+        startup_error_path: None,
+    });
+    assert_eq!(app.settings_ui.active_tab, SettingsTab::About);
+    app.reset_backend_state();
+    assert_eq!(app.settings_ui.active_tab, SettingsTab::General);
 }
 
 #[test]
@@ -928,6 +986,7 @@ fn startup_loads_defer_page_specific_snapshots() {
     assert!(STARTUP_LOADS.contains(&LoadKind::Appearance));
     for deferred in [
         LoadKind::Autostart,
+        LoadKind::About,
         LoadKind::Connections,
         LoadKind::TrafficStats,
         LoadKind::DnsRecords,
@@ -939,6 +998,55 @@ fn startup_loads_defer_page_specific_snapshots() {
         LoadKind::Updater,
     ] {
         assert!(!STARTUP_LOADS.contains(&deferred));
+    }
+    let runtime = normalize_source_newlines(&crate::test_sources::main_source());
+    let load_settings = runtime
+        .split("Page::Settings => {")
+        .nth(1)
+        .expect("Page::Settings load arm")
+        .split("pub(crate) fn load_settings_tab")
+        .next()
+        .expect("Page::Settings arm ends");
+    for marker in [
+        "self.start_load(LoadKind::Settings);",
+        "self.start_load(LoadKind::Autostart);",
+        "self.load_settings_tab(self.settings_ui.active_tab);",
+    ] {
+        assert!(
+            load_settings.contains(marker),
+            "Settings page entry missing lazy load: {marker}"
+        );
+    }
+    let load_tab = runtime
+        .split("pub(crate) fn load_settings_tab")
+        .nth(1)
+        .expect("load_settings_tab exists")
+        .split("\n    }\n\n    pub(crate) fn overview_poll_active")
+        .next()
+        .expect("load_settings_tab ends");
+    let appearance_arm = load_tab
+        .split("SettingsTab::Appearance => {")
+        .nth(1)
+        .expect("Appearance tab arm")
+        .split("SettingsTab::About => {")
+        .next()
+        .expect("Appearance arm ends");
+    assert!(appearance_arm.contains("self.start_load(LoadKind::Appearance);"));
+    let about_arm = load_tab
+        .split("SettingsTab::About => {")
+        .nth(1)
+        .expect("About tab arm");
+    for marker in [
+        "self.start_load(LoadKind::About);",
+        "self.start_load(LoadKind::Updater);",
+    ] {
+        assert!(about_arm.contains(marker), "About tab missing {marker}");
+    }
+    for forbidden in ["LoadKind::About", "LoadKind::Updater"] {
+        assert!(
+            !load_settings.contains(forbidden),
+            "enter Settings should defer {forbidden} until its tab opens"
+        );
     }
 }
 

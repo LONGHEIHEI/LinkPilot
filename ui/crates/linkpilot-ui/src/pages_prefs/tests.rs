@@ -1762,7 +1762,121 @@ fn settings_layout_groups_switches_without_migration_ui() {
     );
 
     // Header actions stay in one compact button group.
-    assert!(settings.contains("button_group(ui, |ui| {"));
+    assert!(settings.contains("button_group(ui, |ui|"));
+}
+
+#[test]
+fn settings_page_merges_appearance_and_about_into_line_tabs() {
+    let src = crate::test_sources::pages_prefs_source();
+    let settings_start = src.find("const SETTINGS_TABS").unwrap();
+    let dns_section = src.find("// DNS page").unwrap();
+    let settings = &src[settings_start..dns_section];
+    for marker in [
+        "const SETTINGS_TABS: [SettingsTab; 3]",
+        "SettingsTab::General",
+        "SettingsTab::Appearance",
+        "SettingsTab::About",
+        "tr(lang, \"常规\", \"General\")",
+        "tr(lang, \"主题\", \"Appearance\")",
+        "tr(lang, \"关于与更新\", \"About & Updates\")",
+        "ui.tabs(&mut active_tab, &settings_tabs).line().changed()",
+        "self.settings_ui.active_tab = active_tab;",
+        "self.load_settings_tab(active_tab);",
+        "match self.settings_ui.active_tab {",
+        "SettingsTab::General => self.settings_general_tab(ui, general_actions),",
+        "SettingsTab::Appearance => self.page_appearance(ui, appearance_actions),",
+        "SettingsTab::About => self.page_about(ui, about_actions),",
+    ] {
+        assert!(
+            settings.contains(marker),
+            "merged Settings page missing {marker}"
+        );
+    }
+    let header = settings
+        .find("page_header_with(ui, lang, page, |ui| {")
+        .expect("Settings page header");
+    let tabs = settings
+        .find("ui.tabs(&mut active_tab, &settings_tabs).line().changed()")
+        .expect("Settings line tabs");
+    let dispatch = settings
+        .find("match self.settings_ui.active_tab {")
+        .expect("Settings tab dispatch");
+    assert!(
+        header < tabs && tabs < dispatch,
+        "tabs should render below the single page header and above tab content"
+    );
+    assert_eq!(
+        settings.matches("ui.tabs(").count(),
+        1,
+        "Settings page should keep a single line tab bar"
+    );
+
+    let header_end = settings
+        .find("let mut active_tab = self.settings_ui.active_tab;")
+        .expect("header ends before tab state");
+    let header = &settings[header..header_end];
+    assert_eq!(
+        header.matches("button_group(ui, |ui|").count(),
+        1,
+        "tab header actions should stay in one compact button group"
+    );
+    assert!(
+        header.contains("match active_tab {"),
+        "header actions should follow the active Settings tab"
+    );
+    for marker in [
+        "SettingsAction::Save",
+        "SettingsAction::Reload",
+        "confirm-settings-discard",
+        "AppearanceAction::Save",
+        "AppearanceAction::Reload",
+        "confirm-appearance-reload",
+        "保存外观",
+        "Save appearance",
+        "AboutAction::Check",
+        "检查更新",
+        "Check for updates",
+    ] {
+        assert!(
+            header.contains(marker),
+            "Settings tab-aware header missing {marker}"
+        );
+    }
+
+    let appearance_start = src.find("pub(crate) fn page_appearance").unwrap();
+    let about_start = src.find("pub(crate) fn page_about").unwrap();
+    let appearance = &src[appearance_start..about_start];
+    let about = &src[about_start..];
+    assert!(
+        !appearance.contains("page_header_with("),
+        "Appearance tab must not render a second page header"
+    );
+    assert!(
+        !about.contains("page_header_with("),
+        "About tab must not render a second page header"
+    );
+    for marker in [
+        "appearance_preview_card(ui, lang, &draft_visual, preview_dark);",
+        "AppearanceAction::ImportWallpaper",
+        "AppearanceAction::Reload",
+        "AppearanceAction::Save",
+        "begin_appearance_save",
+        "confirm-appearance-reload",
+    ] {
+        assert!(appearance.contains(marker), "Appearance tab lost {marker}");
+    }
+    for marker in [
+        "AboutAction::Check",
+        "AboutAction::Download",
+        "AboutAction::OpenUrl",
+        "AboutAction::LaunchInstaller",
+        "OpTag::UpdaterCheck",
+        "OpTag::UpdaterDownload",
+        "OpTag::UpdaterLaunchInstaller",
+        "confirm-updater-install",
+    ] {
+        assert!(about.contains(marker), "About tab lost {marker}");
+    }
 }
 
 #[test]
@@ -1814,7 +1928,11 @@ fn prefs_pages_keep_main_titles_without_descriptive_copy() {
             "pages_prefs.rs still renders {removed}"
         );
     }
-    assert_eq!(production.matches("page_header_with(").count(), 5);
+    assert_eq!(
+        production.matches("page_header_with(").count(),
+        2,
+        "only Settings and DNS render page headers; merged tabs reuse the Settings header"
+    );
     assert!(!production.contains("page_header_with_copy"));
     for marker in [
         "page_header_with(ui, lang, page, |ui| {",

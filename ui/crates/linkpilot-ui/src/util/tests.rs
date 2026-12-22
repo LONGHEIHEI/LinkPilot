@@ -19,12 +19,19 @@ fn env_parsers_cover_aliases() {
 
 #[test]
 fn page_keys_round_trip() {
-    assert_eq!(Page::ALL.len(), 13);
+    assert_eq!(Page::ALL.len(), 11);
     for page in Page::ALL {
         assert_eq!(Page::parse(page.key()), Some(page));
         assert!(!page.label(Lang::Zh).is_empty());
         assert!(!page.label(Lang::En).is_empty());
     }
+    for alias in ["appearance", "about", "updates", "update"] {
+        assert_eq!(Page::parse(alias), Some(Page::Settings));
+    }
+    assert_eq!(
+        Page::ALL.iter().filter(|p| **p == Page::Settings).count(),
+        1
+    );
     assert_eq!(Page::parse(" Home "), Some(Page::Overview));
     assert_eq!(Page::parse("mcp"), Some(Page::Mcp));
     assert_eq!(Page::parse("ai"), Some(Page::Mcp));

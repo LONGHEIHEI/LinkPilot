@@ -14,7 +14,7 @@ use crate::{OpTag, UiApp};
 // About & updates page
 // ---------------------------------------------------------------------------
 
-enum AboutAction {
+pub(crate) enum AboutAction {
     OpenUrl(String),
     OpenContainingDirectory(String),
     Check,
@@ -23,34 +23,9 @@ enum AboutAction {
 }
 
 impl UiApp {
-    pub(crate) fn page_about(&mut self, ui: &mut Ui<'_>) {
+    pub(crate) fn page_about(&mut self, ui: &mut Ui<'_>, header_actions: Vec<AboutAction>) {
         let lang = self.lang;
-        let page = self.page;
-        let mut actions: Vec<AboutAction> = Vec::new();
-        let downloading = self
-            .update_progress
-            .as_ref()
-            .map(|progress| progress.state == "downloading")
-            .unwrap_or(false);
-        page_header_with(ui, lang, page, |ui| {
-            let check_clicked = if downloading {
-                ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                    ui.button(tr(lang, "检查更新", "Check for updates"))
-                        .primary()
-                        .icon(IconName::Refresh)
-                        .disabled(true)
-                        .clicked()
-                })
-            } else {
-                ui.button(tr(lang, "检查更新", "Check for updates"))
-                    .primary()
-                    .icon(IconName::Refresh)
-                    .clicked()
-            };
-            if check_clicked {
-                actions.push(AboutAction::Check);
-            }
-        });
+        let mut actions: Vec<AboutAction> = header_actions;
         let about = self.about.clone();
         let about_err = self.about_err.clone();
         let update_result = self.update_result.clone();

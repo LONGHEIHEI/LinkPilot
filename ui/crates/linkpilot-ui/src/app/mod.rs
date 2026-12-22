@@ -52,6 +52,8 @@ use crate::util::*;
 
 pub(crate) use backend::*;
 pub(crate) use config::*;
+#[cfg(test)]
+pub(crate) use runtime::initial_page_and_tab;
 pub(crate) use state::*;
 pub(crate) use throttle::*;
 

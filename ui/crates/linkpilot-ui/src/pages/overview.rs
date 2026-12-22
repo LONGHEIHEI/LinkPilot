@@ -410,8 +410,6 @@ impl UiApp {
             Page::Mtu => self.page_mtu(ui),
             Page::Mcp => self.page_mcp(ui),
             Page::Settings => self.page_settings(ui),
-            Page::Appearance => self.page_appearance(ui),
-            Page::About => self.page_about(ui),
         }
     }
 

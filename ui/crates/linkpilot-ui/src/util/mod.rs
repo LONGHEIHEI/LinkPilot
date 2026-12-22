@@ -55,12 +55,10 @@ pub enum Page {
     Mtu,
     Mcp,
     Settings,
-    Appearance,
-    About,
 }
 
 impl Page {
-    pub const ALL: [Page; 13] = [
+    pub const ALL: [Page; 11] = [
         Page::Overview,
         Page::Connections,
         Page::Blocked,
@@ -72,8 +70,6 @@ impl Page {
         Page::Mtu,
         Page::Mcp,
         Page::Settings,
-        Page::Appearance,
-        Page::About,
     ];
 
     #[cfg(test)]
@@ -90,8 +86,6 @@ impl Page {
             Page::Mtu => "mtu",
             Page::Mcp => "mcp",
             Page::Settings => "settings",
-            Page::Appearance => "appearance",
-            Page::About => "about",
         }
     }
 
@@ -107,9 +101,9 @@ impl Page {
             "health" | "tun" | "wfp" => Some(Page::Health),
             "mtu" => Some(Page::Mtu),
             "mcp" | "ai" | "assistant" => Some(Page::Mcp),
-            "settings" => Some(Page::Settings),
-            "appearance" => Some(Page::Appearance),
-            "about" | "updates" | "update" => Some(Page::About),
+            // Appearance and About & Updates live as tabs inside Settings;
+            // the legacy aliases open Settings on the matching tab.
+            "settings" | "appearance" | "about" | "updates" | "update" => Some(Page::Settings),
             _ => None,
         }
     }
@@ -127,8 +121,6 @@ impl Page {
             Page::Mtu => IconName::Contrast,
             Page::Mcp => IconName::Server,
             Page::Settings => IconName::Settings,
-            Page::Appearance => IconName::Palette,
-            Page::About => IconName::Info,
         }
     }
 
@@ -145,8 +137,6 @@ impl Page {
             Page::Mtu => tr(lang, "MTU", "MTU"),
             Page::Mcp => tr(lang, "MCP 服务", "MCP server"),
             Page::Settings => tr(lang, "设置", "Settings"),
-            Page::Appearance => tr(lang, "外观", "Appearance"),
-            Page::About => tr(lang, "关于与更新", "About & Updates"),
         }
     }
 

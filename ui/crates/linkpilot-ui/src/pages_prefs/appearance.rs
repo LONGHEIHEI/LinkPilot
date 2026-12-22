@@ -28,16 +28,19 @@ use super::validation::select_options;
 // Appearance page
 // ---------------------------------------------------------------------------
 
-enum AppearanceAction {
+pub(crate) enum AppearanceAction {
     Reload,
     Save,
     ImportWallpaper { path: String, payload: String },
 }
 
 impl UiApp {
-    pub(crate) fn page_appearance(&mut self, ui: &mut Ui<'_>) {
+    pub(crate) fn page_appearance(
+        &mut self,
+        ui: &mut Ui<'_>,
+        header_actions: Vec<AppearanceAction>,
+    ) {
         let lang = self.lang;
-        let page = self.page;
         let loading = self.appearance.is_none()
             && self
                 .appearance_base
@@ -45,16 +48,11 @@ impl UiApp {
                 .map(|map| map.is_empty())
                 .unwrap_or(true);
         if loading {
-            page_header_with(ui, lang, page, |ui| {
-                if ui
-                    .button(tr(lang, "重新读取", "Retry"))
-                    .ghost()
-                    .icon(IconName::Refresh)
-                    .clicked()
-                {
+            for action in header_actions {
+                if matches!(action, AppearanceAction::Reload) {
                     self.start_load(LoadKind::Appearance);
                 }
-            });
+            }
             if let Some(error) = self.appearance_err.clone() {
                 alert_error(
                     ui,
@@ -130,70 +128,58 @@ impl UiApp {
             let _ = original_url;
         }
 
-        page_header_with(ui, lang, page, |ui| {
-            if ui
-                .button(tr(lang, "保存外观", "Save appearance"))
-                .primary()
-                .icon(IconName::Save)
-                .clicked()
-            {
-                let mut candidate = base.clone();
-                let mut candidate_editor = editor.clone();
-                let mut candidate_editor_dirty = editor_dirty;
-                let mut ok = true;
-                if editor_dirty {
-                    match validate_appearance_json(&editor) {
-                        Ok(parsed) => {
-                            candidate = parsed;
-                            candidate_editor = pretty_appearance_json(&candidate);
-                            candidate_editor_dirty = false;
-                        }
-                        Err(error) => {
-                            local_error = Some(error.clone());
-                            self.toast_error(error);
-                            ok = false;
-                        }
+        let mut request_save = false;
+        for action in header_actions {
+            match action {
+                AppearanceAction::Save => request_save = true,
+                other => actions.push(other),
+            }
+        }
+        if request_save {
+            let mut candidate = base.clone();
+            let mut candidate_editor = editor.clone();
+            let mut candidate_editor_dirty = editor_dirty;
+            let mut ok = true;
+            if editor_dirty {
+                match validate_appearance_json(&editor) {
+                    Ok(parsed) => {
+                        candidate = parsed;
+                        candidate_editor = pretty_appearance_json(&candidate);
+                        candidate_editor_dirty = false;
                     }
-                }
-                if ok {
-                    // Form fields are already applied into `base`; if the raw
-                    // editor was applied, validate the parsed object.
-                    match validate_appearance_base(&candidate, has_stored_background) {
-                        Ok(()) => {
-                            base = candidate;
-                            editor = candidate_editor;
-                            editor_dirty = candidate_editor_dirty;
-                            local_error = None;
-                            let (p, m, panel, a, custom, bg) = appearance_form_from_base(&base);
-                            preset = p;
-                            material = m;
-                            panel_material = panel;
-                            accent = a;
-                            custom_accent = custom;
-                            background = bg;
-                            dirty = true;
-                            actions.push(AppearanceAction::Save);
-                        }
-                        Err(error) => {
-                            local_error = Some(error.clone());
-                            self.toast_error(error);
-                        }
+                    Err(error) => {
+                        local_error = Some(error.clone());
+                        self.toast_error(error);
+                        ok = false;
                     }
                 }
             }
-            if ui
-                .button(tr(lang, "重新读取", "Reload"))
-                .ghost()
-                .icon(IconName::Refresh)
-                .clicked()
-            {
-                if dirty || editor_dirty {
-                    ui.open_dialog("confirm-appearance-reload");
-                } else {
-                    actions.push(AppearanceAction::Reload);
+            if ok {
+                // Form fields are already applied into `base`; if the raw
+                // editor was applied, validate the parsed object.
+                match validate_appearance_base(&candidate, has_stored_background) {
+                    Ok(()) => {
+                        base = candidate;
+                        editor = candidate_editor;
+                        editor_dirty = candidate_editor_dirty;
+                        local_error = None;
+                        let (p, m, panel, a, custom, bg) = appearance_form_from_base(&base);
+                        preset = p;
+                        material = m;
+                        panel_material = panel;
+                        accent = a;
+                        custom_accent = custom;
+                        background = bg;
+                        dirty = true;
+                        actions.push(AppearanceAction::Save);
+                    }
+                    Err(error) => {
+                        local_error = Some(error.clone());
+                        self.toast_error(error);
+                    }
                 }
             }
-        });
+        }
 
         if let Some(error) = self.appearance_err.clone() {
             alert_error(
