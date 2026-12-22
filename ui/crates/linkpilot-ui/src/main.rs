@@ -5443,6 +5443,7 @@ impl UiApp {
                             });
                         }
                     } else {
+                        ui.sidebar_label(tr(lang, "工作台", "Workspace"));
                         for page in [
                             Page::Overview,
                             Page::Connections,
@@ -5461,6 +5462,7 @@ impl UiApp {
                                 }
                             }
                         }
+                        ui.sidebar_label(tr(lang, "网络与工具", "Network & Tools"));
                         for page in [
                             Page::Dns,
                             Page::Diagnostics,
@@ -5471,6 +5473,7 @@ impl UiApp {
                             ui.sidebar_item(&mut target, page, page.nav_label(lang))
                                 .icon(page.icon());
                         }
+                        ui.sidebar_label(tr(lang, "应用", "Application"));
                         for page in [Page::Settings, Page::Appearance, Page::About] {
                             ui.sidebar_item(&mut target, page, page.label(lang))
                                 .icon(page.icon());
@@ -6353,7 +6356,7 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_lists_pages_without_group_labels() {
+    fn sidebar_restores_grouped_page_navigation() {
         let main = normalize_source_newlines(include_str!("main.rs"));
         let sidebar = main
             .split("fn sidebar(&mut self")
@@ -6379,15 +6382,62 @@ mod tests {
         ] {
             assert!(sidebar.contains(page), "sidebar lost {page}");
         }
-        for removed in [
-            "sidebar_label",
-            "tr(lang, \"工作台\", \"Workspace\")",
-            "tr(lang, \"网络与工具\", \"Network & Tools\")",
-            "tr(lang, \"应用\", \"Application\")",
+        let workspace = sidebar
+            .find("ui.sidebar_label(tr(lang, \"工作台\", \"Workspace\"))")
+            .expect("Workspace group label restored");
+        let network = sidebar
+            .find("ui.sidebar_label(tr(lang, \"网络与工具\", \"Network & Tools\"))")
+            .expect("Network & Tools group label restored");
+        let application = sidebar
+            .find("ui.sidebar_label(tr(lang, \"应用\", \"Application\"))")
+            .expect("Application group label restored");
+        assert!(workspace < network && network < application);
+        let workspace_pages = sidebar
+            .split("tr(lang, \"工作台\", \"Workspace\")")
+            .nth(1)
+            .expect("workspace group exists")
+            .split("tr(lang, \"网络与工具\", \"Network & Tools\")")
+            .next()
+            .expect("network group follows workspace");
+        for page in [
+            "Page::Overview,",
+            "Page::Connections,",
+            "Page::Blocked,",
+            "Page::Routing,",
+            "Page::RuleSets,",
         ] {
             assert!(
-                !sidebar.contains(removed),
-                "sidebar still renders section label {removed}"
+                workspace_pages.contains(page),
+                "workspace group lost {page}"
+            );
+        }
+        let network_pages = sidebar
+            .split("tr(lang, \"网络与工具\", \"Network & Tools\")")
+            .nth(1)
+            .expect("network group exists")
+            .split("tr(lang, \"应用\", \"Application\")")
+            .next()
+            .expect("application group follows network");
+        for page in [
+            "Page::Dns,",
+            "Page::Diagnostics,",
+            "Page::Health,",
+            "Page::Mtu,",
+            "Page::Mcp,",
+        ] {
+            assert!(network_pages.contains(page), "network group lost {page}");
+        }
+        let application_pages = sidebar
+            .split("tr(lang, \"应用\", \"Application\")")
+            .nth(1)
+            .expect("application group exists")
+            .split("ui.spacer()")
+            .next()
+            .expect("sidebar footer follows application group");
+        for page in ["Page::Settings,", "Page::Appearance,", "Page::About"] {
+            assert!(
+                application_pages.contains(page),
+                "application group lost {page}"
             );
         }
     }

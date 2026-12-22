@@ -7,7 +7,7 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, VecDeque};
 
-use cpui::{Color, IconName, TableColumn, Tone, Ui};
+use cpui::{Color, IconName, TableColumn, Theme, Tone, Ui};
 use linkpilot_ipc::{BlockedDomainEntry, EngineSnapshot, Outbound, RoutingRule, RoutingSnapshot};
 use serde_json::{json, Value};
 
@@ -924,15 +924,15 @@ pub(crate) fn overview_speed_display(
     }
 }
 
-fn overview_speed_metric(
-    ui: &mut Ui<'_>,
-    icon: IconName,
-    label: &str,
-    value: &str,
-    available: bool,
-    color: Color,
-) {
-    let t = ui.theme();
+fn overview_speed_colors(theme: &Theme, available: bool) -> (Color, Color) {
+    if available {
+        (traffic_down_color(theme), traffic_up_color(theme))
+    } else {
+        (theme.muted_foreground, theme.muted_foreground)
+    }
+}
+
+fn overview_speed_metric(ui: &mut Ui<'_>, icon: IconName, label: &str, value: &str, color: Color) {
     ui.column().gap(2).children(|ui| {
         ui.row().items_center().gap(6).children(|ui| {
             ui.icon(icon).size(15).text_color(color);
@@ -945,21 +945,13 @@ fn overview_speed_metric(
             .text_size(OVERVIEW_SPEED_VALUE_SIZE)
             .font_semibold()
             .tabular_nums(true)
-            .text_color(if available {
-                t.foreground
-            } else {
-                t.muted_foreground
-            });
+            .text_color(color);
     });
 }
 
 fn overview_speed_strip(ui: &mut Ui<'_>, lang: Lang, speed: &OverviewSpeedDisplay) {
     let t = ui.theme();
-    let (down_color, up_color) = if speed.available {
-        (traffic_down_color(&t), traffic_up_color(&t))
-    } else {
-        (t.muted_foreground, t.muted_foreground)
-    };
+    let (down_color, up_color) = overview_speed_colors(&t, speed.available);
     ui.row()
         .w_fill()
         .items_end()
@@ -973,7 +965,6 @@ fn overview_speed_strip(ui: &mut Ui<'_>, lang: Lang, speed: &OverviewSpeedDispla
                     IconName::ArrowDown,
                     tr(lang, "下行", "Down"),
                     &speed.download,
-                    speed.available,
                     down_color,
                 );
                 overview_speed_metric(
@@ -981,7 +972,6 @@ fn overview_speed_strip(ui: &mut Ui<'_>, lang: Lang, speed: &OverviewSpeedDispla
                     IconName::ArrowUp,
                     tr(lang, "上行", "Up"),
                     &speed.upload,
-                    speed.available,
                     up_color,
                 );
             });
@@ -2305,16 +2295,42 @@ mod tests {
             .split("fn overview_speed_strip(")
             .next()
             .expect("speed strip follows speed metric");
-        assert!(strip.contains("traffic_down_color(&t)"));
-        assert!(strip.contains("traffic_up_color(&t)"));
+        assert!(strip.contains("overview_speed_colors(&t, speed.available)"));
         assert!(strip.contains("tr(lang, \"下行\", \"Down\")"));
         assert!(strip.contains("tr(lang, \"上行\", \"Up\")"));
-        assert!(metric.contains("text_color(color)"));
+        assert_eq!(metric.matches(".text_color(color)").count(), 3);
+        assert!(!metric.contains("t.foreground"));
         let down = strip.find("IconName::ArrowDown").expect("down metric");
         let up = strip.find("IconName::ArrowUp").expect("up metric");
         assert!(down < up);
         assert!(!src.contains("tr(lang, \"下载\", \"Download\")"));
         assert!(!src.contains("tr(lang, \"上传\", \"Upload\")"));
+    }
+
+    #[test]
+    fn overview_speed_colors_color_values_and_fall_back_to_muted() {
+        for dark in [false, true] {
+            let theme = crate::design::base_theme(dark);
+            let (down, up) = overview_speed_colors(&theme, true);
+            assert_eq!(down, traffic_down_color(&theme));
+            assert_eq!(up, traffic_up_color(&theme));
+            assert_ne!(down, up);
+            assert_ne!(down, theme.muted_foreground);
+            assert_ne!(up, theme.muted_foreground);
+            let (down_unavailable, up_unavailable) = overview_speed_colors(&theme, false);
+            assert_eq!(down_unavailable, theme.muted_foreground);
+            assert_eq!(up_unavailable, theme.muted_foreground);
+        }
+        let light = crate::design::base_theme(false);
+        let dark = crate::design::base_theme(true);
+        assert_eq!(
+            overview_speed_colors(&light, true),
+            (traffic_down_color(&light), traffic_up_color(&light))
+        );
+        assert_eq!(
+            overview_speed_colors(&dark, true),
+            (traffic_down_color(&dark), traffic_up_color(&dark))
+        );
     }
 
     #[test]
