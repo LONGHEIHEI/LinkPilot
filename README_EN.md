@@ -25,7 +25,7 @@ Website and documentation: [https://linkpilot.com](https://linkpilot.com)
 >
 > Download the latest `LinkPilot_Setup_*.exe`. See the [Code signing policy](#sponsors) for how releases are signed and published.
 >
-> If you are upgrading from a pre-rename release, download and run the new installer once; old clients do not receive updates from the new channels. See the [rename and migration guide](docs/rename-linkpilot.md) for data backup, legacy install/service cleanup and update-channel boundaries.
+> If you are upgrading from a pre-rename release, download and run the new installer once; old clients do not receive updates from the new channels. LinkPilot and the old HypoMux program are independent and can coexist or be uninstalled separately: LinkPilot does not migrate or clean HypoMux data, install directories, services, registry entries, or autostart. See the [rename and compatibility guide](docs/rename-linkpilot.md) for boundaries.
 
 ## UI preview
 

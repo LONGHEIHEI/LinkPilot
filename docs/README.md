@@ -3,7 +3,7 @@
 ## 发布与版本
 
 - [版本与发布渠道](RELEASE_VERSIONING.md)：正式版、Beta / RC、版本同步命令与更新渠道选择。
-- [重命名与兼容迁移](rename-linkpilot.md)：LinkPilot 命名映射、旧数据/安装/服务/自启动清理、环境变量与 secrets 回退、旧更新渠道冻结、人工外部仓库步骤与本地验证范围。
+- [重命名与兼容边界](rename-linkpilot.md)：LinkPilot 与 HypoMux 的命名映射和隔离边界、环境变量与 secrets 只读回退、旧更新渠道冻结、人工外部仓库步骤与本地验证范围；LinkPilot 不迁移或清理 HypoMux 的数据、安装、服务或自启动。
 
 ## 功能说明
 

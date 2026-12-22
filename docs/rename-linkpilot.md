@@ -1,4 +1,4 @@
-# LinkPilot 品牌重命名、兼容迁移与发布手册
+# LinkPilot 品牌重命名、兼容边界与发布手册
 
 本文记录从旧名称 **HypoMux**（含旧服务名、进程名、路径、环境变量、更新渠道与仓库地址）迁移到 **LinkPilot** 的命名边界与兼容策略。LinkPilot 与 HypoMux 按独立程序隔离：LinkPilot 只管理 LinkPilot 自有的文件、注册表项、服务、任务、进程与数据，不迁移也不清理 HypoMux 的任何状态；仅保留非破坏性的环境变量/secrets 读取回退与更新渠道隔离。
 
