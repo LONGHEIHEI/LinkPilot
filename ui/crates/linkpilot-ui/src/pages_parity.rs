@@ -185,7 +185,8 @@ impl UiApp {
                         ui.icon(IconName::ArrowUp).size(14).text_color(up_color);
                         ui.text(format_connection_bytes(total_up))
                             .font_semibold()
-                            .tabular_nums(true);
+                            .tabular_nums(true)
+                            .text_color(up_color);
                         ui.text(tr(lang, "上行", "Up"))
                             .text_sm()
                             .text_color(up_color);
@@ -194,7 +195,8 @@ impl UiApp {
                         ui.icon(IconName::ArrowDown).size(14).text_color(down_color);
                         ui.text(format_connection_bytes(total_down))
                             .font_semibold()
-                            .tabular_nums(true);
+                            .tabular_nums(true)
+                            .text_color(down_color);
                         ui.text(tr(lang, "下行", "Down"))
                             .text_sm()
                             .text_color(down_color);
@@ -2973,8 +2975,40 @@ mod tests {
             .expect("quick rule dialog follows connections page");
         assert!(connections.contains("let up_color = traffic_up_color(&t);"));
         assert!(connections.contains("let down_color = traffic_down_color(&t);"));
-        assert!(connections.contains("text_color(up_color)"));
-        assert!(connections.contains("text_color(down_color)"));
+        let summary = connections
+            .split("let mut total_up: i64 = 0;")
+            .nth(1)
+            .expect("connections summary totals exist")
+            .split("if load_error {")
+            .next()
+            .expect("summary precedes load error");
+        assert_eq!(summary.matches("text_color(up_color)").count(), 3);
+        assert_eq!(summary.matches("text_color(down_color)").count(), 3);
+        let up_value = summary
+            .split("format_connection_bytes(total_up))")
+            .nth(1)
+            .expect("summary up total text exists")
+            .split(';')
+            .next()
+            .expect("summary up total text chain ends");
+        assert!(up_value.contains(".text_color(up_color)"));
+        let down_value = summary
+            .split("format_connection_bytes(total_down))")
+            .nth(1)
+            .expect("summary down total text exists")
+            .split(';')
+            .next()
+            .expect("summary down total text chain ends");
+        assert!(down_value.contains(".text_color(down_color)"));
+        let adapter_group = connections
+            .split("for group in group_connections_by_adapter(&page_items, &[]) {")
+            .nth(1)
+            .expect("adapter-grouped connections exist")
+            .split("if group_processes {")
+            .next()
+            .expect("adapter group speeds precede children");
+        assert_eq!(adapter_group.matches("text_color(up_color)").count(), 2);
+        assert_eq!(adapter_group.matches("text_color(down_color)").count(), 2);
         let row = src
             .split("fn connection_row(")
             .nth(1)
