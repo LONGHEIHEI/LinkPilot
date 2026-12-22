@@ -201,12 +201,15 @@ type EngineStartParams struct {
 }
 
 type DNSStartConfig struct {
-	Policy         string   `json:"policy"`
-	LegacyServers  []string `json:"legacy_servers"`
-	DoHServers     []string `json:"doh_servers,omitempty"`
-	DoTServers     []string `json:"dot_servers,omitempty"`
-	CacheTTLMS     int      `json:"cache_ttl_ms"`
-	QueryTimeoutMS int      `json:"query_timeout_ms"`
+	Policy         string           `json:"policy"`
+	LegacyServers  []string         `json:"legacy_servers"`
+	DoHServers     []string         `json:"doh_servers,omitempty"`
+	DoTServers     []string         `json:"dot_servers,omitempty"`
+	CacheTTLMS     int              `json:"cache_ttl_ms"`
+	QueryTimeoutMS int              `json:"query_timeout_ms"`
+	Strict         bool             `json:"strict,omitempty"`
+	EgressAdapter  string           `json:"egress_adapter,omitempty"`
+	DomainRules    []dns.DomainRule `json:"domain_rules,omitempty"`
 }
 
 func (c DNSStartConfig) ResolverConfig() dns.Config {
@@ -217,6 +220,8 @@ func (c DNSStartConfig) ResolverConfig() dns.Config {
 		DoTServers:    append([]string(nil), c.DoTServers...),
 		CacheTTL:      time.Duration(c.CacheTTLMS) * time.Millisecond,
 		QueryTimeout:  time.Duration(c.QueryTimeoutMS) * time.Millisecond,
+		Strict:        c.Strict,
+		DomainRules:   append([]dns.DomainRule(nil), c.DomainRules...),
 	}
 }
 
@@ -235,6 +240,7 @@ func (p EngineStartParams) ProxyConfig() proxy.Config {
 		Channels:              p.Channels,
 		ConnectTimeout:        time.Duration(p.ConnectTimeoutMS) * time.Millisecond,
 		DNS:                   p.DNS.ResolverConfig(),
+		DNSEgressAdapter:      p.DNS.EgressAdapter,
 		DomainIsolation:       p.DomainIsolation,
 		DomainIsolationExpiry: p.DomainIsolationExpiry,
 		DomainQuarantines:     append([]proxy.DomainQuarantineSeed(nil), p.DomainQuarantines...),
@@ -264,6 +270,7 @@ type TunActivateParams struct {
 	IPv4FallbackSHA256     string `json:"ipv4_fallback_sha256,omitempty"`
 	StartupTimeoutMS       int    `json:"startup_timeout_ms"`
 	StrictRoute            bool   `json:"strict_route"`
+	DNSEgressAdapter       string `json:"dns_egress_adapter,omitempty"`
 }
 
 func (p TunActivateParams) Config() tun.Config {

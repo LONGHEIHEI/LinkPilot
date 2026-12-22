@@ -16,7 +16,7 @@
 | Wails 桌面程序 | `linkpilot.exe` |
 | CPUI 界面程序 | `linkpilot-ui.exe` |
 | CPUI 无头后端 | `linkpilot-backend.exe` |
-| CPUI 安装/卸载事务助手 | `linkpilot-cpui-setup.exe` |
+| CPUI 安装/卸载事务助手 | `linkpilot-setup.exe`（升级清理兼容旧 `linkpilot-cpui-setup.exe`） |
 | Core 引擎 | `linkpilot-engine.exe` |
 | CPUI 评估 PoC | `linkpilot-poc.exe` |
 | 测试 mock 后端 | `linkpilot-mock-backend.exe` |
@@ -50,7 +50,7 @@ LinkPilot 只使用、只清理下表的新标识；HypoMux 的同名类标识�
 | 项目 | 新名称/地址 |
 | --- | --- |
 | Wails 安装包 | `LinkPilot_Setup_<version>.exe` |
-| CPUI 安装包与摘要 | `LinkPilot-CPUI-Setup-<version>.exe`、同名 `.sha256` |
+| CPUI 安装包与摘要 | `LinkPilot-Setup-<version>.exe`、同名 `.sha256`（CPUI 内部渠道/构建标识保持不变） |
 | 更新清单资产名 | `latest.json`、`latest.json.sig`；`installer.name` 必须是上述新资产名 |
 | Wails 正式渠道 | `linkpilot-update-channel` |
 | Wails 预览渠道 | `linkpilot-update-channel-preview` |
@@ -123,7 +123,7 @@ GitHub Actions 使用新的规范 secret 名称，并在工作流中临时兼容
 
 - 新 Wails 客户端只请求并接受 `linkpilot-update-channel` / `linkpilot-update-channel-preview`；新 CPUI 客户端只请求并接受 `linkpilot-cpui-update-channel` / `linkpilot-cpui-update-channel-preview`。清单、镜像 URL、资产名与仓库路径校验均只接受新的 `LONGHEIHEI/LinkPilot` / `cnb.cool/LONGHEIHEI/LinkPilot` 与 `LinkPilot*` 资产；旧渠道名、旧仓库镜像、旧 `HypoMux*` 资产名会被拒绝（有单元测试覆盖）。
 - 重命名前的旧客户端仍读取旧分支 `update-channel`、`update-channel-preview`、`cpui-update-channel`、`cpui-update-channel-preview`。**这些旧渠道必须保持冻结，绝不能再写入任何新版本清单或新资产**；新工作流只推送到四个 `linkpilot-*` 新分支，因此旧客户端不会被新发布误导或提示下载不兼容安装包。
-- 旧用户需要**手动下载并运行一次新的 LinkPilot 安装包**（Wails：`LinkPilot_Setup_<version>.exe`；CPUI：`LinkPilot-CPUI-Setup-<version>.exe`），之后由新客户端接管新渠道更新。LinkPilot 安装器与程序不会清理 HypoMux 的旧服务/卸载项/自启动，也不会复制 HypoMux 的旧数据；HypoMux 可与其并存或由用户独立卸载。
+- 旧用户需要**手动下载并运行一次新的 LinkPilot 安装包**（Wails：`LinkPilot_Setup_<version>.exe`；CPUI：`LinkPilot-Setup-<version>.exe`），之后由新客户端接管新渠道更新。LinkPilot 安装器与程序不会清理 HypoMux 的旧服务/卸载项/自启动，也不会复制 HypoMux 的旧数据；HypoMux 可与其并存或由用户独立卸载。
 - 新客户端不会读取旧渠道或旧资产；旧发布记录/历史标签上的旧资产名不会被新客户端接受。发布新版本时不要复用旧渠道分支或旧资产文件名。
 
 ## 6. 人工外部操作清单（本仓库内无法自动完成）
@@ -137,7 +137,7 @@ GitHub Actions 使用新的规范 secret 名称，并在工作流中临时兼容
 5. **Secrets 迁移**：按第 4.2 节创建 `LINKPILOT_*` secrets 并验证，再删除旧 secret；确认 `SIGNPATH_API_TOKEN` 对应项目的仓库/工作流配置仍允许新仓库名，SignPath 策略与审批人仍为 `Hypostasis-Cat`/SignPath Foundation 现有配置。
 6. **CPUI 签名**：若启用 CPUI 发布签名，确认新的 `LINKPILOT_CPUI_SIGN_*` hooks/secrets 已配置。未配置时 CPUI 安装包仍为未签名产物，而更新器信任策略要求可信发布者（SignPath Foundation），真实 CPUI 自动更新会被拒绝；需在真实签名环境验证。
 7. **旧版本/旧渠道清理**：无需也不应删除历史 Release/旧客户端；保留旧渠道冻结状态，并通过官网/README/公告告知旧用户手动下载一次新的 LinkPilot 安装包。
-8. **发布标签与版本**：首次使用新名称的发布需用包含本次工作流改动的新标签/提交，旧标签仍执行旧工作流逻辑；确认 `desktop/VERSION`、release notes、`LinkPilot_Setup_*`/`LinkPilot-CPUI-Setup-*` 资产名一致。
+8. **发布标签与版本**：首次使用新名称的发布需用包含本次工作流改动的新标签/提交，旧标签仍执行旧工作流逻辑；确认 `desktop/VERSION`、release notes、`LinkPilot_Setup_*`/`LinkPilot-Setup-*` 资产名一致。
 
 ## 7. 本地已验证项目与安全边界
 

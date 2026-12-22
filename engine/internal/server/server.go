@@ -683,6 +683,14 @@ func (s *Server) activateTun(
 			nil,
 		)
 	}
+	if err := s.proxy.SetDNSEgressAdapter(params.DNSEgressAdapter); err != nil {
+		return protocol.Failure(
+			request.ID,
+			"invalid_params",
+			"TUN DNS egress adapter is invalid",
+			map[string]any{"message": err.Error()},
+		)
+	}
 	primaryConfig, err := s.authorizeTunConfig(params.Config())
 	if err != nil {
 		return protocol.Failure(

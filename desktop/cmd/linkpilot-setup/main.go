@@ -1,4 +1,4 @@
-// Command linkpilot-cpui-setup is the small elevated/headless setup transaction
+// Command linkpilot-setup is the small elevated/headless setup transaction
 // helper embedded in the CPUI NSIS installer. It is staged only under
 // %TEMP%\...\payload and is never installed into the application directory.
 // All transaction, ACL, rollback and payload-integrity rules live in

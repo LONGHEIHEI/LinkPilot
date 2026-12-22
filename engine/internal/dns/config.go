@@ -21,6 +21,7 @@ const (
 	PolicyDNSPod = "dnspod"
 	PolicyGoogle = "google"
 	PolicyCustom = "custom"
+	PolicyDoH    = "doh"
 	PolicyDoT    = "dot"
 
 	DefaultCacheTTL         = 180 * time.Second
@@ -112,6 +113,11 @@ type Config struct {
 	QueryTimeout     time.Duration
 	MaxCacheEntries  int
 	FailureThreshold int
+	// Strict keeps the resolver authoritative for TUN system DNS: it never
+	// injects built-in legacy resolvers, never binds adapter-provided DNS for
+	// automatic policies, and never silently switches policies.
+	Strict      bool
+	DomainRules []DomainRule
 }
 
 type Binding struct {
@@ -140,7 +146,7 @@ func NormalizeConfig(config Config) (Config, error) {
 		config.Policy = PolicyAuto
 	}
 	switch config.Policy {
-	case PolicyAuto, PolicyOff, PolicySystem, PolicyAliDNS, PolicyDNSPod, PolicyGoogle, PolicyCustom, PolicyDoT:
+	case PolicyAuto, PolicyOff, PolicySystem, PolicyAliDNS, PolicyDNSPod, PolicyGoogle, PolicyCustom, PolicyDoH, PolicyDoT:
 	default:
 		return Config{}, fmt.Errorf("unsupported DNS policy %q", config.Policy)
 	}
@@ -149,9 +155,11 @@ func NormalizeConfig(config Config) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("legacy DNS servers: %w", err)
 	}
-	for _, fallback := range defaultLegacyServers {
-		if !contains(servers, fallback) {
-			servers = append(servers, fallback)
+	if !config.Strict {
+		for _, fallback := range defaultLegacyServers {
+			if !contains(servers, fallback) {
+				servers = append(servers, fallback)
+			}
 		}
 	}
 	config.LegacyServers = servers
@@ -169,7 +177,7 @@ func NormalizeConfig(config Config) (Config, error) {
 		}
 	}
 	config.DoHServers = dohServers
-	if config.Policy == PolicyCustom && len(dohServers) == 0 {
+	if (config.Policy == PolicyCustom || config.Policy == PolicyDoH) && len(dohServers) == 0 {
 		return Config{}, fmt.Errorf("custom DoH requires at least one HTTPS URL")
 	}
 	if len(config.DoTServers) > 16 {
@@ -189,6 +197,11 @@ func NormalizeConfig(config Config) (Config, error) {
 	if config.Policy == PolicyDoT && len(dotServers) == 0 {
 		return Config{}, fmt.Errorf("DoT requires at least one TLS URL")
 	}
+	domainRules, _, err := normalizeDomainRuleConfig(config.DomainRules)
+	if err != nil {
+		return Config{}, err
+	}
+	config.DomainRules = domainRules
 
 	if config.CacheTTL <= 0 {
 		config.CacheTTL = DefaultCacheTTL
@@ -259,7 +272,7 @@ func Endpoints(policy string) []Endpoint {
 }
 
 func ConfigEndpoints(config Config) []Endpoint {
-	if (config.Policy == PolicyAuto || config.Policy == PolicyCustom) && len(config.DoHServers) > 0 {
+	if (config.Policy == PolicyAuto || config.Policy == PolicyCustom || config.Policy == PolicyDoH) && len(config.DoHServers) > 0 {
 		result := make([]Endpoint, 0, len(config.DoHServers))
 		for _, value := range config.DoHServers {
 			endpoint, _, err := parseDoHURL(value)
@@ -283,7 +296,13 @@ func boundEndpoints(policy string, binding Binding) []Endpoint {
 }
 
 func LegacyServers(config Config, binding Binding) []string {
-	result := append([]string(nil), binding.DNSServers...)
+	var result []string
+	// Explicit native-DNS policy may use the adapter's configured resolvers.
+	// Strict automatic/custom policies must only use user-configured servers so
+	// TUN DNS never silently falls back to the network/ISP resolver.
+	if !config.Strict || config.Policy == PolicySystem {
+		result = append(result, binding.DNSServers...)
+	}
 	for _, server := range config.LegacyServers {
 		if !contains(result, server) {
 			result = append(result, server)

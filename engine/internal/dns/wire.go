@@ -31,6 +31,16 @@ type truncatedResponseError struct{}
 
 func (truncatedResponseError) Error() string { return "DNS response is truncated" }
 
+// responseCodeError preserves non-NOERROR DNS response codes so the loopback
+// listener can relay NXDOMAIN/SERVFAIL semantics to system clients.
+type responseCodeError struct {
+	Code int
+}
+
+func (e responseCodeError) Error() string {
+	return fmt.Sprintf("DNS response code %d", e.Code)
+}
+
 func normalizeRecordType(value RecordType) (RecordType, uint16, error) {
 	switch RecordType(strings.ToUpper(strings.TrimSpace(string(value)))) {
 	case "", RecordA:
@@ -109,8 +119,8 @@ func parseResponse(packet []byte, queryID uint16, recordType uint16) (wireAnswer
 	if flags&0x0200 != 0 {
 		return wireAnswer{}, truncatedResponseError{}
 	}
-	if code := flags & 0x000f; code != 0 {
-		return wireAnswer{}, fmt.Errorf("DNS response code %d", code)
+	if code := int(flags & 0x000f); code != 0 {
+		return wireAnswer{}, responseCodeError{Code: code}
 	}
 
 	questionCount := int(binary.BigEndian.Uint16(packet[4:6]))

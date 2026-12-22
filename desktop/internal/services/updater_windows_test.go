@@ -63,7 +63,7 @@ func TestValidateDownloadedInstallerPathEditionFamilies(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(owned)
-	cpuiInstaller := filepath.Join(owned, "LinkPilot-CPUI-Setup-2.5.8.exe")
+	cpuiInstaller := filepath.Join(owned, "LinkPilot-Setup-2.5.8.exe")
 	if err := os.WriteFile(cpuiInstaller, []byte("test"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -79,8 +79,15 @@ func TestValidateDownloadedInstallerPathEditionFamilies(t *testing.T) {
 	}
 	if _, err := validateDownloadedInstallerPathForEdition(wailsInstaller, EditionCPUI); err == nil {
 		t.Fatal("CPUI accepted Wails installer path")
-	} else if !strings.Contains(err.Error(), "LinkPilot-CPUI-Setup-<version>.exe") {
+	} else if !strings.Contains(err.Error(), "LinkPilot-Setup-<version>.exe") {
 		t.Fatalf("CPUI misnamed path error lacks expected name hint: %v", err)
+	}
+	legacyInstaller := filepath.Join(owned, "LinkPilot-CPUI-Setup-2.5.8.exe")
+	if err := os.WriteFile(legacyInstaller, []byte("test"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := validateDownloadedInstallerPathForEdition(legacyInstaller, EditionCPUI); err == nil {
+		t.Fatal("CPUI accepted legacy installer path")
 	}
 	if _, err := validateDownloadedInstallerPathForEdition(wailsInstaller, EditionWails); err != nil {
 		t.Fatalf("Wails installer rejected: %v", err)

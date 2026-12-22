@@ -423,13 +423,16 @@ impl UiApp {
             OpTag::UpdaterDownload { .. } => match decode_reply::<String>(result) {
                 Ok(path) => {
                     self.update_downloaded_path = Some(path.clone());
-                    self.ok_toast("CPUI 安装包已下载", "CPUI installer downloaded");
+                    self.ok_toast("LinkPilot 安装包已下载", "LinkPilot installer downloaded");
                     self.push_toast(path, ToastKind::Success);
                 }
                 Err(error) => self.toast_error(error),
             },
             OpTag::UpdaterLaunchInstaller { .. } => match result {
-                Ok(_) => self.ok_toast("正在启动 CPUI 安装程序", "Launching CPUI installer"),
+                Ok(_) => self.ok_toast(
+                    "正在启动 LinkPilot 安装程序",
+                    "Launching LinkPilot installer",
+                ),
                 Err(error) => self.toast_error(describe_error(&error)),
             },
             OpTag::HostOpenDirectory { .. } | OpTag::HostOpenUrl { .. } => match result {

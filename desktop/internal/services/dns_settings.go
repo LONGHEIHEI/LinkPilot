@@ -74,8 +74,8 @@ func normalizeDNSSettings(settings AppSettings) (AppSettings, error) {
 	if settings.DoHServers != nil {
 		settings.DoHServers = uniqueNonEmpty(dohServers)
 	}
-	if settings.DNSPolicy == "custom" && len(dohServers) == 0 {
-		return settings, fmt.Errorf("自定义 DoH 策略需要至少一个 HTTPS 地址")
+	if (settings.DNSPolicy == "custom" || settings.DNSPolicy == "doh") && len(dohServers) == 0 {
+		return settings, fmt.Errorf("DoH 策略需要至少一个 HTTPS 地址")
 	}
 	if len(settings.DoTServers) > 16 {
 		return settings, fmt.Errorf("最多可配置 16 个 DoT 地址")

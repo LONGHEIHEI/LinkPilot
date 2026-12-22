@@ -699,7 +699,7 @@ func validateSettings(value AppSettings) error {
 		return err
 	}
 	switch value.DNSPolicy {
-	case "auto", "off", "system", "alidns", "dnspod", "google", "custom", "dot":
+	case "auto", "off", "system", "alidns", "dnspod", "google", "custom", "doh", "dot":
 	default:
 		return fmt.Errorf("不支持的 DNS 解析策略：%s", value.DNSPolicy)
 	}

@@ -7,8 +7,8 @@ use linkpilot_ipc::{AdapterView, AppSettings, DnsDomainRule};
 use crate::util::*;
 
 pub(super) const ALLOWED_TUN_STACKS: [&str; 3] = ["system", "mixed", "gvisor"];
-pub(super) const ALLOWED_DNS_POLICIES: [&str; 8] = [
-    "auto", "off", "system", "alidns", "dnspod", "google", "custom", "dot",
+pub(super) const ALLOWED_DNS_POLICIES: [&str; 9] = [
+    "auto", "off", "system", "alidns", "dnspod", "google", "custom", "doh", "dot",
 ];
 pub(super) const ALLOWED_EGRESS_MODES: [&str; 3] = ["auto", "system", "adapter"];
 pub(super) const ALLOWED_DNS_MODES: [&str; 2] = ["fakeip", "redir-host"];
@@ -27,7 +27,7 @@ pub(super) const TUN_STACK_OPTIONS: [(&str, &str, &str); 3] = [
     ("mixed", "Mixed", "Mixed"),
     ("gvisor", "gVisor", "gVisor"),
 ];
-pub(super) const DNS_POLICY_OPTIONS: [(&str, &str, &str); 8] = [
+pub(super) const DNS_POLICY_OPTIONS: [(&str, &str, &str); 9] = [
     ("auto", "自动", "Auto"),
     ("off", "关闭", "Off"),
     ("system", "系统 DNS", "System DNS"),
@@ -35,6 +35,7 @@ pub(super) const DNS_POLICY_OPTIONS: [(&str, &str, &str); 8] = [
     ("dnspod", "DNSPod", "DNSPod"),
     ("google", "Google DNS", "Google DNS"),
     ("custom", "自定义 DoH", "Custom DoH"),
+    ("doh", "仅 DoH", "DoH only"),
     ("dot", "DoT", "DoT"),
 ];
 pub(super) const DNS_EGRESS_OPTIONS: [(&str, &str, &str); 3] = [
@@ -726,8 +727,8 @@ fn validate_dns_settings(settings: &AppSettings) -> Result<(), String> {
         validate_doh_url(value.trim())
             .map_err(|error| format!("DoH server #{}: {error}", index + 1))?;
     }
-    if settings.dns_policy == "custom" && doh.is_empty() {
-        return Err("custom DoH policy requires at least one HTTPS server".into());
+    if (settings.dns_policy == "custom" || settings.dns_policy == "doh") && doh.is_empty() {
+        return Err("DoH policy requires at least one HTTPS server".into());
     }
     let dot = settings.dot_servers.clone().unwrap_or_default();
     if dot.len() > 16 {

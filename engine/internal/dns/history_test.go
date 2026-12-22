@@ -88,11 +88,11 @@ func TestResolverRecordsDoHAttributionAndProviderLabels(t *testing.T) {
 	}
 
 	labels := map[string]string{
-		"AliDNS DoH":  providerLabel("doh", "dns.alidns.com@223.5.5.5:443"),
-		"DNSPod DoH":  providerLabel("doh", "doh.pub@1.12.12.12:443"),
-		"Google DoH":  providerLabel("doh", "dns.google@8.8.8.8:443"),
-		"DNSPod DoT":  providerLabel("dot", "doh.pub@1.12.12.12:853"),
-		"223.5.5.5":   providerLabel("udp", "223.5.5.5:53"),
+		"AliDNS DoH": providerLabel("doh", "dns.alidns.com@223.5.5.5:443"),
+		"DNSPod DoH": providerLabel("doh", "doh.pub@1.12.12.12:443"),
+		"Google DoH": providerLabel("doh", "dns.google@8.8.8.8:443"),
+		"DNSPod DoT": providerLabel("dot", "doh.pub@1.12.12.12:853"),
+		"223.5.5.5":  providerLabel("udp", "223.5.5.5:53"),
 	}
 	want := map[string]string{
 		"AliDNS DoH": "AliDNS DoH", "DNSPod DoH": "DNSPod DoH", "Google DoH": "Google DoH",

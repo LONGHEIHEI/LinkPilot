@@ -105,7 +105,21 @@ Reserved lifecycle states are `stopped`, `starting`, `running`, `degraded`,
 available in each mode. The TUN pool owns literal-IPv4 SOCKS CONNECT and
 literal-IPv6 SOCKS CONNECT plus source-validated dual-stack UDP ASSOCIATE.
 Go owns the sing-box process and its TUN/WFP/route lifetime by default;
-sing-box still implements DNS, FakeIP, Wintun, and strict routing.
+sing-box still implements FakeIP, Wintun, and strict routing, while every
+resolved or hijacked TUN-mode DNS query is answered by the Go engine resolver.
+
+For non-`system` TUN policy the engine exposes a loopback UDP+TCP DNS wire
+listener (reported as `endpoints.dns` by `engine.start`) at a random port.
+sing-box points its `dns-local` server at that listener, so TUN DNS goes
+through the same `Resolver.Resolve` path and `dns.records` history as proxy
+DNS. `legacy_servers`, DoH/DoT settings, `egress_adapter`, and per-domain
+rules are applied by the engine rather than by sing-box-selected upstreams.
+TUN resolution runs in strict mode: configured defaults are not injected,
+adapter/ISP DNS is never inherited unless policy is explicitly `system`, and
+ordinary failures do not fall back to plaintext or system DNS. Domain rules
+are matched most-specific first before the global policy; `doh` requires
+configured DoH servers and treats them as an encrypted-only policy. The
+`system` policy keeps the local resolver without DNS hijacking.
 
 Ordinary proxy domain targets are resolved by the Go engine before the
 adapter-bound TCP dial. A and AAAA queries run concurrently for the adapter's usable families.
@@ -114,7 +128,7 @@ an unresolved family retains a slot so same-family blackholes cannot starve it.
 `auto` races DoH endpoints and falls back to source-bound traditional DNS.
 On IPv6-only links it first uses adapter DNS to preserve DNS64; explicit
 providers retain strict encrypted query semantics. No ordinary proxy DNS path
-uses the Windows system resolver. TUN DNS remains owned by sing-box.
+uses the Windows system resolver.
 
 `dot` is an explicit encrypted-only DNS policy. Set `dns.dot_servers` to
 1–16 `tls://hostname[:port]` URLs (IPv4 and bracketed IPv6 literals are also
@@ -125,8 +139,9 @@ falls back to plaintext or requests a compatibility restart. Server hostnames
 are bootstrapped through source-bound traditional DNS; application domain
 queries remain encrypted. NAT64 prefix discovery still uses network DNS.
 `dns.status` exposes `dot_endpoints`,
-`dot_successes`, and `dot_failures`. The desktop passes the same endpoint list
-to sing-box's TLS DNS upstream pool in TUN mode.
+`dot_successes`, and `dot_failures`. In TUN mode the desktop sends the same
+endpoint list to the engine resolver; sing-box only routes hijacked queries to
+the engine's loopback DNS listener.
 
 IPv4 and IPv6 local faults have independent cooldowns and telemetry.
 NAT64 prefix discovery uses only the selected network DNS and RFC 7050;

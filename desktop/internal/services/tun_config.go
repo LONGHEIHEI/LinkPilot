@@ -63,6 +63,10 @@ type tunConfigOptions struct {
 	// Resolve before TUN activation, independently of a custom DNS egress.
 	// Self-process/compatibility bypasses must not redetect the TUN as uplink.
 	SystemDirectAdapter *AdapterView
+	// DNSListener is the engine's loopback DNS wire listener. When set, sing-box
+	// forwards hijacked and route-resolve DNS queries to the engine so policy,
+	// domain rules, cache and history stay authoritative.
+	DNSListener string
 }
 
 func writeSingBoxConfig(
@@ -122,9 +126,19 @@ func writeSingBoxConfigWithOptions(
 		return "", "", clashAPIConfig{}, err
 	}
 	dnsPolicy := normalizeTunDNSPolicy(options.DNSPolicy)
+	useEngineDNSListener := dnsPolicy != "system" && strings.TrimSpace(options.DNSListener) != ""
 	var upstream map[string]any
 	if dnsPolicy == "system" {
 		upstream = map[string]any{"type": "local", "tag": "dns-local"}
+	} else if useEngineDNSListener {
+		host, portText, listenerErr := net.SplitHostPort(strings.TrimSpace(options.DNSListener))
+		port, parseErr := strconv.Atoi(portText)
+		if listenerErr != nil || (host != "127.0.0.1" && host != "localhost") || parseErr != nil || port < 1 || port > 65535 {
+			return "", "", clashAPIConfig{}, fmt.Errorf("聚合核心返回了不安全的 DNS 监听端点：%s", options.DNSListener)
+		}
+		upstream = map[string]any{
+			"type": "udp", "tag": "dns-local", "server": "127.0.0.1", "server_port": port,
+		}
 	} else {
 		upstream, err = buildDNSUpstreamForPolicy(dnsAdapter, dnsResult, dnsPolicy)
 		if err != nil {
@@ -142,7 +156,7 @@ func writeSingBoxConfigWithOptions(
 	if err != nil {
 		return "", "", clashAPIConfig{}, err
 	}
-	if len(options.DNSUpstreams) > 0 && dnsMode == "" {
+	if !useEngineDNSListener && len(options.DNSUpstreams) > 0 && dnsMode == "" {
 		return "", "", clashAPIConfig{}, fmt.Errorf("多 DNS / 自定义 DoH 需要 sing-box 1.14 或更新版本，请更新运行核心")
 	}
 	clashAPI := clashAPIConfig{}
@@ -213,7 +227,7 @@ func writeSingBoxConfigWithOptions(
 			strategy = "prefer_ipv6"
 		}
 		resolveRule := map[string]any{"action": "resolve", "server": "dns-local", "strategy": strategy}
-		if len(options.DNSUpstreams) > 0 || len(domainRouting.Rules) > 0 {
+		if !useEngineDNSListener && (len(options.DNSUpstreams) > 0 || len(domainRouting.Rules) > 0) {
 			// Let the DNS router select the pool or a per-domain server.
 			delete(resolveRule, "server")
 		}
@@ -264,14 +278,14 @@ func writeSingBoxConfigWithOptions(
 		"servers": dnsServers,
 		"final":   "dns-local",
 	}
-	if len(options.DNSUpstreams) > 0 {
+	if !useEngineDNSListener && len(options.DNSUpstreams) > 0 {
 		dnsConfig, err = buildTUNDNSPool(dnsAdapter, options)
 		if err != nil {
 			return "", "", clashAPIConfig{}, err
 		}
 		dnsServers = dnsConfig["servers"].([]any)
 	}
-	if len(domainRouting.Servers) > 0 {
+	if !useEngineDNSListener && len(domainRouting.Servers) > 0 {
 		dnsServers = append(dnsServers, domainRouting.Servers...)
 		dnsConfig["servers"] = dnsServers
 	}
@@ -291,9 +305,11 @@ func writeSingBoxConfigWithOptions(
 		dnsRules = append(dnsRules, fakeRule)
 		dnsConfig["reverse_mapping"] = true
 	}
-	dnsRules = append(dnsRules, domainRouting.Rules...)
-	poolRules, _ := dnsConfig["rules"].([]any)
-	dnsRules = append(dnsRules, poolRules...)
+	if !useEngineDNSListener {
+		dnsRules = append(dnsRules, domainRouting.Rules...)
+		poolRules, _ := dnsConfig["rules"].([]any)
+		dnsRules = append(dnsRules, poolRules...)
+	}
 	if len(dnsRules) > 0 {
 		dnsConfig["rules"] = dnsRules
 	}
@@ -364,7 +380,7 @@ func writeSingBoxConfigWithOptions(
 			},
 		},
 	}
-	if len(options.DNSUpstreams) > 0 {
+	if !useEngineDNSListener && len(options.DNSUpstreams) > 0 {
 		// The self-process direct bypass still needs a valid default resolver.
 		// User destinations go through the earlier resolve action and DNS rules.
 		config["route"].(map[string]any)["default_domain_resolver"] = dnsConfig["final"]

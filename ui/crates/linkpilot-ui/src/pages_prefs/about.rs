@@ -219,15 +219,15 @@ impl UiApp {
                 status_text(
                     ui,
                     Tone::Accent,
-                    tr(lang, "CPUI 独立更新通道", "CPUI update channel"),
+                    tr(lang, "LinkPilot 独立更新通道", "LinkPilot update channel"),
                 );
                 info_tip(
                     ui,
                     tr(lang, "更新通道说明", "Update channel details"),
                     tr(
                         lang,
-                        "点击“检查更新”从 linkpilot-cpui-update-channel 读取最新版本，并只下载 LinkPilot-CPUI-Setup-<版本>.exe 与 SHA-256 校验值，不会下载 Wails 安装包。",
-                        "Choose Check for updates to query linkpilot-cpui-update-channel and download only LinkPilot-CPUI-Setup-<version>.exe with its SHA-256 digest. Wails installers are never downloaded.",
+                        "点击“检查更新”从 linkpilot-cpui-update-channel 读取最新版本，并只下载 LinkPilot-Setup-<版本>.exe 与 SHA-256 校验值，不会下载 Wails 安装包。",
+                        "Choose Check for updates to query linkpilot-cpui-update-channel and download only LinkPilot-Setup-<version>.exe with its SHA-256 digest. Wails installers are never downloaded.",
                     ),
                 );
             });
@@ -244,17 +244,25 @@ impl UiApp {
                     .flex_wrap()
                     .children(|ui| {
                         let download_clicked = if can_download {
-                            ui.button(tr(lang, "下载 CPUI 安装包", "Download CPUI installer"))
-                                .primary()
-                                .icon(IconName::Download)
-                                .clicked()
+                            ui.button(tr(
+                                lang,
+                                "下载 LinkPilot 安装包",
+                                "Download LinkPilot installer",
+                            ))
+                            .primary()
+                            .icon(IconName::Download)
+                            .clicked()
                         } else {
                             ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                                ui.button(tr(lang, "下载 CPUI 安装包", "Download CPUI installer"))
-                                    .primary()
-                                    .icon(IconName::Download)
-                                    .disabled(true)
-                                    .clicked()
+                                ui.button(tr(
+                                    lang,
+                                    "下载 LinkPilot 安装包",
+                                    "Download LinkPilot installer",
+                                ))
+                                .primary()
+                                .icon(IconName::Download)
+                                .disabled(true)
+                                .clicked()
                             })
                         };
                         if download_clicked {
@@ -347,7 +355,7 @@ impl UiApp {
                                 status_text(
                                     ui,
                                     Tone::Neutral,
-                                    tr(lang, "CPUI 安装包", "CPUI installer"),
+                                    tr(lang, "LinkPilot 安装包", "LinkPilot installer"),
                                 );
                             }
                         });
@@ -381,10 +389,14 @@ impl UiApp {
                             actions.push(AboutAction::OpenContainingDirectory(path.clone()));
                         }
                         if ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
-                            ui.button(tr(lang, "运行 CPUI 安装程序", "Run CPUI installer"))
-                                .danger()
-                                .icon(IconName::Play)
-                                .clicked()
+                            ui.button(tr(
+                                lang,
+                                "运行 LinkPilot 安装程序",
+                                "Run LinkPilot installer",
+                            ))
+                            .danger()
+                            .icon(IconName::Play)
+                            .clicked()
                         }) {
                             ui.open_dialog("confirm-updater-install");
                         }
@@ -395,23 +407,23 @@ impl UiApp {
                     "confirm-updater-install",
                     tr(
                         lang,
-                        "运行 CPUI 安装程序并退出 LinkPilot？",
-                        "Run CPUI installer and quit LinkPilot?",
+                        "运行 LinkPilot 安装程序并退出 LinkPilot？",
+                        "Run LinkPilot installer and quit LinkPilot?",
                     ),
                 )
                 .description(if let Some(path) = &downloaded_path {
                     format!(
                         "{}: {}。{}",
-                        tr(lang, "CPUI 安装包", "CPUI installer"),
+                        tr(lang, "LinkPilot 安装包", "LinkPilot installer"),
                         path,
                         tr(
                             lang,
-                            "LinkPilot 会先退出，验证过的 CPUI 安装程序随后启动；不会安装 Wails 版本。",
-                            "LinkPilot quits first and the verified CPUI installer starts afterwards; no Wails installer is used."
+                            "LinkPilot 会先退出，验证过的 LinkPilot 安装程序随后启动；不会安装 Wails 版本。",
+                            "LinkPilot quits first and the verified LinkPilot installer starts afterwards; no Wails installer is used."
                         )
                     )
                 } else {
-                    tr(lang, "尚未下载 CPUI 安装包。", "No CPUI installer has been downloaded yet.").to_string()
+                    tr(lang, "尚未下载 LinkPilot 安装包。", "No LinkPilot installer has been downloaded yet.").to_string()
                 })
                 .confirm(tr(lang, "运行", "Run"))
                 .cancel(tr(lang, "取消", "Cancel"))

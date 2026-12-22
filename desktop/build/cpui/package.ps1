@@ -2,12 +2,12 @@
 #
 # What this script does:
 #   * builds (or copies fixture) binaries into <OutputRoot>\staging:
-#       linkpilot-ui.exe, linkpilot-backend.exe, linkpilot-cpui-setup.exe,
+#       linkpilot-ui.exe, linkpilot-backend.exe, linkpilot-setup.exe,
 #       bin\linkpilot-engine.exe, bin\sing-box.exe, bin\wintun.dll
 #   * optionally runs a pre-reserved signing command hook over the staged files
 #   * writes a deterministic manifest and SHA-256 list
 #   * compiles desktop\build\cpui\installer.nsi with makensis when available
-#     and writes LinkPilot-CPUI-Setup-<version>.exe + .sha256
+#     and writes LinkPilot-Setup-<version>.exe + .sha256
 #
 # What this script never does:
 #   * install/uninstall any system software, including NSIS itself
@@ -193,7 +193,7 @@ if (-not $OutputRoot) {
 }
 $stageDir = Join-Path $OutputRoot "staging"
 $stageBinDir = Join-Path $stageDir "bin"
-$installerName = "LinkPilot-CPUI-Setup-$Version.exe"
+$installerName = "LinkPilot-Setup-$Version.exe"
 $installerPath = Join-Path $OutputRoot $installerName
 
 $skipInstaller = [bool]$StagingOnly -or [bool]$SkipInstaller
@@ -234,7 +234,7 @@ if ($TimestampServer) {
 $stagedRelativeNames = @(
     "linkpilot-ui.exe",
     "linkpilot-backend.exe",
-    "linkpilot-cpui-setup.exe",
+    "linkpilot-setup.exe",
     "bin/linkpilot-engine.exe",
     "bin/sing-box.exe",
     "bin/wintun.dll"
@@ -252,7 +252,7 @@ $payloadNames = @(
 # packaging/staging tests that do not need a full toolchain.
 $defaultUi = Join-Path (Join-Path (Join-Path $repoRoot "ui") "target") "release\linkpilot-ui.exe"
 $defaultBackend = Join-Path (Join-Path $repoRoot "desktop") "bin\linkpilot-backend.exe"
-$defaultHelper = Join-Path (Join-Path $repoRoot "desktop") "bin\linkpilot-cpui-setup.exe"
+$defaultHelper = Join-Path (Join-Path $repoRoot "desktop") "bin\linkpilot-setup.exe"
 $defaultEngine = Join-Path (Join-Path $repoRoot "desktop") "bin\linkpilot-engine.exe"
 $defaultSingBox = Join-Path (Join-Path $repoRoot "bin") "sing-box.exe"
 $defaultWintun = Join-Path (Join-Path $repoRoot "bin") "wintun.dll"
@@ -355,7 +355,7 @@ New-Item -ItemType Directory -Force -Path $stageBinDir | Out-Null
 if ($SkipBuild) {
     Copy-StagedFile -Source $UiBinary -Destination (Join-Path $stageDir "linkpilot-ui.exe") -Label "ui"
     Copy-StagedFile -Source $BackendBinary -Destination (Join-Path $stageDir "linkpilot-backend.exe") -Label "backend"
-    Copy-StagedFile -Source $HelperBinary -Destination (Join-Path $stageDir "linkpilot-cpui-setup.exe") -Label "helper"
+    Copy-StagedFile -Source $HelperBinary -Destination (Join-Path $stageDir "linkpilot-setup.exe") -Label "helper"
     Copy-StagedFile -Source $EngineBinary -Destination (Join-Path $stageBinDir "linkpilot-engine.exe") -Label "engine"
     Copy-StagedFile -Source $SingBoxBinary -Destination (Join-Path $stageBinDir "sing-box.exe") -Label "sing-box"
     Copy-StagedFile -Source $WintunDll -Destination (Join-Path $stageBinDir "wintun.dll") -Label "wintun"
@@ -393,10 +393,10 @@ if ($SkipBuild) {
             "-o", $backendOut, "./cmd/linkpilot-backend"
         ) -WorkingDirectory $desktopDir
 
-        $helperOut = Join-Path $stageDir "linkpilot-cpui-setup.exe"
+        $helperOut = Join-Path $stageDir "linkpilot-setup.exe"
         Invoke-External -FilePath $GoExe -Arguments @(
             "build", "-trimpath", "-buildvcs=false", "-ldflags", "-w -s",
-            "-o", $helperOut, "./cmd/linkpilot-cpui-setup"
+            "-o", $helperOut, "./cmd/linkpilot-setup"
         ) -WorkingDirectory $desktopDir
 
         $uiDir = Join-Path $repoRoot "ui"
@@ -447,7 +447,7 @@ foreach ($relative in $stagedRelativeNames) {
 
 $manifest = [ordered]@{
     schema_version = 1
-    product = "LinkPilot CPUI"
+    product = "LinkPilot"
     version = $Version
     arch = $Arch
     install_scope = $InstallScope
@@ -474,7 +474,7 @@ $manifest = [ordered]@{
 }
 
 function Write-PackageMetadata {
-    $manifestPath = Join-Path $OutputRoot "cpui-package-manifest.json"
+    $manifestPath = Join-Path $OutputRoot "linkpilot-package-manifest.json"
     $checksumPath = Join-Path $OutputRoot "SHA256SUMS.txt"
     Write-Utf8NoBom -Path $manifestPath -Text ((ConvertTo-Json -InputObject $manifest -Depth 8) + "`n")
     $checksumText = ($checksumLines -join "`n")
@@ -486,7 +486,7 @@ if ($skipInstaller) {
     $manifest['installer']['reason'] = "installer_skipped"
     Write-PackageMetadata
     Write-Host "[cpui-package] staging complete; installer skipped (-StagingOnly/-SkipInstaller)"
-    Write-Host "[cpui-package] manifest: $(Join-Path $OutputRoot 'cpui-package-manifest.json')"
+    Write-Host "[cpui-package] manifest: $(Join-Path $OutputRoot 'linkpilot-package-manifest.json')"
     exit 0
 }
 
@@ -557,5 +557,5 @@ Write-PackageMetadata
 
 Write-Host "[cpui-package] installer: $installerPath"
 Write-Host "[cpui-package] sha256: $installerHash"
-Write-Host "[cpui-package] manifest: $(Join-Path $OutputRoot 'cpui-package-manifest.json')"
+Write-Host "[cpui-package] manifest: $(Join-Path $OutputRoot 'linkpilot-package-manifest.json')"
 exit 0

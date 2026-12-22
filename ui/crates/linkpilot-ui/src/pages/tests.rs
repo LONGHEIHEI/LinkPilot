@@ -215,18 +215,32 @@ fn overview_wires_preserved_controls_and_actions() {
     // Engine controls stay compact icon buttons that fill the tag row width.
     assert!(!overview.contains(".icon_only()"));
     assert!(!overview.contains("OVERVIEW_ENGINE_BUTTON_WIDTH"));
-    assert_eq!(overview.matches(".button(\"\")").count(), 4);
-    assert_eq!(
-        overview_normalized
-            .matches(".button(\"\") .w_fill()")
-            .count(),
-        4
-    );
+    assert_eq!(overview.matches("overview_engine_icon_button(").count(), 4);
     assert!(overview_normalized.contains("ui.row().w_fill().gap(8).items_center().children(|ui| {"));
     for label in ["start_label", "stop_label", "restart_label"] {
-        assert!(overview.contains(&format!(".tooltip({label})")));
-        assert!(overview.contains(&format!(".aria_label({label})")));
+        assert!(overview.contains(label));
     }
+    let helper = src
+        .split("fn overview_engine_icon_button(")
+        .nth(1)
+        .expect("engine icon button helper exists")
+        .split("\nfn ")
+        .next()
+        .expect("helper ends at next function");
+    assert!(helper.contains("ui.stack()"));
+    assert!(helper.contains(".w_fill()"));
+    assert!(helper.contains(".justify_center()"));
+    assert!(helper.contains(".items_center()"));
+    assert!(helper.contains(".button(\"\")"));
+    assert!(helper.contains(".variant(variant)"));
+    assert!(helper.contains(".tooltip(label)"));
+    assert!(helper.contains(".aria_label(label)"));
+    assert!(helper.contains(".disabled(disabled)"));
+    assert!(helper.contains("ui.icon(icon)"));
+    assert!(helper.contains("ui.spinner()"));
+    assert!(helper.contains(".text_color(foreground)"));
+    assert!(helper.contains(".opacity(opacity)"));
+    assert!(!helper.contains(".loading("));
     assert!(overview.contains("tr(lang, \"重启引擎\", \"Restart engine\")"));
     assert!(overview.contains("matches!(phase.as_str(), \"running\" | \"degraded\")"));
     assert!(overview.contains("self.engine_busy"));
@@ -588,7 +602,7 @@ fn overview_hero_stacks_mode_tags_above_buttons_left_and_speed_right() {
     assert!(buttons_normalized.contains("ui.row().w_fill().gap(8).items_center().children(|ui| {"));
     assert_eq!(
         buttons_normalized
-            .matches(".button(\"\") .w_fill()")
+            .matches("overview_engine_icon_button(")
             .count(),
         4
     );

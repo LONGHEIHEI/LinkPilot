@@ -140,6 +140,49 @@ func TestTUNCustomDoHRelayPreservesSourceBindingInCore(t *testing.T) {
 	}
 }
 
+func TestDoHOnlyPolicyRequiresServersAndStrictTUNIgnoresAdapterDNS(t *testing.T) {
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
+	service := NewSettingsService()
+	next := service.Get()
+	next.DNSPolicy = "doh"
+	next.DoHServers = nil
+	if err := validateSettings(next); err == nil {
+		t.Fatal("accepted doh policy without DoH servers")
+	}
+	next.DoHServers = []string{"https://dns.google/dns-query"}
+	if err := validateSettings(next); err != nil {
+		t.Fatal(err)
+	}
+
+	adapter := AdapterView{
+		Name: "Ethernet", Address: "192.0.2.10", DNSServers: []string{"192.0.2.99"},
+	}
+	strict := tunDNSConfiguration{
+		Policy:        "doh",
+		Strict:        true,
+		LegacyServers: []string{"223.5.5.5"},
+		DoHEndpoints:  []tunDoHEndpoint{{IP: "8.8.8.8", Host: "dns.google"}},
+	}
+	result, err := configuredTUNDNS(strict, adapter)
+	if err != nil || result.Transport != "doh" || result.Server != "dns.google@8.8.8.8:443" {
+		t.Fatalf("strict DoH result=%+v err=%v", result, err)
+	}
+	strict.Policy = "off"
+	result, err = configuredTUNDNS(strict, adapter)
+	if err != nil || result.Server != "223.5.5.5:53" {
+		t.Fatalf("strict off used adapter DNS: %+v %v", result, err)
+	}
+	pool, err := orderTUNDNSPool(adapter, strict, nil)
+	if err != nil || len(pool) != 2 || pool[0].Server != "223.5.5.5:53" || pool[1].Server != "223.5.5.5:53" {
+		t.Fatalf("strict off pool=%+v err=%v", pool, err)
+	}
+	nonStrict := tunDNSConfiguration{Policy: "off", LegacyServers: []string{"223.5.5.5"}}
+	result, err = configuredTUNDNS(nonStrict, adapter)
+	if err != nil || result.Server != "192.0.2.99:53" {
+		t.Fatalf("non-strict off result=%+v err=%v", result, err)
+	}
+}
+
 func TestTUNDNSPoolKeepsDNS64PreferenceAndEncryptedFallback(t *testing.T) {
 	adapter := AdapterView{SourceIPv6: "2001:db8::10", DNSServers: []string{"2001:db8::53"}}
 	config := tunDNSConfiguration{Policy: "auto", LegacyServers: []string{"2001:db8::53", "2001:4860:4860::8888"}}

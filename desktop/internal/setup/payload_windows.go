@@ -22,7 +22,7 @@ var payloadDigestNames = []string{"linkpilot-engine.exe", "sing-box.exe", "wintu
 
 // cpuiPayloadDigestNames covers the CPUI desktop and backend as well. Unlike
 // Wails (where the helper is the desktop executable itself), CPUI stages a
-// separate linkpilot-cpui-setup.exe helper, so the elevated helper can verify
+// separate linkpilot-setup.exe helper, so the elevated helper can verify
 // every installed executable before the transaction begins.
 var cpuiPayloadDigestNames = []string{"linkpilot-ui.exe", "linkpilot-backend.exe", "linkpilot-engine.exe", "sing-box.exe", "wintun.dll"}
 

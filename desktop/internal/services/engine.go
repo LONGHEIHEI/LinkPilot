@@ -37,6 +37,7 @@ type engineEndpoints struct {
 	SOCKS    string            `json:"socks,omitempty"`
 	HTTP     string            `json:"http,omitempty"`
 	Channels map[string]string `json:"channels,omitempty"`
+	DNS      string            `json:"dns,omitempty"`
 }
 
 type engineStartResult struct {
@@ -344,7 +345,7 @@ func (s *EngineService) consumeCoreEvents() {
 func (s *EngineService) handleDNSFallback(event dnsFallbackEvent) {
 	s.mu.Lock()
 	settings := s.settings.Get()
-	if s.closing || settings.Mode != "tun" || settings.DNSPolicy == "custom" || event.Policy == "custom" || settings.DNSPolicy == "dot" || event.Policy == "dot" || s.dnsFallbackApplied || s.compatRestarting {
+	if s.closing || settings.Mode != "tun" || settings.DNSPolicy == "custom" || event.Policy == "custom" || settings.DNSPolicy == "doh" || event.Policy == "doh" || settings.DNSPolicy == "dot" || event.Policy == "dot" || s.dnsFallbackApplied || s.compatRestarting {
 		s.mu.Unlock()
 		return
 	}
@@ -777,7 +778,7 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 	}
 	effectiveStrictRoute := settings.StrictRoute && !wfpFallbackApplied
 	effectiveDNSPolicy := settings.DNSPolicy
-	if mode == "tun" && dnsFallbackApplied && settings.DNSPolicy != "dot" && settings.DNSPolicy != "custom" {
+	if mode == "tun" && dnsFallbackApplied && settings.DNSPolicy != "dot" && settings.DNSPolicy != "custom" && settings.DNSPolicy != "doh" {
 		effectiveDNSPolicy = "off"
 	}
 	logOwned := false
@@ -913,13 +914,21 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 		var ignored any
 		_ = s.client.Request(ctx, "engine.stop", nil, &ignored)
 	}
+	dnsStartPayload := map[string]any{
+		"policy": effectiveDNSPolicy, "legacy_servers": settingsDNSServers(settings), "doh_servers": settings.DoHServers, "dot_servers": settings.DoTServers,
+		"cache_ttl_ms": 60000, "query_timeout_ms": 4000,
+	}
+	if mode == "tun" {
+		// TUN system DNS is answered exclusively by the engine resolver: it
+		// must honor user settings without inheriting adapter/ISP DNS.
+		dnsStartPayload["strict"] = true
+		dnsStartPayload["egress_adapter"] = dnsEgress.Adapter.Name
+		dnsStartPayload["domain_rules"] = settings.DNSDomainRules
+	}
 	startPayload := map[string]any{
 		"mode": mode, "listen_host": "127.0.0.1", "weighted": settings.Weighted, "strategy": effectiveSchedulingStrategy(settings),
-		"connect_timeout_ms": 6000,
-		"dns": map[string]any{
-			"policy": effectiveDNSPolicy, "legacy_servers": settingsDNSServers(settings), "doh_servers": settings.DoHServers, "dot_servers": settings.DoTServers,
-			"cache_ttl_ms": 60000, "query_timeout_ms": 4000,
-		},
+		"connect_timeout_ms":      6000,
+		"dns":                     dnsStartPayload,
 		"adapters":                engineAdapters(selected),
 		"steam_cdn_enabled":       settings.SteamCDNEnabled,
 		"domain_isolation":        settings.BlockedDomainBypass,
@@ -1007,8 +1016,11 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 			})
 		}
 	} else {
+		if effectiveDNSPolicy != "system" && strings.TrimSpace(started.Endpoints.DNS) == "" {
+			return rollback(errors.New("聚合核心未提供 TUN DNS 监听端点"))
+		}
 		s.recordStartStage("dns_preparing", nil)
-		useDNSPool := effectiveDNSPolicy != "system" && (len(settings.DNSServers) > 1 || len(settings.DoHServers) > 0 || effectiveDNSPolicy == "custom" || effectiveDNSPolicy == "dot")
+		useDNSPool := effectiveDNSPolicy != "system" && (len(settings.DNSServers) > 1 || len(settings.DoHServers) > 0 || effectiveDNSPolicy == "custom" || effectiveDNSPolicy == "doh" || effectiveDNSPolicy == "dot")
 		var prepared preparedTUNDNS
 		var dnsErr error
 		if settings.ForceTUNBypass {
@@ -1065,6 +1077,7 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 			RuleSets:            settings.RuleSets,
 			DNSUpstreams:        dnsPool,
 			SystemDirectAdapter: &systemDirectEgress.Adapter,
+			DNSListener:         started.Endpoints.DNS,
 		}
 		configDigest := ""
 		configOptions.ConfigSHA256 = &configDigest
@@ -1129,6 +1142,7 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 			"ipv4_fallback_sha256":      ipv4FallbackDigest,
 			"startup_timeout_ms":        20000,
 			"strict_route":              effectiveStrictRoute,
+			"dns_egress_adapter":        dnsEgress.Adapter.Name,
 		}, &activated); err != nil {
 			if !hello.Elevated {
 				return rollback(fmt.Errorf("TUN 需要管理员权限的独立聚合核心：%w", err))
