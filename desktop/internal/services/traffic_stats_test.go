@@ -434,6 +434,306 @@ func TestTrafficRoutingFallbackUsesSavedRulesOnlyInTunMode(t *testing.T) {
 	}
 }
 
+func findTrafficRuleStat(t *testing.T, stats []TrafficRuleStat, key string) TrafficRuleStat {
+	t.Helper()
+	for _, stat := range stats {
+		if stat.Key == key {
+			return stat
+		}
+	}
+	t.Fatalf("rule stat %q not found in %+v", key, stats)
+	return TrafficRuleStat{}
+}
+
+func TestTrafficRuleStatsAttributionCarveOutsAndZeroHitCatalog(t *testing.T) {
+	dir := t.TempDir()
+	adsSet := RuleSet{
+		ID: "ads", Name: "Ads list", URL: "https://example.com/ads",
+		Outbound: "aggregation", Priority: 0,
+	}
+	offSet := RuleSet{
+		ID: "off", Name: "Off list", URL: "https://example.com/off",
+		Outbound: "direct", Priority: 1, Disabled: true,
+	}
+	missingSet := RuleSet{
+		ID: "missing", Name: "Missing list", URL: "https://example.com/missing",
+		Outbound: "nic_wifi", Priority: 2,
+	}
+	writeRoutingTestSource(t, dir, adsSet, `{"version":3,"rules":[{"domain_suffix":["example.com"]},{"domain_keyword":["tracker"]}]}`)
+	settings := AppSettings{
+		Mode:              "tun",
+		DefaultOutbound:   "aggregation",
+		RoutingMatchOrder: []string{MatchProcess, MatchDomain, MatchIP},
+		RoutingRules: []RoutingRule{
+			{MatchType: MatchDomain, Value: "api.example.com", Outbound: OutboundReject},
+			{MatchType: MatchDomain, Value: "example.com", Outbound: "direct"},
+			{MatchType: MatchProcess, Value: "chrome.exe", Outbound: "nic_wifi"},
+			{MatchType: MatchDomain, Value: "disabled.test", Outbound: "direct", Disabled: true},
+		},
+		RuleSets: []RuleSet{adsSet, offSet, missingSet},
+	}
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	startedAt := now.Add(-time.Hour)
+
+	telemetry := trafficTestTelemetry(now, startedAt, 1000, 2000)
+	telemetry.Connections = []connectionTelemetry{
+		{ID: 1, Protocol: "http", Target: "api.example.com:443", Remote: "203.0.113.1:443", BytesUp: 100, BytesDown: 200},
+		{ID: 2, Protocol: "socks5", Target: "www.example.com:443", Remote: "203.0.113.2:443", BytesUp: 10, BytesDown: 20},
+		{ID: 3, Protocol: "socks5", Target: "api.example.com:443", Remote: "203.0.113.3:443", BytesUp: 30, BytesDown: 40},
+		{ID: 4, Protocol: "socks5", Target: "my-tracker.test:443", Remote: "203.0.113.4:443", BytesUp: 50, BytesDown: 60},
+		{ID: 5, Protocol: "socks5", Target: "unmatched.test:443", Remote: "203.0.113.5:443", BytesUp: 70, BytesDown: 80},
+		{ID: 6, Protocol: "socks5", Target: "disabled.test:443", Remote: "203.0.113.6:443", BytesUp: 5, BytesDown: 6},
+	}
+	telemetry.ClosedConnections = []closedConnectionTelemetry{
+		{
+			ID: 7, Protocol: "socks5", Target: "closed.example.com:443", Remote: "203.0.113.7:443",
+			StartedAt: now.Add(-2 * time.Minute), EndedAt: now.Add(-3 * time.Second), BytesUp: 300, BytesDown: 400,
+		},
+		{
+			ID: 8, Protocol: "http", Target: "tracker-closed.test:443", Remote: "203.0.113.8:443",
+			StartedAt: now.Add(-time.Minute), EndedAt: now.Add(-time.Second), BytesUp: 7, BytesDown: 8,
+		},
+	}
+
+	status := "running"
+	request := func(_ context.Context, method string, _ any, target any) error {
+		switch method {
+		case "engine.status":
+			target.(*engineStatusResult).Engine.State = status
+			return nil
+		case "engine.telemetry":
+			*target.(*telemetryResult) = telemetry
+			return nil
+		default:
+			return errors.New("unexpected method " + method)
+		}
+	}
+	deps := trafficStatsDeps{
+		settings:  settings,
+		directory: dir,
+		now:       func() time.Time { return now },
+		resolveProcess: func(connections []connectionTelemetry) map[uint64]string {
+			return map[uint64]string{1: "chrome.exe"}
+		},
+	}
+	service := &EngineService{}
+	snapshot, err := service.readTrafficStatsFlow(context.Background(), request, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.RuleStats) != 8 {
+		t.Fatalf("rule stats count = %d, want 8 (4 manual + 3 rule sets + default): %+v", len(snapshot.RuleStats), snapshot.RuleStats)
+	}
+	manualChrome := findTrafficRuleStat(t, snapshot.RuleStats, "manual:process:chrome.exe")
+	if manualChrome.Kind != TrafficRuleKindManual || manualChrome.Status != TrafficRuleStatusEnabled ||
+		manualChrome.Outbound != "nic_wifi" || manualChrome.RuleIndex == 0 ||
+		manualChrome.Session != (TrafficRuleMetrics{Hits: 1, UploadBytes: 100, DownloadBytes: 200, TotalBytes: 300}) ||
+		manualChrome.Today != manualChrome.Session {
+		t.Fatalf("chrome manual rule stat = %+v", manualChrome)
+	}
+	manualDomain := findTrafficRuleStat(t, snapshot.RuleStats, "manual:domain:example.com")
+	if manualDomain.Session != (TrafficRuleMetrics{Hits: 2, UploadBytes: 310, DownloadBytes: 420, TotalBytes: 730}) {
+		t.Fatalf("example.com manual rule stat = %+v (child rules and carve-out expected)", manualDomain)
+	}
+	manualReject := findTrafficRuleStat(t, snapshot.RuleStats, "manual:domain:api.example.com")
+	if manualReject.Outbound != OutboundReject || manualReject.Session != (TrafficRuleMetrics{Hits: 1, UploadBytes: 30, DownloadBytes: 40, TotalBytes: 70}) {
+		t.Fatalf("reject manual rule stat = %+v", manualReject)
+	}
+	manualDisabled := findTrafficRuleStat(t, snapshot.RuleStats, "manual:domain:disabled.test")
+	if !manualDisabled.Disabled || manualDisabled.Status != TrafficRuleStatusDisabled ||
+		manualDisabled.StatusReason != "disabled" || manualDisabled.Session.Hits != 0 || manualDisabled.Today.Hits != 0 {
+		t.Fatalf("disabled manual rule stat = %+v", manualDisabled)
+	}
+	adsStat := findTrafficRuleStat(t, snapshot.RuleStats, "rule_set:ads")
+	if adsStat.RuleSetName != "Ads list" || adsStat.Status != TrafficRuleStatusEnabled ||
+		adsStat.Session != (TrafficRuleMetrics{Hits: 2, UploadBytes: 57, DownloadBytes: 68, TotalBytes: 125}) {
+		t.Fatalf("ads rule set stat = %+v", adsStat)
+	}
+	offStat := findTrafficRuleStat(t, snapshot.RuleStats, "rule_set:off")
+	if offStat.Status != TrafficRuleStatusDisabled || offStat.StatusReason != "disabled" || offStat.Session != (TrafficRuleMetrics{}) {
+		t.Fatalf("disabled rule set stat = %+v", offStat)
+	}
+	missingStat := findTrafficRuleStat(t, snapshot.RuleStats, "rule_set:missing")
+	if missingStat.Status != TrafficRuleStatusUnavailable || missingStat.StatusReason != "not_downloaded" ||
+		missingStat.Session != (TrafficRuleMetrics{}) {
+		t.Fatalf("unavailable rule set stat = %+v", missingStat)
+	}
+	defaultStat := findTrafficRuleStat(t, snapshot.RuleStats, "default")
+	if defaultStat.Kind != TrafficRuleKindDefault || defaultStat.Outbound != "aggregation" ||
+		defaultStat.Session != (TrafficRuleMetrics{Hits: 2, UploadBytes: 75, DownloadBytes: 86, TotalBytes: 161}) {
+		t.Fatalf("default rule stat = %+v", defaultStat)
+	}
+
+	if len(snapshot.RecentClosed) != 2 {
+		t.Fatalf("recent closed = %+v", snapshot.RecentClosed)
+	}
+	closedTracker := snapshot.RecentClosed[0]
+	if closedTracker.ID != 8 || closedTracker.RuleAttribution == nil ||
+		closedTracker.RuleAttribution.MatchedBy != "rule_set" ||
+		closedTracker.RuleAttribution.RuleKey != "rule_set:ads" ||
+		closedTracker.RuleAttribution.RuleSetName != "Ads list" ||
+		closedTracker.RuleAttribution.RuleSetEntryKind != "domain_keyword" ||
+		closedTracker.RuleAttribution.RuleSetEntryValue != "tracker" {
+		t.Fatalf("closed rule-set attribution = %+v", closedTracker)
+	}
+	closedManual := snapshot.RecentClosed[1]
+	if closedManual.ID != 7 || closedManual.RuleAttribution == nil ||
+		closedManual.RuleAttribution.MatchedBy != "rule" ||
+		closedManual.RuleAttribution.RuleKey != "manual:domain:example.com" ||
+		closedManual.RuleAttribution.Outbound != "direct" {
+		t.Fatalf("closed manual attribution = %+v", closedManual)
+	}
+
+	// Clash metadata fallback maps saved configurations without a full context.
+	catalog := service.catalog
+	if catalog == nil {
+		t.Fatal("expected cached rule catalog")
+	}
+	if attr := catalog.attributionForActive(&ConnectionView{}, clashConnectionDetails{Rule: "RuleSet", RulePayload: "Ads list"}); attr.RuleKey != "rule_set:ads" {
+		t.Fatalf("clash rule-set fallback = %+v", attr)
+	}
+	if attr := catalog.attributionForActive(&ConnectionView{}, clashConnectionDetails{Rule: "DomainSuffix", RulePayload: "example.com"}); attr.RuleKey != "manual:domain:example.com" {
+		t.Fatalf("clash manual fallback = %+v", attr)
+	}
+
+	// Re-reading the same active and closed rings is idempotent.
+	repeated, err := service.readTrafficStatsFlow(context.Background(), request, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"manual:process:chrome.exe", "manual:domain:example.com", "rule_set:ads", "default"} {
+		before := findTrafficRuleStat(t, snapshot.RuleStats, key)
+		after := findTrafficRuleStat(t, repeated.RuleStats, key)
+		if before.Session != after.Session || before.Today != after.Today {
+			t.Fatalf("repeated closed/active observation changed %s: before=%+v after=%+v", key, before, after)
+		}
+	}
+
+	// Active byte growth updates bytes without double-counting the hit.
+	telemetry.Connections[0].BytesUp = 120
+	telemetry.Connections[0].BytesDown = 250
+	grown, err := service.readTrafficStatsFlow(context.Background(), request, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chromeGrown := findTrafficRuleStat(t, grown.RuleStats, "manual:process:chrome.exe")
+	if chromeGrown.Session != (TrafficRuleMetrics{Hits: 1, UploadBytes: 120, DownloadBytes: 250, TotalBytes: 370}) {
+		t.Fatalf("grown chrome stat = %+v", chromeGrown)
+	}
+
+	// Stopping the engine zeroes session rule stats but retains today's hits.
+	status = "stopped"
+	stopped, err := service.readTrafficStatsFlow(context.Background(), request, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stoppedChrome := findTrafficRuleStat(t, stopped.RuleStats, "manual:process:chrome.exe")
+	if stoppedChrome.Session != (TrafficRuleMetrics{}) || stoppedChrome.Today != chromeGrown.Today {
+		t.Fatalf("stopped rule stats = %+v, want session zero and today %+v", stoppedChrome, chromeGrown.Today)
+	}
+}
+
+func TestTrafficRuleAccountingReattributionPruningAndDayReset(t *testing.T) {
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	service := &EngineService{}
+	service.traffic.day = now.Format("2006-01-02")
+	catalog := &trafficRuleCatalog{validKeys: map[string]struct{}{
+		"manual:domain:a.test": {},
+		"manual:domain:b.test": {},
+		"default":              {},
+	}}
+	obs := func(id uint64, key string, up, down int64) trafficRuleObservation {
+		return trafficRuleObservation{ID: id, Key: key, Up: up, Down: down}
+	}
+	session, today := service.accumulateTrafficRules(now, catalog, []trafficRuleObservation{
+		obs(1, "manual:domain:a.test", 10, 20),
+	})
+	if session["manual:domain:a.test"] != (trafficRuleTotals{hits: 1, upload: 10, download: 20}) ||
+		today["manual:domain:a.test"] != session["manual:domain:a.test"] {
+		t.Fatalf("initial accounting session=%+v today=%+v", session, today)
+	}
+	session, today = service.accumulateTrafficRules(now, catalog, []trafficRuleObservation{
+		obs(1, "manual:domain:a.test", 10, 20),
+	})
+	if session["manual:domain:a.test"].hits != 1 || today["manual:domain:a.test"].hits != 1 {
+		t.Fatalf("repeated observation double-counted: session=%+v today=%+v", session, today)
+	}
+	// Re-attribution moves the hit and bytes to the new rule.
+	session, today = service.accumulateTrafficRules(now, catalog, []trafficRuleObservation{
+		obs(1, "manual:domain:b.test", 10, 20),
+	})
+	if _, exists := session["manual:domain:a.test"]; exists {
+		t.Fatalf("old attribution retained after reattribution: %+v", session)
+	}
+	if session["manual:domain:b.test"] != (trafficRuleTotals{hits: 1, upload: 10, download: 20}) ||
+		today["manual:domain:b.test"] != session["manual:domain:b.test"] {
+		t.Fatalf("reattributed accounting session=%+v today=%+v", session, today)
+	}
+	session, today = service.accumulateTrafficRules(now, catalog, []trafficRuleObservation{
+		obs(1, "manual:domain:b.test", 15, 30),
+	})
+	if session["manual:domain:b.test"] != (trafficRuleTotals{hits: 1, upload: 15, download: 30}) ||
+		today["manual:domain:b.test"] != session["manual:domain:b.test"] {
+		t.Fatalf("reattributed growth session=%+v today=%+v", session, today)
+	}
+	// Unknown keys degrade to the default bucket.
+	session, _ = service.accumulateTrafficRules(now, catalog, []trafficRuleObservation{
+		obs(2, "stale:key", 1, 2),
+	})
+	if session["default"] != (trafficRuleTotals{hits: 1, upload: 1, download: 2}) {
+		t.Fatalf("unknown attribution should fall into default: %+v", session)
+	}
+
+	// New local day clears today's rule totals while keeping session totals.
+	nextDay := now.Add(24 * time.Hour)
+	_, today = service.accumulateTrafficRules(nextDay, catalog, nil)
+	if len(today) != 0 {
+		t.Fatalf("new day today rule totals = %+v, want empty", today)
+	}
+	if service.traffic.ruleSession["manual:domain:b.test"].hits != 1 {
+		t.Fatalf("new day cleared session rule totals: %+v", service.traffic.ruleSession)
+	}
+
+	// Account map stays bounded by the newest connection ids.
+	pruneService := &EngineService{}
+	for id := uint64(1); id <= 1605; id++ {
+		pruneService.accumulateTrafficRules(now, catalog, []trafficRuleObservation{obs(id, "default", 1, 0)})
+	}
+	if len(pruneService.traffic.ruleAccounts) > trafficCacheLimit {
+		t.Fatalf("rule accounts not bounded: %d > %d", len(pruneService.traffic.ruleAccounts), trafficCacheLimit)
+	}
+	if pruneService.traffic.ruleSession["default"].hits != 1605 {
+		t.Fatalf("pruned account map lost cumulative hits: %+v", pruneService.traffic.ruleSession["default"])
+	}
+}
+
+func TestTrafficRuleStateResetsOnEngineRestart(t *testing.T) {
+	service := &EngineService{}
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	startedAt := now.Add(-time.Hour)
+	service.traffic.engineStartedAt = startedAt
+	service.traffic.ruleSession = map[string]trafficRuleTotals{"default": {hits: 3, upload: 10, download: 20}}
+	service.traffic.ruleToday = map[string]trafficRuleTotals{"default": {hits: 2, upload: 5, download: 5}}
+	service.traffic.ruleAccounts = map[uint64]*trafficRuleAccount{9: {Key: "default", MaxUp: 10, MaxDown: 20}}
+	service.traffic.ruleAccountMaxID = 9
+	service.traffic.day = now.Format("2006-01-02")
+	service.updateTrafficDay(trafficTestTelemetry(now, startedAt, 50, 100), now)
+	nextDay := now.Add(24 * time.Hour)
+	service.updateTrafficDay(trafficTestTelemetry(nextDay, startedAt, 60, 120), nextDay)
+	if len(service.traffic.ruleSession) == 0 {
+		t.Fatal("new day should keep session rule totals")
+	}
+	if len(service.traffic.ruleToday) != 0 {
+		t.Fatalf("new day should clear today rule totals: %+v", service.traffic.ruleToday)
+	}
+	restartedAt := nextDay.Add(time.Minute)
+	service.updateTrafficDay(trafficTestTelemetry(restartedAt, restartedAt, 5, 15), restartedAt)
+	if len(service.traffic.ruleSession) != 0 || len(service.traffic.ruleToday) != 0 ||
+		len(service.traffic.ruleAccounts) != 0 || service.traffic.ruleAccountMaxID != 0 {
+		t.Fatalf("engine restart should clear rule accounting state: %+v", service.traffic)
+	}
+}
+
 func TestTrafficRankingsBoundTopEightWithTieBreaks(t *testing.T) {
 	rankings := newTrafficRankings()
 	for index := 0; index < 10; index++ {

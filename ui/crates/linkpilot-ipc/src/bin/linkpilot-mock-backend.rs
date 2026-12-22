@@ -181,6 +181,15 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
                 "remote_port": "443",
                 "adapter": "Ethernet",
                 "outbound": "direct",
+                "rule_attribution": {
+                    "matched_by": "rule",
+                    "rule_key": "manual:domain:example.com",
+                    "rule_index": 1,
+                    "match_type": "domain",
+                    "value": "example.com",
+                    "description": "#1 domain example.com -> direct",
+                    "outbound": "direct"
+                },
                 "started_at": "2026-01-01T00:00:00Z",
                 "bytes_up": 120,
                 "bytes_down": 2048
@@ -226,6 +235,35 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
                 "total_bytes": 2168,
                 "connections": 1
             }],
+            "rule_stats": [{
+                "key": "manual:domain:example.com",
+                "kind": "manual_rule",
+                "rule_index": 1,
+                "match_type": "domain",
+                "value": "example.com",
+                "description": "#1 domain example.com -> direct",
+                "outbound": "direct",
+                "status": "enabled",
+                "session": {"hits": 1, "upload_bytes": 120, "download_bytes": 2048, "total_bytes": 2168},
+                "today": {"hits": 1, "upload_bytes": 120, "download_bytes": 2048, "total_bytes": 2168}
+            }, {
+                "key": "rule_set:ads",
+                "kind": "rule_set",
+                "description": "Ads",
+                "outbound": "reject",
+                "rule_set_id": "ads",
+                "rule_set_name": "Ads",
+                "status": "enabled",
+                "session": {"hits": 0, "upload_bytes": 0, "download_bytes": 0, "total_bytes": 0},
+                "today": {"hits": 0, "upload_bytes": 0, "download_bytes": 0, "total_bytes": 0}
+            }, {
+                "key": "default",
+                "kind": "default",
+                "outbound": "aggregation",
+                "status": "enabled",
+                "session": {"hits": 0, "upload_bytes": 0, "download_bytes": 0, "total_bytes": 0},
+                "today": {"hits": 0, "upload_bytes": 0, "download_bytes": 0, "total_bytes": 0}
+            }],
             "recent_closed": [{
                 "id": 2,
                 "process": "mock.exe",
@@ -239,6 +277,15 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
                 "outbound": "direct",
                 "matched_by": "rule",
                 "matched_rule": "DOMAIN example.com",
+                "rule_attribution": {
+                    "matched_by": "rule",
+                    "rule_key": "manual:domain:example.com",
+                    "rule_index": 1,
+                    "match_type": "domain",
+                    "value": "example.com",
+                    "description": "#1 domain example.com -> direct",
+                    "outbound": "direct"
+                },
                 "started_at": "2026-01-01T00:01:00Z",
                 "ended_at": "2026-01-01T00:01:30Z",
                 "duration_ms": 30000,

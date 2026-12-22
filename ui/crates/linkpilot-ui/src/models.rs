@@ -6,6 +6,7 @@
 //! changes cannot break rendering.
 
 use linkpilot_ipc::RoutingRule;
+use linkpilot_ipc::TrafficRuleAttribution;
 use serde::{Deserialize, Deserializer, Serialize};
 
 fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
@@ -40,6 +41,8 @@ pub struct ConnectionView {
     pub started_at: String,
     pub bytes_up: i64,
     pub bytes_down: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule_attribution: Option<TrafficRuleAttribution>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]

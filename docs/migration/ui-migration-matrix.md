@@ -298,3 +298,16 @@
 | Rust IPC / mock | 新增 `DnsDomainRule` 与 `AppSettings.dns_domain_rules`（缺失/`null` 默认空）；mock backend 默认/保留该字段；旧快照往返测试 | `ui/crates/linkpilot-ipc/src/{types.rs,lib.rs}`、`bin/linkpilot-mock-backend.rs`、`tests/client.rs` | Implemented（IPC 层） | `cargo fmt --all -- --check`、`cargo clippy -p linkpilot-ipc --all-targets --locked --offline -- -D warnings`、`cargo test -p linkpilot-ipc --locked --offline` |
 | CPUI 设置页 UI | 域名规则列表/输入校验/草稿/保存/截图矩阵 | `ui/crates/linkpilot-ui/**` 未修改 | Pending（任务边界排除） | 待 UI 集成后补 UI 单测与隔离截图/资源测量 |
 | 安全边界与文档 | 不执行真实 TUN/路由/网卡/DNS/WFP/服务/RDP 操作；仅临时目录、mock、回环与 bundled `sing-box check`；CPUI 仍 `=0.4.0`，无新依赖 | `docs/domain-specific-dns.md`、`docs/README.md`、`ui/README.md`、本矩阵 | Implemented（文档/离线验证） | 真实 TUN 下域名解析与分流待本地桌面/隔离实机人工验收 |
+
+## CPUI DNS 增强与规则/规则集命中统计补充说明
+
+> 本节记录 DNS 页面增强（自定义 Hosts、缓存查看/单条删除、历史筛选与 JSON/CSV 导出）以及连接页规则/规则集命中统计。不修改上方历史矩阵状态；所有运行验证仅使用隔离代理 profile，不触碰真实主机网络。
+
+| 范围 | 变更 | 主要实现 | 当前状态 | 验收方式 |
+| --- | --- | --- | --- | --- |
+| DNS 自定义 Hosts | 精确域名 → IPv4/IPv6 多映射，规范化/去重/冲突提示/持久化；解析在非 `system` 策略下优先于缓存/上游；命中记录来源 `Hosts`/自定义 Hosts，不缓存、不计远程缓存命中 | `engine/` resolver 与 host 校验、`desktop/internal/services/settings.go`、`dns_hosts.go`、`tun_config.go`、`pages_prefs/dns.rs`、`linkpilot-ipc` 类型 | Wired（TUN 未实机） | Go 解析/Hosts 优先级与 headless 往返测试；Rust 校验/页面状态单测；真实 TUN/系统 DNS 未在本机验证 |
+| DNS 缓存查看与单条删除 | `dns.cacheEntries`/`dns.deleteCacheEntry` 紧凑对话框，空/搜索/错误态与清空全部行为并存；缓存项 ID 为键字段 SHA-256 前 16 字节十六进制，过期项先清理，默认 500/最大 1000 | engine cache snapshot/delete、`dns_cache_entries.go`、headless handlers、`linkpilot-ipc` client/mock、`pages_prefs/dns.rs` | Wired | Go 缓存快照/删除/过期与校验测试；IPC mock/类型与 UI 状态单测 |
+| DNS 历史筛选与导出 | 域名子串/类型（All/A/AAAA/Other）/成功/缓存命中筛选；筛选或全部记录导出 JSON/CSV，时间戳文件名、绝对路径校验、上限 300，双语成功/失败提示 | `dns_export.go`、`dns.cacheEntries` 等 headless RPC、`linkpilot-ipc` 类型/校验、`pages_prefs/dns.rs` | Wired | Go 导出格式/上限/路径安全测试；IPC 客户端 mock 往返与校验；UI 筛选/导出/错误态单测 |
+| 规则/规则集溯源 | 复用 `routing.testMatch` 的已保存规则/规则集/例外/DNS carve-out/优先级语义；活动连接与关闭连接携带 `rule_attribution`（手动规则序号/说明、规则集名称/命中条目、默认出站）；无结构化归属的旧数据保留既有 `matched_rule`/`matched_by` 回退 | `desktop/internal/services/traffic_rules.go`、`routing_test_match.go`、`traffic_stats.go`、`connections.go`、`engine.go`；`linkpilot-ipc/src/types.rs` | Wired | Go 服务测试覆盖 carve-out/直连/排除/不可用规则集/默认出站/HTTP+SOCKS 连接/关闭历史/重新归属/按日重置/停止后保留今日；headless `engine.trafficStats` 断言 `rule_stats` |
+| 规则命中统计 UI | 统计视图新增“规则命中”表：每个启用手动规则、禁用规则、启用/禁用/不可用规则集和默认出站均列出，含会话/今日命中次数与上/下行/总流量，可按命中或流量排序；显式显示未命中/已禁用/不可用（及原因），名称与路由/规则集页一致；活动/关闭连接行显示归属 | `pages_parity/connections_stats.rs`、`connections_rows.rs`、`app/state.rs`、`models.rs`、`pages_parity/tests.rs` | Wired | Rust UI 标签/范围/状态/排序/归属回退单测与源码扫描；`cargo fmt`/`clippy`/UI 测试；真实 TUN 归属与长时间运行未实机验证 |
+| 安全边界 | 不执行真实 TUN/路由/网卡/DNS/系统代理/WFP/服务/RDP 操作；隔离代理 profile 仅用于只读/新功能最小验证 | 测试使用临时目录、mock、隔离 profile | Implemented（离线+隔离代理） | 真实 TUN 归因与 Hosts/TUN DNS 行为待本地桌面/隔离机人工验收 |

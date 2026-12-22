@@ -684,8 +684,52 @@ fn traffic_stats_snapshot_tolerates_missing_optional_fields() {
     assert_eq!(legacy.session.total_bytes, 0);
     assert!(legacy.rate_history.is_empty());
     assert!(legacy.top_domains.is_empty());
+    assert!(legacy.top_rules.is_empty());
+    assert!(legacy.rule_stats.is_empty());
     assert!(legacy.recent_closed.is_empty());
     assert!(legacy.engine_started_at.is_empty());
+
+    let populated: linkpilot_ipc::TrafficStatsSnapshot = serde_json::from_value(json!({
+        "phase": "running",
+        "mode": "tun",
+        "rule_stats": [{
+            "key": "rule_set:ads",
+            "kind": "rule_set",
+            "outbound": "reject",
+            "rule_set_id": "ads",
+            "rule_set_name": "Ads",
+            "status": "unavailable",
+            "status_reason": "not_downloaded",
+            "session": null,
+            "today": {"hits": 2, "upload_bytes": 10, "download_bytes": 20, "total_bytes": 30}
+        }],
+        "recent_closed": [{
+            "id": 9,
+            "protocol": "tcp",
+            "outbound": "reject",
+            "matched_by": "rule_set",
+            "rule_attribution": {
+                "matched_by": "rule_set",
+                "rule_key": "rule_set:ads",
+                "rule_set_id": "ads",
+                "rule_set_name": "Ads",
+                "rule_set_entry_kind": "domain_suffix",
+                "rule_set_entry_value": "ads.example",
+                "outbound": "reject"
+            }
+        }]
+    }))
+    .expect("deserialize structured rule stats");
+    assert_eq!(populated.rule_stats.len(), 1);
+    assert_eq!(populated.rule_stats[0].status_reason, "not_downloaded");
+    assert_eq!(populated.rule_stats[0].session, Default::default());
+    assert_eq!(populated.rule_stats[0].today.hits, 2);
+    let attribution = populated.recent_closed[0]
+        .rule_attribution
+        .as_ref()
+        .expect("structured attribution");
+    assert_eq!(attribution.rule_set_name, "Ads");
+    assert_eq!(attribution.rule_set_entry_value, "ads.example");
 }
 
 #[test]
@@ -799,6 +843,17 @@ fn phase1_typed_helpers_round_trip_against_mock() {
     assert_eq!(stats.top_domains[0].key, "example.com");
     assert_eq!(stats.recent_closed[0].matched_by, "rule");
     assert_eq!(stats.recent_closed[0].duration_ms, 30000);
+    assert_eq!(
+        stats.recent_closed[0]
+            .rule_attribution
+            .as_ref()
+            .map(|attr| attr.rule_index),
+        Some(1)
+    );
+    assert_eq!(stats.rule_stats.len(), 3);
+    assert_eq!(stats.rule_stats[1].kind, "rule_set");
+    assert_eq!(stats.rule_stats[1].status, "enabled");
+    assert_eq!(stats.rule_stats[1].session.hits, 0);
     assert!(client.engine_tray_status().is_ok());
     assert!(client.engine_save_scheduling("rule", None, &[]).is_ok());
     assert!(client.engine_start(None).is_ok());

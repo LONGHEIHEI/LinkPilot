@@ -46,24 +46,25 @@ type TrafficRankItem struct {
 // TrafficClosedConnection describes one completed engine connection with the
 // desktop-side process/domain/rule attribution that was available.
 type TrafficClosedConnection struct {
-	ID             uint64    `json:"id"`
-	Process        string    `json:"process,omitempty"`
-	Protocol       string    `json:"protocol"`
-	Client         string    `json:"client,omitempty"`
-	Target         string    `json:"target,omitempty"`
-	Domain         string    `json:"domain,omitempty"`
-	RemoteIP       string    `json:"remote_ip,omitempty"`
-	RemotePort     string    `json:"remote_port,omitempty"`
-	Adapter        string    `json:"adapter,omitempty"`
-	Outbound       string    `json:"outbound"`
-	OutboundDetail string    `json:"outbound_detail,omitempty"`
-	MatchedBy      string    `json:"matched_by"`
-	MatchedRule    string    `json:"matched_rule,omitempty"`
-	StartedAt      time.Time `json:"started_at"`
-	EndedAt        time.Time `json:"ended_at"`
-	DurationMS     int64     `json:"duration_ms"`
-	BytesUp        int64     `json:"bytes_up"`
-	BytesDown      int64     `json:"bytes_down"`
+	ID              uint64                  `json:"id"`
+	Process         string                  `json:"process,omitempty"`
+	Protocol        string                  `json:"protocol"`
+	Client          string                  `json:"client,omitempty"`
+	Target          string                  `json:"target,omitempty"`
+	Domain          string                  `json:"domain,omitempty"`
+	RemoteIP        string                  `json:"remote_ip,omitempty"`
+	RemotePort      string                  `json:"remote_port,omitempty"`
+	Adapter         string                  `json:"adapter,omitempty"`
+	Outbound        string                  `json:"outbound"`
+	OutboundDetail  string                  `json:"outbound_detail,omitempty"`
+	MatchedBy       string                  `json:"matched_by"`
+	MatchedRule     string                  `json:"matched_rule,omitempty"`
+	RuleAttribution *TrafficRuleAttribution `json:"rule_attribution,omitempty"`
+	StartedAt       time.Time               `json:"started_at"`
+	EndedAt         time.Time               `json:"ended_at"`
+	DurationMS      int64                   `json:"duration_ms"`
+	BytesUp         int64                   `json:"bytes_up"`
+	BytesDown       int64                   `json:"bytes_down"`
 }
 
 // TrafficStatsSnapshot is the `engine.trafficStats` response. Retention is
@@ -82,6 +83,7 @@ type TrafficStatsSnapshot struct {
 	TopProcesses      []TrafficRankItem         `json:"top_processes"`
 	TopOutbounds      []TrafficRankItem         `json:"top_outbounds"`
 	TopRules          []TrafficRankItem         `json:"top_rules"`
+	RuleStats         []TrafficRuleStat         `json:"rule_stats"`
 	RecentClosed      []TrafficClosedConnection `json:"recent_closed"`
 }
 
@@ -90,16 +92,21 @@ type trafficEnrichment struct {
 	Domain      string
 	MatchedBy   string
 	MatchedRule string
+	Attribution TrafficRuleAttribution
 }
 
 type trafficStatsState struct {
-	engineStartedAt time.Time
-	day             string
-	lastDown        int64
-	lastUp          int64
-	todayDown       int64
-	todayUp         int64
-	cache           map[uint64]trafficEnrichment
+	engineStartedAt  time.Time
+	day              string
+	lastDown         int64
+	lastUp           int64
+	todayDown        int64
+	todayUp          int64
+	cache            map[uint64]trafficEnrichment
+	ruleSession      map[string]trafficRuleTotals
+	ruleToday        map[string]trafficRuleTotals
+	ruleAccounts     map[uint64]*trafficRuleAccount
+	ruleAccountMaxID uint64
 }
 
 type trafficFlow struct {
@@ -124,6 +131,7 @@ func newTrafficStatsSnapshot(phase, mode string) TrafficStatsSnapshot {
 		TopProcesses: []TrafficRankItem{},
 		TopOutbounds: []TrafficRankItem{},
 		TopRules:     []TrafficRankItem{},
+		RuleStats:    []TrafficRuleStat{},
 		RecentClosed: []TrafficClosedConnection{},
 	}
 }
@@ -154,8 +162,10 @@ type trafficStatsDeps struct {
 func (s *EngineService) TrafficStats() (TrafficStatsSnapshot, error) {
 	settings := s.settings.Get()
 	if phase := s.currentTransition(); phase != "" {
+		now := time.Now()
 		result := newTrafficStatsSnapshot(phase, settings.Mode)
-		result.Today = s.trafficTodayTotals(time.Now())
+		result.Today = s.trafficTodayTotals(now)
+		result.RuleStats = s.stoppedTrafficRuleStats(settings, ruleSetDirectory(), now)
 		return result, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -186,7 +196,8 @@ func (s *EngineService) readTrafficStatsFlow(
 	if deps.now != nil {
 		now = deps.now
 	}
-	sampledAt := now()
+	sampleNow := now()
+	sampledAt := sampleNow
 	result := newTrafficStatsSnapshot("stopped", deps.settings.Mode)
 	result.SampledAt = sampledAt.UTC()
 	result.Today = s.trafficTodayTotals(sampledAt)
@@ -196,6 +207,7 @@ func (s *EngineService) readTrafficStatsFlow(
 	}
 	result.Phase = status.Engine.State
 	if result.Phase != "running" {
+		result.RuleStats = s.stoppedTrafficRuleStats(deps.settings, deps.directory, sampleNow)
 		return result, nil
 	}
 
@@ -241,23 +253,29 @@ func (s *EngineService) readTrafficStatsFlow(
 	if up < 0 {
 		up = 0
 	}
-	todayDown, todayUp := s.updateTrafficDay(telemetry, now())
+	todayDown, todayUp := s.updateTrafficDay(telemetry, sampleNow)
 	result.Session = TrafficTotals{DownloadBytes: down, UploadBytes: up, TotalBytes: down + up}
 	result.Today = TrafficTotals{DownloadBytes: todayDown, UploadBytes: todayUp, TotalBytes: todayDown + todayUp}
 	result.ActiveConnections = len(activeViews)
 
+	catalog := s.trafficRuleCatalog(deps.settings, deps.directory)
 	cache := s.trafficCacheSnapshot()
 	updates := make(map[uint64]trafficEnrichment)
 	rankings := newTrafficRankings()
+	observations := make([]trafficRuleObservation, 0, len(activeViews)+len(telemetry.ClosedConnections))
 
 	for _, view := range activeViews {
 		enriched, changed := enrichTrafficConnection(
-			deps.settings, deps.directory, cache, view.ID, &view, clashDetails[view.ID], true,
+			deps.settings, deps.directory, catalog, cache, view.ID, &view, clashDetails[view.ID], true,
 		)
 		if changed {
 			updates[view.ID] = enriched
 		}
+		view.RuleAttribution = attributionPointer(enriched.Attribution)
 		rankings.add(flowFromView(view, enriched))
+		observations = append(observations, trafficRuleObservation{
+			ID: view.ID, Key: enriched.Attribution.RuleKey, Up: view.BytesUp, Down: view.BytesDown,
+		})
 	}
 
 	result.RecentClosed = make([]TrafficClosedConnection, 0, len(telemetry.ClosedConnections))
@@ -273,11 +291,14 @@ func (s *EngineService) readTrafficStatsFlow(
 			BytesUp: item.BytesUp, BytesDown: item.BytesDown,
 		}, "", clashConnectionDetails{})
 		enriched, changed := enrichTrafficConnection(
-			deps.settings, deps.directory, cache, item.ID, &view, clashConnectionDetails{}, false,
+			deps.settings, deps.directory, catalog, cache, item.ID, &view, clashConnectionDetails{}, false,
 		)
 		if changed {
 			updates[item.ID] = enriched
 		}
+		observations = append(observations, trafficRuleObservation{
+			ID: item.ID, Key: enriched.Attribution.RuleKey, Up: view.BytesUp, Down: view.BytesDown,
+		})
 		rankings.add(flowFromView(view, enriched))
 		result.RecentClosed = append(result.RecentClosed, TrafficClosedConnection{
 			ID: item.ID, Process: view.Process, Protocol: view.Protocol,
@@ -285,7 +306,8 @@ func (s *EngineService) readTrafficStatsFlow(
 			RemoteIP: view.RemoteIP, RemotePort: view.RemotePort,
 			Adapter: view.Adapter, Outbound: view.Outbound, OutboundDetail: view.OutboundDetail,
 			MatchedBy: enriched.MatchedBy, MatchedRule: enriched.MatchedRule,
-			StartedAt: item.StartedAt, EndedAt: item.EndedAt, DurationMS: item.DurationMS,
+			RuleAttribution: attributionPointer(enriched.Attribution),
+			StartedAt:       item.StartedAt, EndedAt: item.EndedAt, DurationMS: item.DurationMS,
 			BytesUp: view.BytesUp, BytesDown: view.BytesDown,
 		})
 	}
@@ -297,6 +319,8 @@ func (s *EngineService) readTrafficStatsFlow(
 		return result.RecentClosed[left].EndedAt.After(result.RecentClosed[right].EndedAt)
 	})
 	result.TopDomains, result.TopProcesses, result.TopOutbounds, result.TopRules = rankings.snapshot()
+	ruleSession, ruleToday := s.accumulateTrafficRules(sampleNow, catalog, observations)
+	result.RuleStats = catalog.stats(ruleSession, ruleToday)
 	s.storeTrafficCache(telemetry.StartedAt, updates)
 	return result, nil
 }
@@ -321,18 +345,31 @@ func (s *EngineService) updateTrafficDay(telemetry telemetryResult, now time.Tim
 		state.lastDown, state.lastUp = down, up
 		state.todayDown, state.todayUp = todayDown, todayUp
 	}
+	clearSessionRules := func() {
+		state.ruleSession = make(map[string]trafficRuleTotals)
+		state.ruleToday = make(map[string]trafficRuleTotals)
+		state.ruleAccounts = make(map[uint64]*trafficRuleAccount)
+		state.ruleAccountMaxID = 0
+	}
+	clearTodayRules := func() {
+		state.ruleToday = make(map[string]trafficRuleTotals)
+	}
 	switch {
 	case !telemetry.StartedAt.IsZero() && !state.engineStartedAt.IsZero() &&
 		!telemetry.StartedAt.Equal(state.engineStartedAt):
 		state.engineStartedAt = telemetry.StartedAt
 		state.cache = make(map[uint64]trafficEnrichment)
+		clearSessionRules()
 		resetDay(down, up)
 	case !telemetry.StartedAt.IsZero() && state.engineStartedAt.IsZero():
 		state.engineStartedAt = telemetry.StartedAt
+		clearSessionRules()
 		resetDay(down, up)
 	case state.day == "":
+		clearSessionRules()
 		resetDay(down, up)
 	case state.day != day:
+		clearTodayRules()
 		resetDay(0, 0)
 	default:
 		if down >= state.lastDown {
@@ -406,6 +443,7 @@ func (s *EngineService) storeTrafficCache(
 func enrichTrafficConnection(
 	settings AppSettings,
 	directory string,
+	catalog *trafficRuleCatalog,
 	cache map[uint64]trafficEnrichment,
 	id uint64,
 	view *ConnectionView,
@@ -436,7 +474,17 @@ func enrichTrafficConnection(
 		}
 	}
 	if enriched.MatchedBy == "" {
-		enriched.MatchedBy, enriched.MatchedRule = trafficRoutingFallbackIn(settings, directory, view)
+		enriched.MatchedBy, enriched.MatchedRule = trafficRoutingFallbackCatalog(catalog, settings, directory, view)
+		changed = true
+	}
+	var attribution TrafficRuleAttribution
+	if active {
+		attribution = catalog.attributionForActive(view, clash)
+	} else {
+		attribution = catalog.attributionForClosed(view, enriched.Attribution)
+	}
+	if attribution != enriched.Attribution {
+		enriched.Attribution = attribution
 		changed = true
 	}
 	if !exists {

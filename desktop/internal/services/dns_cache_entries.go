@@ -9,9 +9,9 @@ import (
 )
 
 const (
-	dnsCacheEntriesMethod    = "dns.cacheEntries"
+	dnsCacheEntriesMethod     = "dns.cacheEntries"
 	dnsDeleteCacheEntryMethod = "dns.deleteCacheEntry"
-	dnsCacheSnapshotMax      = 500
+	dnsCacheSnapshotMax       = 500
 )
 
 // DNSCacheEntry mirrors one engine resolver cache entry.

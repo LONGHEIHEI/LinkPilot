@@ -412,6 +412,75 @@ pub struct TrafficRankItem {
     pub connections: i64,
 }
 
+/// Cumulative hit and traffic counters for one routing rule, rule set or
+/// default egress.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct TrafficRuleMetrics {
+    pub hits: i64,
+    pub upload_bytes: i64,
+    pub download_bytes: i64,
+    pub total_bytes: i64,
+}
+
+/// Authoritative routing attribution for one connection. `matched_by` uses
+/// the routing match tester's `rule` / `rule_set` / `default` vocabulary.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct TrafficRuleAttribution {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub matched_by: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub rule_key: String,
+    pub rule_index: i32,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub match_type: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub value: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub rule_set_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub rule_set_name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub rule_set_entry_kind: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub rule_set_entry_value: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub outbound: String,
+}
+
+/// One configured manual rule, rule set (including disabled/unavailable
+/// lists) or the default egress with cumulative session/today hit and traffic
+/// counters.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct TrafficRuleStat {
+    pub key: String,
+    pub kind: String,
+    pub rule_index: i32,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub match_type: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub value: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    pub outbound: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub rule_set_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub rule_set_name: String,
+    pub disabled: bool,
+    pub status: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub status_reason: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub session: TrafficRuleMetrics,
+    #[serde(deserialize_with = "null_as_default")]
+    pub today: TrafficRuleMetrics,
+}
+
 /// One completed connection retained in the bounded engine history with the
 /// desktop-side process/domain/rule attribution that was available.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -439,6 +508,8 @@ pub struct TrafficClosedConnection {
     pub matched_by: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub matched_rule: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule_attribution: Option<TrafficRuleAttribution>,
     pub started_at: String,
     pub ended_at: String,
     pub duration_ms: i64,
@@ -472,6 +543,8 @@ pub struct TrafficStatsSnapshot {
     pub top_outbounds: Vec<TrafficRankItem>,
     #[serde(deserialize_with = "null_as_default")]
     pub top_rules: Vec<TrafficRankItem>,
+    #[serde(deserialize_with = "null_as_default")]
+    pub rule_stats: Vec<TrafficRuleStat>,
     #[serde(deserialize_with = "null_as_default")]
     pub recent_closed: Vec<TrafficClosedConnection>,
 }

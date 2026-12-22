@@ -435,9 +435,9 @@ func (s *Server) handleDNSDeleteCacheEntry(ctx context.Context, params json.RawM
 
 func (s *Server) handleDNSExportRecords(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
 	var payload struct {
-		Path    string                `json:"path"`
-		Format  string                `json:"format"`
-		Records []services.DNSRecord  `json:"records"`
+		Path    string               `json:"path"`
+		Format  string               `json:"format"`
+		Records []services.DNSRecord `json:"records"`
 	}
 	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
 		return nil, rpcErr, nil

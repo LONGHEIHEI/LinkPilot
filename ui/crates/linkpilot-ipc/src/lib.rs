@@ -32,8 +32,8 @@ pub use types::{
     HandshakeResult, MCPConnection, MCPPendingApproval, MCPPendingSnapshot, MCPStatus, Outbound,
     PingResult, RoutingRule, RoutingSnapshot, RoutingTestMatchResult, RoutingTestRuleSetIssue,
     SettingsSnapshot, SystemAbout, TrafficClosedConnection, TrafficRankItem, TrafficRatePoint,
-    TrafficStatsSnapshot, TrafficTotals, CLIENT_NAME, EVENT_TOPICS, PHASE1_METHODS,
-    PROTOCOL_VERSION,
+    TrafficRuleAttribution, TrafficRuleMetrics, TrafficRuleStat, TrafficStatsSnapshot,
+    TrafficTotals, CLIENT_NAME, EVENT_TOPICS, PHASE1_METHODS, PROTOCOL_VERSION,
 };
 pub use validate::{
     validate_directory_path, validate_dns_cache_entry_id, validate_dns_export, validate_path,

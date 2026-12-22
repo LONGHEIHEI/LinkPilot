@@ -11,20 +11,21 @@ import (
 )
 
 type ConnectionView struct {
-	ID             uint64    `json:"id"`
-	Process        string    `json:"process,omitempty"`
-	Protocol       string    `json:"protocol"`
-	Client         string    `json:"client,omitempty"`
-	Target         string    `json:"target,omitempty"`
-	Domain         string    `json:"domain,omitempty"`
-	RemoteIP       string    `json:"remote_ip,omitempty"`
-	RemotePort     string    `json:"remote_port,omitempty"`
-	Adapter        string    `json:"adapter,omitempty"`
-	Outbound       string    `json:"outbound"`
-	OutboundDetail string    `json:"outbound_detail,omitempty"`
-	StartedAt      time.Time `json:"started_at"`
-	BytesUp        int64     `json:"bytes_up"`
-	BytesDown      int64     `json:"bytes_down"`
+	ID              uint64                  `json:"id"`
+	Process         string                  `json:"process,omitempty"`
+	Protocol        string                  `json:"protocol"`
+	Client          string                  `json:"client,omitempty"`
+	Target          string                  `json:"target,omitempty"`
+	Domain          string                  `json:"domain,omitempty"`
+	RemoteIP        string                  `json:"remote_ip,omitempty"`
+	RemotePort      string                  `json:"remote_port,omitempty"`
+	Adapter         string                  `json:"adapter,omitempty"`
+	Outbound        string                  `json:"outbound"`
+	OutboundDetail  string                  `json:"outbound_detail,omitempty"`
+	StartedAt       time.Time               `json:"started_at"`
+	BytesUp         int64                   `json:"bytes_up"`
+	BytesDown       int64                   `json:"bytes_down"`
+	RuleAttribution *TrafficRuleAttribution `json:"rule_attribution,omitempty"`
 }
 
 type ConnectionListSnapshot struct {
@@ -49,9 +50,10 @@ func (s *EngineService) Connections() (ConnectionListSnapshot, error) {
 	if err := s.client.Request(ctx, "engine.status", nil, &status); err != nil {
 		return ConnectionListSnapshot{}, fmt.Errorf("读取聚合核心状态失败：%w", err)
 	}
+	settings := s.settings.Get()
 	result := ConnectionListSnapshot{
 		Phase:       status.Engine.State,
-		Mode:        s.settings.Get().Mode,
+		Mode:        settings.Mode,
 		SampledAt:   time.Now(),
 		Connections: []ConnectionView{},
 	}
@@ -74,6 +76,13 @@ func (s *EngineService) Connections() (ConnectionListSnapshot, error) {
 			processes[id] = details.Process
 		}
 	}
+	// Proxy mode does not apply saved routing rules, so its structured
+	// attribution is always the default outbound and needs no rule-set loads.
+	var catalog *trafficRuleCatalog
+	proxyAttribution := defaultTrafficRuleAttribution(normalizedTrafficDefaultOutbound(settings.DefaultOutbound))
+	if settings.Mode == "tun" {
+		catalog = s.trafficRuleCatalog(settings, ruleSetDirectory())
+	}
 	result.Connections = make([]ConnectionView, 0, len(telemetry.Connections))
 	for _, item := range telemetry.Connections {
 		// SOCKS UDP uses a long-lived TCP control association in addition to
@@ -82,10 +91,14 @@ func (s *EngineService) Connections() (ConnectionListSnapshot, error) {
 		if strings.TrimSpace(item.Target) == "" {
 			continue
 		}
-		result.Connections = append(
-			result.Connections,
-			connectionViewFromTelemetry(item, processes[item.ID], clashDetails[item.ID]),
-		)
+		clash := clashDetails[item.ID]
+		view := connectionViewFromTelemetry(item, processes[item.ID], clash)
+		attribution := proxyAttribution
+		if catalog != nil {
+			attribution = catalog.attributionForActive(&view, clash)
+		}
+		view.RuleAttribution = attributionPointer(attribution)
+		result.Connections = append(result.Connections, view)
 	}
 	sortConnectionViews(result.Connections)
 	return result, nil
