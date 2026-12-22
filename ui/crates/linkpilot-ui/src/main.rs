@@ -129,6 +129,10 @@ fn overview_poll_allowed(page: Page, connected: bool) -> bool {
     page == Page::Overview && connected
 }
 
+fn connected_status_text(lang: Lang) -> &'static str {
+    tr(lang, "已连接", "connected")
+}
+
 impl LoadKind {
     fn label(self) -> &'static str {
         match self {
@@ -5088,14 +5092,7 @@ impl UiApp {
                     .text_color(chrome.foreground);
                 let (status, status_tone, status_color) = if self.connected() {
                     (
-                        format!(
-                            "{} · {}",
-                            tr(lang, "已连接", "connected"),
-                            self.handshake
-                                .as_ref()
-                                .map(|h| h.backend_version.clone())
-                                .unwrap_or_default()
-                        ),
+                        connected_status_text(lang).to_string(),
                         Tone::Success,
                         chrome.success,
                     )
@@ -6372,6 +6369,31 @@ mod tests {
         assert!(!state.timer_fired(first));
         assert!(!state.timer_fired(second));
         assert!(state.timer_fired(third));
+    }
+
+    #[test]
+    fn connected_status_text_omits_cpui_suffix_in_both_languages() {
+        assert_eq!(connected_status_text(Lang::Zh), "已连接");
+        assert_eq!(connected_status_text(Lang::En), "connected");
+        for text in [
+            connected_status_text(Lang::Zh),
+            connected_status_text(Lang::En),
+        ] {
+            assert!(!text.contains("cpui"));
+            assert!(!text.contains('-'));
+        }
+        let source = include_str!("main.rs");
+        let title_bar = source
+            .split("fn title_bar(&mut self")
+            .nth(1)
+            .expect("title bar");
+        let status_section = title_bar
+            .split("let toggle_label")
+            .next()
+            .expect("title bar status section");
+        assert!(status_section.contains("connected_status_text(lang)"));
+        assert!(!status_section.contains("backend_version"));
+        assert!(!status_section.contains(" · "));
     }
 
     #[test]
