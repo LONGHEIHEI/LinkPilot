@@ -16,7 +16,6 @@ pub(crate) const OVERVIEW_SLIDER_TWO_COL_WIDTH: f32 = 112.0;
 pub(crate) const OVERVIEW_SLIDER_SINGLE_COL_WIDTH: f32 = 180.0;
 pub(crate) const OVERVIEW_HERO_PADDING: f32 = 16.0;
 pub(crate) const OVERVIEW_HERO_GAP: f32 = 12.0;
-pub(crate) const OVERVIEW_ENGINE_BUTTON_WIDTH: f32 = 44.0;
 pub(crate) const OVERVIEW_SPEED_VALUE_SIZE: f32 = 30.0;
 pub(crate) const NOTICE_RADIUS: f32 = 6.0;
 pub(crate) const GROUP_PADDING: f32 = 14.0;

@@ -305,28 +305,28 @@ impl UiApp {
                                 &mode,
                                 self.engine_start_mode_draft.as_deref(),
                             );
-                            ui.row().items_center().gap(8).flex_wrap().children(|ui| {
-                                let mode_label = tr(lang, "启动模式", "Start mode");
-                                field_label(ui, mode_label);
-                                let mode_changed = ui
-                                    .segmented(&mut start_mode)
-                                    .aria_label(mode_label)
-                                    .children(|group| {
-                                        group.item("tun", tr(lang, "TUN 模式", "TUN mode"));
-                                        group.item("proxy", tr(lang, "系统代理", "System Proxy"));
-                                    });
-                                if mode_changed {
-                                    self.engine_start_mode_draft = Some(start_mode.to_string());
-                                }
-                            });
-                            // CPUI icon-only buttons lock their width to the control height, so
-                            // empty visible text plus a fixed width keeps these compact icon
-                            // buttons slightly wider while aria_label keeps their names.
-                            ui.row().gap(8).items_center().flex_wrap().children(|ui| {
+                            let mode_label = tr(lang, "启动模式", "Start mode");
+                            let mode_changed = ui
+                                .segmented(&mut start_mode)
+                                .w_fill()
+                                .aria_label(mode_label)
+                                .children(|group| {
+                                    group.item("tun", tr(lang, "TUN 模式", "TUN mode"));
+                                    group.item("proxy", tr(lang, "系统代理", "System Proxy"));
+                                });
+                            if mode_changed {
+                                self.engine_start_mode_draft = Some(start_mode.to_string());
+                            }
+                            // Both the tag row and the button row fill the left column, whose
+                            // width adapts to the wider of their contents. Filling the tags too
+                            // keeps their track edge aligned with the three equal buttons and
+                            // their gaps. Empty visible text keeps compact icon buttons because
+                            // CPUI icon-only buttons lock their width to the control height.
+                            ui.row().w_fill().gap(8).items_center().children(|ui| {
                                 let start_label = tr(lang, "启动引擎", "Start engine");
                                 if ui
                                     .button("")
-                                    .w(OVERVIEW_ENGINE_BUTTON_WIDTH)
+                                    .w_fill()
                                     .primary()
                                     .icon(IconName::Play)
                                     .tooltip(start_label)
@@ -343,7 +343,7 @@ impl UiApp {
                                 let stop_clicked = if phase != "running" || busy {
                                     ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
                                         ui.button("")
-                                            .w(OVERVIEW_ENGINE_BUTTON_WIDTH)
+                                            .w_fill()
                                             .primary()
                                             .icon(IconName::Stop)
                                             .tooltip(stop_label)
@@ -355,7 +355,7 @@ impl UiApp {
                                 } else {
                                     ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
                                         ui.button("")
-                                            .w(OVERVIEW_ENGINE_BUTTON_WIDTH)
+                                            .w_fill()
                                             .danger()
                                             .icon(IconName::Stop)
                                             .tooltip(stop_label)
@@ -369,7 +369,7 @@ impl UiApp {
                                 let restart_label = tr(lang, "重启引擎", "Restart engine");
                                 if ui
                                     .button("")
-                                    .w(OVERVIEW_ENGINE_BUTTON_WIDTH)
+                                    .w_fill()
                                     .icon(IconName::RotateCcw)
                                     .tooltip(restart_label)
                                     .aria_label(restart_label)
