@@ -21,7 +21,9 @@ use crate::design::{
 pub(crate) use crate::design::{alert_error, field_label, loading_row};
 use crate::models::*;
 use crate::util::*;
-use crate::{ConnectionSort, ConnectionSortKey, DraftRoutingRule, LoadKind, OpTag, UiApp};
+use crate::{
+    ConnectionSort, ConnectionSortKey, DraftRoutingRule, EngineBusy, LoadKind, OpTag, UiApp,
+};
 
 pub(crate) const PAGE_SIZE_CONNECTIONS: usize = 25;
 pub(crate) const PAGE_SIZE_BLOCKED: usize = 20;
@@ -1108,6 +1110,10 @@ impl UiApp {
                                 });
                             }
                         });
+                        let engine_busy = self.engine_busy;
+                        let busy = engine_busy.is_some();
+                        let restart_available =
+                            matches!(phase.as_str(), "running" | "degraded") && !busy;
                         let mut start_mode = if mode == "proxy" {
                             "proxy".to_string()
                         } else {
@@ -1128,34 +1134,61 @@ impl UiApp {
                                 ];
                                 let _ = ui.select(&mut start_mode, &options).w(160);
                             });
+                            let start_label = tr(lang, "启动引擎", "Start engine");
                             if ui
-                                .button(tr(lang, "启动引擎", "Start engine"))
+                                .button(start_label)
                                 .primary()
                                 .icon(IconName::Play)
+                                .icon_only()
+                                .tooltip(start_label)
+                                .aria_label(start_label)
+                                .loading(engine_busy == Some(EngineBusy::Start))
+                                .disabled(busy)
                                 .clicked()
                             {
                                 self.start_op(OpTag::EngineStart {
                                     mode: Some(start_mode.clone()),
                                 });
                             }
-                            let stop_clicked = if phase != "running" {
+                            let stop_label = tr(lang, "停止引擎", "Stop engine");
+                            let stop_clicked = if phase != "running" || busy {
                                 ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                                    ui.button(tr(lang, "停止引擎", "Stop engine"))
+                                    ui.button(stop_label)
                                         .primary()
                                         .icon(IconName::Stop)
+                                        .icon_only()
+                                        .tooltip(stop_label)
+                                        .aria_label(stop_label)
+                                        .loading(engine_busy == Some(EngineBusy::Stop))
                                         .disabled(true)
                                         .clicked()
                                 })
                             } else {
                                 ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
-                                    ui.button(tr(lang, "停止引擎", "Stop engine"))
+                                    ui.button(stop_label)
                                         .danger()
                                         .icon(IconName::Stop)
+                                        .icon_only()
+                                        .tooltip(stop_label)
+                                        .aria_label(stop_label)
                                         .clicked()
                                 })
                             };
                             if stop_clicked {
                                 ui.open_dialog("confirm-engine-stop");
+                            }
+                            let restart_label = tr(lang, "重启引擎", "Restart engine");
+                            if ui
+                                .button(restart_label)
+                                .icon(IconName::RotateCcw)
+                                .icon_only()
+                                .tooltip(restart_label)
+                                .aria_label(restart_label)
+                                .loading(engine_busy == Some(EngineBusy::Restart))
+                                .disabled(!restart_available)
+                                .clicked()
+                            {
+                                self.start_op(OpTag::EngineRestart);
                             }
                         });
                     });
@@ -2159,9 +2192,22 @@ mod tests {
         assert!(overview.contains("tr(lang, \"启动模式\", \"Start mode\")"));
         assert!(overview.contains("ui.select(&mut start_mode, &options).w(160)"));
         assert!(overview.contains("OpTag::EngineStart"));
+        assert!(overview.contains("OpTag::EngineRestart"));
         assert!(overview.contains("ui.open_dialog(\"confirm-engine-stop\")"));
         assert!(overview.contains("alert_dialog("));
         assert!(overview.contains("self.start_op(OpTag::EngineStop);"));
+        // Engine controls are compact icon-only buttons with accessible labels.
+        assert_eq!(overview.matches(".icon_only()").count(), 4);
+        for label in ["start_label", "stop_label", "restart_label"] {
+            assert!(overview.contains(&format!(".tooltip({label})")));
+            assert!(overview.contains(&format!(".aria_label({label})")));
+        }
+        assert!(overview.contains("tr(lang, \"重启引擎\", \"Restart engine\")"));
+        assert!(overview.contains("matches!(phase.as_str(), \"running\" | \"degraded\")"));
+        assert!(overview.contains("self.engine_busy"));
+        assert!(overview.contains("EngineBusy::Start"));
+        assert!(overview.contains("EngineBusy::Stop"));
+        assert!(overview.contains("EngineBusy::Restart"));
         // Scheduling strategy, weighted toggle and adapter rows.
         assert!(overview.contains("tr(lang, \"负载均衡策略\", \"Scheduling strategy\")"));
         assert!(overview.contains("ui.select(&mut strategy_index, &strategy_options).w(200)"));
@@ -2330,7 +2376,11 @@ mod tests {
         let stop = start_mode
             .find("tr(lang, \"停止引擎\", \"Stop engine\")")
             .expect("stop engine button");
+        let restart = start_mode
+            .find("tr(lang, \"重启引擎\", \"Restart engine\")")
+            .expect("restart engine button");
         assert!(label_start < label && label < select && select < start && start < stop);
+        assert!(stop < restart);
     }
 
     #[test]

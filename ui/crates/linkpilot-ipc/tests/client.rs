@@ -548,6 +548,10 @@ fn phase1_typed_helpers_round_trip_against_mock() {
         "stopped"
     );
     assert_eq!(client.engine_stop().expect("engine.stop").mode, "rule");
+    assert_eq!(
+        client.engine_restart().expect("engine.restart").mode,
+        "rule"
+    );
     let connections = client.engine_connections().expect("engine.connections");
     assert_eq!(connections["phase"], "running");
     assert_eq!(connections["connections"][0]["process"], "mock.exe");

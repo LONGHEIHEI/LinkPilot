@@ -158,7 +158,9 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
         "autostart.get" => {
             Ok(json!({"enabled": true, "configured": true, "auto_start_engine": false}))
         }
-        "engine.snapshot" | "engine.start" | "engine.stop" => Ok(engine_snapshot()),
+        "engine.snapshot" | "engine.start" | "engine.stop" | "engine.restart" => {
+            Ok(engine_snapshot())
+        }
         "engine.connections" => Ok(json!({
             "phase": "running",
             "mode": "rule",
@@ -520,7 +522,7 @@ fn handle(
                         "settings.snapshot", "settings.update", "settings.setAutostart",
                         "settings.setAutoStartEngine",
                         "autostart.get", "autostart.set",
-                        "engine.snapshot", "engine.start", "engine.stop", "engine.connections",
+                        "engine.snapshot", "engine.start", "engine.stop", "engine.restart", "engine.connections",
                         "engine.trayStatus", "engine.saveScheduling",
                         "engine.hotspot.adapters", "engine.hotspot.status", "engine.hotspot.preferences",
                         "engine.hotspot.savePreferences", "engine.hotspot.sessionConfig",

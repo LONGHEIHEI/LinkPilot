@@ -129,6 +129,10 @@ fn overview_poll_allowed(page: Page, connected: bool) -> bool {
     page == Page::Overview && connected
 }
 
+fn connected_status_text(lang: Lang) -> &'static str {
+    tr(lang, "已连接", "connected")
+}
+
 impl LoadKind {
     fn label(self) -> &'static str {
         match self {
@@ -485,6 +489,13 @@ pub(crate) fn new_ui_id() -> String {
     format!("ui-{}", NEXT_UI_ID.fetch_add(1, Ordering::Relaxed))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EngineBusy {
+    Start,
+    Stop,
+    Restart,
+}
+
 #[derive(Clone, Debug)]
 #[allow(clippy::large_enum_variant)]
 enum OpTag {
@@ -498,6 +509,7 @@ enum OpTag {
         mode: Option<String>,
     },
     EngineStop,
+    EngineRestart,
     EngineSaveScheduling {
         mode: String,
         strategy: Option<String>,
@@ -644,6 +656,15 @@ enum OpTag {
 }
 
 impl OpTag {
+    fn engine_busy(&self) -> Option<EngineBusy> {
+        match self {
+            OpTag::EngineStart { .. } => Some(EngineBusy::Start),
+            OpTag::EngineStop => Some(EngineBusy::Stop),
+            OpTag::EngineRestart => Some(EngineBusy::Restart),
+            _ => None,
+        }
+    }
+
     fn label(&self) -> &'static str {
         match self {
             OpTag::SettingsUpdate { .. } => "settings.update",
@@ -651,6 +672,7 @@ impl OpTag {
             OpTag::SettingsSetAutoStartEngine(_) => "settings.setAutoStartEngine",
             OpTag::EngineStart { .. } => "engine.start",
             OpTag::EngineStop => "engine.stop",
+            OpTag::EngineRestart => "engine.restart",
             OpTag::EngineSaveScheduling { .. } => "engine.saveScheduling",
             OpTag::AdapterRefresh => "adapter.refresh",
             OpTag::AdapterSaveSelection { .. } => "adapter.saveSelection",
@@ -784,6 +806,7 @@ fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcError> {
         ),
         OpTag::EngineStart { mode } => enc("engine.start", client.engine_start(mode.as_deref())),
         OpTag::EngineStop => enc("engine.stop", client.engine_stop()),
+        OpTag::EngineRestart => enc("engine.restart", client.engine_restart()),
         OpTag::EngineSaveScheduling {
             mode,
             strategy,
@@ -1224,6 +1247,7 @@ pub(crate) struct UiApp {
     last_ping_ms: Option<u64>,
     last_error: Option<String>,
     mutating: usize,
+    engine_busy: Option<EngineBusy>,
     queue: WriteQueue,
 
     instance: Option<SingleInstance>,
@@ -1428,6 +1452,7 @@ impl UiApp {
             last_ping_ms: None,
             last_error: None,
             mutating: 0,
+            engine_busy: None,
             queue: WriteQueue::new(),
             instance,
             instance_error,
@@ -1560,6 +1585,7 @@ impl UiApp {
         self.last_ping_ms = None;
         self.last_error = None;
         self.mutating = 0;
+        self.engine_busy = None;
         self.queue.clear();
         self.tray_status = None;
         self.tray_status_err = None;
@@ -1848,6 +1874,13 @@ impl UiApp {
         let (Some(client), Some(waker)) = (self.client.clone(), self.waker.clone()) else {
             return;
         };
+        let engine_busy = tag.engine_busy();
+        if engine_busy.is_some() {
+            if self.engine_busy.is_some() {
+                return;
+            }
+            self.engine_busy = engine_busy;
+        }
         self.mutating += 1;
         let label = tag.label();
         let tx = self.tx.clone();
@@ -4113,6 +4146,9 @@ impl UiApp {
             } => {
                 let _ = elapsed_ms;
                 self.mutating = self.mutating.saturating_sub(1);
+                if tag.engine_busy().is_some() {
+                    self.engine_busy = None;
+                }
                 self.handle_done(tag, result);
             }
             Msg::Event(event) => self.handle_event(event),
@@ -4136,6 +4172,7 @@ impl UiApp {
                     self.last_error = Some(text.clone());
                     self.queue.clear();
                     self.mutating = 0;
+                    self.engine_busy = None;
                     self.overview_poll.cancel();
                     self.push_toast(text, ToastKind::Error);
                 }
@@ -4585,6 +4622,18 @@ impl UiApp {
                     self.engine_err = None;
                     self.engine_unavailable = false;
                     self.ok_toast("引擎已停止", "Engine stopped");
+                    self.push_toast(format!("engine phase: {phase}"), ToastKind::Success);
+                    self.start_load(LoadKind::Tray);
+                }
+                Err(error) => self.toast_error(error),
+            },
+            OpTag::EngineRestart => match decode_reply::<EngineSnapshot>(result) {
+                Ok(snapshot) => {
+                    let phase = snapshot.phase.clone();
+                    self.engine = Some(snapshot);
+                    self.engine_err = None;
+                    self.engine_unavailable = false;
+                    self.ok_toast("引擎已重启", "Engine restarted");
                     self.push_toast(format!("engine phase: {phase}"), ToastKind::Success);
                     self.start_load(LoadKind::Tray);
                 }
@@ -5043,14 +5092,7 @@ impl UiApp {
                     .text_color(chrome.foreground);
                 let (status, status_tone, status_color) = if self.connected() {
                     (
-                        format!(
-                            "{} · {}",
-                            tr(lang, "已连接", "connected"),
-                            self.handshake
-                                .as_ref()
-                                .map(|h| h.backend_version.clone())
-                                .unwrap_or_default()
-                        ),
+                        connected_status_text(lang).to_string(),
                         Tone::Success,
                         chrome.success,
                     )
@@ -5682,6 +5724,7 @@ impl UiApp {
     fn tray_menu(&self) -> TrayMenu {
         let lang = self.lang;
         let ready = self.connected();
+        let busy = self.engine_busy.is_some();
         let phase = self.engine_phase();
         TrayMenu::new()
             .item(TrayItem::new(
@@ -5691,11 +5734,11 @@ impl UiApp {
             .separator()
             .item(
                 TrayItem::new("start", tr(lang, "启动引擎", "Start engine"))
-                    .disabled(!ready || phase == "running"),
+                    .disabled(!ready || busy || phase == "running"),
             )
             .item(
                 TrayItem::new("stop", tr(lang, "停止引擎", "Stop engine"))
-                    .disabled(!ready || phase != "running"),
+                    .disabled(!ready || busy || phase != "running"),
             )
             .separator()
             .item(TrayItem::new("quit", tr(lang, "退出", "Quit")))
@@ -5705,7 +5748,8 @@ impl UiApp {
         let zh = u8::from(self.lang == Lang::Zh);
         let ready = u8::from(self.connected());
         let running = u8::from(self.engine_phase() == "running");
-        zh | (ready << 1) | (running << 2)
+        let busy = u8::from(self.engine_busy.is_some());
+        zh | (ready << 1) | (running << 2) | (busy << 3)
     }
 
     fn engine_phase(&self) -> &str {
@@ -6235,6 +6279,68 @@ mod tests {
             ..EngineSnapshot::default()
         });
         assert_eq!(app.tray_signature() & 0b101, 0b001);
+        app.engine_busy = Some(EngineBusy::Restart);
+        assert_eq!(app.tray_signature() & 0b1000, 0b1000);
+    }
+
+    #[test]
+    fn engine_restart_op_clears_busy_and_reports_snapshot_or_error() {
+        let mut app = UiApp::new(None, None);
+        assert_eq!(OpTag::EngineRestart.label(), "engine.restart");
+        assert_eq!(
+            OpTag::EngineRestart.engine_busy(),
+            Some(EngineBusy::Restart)
+        );
+        assert_eq!(
+            OpTag::EngineStart { mode: None }.engine_busy(),
+            Some(EngineBusy::Start)
+        );
+        assert_eq!(OpTag::EngineStop.engine_busy(), Some(EngineBusy::Stop));
+        assert_eq!(OpTag::AdapterRefresh.engine_busy(), None);
+
+        app.engine_busy = Some(EngineBusy::Restart);
+        app.mutating = 1;
+        app.handle_message(Msg::Done {
+            tag: OpTag::EngineRestart,
+            elapsed_ms: 1,
+            result: Ok(json!({
+                "phase": "running",
+                "mode": "proxy",
+                "weighted": false,
+                "core_connected": true,
+                "core_elevated": false,
+                "download_bps": 0.0,
+                "upload_bps": 0.0,
+                "connections": 0,
+                "session_bytes": 0
+            })),
+        });
+        assert_eq!(app.engine_busy, None);
+        assert_eq!(app.mutating, 0);
+        assert_eq!(
+            app.engine.as_ref().map(|snapshot| snapshot.phase.as_str()),
+            Some("running")
+        );
+        assert!(app.last_error.is_none());
+        assert!(!app.toasts.is_empty());
+
+        app.engine_busy = Some(EngineBusy::Restart);
+        app.mutating = 1;
+        app.handle_message(Msg::Done {
+            tag: OpTag::EngineRestart,
+            elapsed_ms: 1,
+            result: Err(IpcError::Protocol("restart failed".into())),
+        });
+        assert_eq!(app.engine_busy, None);
+        assert_eq!(app.mutating, 0);
+        assert!(app
+            .last_error
+            .as_deref()
+            .is_some_and(|error| error.contains("restart failed")));
+
+        app.engine_busy = Some(EngineBusy::Restart);
+        app.reset_backend_state();
+        assert_eq!(app.engine_busy, None);
     }
 
     #[test]
@@ -6263,6 +6369,31 @@ mod tests {
         assert!(!state.timer_fired(first));
         assert!(!state.timer_fired(second));
         assert!(state.timer_fired(third));
+    }
+
+    #[test]
+    fn connected_status_text_omits_cpui_suffix_in_both_languages() {
+        assert_eq!(connected_status_text(Lang::Zh), "已连接");
+        assert_eq!(connected_status_text(Lang::En), "connected");
+        for text in [
+            connected_status_text(Lang::Zh),
+            connected_status_text(Lang::En),
+        ] {
+            assert!(!text.contains("cpui"));
+            assert!(!text.contains('-'));
+        }
+        let source = include_str!("main.rs");
+        let title_bar = source
+            .split("fn title_bar(&mut self")
+            .nth(1)
+            .expect("title bar");
+        let status_section = title_bar
+            .split("let toggle_label")
+            .next()
+            .expect("title bar status section");
+        assert!(status_section.contains("connected_status_text(lang)"));
+        assert!(!status_section.contains("backend_version"));
+        assert!(!status_section.contains(" · "));
     }
 
     #[test]

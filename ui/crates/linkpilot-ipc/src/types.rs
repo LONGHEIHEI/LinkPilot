@@ -367,6 +367,7 @@ pub const PHASE1_METHODS: &[&str] = &[
     "autostart.set",
     "engine.start",
     "engine.stop",
+    "engine.restart",
     "engine.connections",
     "engine.trayStatus",
     "engine.saveScheduling",
