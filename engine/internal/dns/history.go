@@ -152,6 +152,8 @@ func providerLabel(transport string, server string) string {
 			return host + " DoT"
 		}
 		return "DoT"
+	case "hosts":
+		return "Hosts"
 	case "udp", "tcp":
 		if host != "" {
 			return host

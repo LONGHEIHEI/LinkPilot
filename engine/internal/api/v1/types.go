@@ -33,6 +33,8 @@ const (
 	MethodDNSTestResolve         = "dns.testResolve"
 	MethodDNSStatus              = "dns.status"
 	MethodDNSClearCache          = "dns.clearCache"
+	MethodDNSCacheEntries        = "dns.cacheEntries"
+	MethodDNSDeleteCacheEntry    = "dns.deleteCacheEntry"
 	MethodDNSRecords             = "dns.records"
 	MethodDNSClearRecords        = "dns.clearRecords"
 	MethodDNSDoHRelay            = "dns.dohRelay"
@@ -66,6 +68,8 @@ var capabilities = []string{
 	MethodDNSTestResolve,
 	MethodDNSStatus,
 	MethodDNSClearCache,
+	MethodDNSCacheEntries,
+	MethodDNSDeleteCacheEntry,
 	MethodDNSRecords,
 	MethodDNSClearRecords,
 	MethodDNSDoHRelay,
@@ -210,8 +214,9 @@ type DNSStartConfig struct {
 	CacheTTLMS     int              `json:"cache_ttl_ms"`
 	QueryTimeoutMS int              `json:"query_timeout_ms"`
 	Strict         bool             `json:"strict,omitempty"`
-	EgressAdapter  string           `json:"egress_adapter,omitempty"`
-	DomainRules    []dns.DomainRule `json:"domain_rules,omitempty"`
+	EgressAdapter  string            `json:"egress_adapter,omitempty"`
+	DomainRules    []dns.DomainRule  `json:"domain_rules,omitempty"`
+	Hosts          []dns.HostMapping `json:"hosts,omitempty"`
 }
 
 func (c DNSStartConfig) ResolverConfig() dns.Config {
@@ -224,6 +229,7 @@ func (c DNSStartConfig) ResolverConfig() dns.Config {
 		QueryTimeout:  time.Duration(c.QueryTimeoutMS) * time.Millisecond,
 		Strict:        c.Strict,
 		DomainRules:   append([]dns.DomainRule(nil), c.DomainRules...),
+		Hosts:         append([]dns.HostMapping(nil), c.Hosts...),
 	}
 }
 
@@ -361,6 +367,24 @@ type DNSDoHRelayResult struct {
 
 type DNSClearCacheResult struct {
 	ClearedEntries int `json:"cleared_entries"`
+}
+
+type DNSCacheEntriesParams struct {
+	Max int `json:"max,omitempty"`
+}
+
+type DNSCacheEntriesResult struct {
+	Entries   []dns.CacheEntry `json:"entries"`
+	Total     int              `json:"total"`
+	SampledAt time.Time        `json:"sampled_at"`
+}
+
+type DNSDeleteCacheEntryParams struct {
+	ID string `json:"id"`
+}
+
+type DNSDeleteCacheEntryResult struct {
+	Deleted bool `json:"deleted"`
 }
 
 type DNSRecordsResult struct {

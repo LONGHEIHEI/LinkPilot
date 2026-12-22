@@ -99,6 +99,41 @@ impl BackendClient {
         self.phase1_ok("dns.clearCache", json!({}), Some(Duration::from_secs(10)))
     }
 
+    pub fn dns_cache_entries(&self) -> Result<DNSCacheSnapshot, IpcError> {
+        self.phase1("dns.cacheEntries", json!({}), Some(Duration::from_secs(20)))
+    }
+
+    pub fn dns_delete_cache_entry(&self, id: &str) -> Result<bool, IpcError> {
+        validate_dns_cache_entry_id(id).map_err(IpcError::Validation)?;
+        let result: DNSDeleteCacheEntryResult = self.phase1(
+            "dns.deleteCacheEntry",
+            json!({"id": id.trim()}),
+            Some(Duration::from_secs(10)),
+        )?;
+        Ok(result.deleted)
+    }
+
+    pub fn dns_export_records(
+        &self,
+        path: &str,
+        format: &str,
+        records: &[DNSRecord],
+    ) -> Result<String, IpcError> {
+        validate_path(path).map_err(IpcError::Validation)?;
+        validate_dns_export(format, records.len()).map_err(IpcError::Validation)?;
+        let format = format.trim().to_ascii_lowercase();
+        let result: Value = self.request(
+            "dns.exportRecords",
+            json!({"path": path.trim(), "format": format, "records": records}),
+            Some(Duration::from_secs(20)),
+        )?;
+        result
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| IpcError::Protocol("dns.exportRecords result missing path".into()))
+    }
+
     pub fn dns_records(&self) -> Result<DNSRecordsSnapshot, IpcError> {
         self.phase1("dns.records", json!({}), Some(Duration::from_secs(20)))
     }

@@ -116,6 +116,23 @@ in-band with `success: false` and still appear in `dns.records`; the result
 reports policy, adapter, transport, server, latency, cache state and history
 record attribution. A stopped engine returns `invalid_state`.
 
+`engine.start.dns.hosts` accepts an additive list of `{domain, ip}` custom
+Hosts overrides (exact domains, usable unicast IPv4/IPv6). For all non-`system`
+policies the engine resolver consults Hosts before cache and upstream queries
+(including proxy-internal lookups, `dns.testResolve` and the TUN loopback DNS
+listener) and records hits in `dns.records` with transport `hosts` and provider
+`Hosts` without caching the answer. Policy `system` keeps native/system DNS
+semantics and never applies Hosts; TUN `system` bypasses the engine listener.
+Only mappings matching the requested record family are returned.
+
+`dns.cacheEntries` accepts an optional `{max}` (bounded to the resolver limit,
+default 500) and returns `{entries, total, sampled_at}` where each entry carries
+`id`, `domain`, `record_type`, `address`/`addresses`, `adapter`, `policy`,
+`transport`, `provider`, `server`, `doh_path`, `expires_at` and `ttl_seconds`.
+`dns.deleteCacheEntry` accepts `{id}` from that snapshot and removes just that
+resolver cache entry, returning `{deleted}` (idempotent when already gone).
+Both require a running engine and return `invalid_state` when stopped.
+
 The additive `engine.start.dns.dot_servers` field accepts up to 16
 `tls://hostname[:port]` URLs. Policy `dot` requires at least one URL and uses
 certificate-verified DNS over TLS, defaulting to port 853, without plaintext

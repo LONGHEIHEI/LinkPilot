@@ -2,7 +2,7 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use linkpilot_ipc::{AdapterView, AppSettings, DnsDomainRule};
+use linkpilot_ipc::{AdapterView, AppSettings, DnsDomainRule, DnsHost};
 
 use crate::util::*;
 
@@ -13,6 +13,7 @@ pub(super) const ALLOWED_DNS_POLICIES: [&str; 9] = [
 pub(super) const ALLOWED_EGRESS_MODES: [&str; 3] = ["auto", "system", "adapter"];
 pub(super) const ALLOWED_DNS_MODES: [&str; 2] = ["fakeip", "redir-host"];
 pub(crate) const MAX_DNS_DOMAIN_RULES: usize = 64;
+pub(crate) const MAX_DNS_HOSTS: usize = 512;
 pub(super) const ALLOWED_LANGUAGES: [&str; 2] = ["zh", "en"];
 pub(super) const ALLOWED_UPDATE_CHANNELS: [&str; 2] = ["stable", "preview"];
 
@@ -696,6 +697,176 @@ pub(crate) fn canonical_dns_domain_rules_for_compare(
     }
 }
 
+/// Canonical exact domain for a custom Hosts mapping. Mirrors the backend:
+/// trailing dot and surrounding whitespace stripped, lowercase ASCII labels,
+/// no wildcards or IP literals.
+pub(crate) fn normalize_dns_host_domain(value: &str) -> Result<String, &'static str> {
+    let domain = value.trim().strip_suffix('.').unwrap_or(value.trim());
+    if domain.is_empty() {
+        return Err("host-domain-empty");
+    }
+    if domain.contains('*') {
+        return Err("host-domain-wildcard");
+    }
+    if domain.len() > 253 {
+        return Err("host-domain-too-long");
+    }
+    if domain.chars().any(|ch| {
+        matches!(
+            ch,
+            ' ' | '\t' | '\r' | '\n' | '/' | '\\' | ':' | '@' | '?' | '#' | '%'
+        )
+    }) {
+        return Err("host-domain-invalid");
+    }
+    if domain.parse::<IpAddr>().is_ok() || domain.chars().all(|ch| ch.is_ascii_digit() || ch == '.')
+    {
+        return Err("host-domain-ip");
+    }
+    for label in domain.split('.') {
+        if label.is_empty() || label.len() > 63 {
+            return Err("host-domain-invalid");
+        }
+        if label.starts_with('-') || label.ends_with('-') {
+            return Err("host-domain-invalid");
+        }
+        if !label
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        {
+            return Err("host-domain-invalid");
+        }
+    }
+    Ok(domain.to_ascii_lowercase())
+}
+
+/// Canonical unicast IPv4/IPv6 literal for a custom Hosts mapping.
+pub(crate) fn normalize_dns_host_ip(value: &str) -> Result<String, &'static str> {
+    let text = value.trim();
+    if text.is_empty() {
+        return Err("host-ip-empty");
+    }
+    if text.contains('%') {
+        return Err("host-ip-invalid");
+    }
+    let ip: IpAddr = text.parse().map_err(|_| "host-ip-invalid")?;
+    if !valid_unicast_ip(ip) {
+        return Err("host-ip-invalid");
+    }
+    Ok(ip.to_string())
+}
+
+pub(super) fn dns_host_error_message(key: &str) -> &'static str {
+    match key {
+        "host-domain-empty" => "host domain is required",
+        "host-domain-wildcard" => "Hosts only supports exact domains without wildcards",
+        "host-domain-ip" => "enter a domain, not an IP address",
+        "host-domain-too-long" => "host domain is too long",
+        "host-domain-invalid" => "host domain is invalid",
+        "host-ip-empty" => "enter an IPv4 or IPv6 address",
+        "host-ip-invalid" => "enter a valid unicast IPv4 or IPv6 address",
+        "hosts-limit" => "at most 512 custom Hosts mappings are supported",
+        _ => "custom Hosts mapping is invalid",
+    }
+}
+
+pub(super) fn dns_host_error_label(lang: Lang, key: &str) -> &'static str {
+    match key {
+        "host-domain-empty" => tr(lang, "域名不能为空", "Domain is required"),
+        "host-domain-wildcard" => tr(
+            lang,
+            "Hosts 仅支持精确域名，不支持通配符",
+            "Hosts only supports exact domains without wildcards",
+        ),
+        "host-domain-ip" => tr(
+            lang,
+            "请输入域名而不是 IP 地址",
+            "Enter a domain, not an IP address",
+        ),
+        "host-domain-too-long" => tr(lang, "域名过长", "Domain is too long"),
+        "host-domain-invalid" => tr(lang, "域名格式无效", "Host domain is invalid"),
+        "host-ip-empty" => tr(
+            lang,
+            "请输入 IPv4 或 IPv6 地址",
+            "Enter an IPv4 or IPv6 address",
+        ),
+        "host-ip-invalid" => tr(
+            lang,
+            "IP 地址无效，请输入合法单播 IPv4 或 IPv6 地址",
+            "Enter a valid unicast IPv4 or IPv6 address",
+        ),
+        "hosts-limit" => tr(
+            lang,
+            "最多可配置 512 条自定义 Hosts 映射",
+            "At most 512 custom Hosts mappings are allowed",
+        ),
+        _ => tr(
+            lang,
+            "自定义 Hosts 格式无效",
+            "Custom Hosts mapping is invalid",
+        ),
+    }
+}
+
+/// Validates, canonicalizes, de-duplicates and orders custom Hosts mappings
+/// the same way as the backend: exact lowercase domains, canonical IPs, sorted
+/// by domain then IP.
+pub(crate) fn normalize_dns_hosts(hosts: &[DnsHost]) -> Result<Vec<DnsHost>, String> {
+    if hosts.len() > MAX_DNS_HOSTS {
+        return Err(dns_host_error_message("hosts-limit").to_string());
+    }
+    let mut result: Vec<DnsHost> = Vec::with_capacity(hosts.len());
+    let mut seen: Vec<(String, String)> = Vec::with_capacity(hosts.len());
+    for (index, host) in hosts.iter().enumerate() {
+        let domain = normalize_dns_host_domain(&host.domain).map_err(|key| {
+            "custom Hosts #".to_string()
+                + &(index + 1).to_string()
+                + ": "
+                + dns_host_error_message(key)
+        })?;
+        let ip = normalize_dns_host_ip(&host.ip).map_err(|key| {
+            "custom Hosts #".to_string()
+                + &(index + 1).to_string()
+                + ": "
+                + dns_host_error_message(key)
+        })?;
+        let key = (domain.clone(), ip.clone());
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        result.push(DnsHost { domain, ip });
+    }
+    result.sort_by(|left, right| {
+        left.domain
+            .cmp(&right.domain)
+            .then_with(|| left.ip.cmp(&right.ip))
+    });
+    Ok(result)
+}
+
+pub(crate) fn canonical_dns_hosts_for_compare(hosts: &[DnsHost]) -> Vec<(String, String)> {
+    match normalize_dns_hosts(hosts) {
+        Ok(normalized) => normalized
+            .into_iter()
+            .map(|host| (host.domain, host.ip))
+            .collect(),
+        Err(_) => {
+            let mut raw: Vec<(String, String)> = hosts
+                .iter()
+                .map(|host| {
+                    (
+                        host.domain.trim().to_ascii_lowercase(),
+                        host.ip.trim().to_string(),
+                    )
+                })
+                .collect();
+            raw.sort();
+            raw
+        }
+    }
+}
+
 fn validate_dns_settings(settings: &AppSettings) -> Result<(), String> {
     let dns_servers: Vec<String> = match &settings.dns_servers {
         Some(list) => list.clone(),
@@ -777,6 +948,7 @@ pub(crate) fn validate_settings_draft(draft: &AppSettings) -> Result<(), String>
         allowed_or_err(&draft.dns_mode, &ALLOWED_DNS_MODES, "DNS mode")?;
     }
     normalize_dns_domain_rules(&draft.dns_domain_rules)?;
+    normalize_dns_hosts(&draft.dns_hosts)?;
     allowed_or_err(
         &draft.dns_egress_mode,
         &ALLOWED_EGRESS_MODES,

@@ -941,6 +941,7 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 	}
 	dnsStartPayload := map[string]any{
 		"policy": effectiveDNSPolicy, "legacy_servers": settingsDNSServers(settings), "doh_servers": settings.DoHServers, "dot_servers": settings.DoTServers,
+		"hosts": settings.DNSHosts,
 		"cache_ttl_ms": 60000, "query_timeout_ms": 4000,
 	}
 	if mode == "tun" {

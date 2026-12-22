@@ -215,10 +215,14 @@ func decodeRequestParams(t *testing.T, request protocol.Request) {
 		target = &TunActivateParams{}
 	case MethodDNSResolve:
 		target = &DNSResolveParams{}
+	case MethodDNSCacheEntries:
+		target = &DNSCacheEntriesParams{}
 	case MethodDNSTestResolve:
 		target = &DNSTestResolveParams{}
 	case MethodDNSDoHRelay:
 		target = &DNSDoHRelayParams{}
+	case MethodDNSDeleteCacheEntry:
+		target = &DNSDeleteCacheEntryParams{}
 	case MethodMTUSet:
 		target = &platform.MTUChange{}
 	case MethodDiagnosticRun:
@@ -287,6 +291,10 @@ func decodeResult(t *testing.T, method string, payload json.RawMessage) {
 		target = &DNSClearRecordsResult{}
 	case MethodDNSDoHRelay:
 		target = &DNSDoHRelayResult{}
+	case MethodDNSCacheEntries:
+		target = &DNSCacheEntriesResult{}
+	case MethodDNSDeleteCacheEntry:
+		target = &DNSDeleteCacheEntryResult{}
 	case MethodHealthCheck:
 		target = &HealthResult{}
 	case MethodMTUSet:

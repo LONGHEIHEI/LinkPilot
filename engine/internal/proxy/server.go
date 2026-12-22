@@ -393,6 +393,30 @@ func (s *Server) ClearDNSCache() (int, bool) {
 	return resolver.ClearCache(), true
 }
 
+// DNSCacheEntries returns a bounded snapshot of the running resolver cache.
+func (s *Server) DNSCacheEntries(max int) (dns.CacheSnapshot, bool) {
+	s.mu.RLock()
+	resolver := s.resolver
+	running := s.running
+	s.mu.RUnlock()
+	if resolver == nil || !running {
+		return dns.CacheSnapshot{}, false
+	}
+	return resolver.CacheEntries(max), true
+}
+
+// DeleteDNSCacheEntry removes one running resolver cache entry by snapshot ID.
+func (s *Server) DeleteDNSCacheEntry(id string) (bool, bool) {
+	s.mu.RLock()
+	resolver := s.resolver
+	running := s.running
+	s.mu.RUnlock()
+	if resolver == nil || !running {
+		return false, false
+	}
+	return resolver.DeleteCacheEntry(id), true
+}
+
 // DNSRecords returns the captured resolver history while the proxy is
 // running. The history is owned by the current resolver generation.
 func (s *Server) DNSRecords() ([]dns.Record, bool) {

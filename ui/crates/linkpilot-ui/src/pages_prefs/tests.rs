@@ -3,7 +3,7 @@
 use super::appearance_validation::*;
 use super::*;
 use crate::util::*;
-use linkpilot_ipc::{AdapterView, AppSettings, DnsDomainRule};
+use linkpilot_ipc::{AdapterView, AppSettings, DnsDomainRule, DnsHost};
 use serde_json::json;
 
 fn valid_settings() -> AppSettings {
@@ -728,6 +728,192 @@ fn dns_controls_live_on_dns_page_not_settings() {
         !grid.contains(".w("),
         "DNS resolution grid cells should stay equal-width instead of fixed widths"
     );
+}
+
+#[test]
+fn dns_hosts_validation_normalizes_deduplicates_and_validates() {
+    assert_eq!(
+        normalize_dns_host_domain(" EXAMPLE.com. "),
+        Ok("example.com".into())
+    );
+    assert_eq!(
+        normalize_dns_host_domain("a-1.example.com"),
+        Ok("a-1.example.com".into())
+    );
+    for bad in [
+        "",
+        "*",
+        "*.example.com",
+        "1.2.3.4",
+        "203.0.113.7",
+        "bad/domain",
+        "a..example.com",
+        "-bad.example.com",
+        "bad-.example.com",
+        "bad_host.example.com",
+        "示例.com",
+    ] {
+        assert!(
+            normalize_dns_host_domain(bad).is_err(),
+            "{bad} should be rejected as a Hosts domain"
+        );
+    }
+    let long_domain = (0..60)
+        .map(|i| "a".repeat(4) + &i.to_string())
+        .collect::<Vec<_>>()
+        .join(".");
+    assert!(normalize_dns_host_domain(&long_domain).is_err());
+
+    assert_eq!(
+        normalize_dns_host_ip(" 2001:0db8::0001 "),
+        Ok("2001:db8::1".into())
+    );
+    assert_eq!(
+        normalize_dns_host_ip("203.0.113.7"),
+        Ok("203.0.113.7".into())
+    );
+    for bad in [
+        "",
+        "not-an-ip",
+        "0.0.0.0",
+        "224.0.0.1",
+        "fe80::1%eth0",
+        "ff02::1",
+    ] {
+        assert!(
+            normalize_dns_host_ip(bad).is_err(),
+            "{bad} should be rejected as a Hosts IP"
+        );
+    }
+
+    let raw = vec![
+        DnsHost {
+            domain: "Zeta.example.com.".into(),
+            ip: " 2001:0db8::0001 ".into(),
+        },
+        DnsHost {
+            domain: "EXAMPLE.com".into(),
+            ip: "203.0.113.7".into(),
+        },
+        DnsHost {
+            domain: "example.com".into(),
+            ip: "203.0.113.7".into(),
+        },
+        DnsHost {
+            domain: "example.com".into(),
+            ip: "2001:db8::2".into(),
+        },
+    ];
+    let normalized = normalize_dns_hosts(&raw).expect("valid hosts");
+    let pairs: Vec<(&str, &str)> = normalized
+        .iter()
+        .map(|host| (host.domain.as_str(), host.ip.as_str()))
+        .collect();
+    assert_eq!(
+        pairs,
+        vec![
+            ("example.com", "2001:db8::2"),
+            ("example.com", "203.0.113.7"),
+            ("zeta.example.com", "2001:db8::1"),
+        ]
+    );
+    assert!(normalize_dns_hosts(&vec![raw[0].clone(); MAX_DNS_HOSTS + 1]).is_err());
+    assert!(dns_host_error_label(Lang::Zh, "host-domain-wildcard").contains("通配符"));
+    assert!(dns_host_error_label(Lang::En, "host-ip-invalid").contains("unicast"));
+
+    let mut settings = valid_settings();
+    settings.dns_hosts = normalized;
+    assert!(validate_settings_draft(&settings).is_ok());
+    settings.dns_hosts = vec![DnsHost {
+        domain: "*.example.com".into(),
+        ip: "203.0.113.7".into(),
+    }];
+    assert!(validate_settings_draft(&settings).is_err());
+    settings.dns_hosts = vec![DnsHost {
+        domain: "example.com".into(),
+        ip: "0.0.0.0".into(),
+    }];
+    assert!(validate_settings_draft(&settings).is_err());
+
+    let base = valid_settings();
+    let mut canonical = valid_settings();
+    canonical.dns_hosts = vec![
+        DnsHost {
+            domain: "b.example.com".into(),
+            ip: "203.0.113.8".into(),
+        },
+        DnsHost {
+            domain: "a.example.com".into(),
+            ip: "203.0.113.7".into(),
+        },
+    ];
+    let mut same_canonical = valid_settings();
+    same_canonical.dns_hosts = vec![
+        DnsHost {
+            domain: "A.EXAMPLE.COM.".into(),
+            ip: "203.0.113.7".into(),
+        },
+        DnsHost {
+            domain: "b.example.com".into(),
+            ip: "203.0.113.8".into(),
+        },
+    ];
+    assert!(crate::settings_dirty_fields(&base, &canonical).contains(&"dns_hosts"));
+    assert!(crate::settings_dirty_fields(&canonical, &same_canonical).is_empty());
+    let mut changed = canonical.clone();
+    changed.dns_hosts[0].ip = "203.0.113.9".into();
+    assert!(crate::settings_dirty_fields(&canonical, &changed).contains(&"dns_hosts"));
+    let mut merged = valid_settings();
+    crate::copy_settings_field(&mut merged, &changed, "dns_hosts");
+    assert_eq!(merged.dns_hosts[0].ip, "203.0.113.9");
+}
+
+#[test]
+fn dns_page_exposes_hosts_cache_filters_and_export() {
+    let src = crate::test_sources::pages_prefs_source();
+    let dns_start = src.find("// DNS page").unwrap();
+    let dns_end = src.find("pub(crate) fn page_appearance").unwrap();
+    let dns = &src[dns_start..dns_end];
+    for marker in [
+        "自定义 Hosts",
+        "Custom Hosts",
+        "normalize_dns_host_domain",
+        "normalize_dns_host_ip",
+        "normalize_dns_hosts",
+        "MAX_DNS_HOSTS",
+        "dns_host_error_label",
+        "dns_hosts = hosts",
+        "查看缓存",
+        "View cache",
+        "DnsAction::OpenDnsCache",
+        "fn dns_cache_dialog",
+        "dns-cache",
+        "load_dns_cache(true)",
+        "delete_dns_cache_entry",
+        "dns_cache_entry_ips",
+        "dns_cache_entry_source_primary",
+        "dns_cache_entry_source_secondary",
+        "format_dns_cache_ttl",
+        "format_dns_cache_expiry",
+        "导出记录",
+        "Export records",
+        "DnsAction::OpenDnsExport",
+        "fn dns_export_dialog",
+        "dns-export",
+        "dns_export_path_with_format",
+        "start_dns_export",
+        "filter_dns_records",
+        "DNS_RECORD_TYPE_FILTERS",
+        "DNS_OUTCOME_FILTERS",
+        "dns_record_type_filter_label",
+        "dns_outcome_filter_label",
+        "没有匹配的解析记录",
+        "No matching history",
+        "没有匹配的缓存条目",
+        "No matching cache entries",
+    ] {
+        assert!(dns.contains(marker), "DNS page is missing {marker}");
+    }
 }
 
 #[test]

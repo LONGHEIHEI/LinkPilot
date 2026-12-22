@@ -5,7 +5,7 @@
 // ---------------------------------------------------------------------------
 
 use cpui::{IconName, Tone, Ui};
-use linkpilot_ipc::{DNSRecord, DnsDomainRule};
+use linkpilot_ipc::{DNSRecord, DnsDomainRule, DnsHost};
 
 use crate::design::*;
 use crate::pages::{alert_error, field_label, loading_row};
@@ -14,10 +14,11 @@ use crate::{LoadKind, OpTag, UiApp};
 use linkpilot_ipc::DNSTestResolveResult;
 
 use super::validation::{
-    dns_adapter_options, domain_rule_error_label, normalize_dns_domain_pattern,
-    normalize_dns_domain_rules, parse_dns_domain_rule_server, select_options, ALLOWED_DNS_MODES,
-    ALLOWED_DNS_POLICIES, ALLOWED_EGRESS_MODES, DNS_EGRESS_OPTIONS, DNS_MODE_OPTIONS,
-    DNS_POLICY_OPTIONS,
+    dns_adapter_options, dns_host_error_label, domain_rule_error_label,
+    normalize_dns_domain_pattern, normalize_dns_domain_rules, normalize_dns_host_domain,
+    normalize_dns_host_ip, normalize_dns_hosts, parse_dns_domain_rule_server, select_options,
+    ALLOWED_DNS_MODES, ALLOWED_DNS_POLICIES, ALLOWED_EGRESS_MODES, DNS_EGRESS_OPTIONS,
+    DNS_MODE_OPTIONS, DNS_POLICY_OPTIONS, MAX_DNS_HOSTS,
 };
 
 enum DnsAction {
@@ -25,6 +26,8 @@ enum DnsAction {
     Reload,
     Discard,
     ClearDnsCache,
+    OpenDnsCache,
+    OpenDnsExport,
     DnsTestResolve,
     RefreshRecords,
     ClearRecords,
@@ -235,7 +238,430 @@ fn dns_record_row(ui: &mut Ui<'_>, lang: Lang, record: &DNSRecord) {
 }
 
 impl UiApp {
+    fn dns_cache_dialog(&mut self, ui: &mut Ui<'_>) {
+        const KEY: &str = "dns-cache";
+        if !self.dns_cache_ui.open {
+            ui.close_dialog(KEY);
+            return;
+        }
+        let lang = self.lang;
+        let snapshot = self.dns_cache_ui.snapshot.clone();
+        let has_snapshot = self.dns_cache_ui.has_snapshot;
+        let loading = self.dns_cache_ui.loading;
+        let refreshing = self.dns_cache_ui.refreshing;
+        let error = self.dns_cache_ui.error.clone();
+        let mut query = self.dns_cache_ui.query.clone();
+        let deleting_id = self.dns_cache_ui.deleting_id.clone();
+        let delete_error = self.dns_cache_ui.delete_error.clone();
+        let mut refresh = false;
+        let mut delete_id: Option<String> = None;
+        let mut close = false;
+        let phase = snapshot.phase.trim().to_string();
+        let engine_stopped = !phase.is_empty() && phase != "running";
+        let total = snapshot.total.max(snapshot.entries.len() as i32);
+        let count_label = match lang {
+            Lang::Zh => "共 ".to_string() + &total.to_string() + " 条缓存条目",
+            Lang::En => {
+                total.to_string()
+                    + if total == 1 {
+                        " cache entry"
+                    } else {
+                        " cache entries"
+                    }
+            }
+        };
+        let needle = query.trim().to_ascii_lowercase();
+        let filtered: Vec<_> = snapshot
+            .entries
+            .iter()
+            .filter(|entry| {
+                needle.is_empty() || entry.domain.trim().to_ascii_lowercase().contains(&needle)
+            })
+            .collect();
+        ui.open_dialog(KEY);
+        let _ = ui
+            .dialog(KEY)
+            .title(tr(lang, "DNS 缓存", "DNS cache"))
+            .children(|ui| {
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .gap(8)
+                    .flex_wrap()
+                    .children(|ui| {
+                        ui.text(count_label.clone()).text_sm().muted();
+                        if has_snapshot && engine_stopped {
+                            tag(ui, tr(lang, "引擎未运行", "Engine stopped"), Tone::Neutral);
+                        }
+                        ui.spacer();
+                        let refresh_clicked = if loading || refreshing {
+                            ui.button(tr(lang, "刷新", "Refresh"))
+                                .ghost()
+                                .icon(IconName::Refresh)
+                                .loading(loading || refreshing)
+                                .disabled(true)
+                                .clicked()
+                        } else {
+                            ui.button(tr(lang, "刷新", "Refresh"))
+                                .ghost()
+                                .icon(IconName::Refresh)
+                                .clicked()
+                        };
+                        if refresh_clicked {
+                            refresh = true;
+                        }
+                    });
+                ui.text_input(&mut query)
+                    .placeholder(tr(lang, "按域名搜索缓存", "Search cached domains"))
+                    .aria_label(tr(lang, "搜索 DNS 缓存域名", "Search DNS cache by domain"))
+                    .icon(IconName::Search)
+                    .clearable()
+                    .w_fill();
+                if !error.is_empty() {
+                    if has_snapshot {
+                        notice(
+                            ui,
+                            Tone::Warning,
+                            Some(tr(
+                                lang,
+                                "无法刷新 DNS 缓存；下方保留最近一次成功结果。",
+                                "Unable to refresh the DNS cache; showing the last successful sample.",
+                            )),
+                            &error,
+                        );
+                    } else {
+                        alert_error(
+                            ui,
+                            lang,
+                            "DNS 缓存读取失败",
+                            "Failed to load the DNS cache",
+                            &error,
+                        );
+                    }
+                }
+                if let Some(message) = delete_error.clone() {
+                    let danger = ui.theme().danger;
+                    ui.text(message).text_sm().text_color(danger);
+                }
+                if !has_snapshot && loading {
+                    ui.row().w_fill().items_center().gap(8).p(8).children(|ui| {
+                        ui.spinner();
+                        ui.text(tr(lang, "正在读取 DNS 缓存…", "Loading DNS cache…"))
+                            .text_sm()
+                            .muted();
+                    });
+                } else if has_snapshot && snapshot.entries.is_empty() {
+                    if engine_stopped {
+                        empty_state(
+                            ui,
+                            IconName::Globe,
+                            tr(lang, "引擎未运行", "Engine is not running"),
+                            tr(
+                                lang,
+                                "启动引擎并解析域名后，引擎缓存的记录会显示在这里。",
+                                "Start the engine and resolve domains; cached resolver entries appear here.",
+                            ),
+                        );
+                    } else {
+                        empty_state(
+                            ui,
+                            IconName::Globe,
+                            tr(lang, "缓存为空", "Cache is empty"),
+                            tr(
+                                lang,
+                                "解析域名后会在这里显示可单独删除的引擎缓存条目。",
+                                "Resolve domains to see engine cache entries you can remove individually.",
+                            ),
+                        );
+                    }
+                } else if has_snapshot && !snapshot.entries.is_empty() && filtered.is_empty() {
+                    empty_state(
+                        ui,
+                        IconName::Search,
+                        tr(lang, "没有匹配的缓存条目", "No matching cache entries"),
+                        tr(
+                            lang,
+                            "尝试其他域名关键词，或清空搜索。",
+                            "Try another domain keyword or clear the search.",
+                        ),
+                    );
+                } else if !filtered.is_empty() {
+                    ui.scroll().w_fill().max_h(300.0).children(|ui| {
+                        ui.column().w_fill().gap(2).children(|ui| {
+                            let t = ui.theme();
+                            for entry in &filtered {
+                                let id = entry.id.clone();
+                                let domain = if entry.domain.trim().is_empty() {
+                                    "—".to_string()
+                                } else {
+                                    entry.domain.trim().to_string()
+                                };
+                                let record_type = if entry.record_type.trim().is_empty() {
+                                    "—".to_string()
+                                } else {
+                                    entry.record_type.trim().to_ascii_uppercase()
+                                };
+                                let policy = if entry.policy.trim().is_empty() {
+                                    "—".to_string()
+                                } else {
+                                    dns_policy_label(lang, entry.policy.trim())
+                                };
+                                let adapter = entry.adapter.trim();
+                                let secondary = if adapter.is_empty() {
+                                    record_type + " · " + &policy
+                                } else {
+                                    record_type + " · " + &policy + " · " + adapter
+                                };
+                                let ips = dns_cache_entry_ips(entry);
+                                let source_primary = dns_cache_entry_source_primary(entry);
+                                let source_secondary = dns_cache_entry_source_secondary(entry);
+                                let ttl = format_dns_cache_ttl(entry.ttl_seconds, lang);
+                                let expiry = format_dns_cache_expiry(&entry.expires_at, lang);
+                                let busy = !deleting_id.is_empty();
+                                let is_deleting = deleting_id == id;
+                                ui.row()
+                                    .w_fill()
+                                    .items_center()
+                                    .gap(10)
+                                    .px(8)
+                                    .py(6)
+                                    .rounded(8.0)
+                                    .hover(move |style| style.bg(t.muted.alpha(0.55)))
+                                    .children(|ui| {
+                                        ui.column().w_fill().gap(1).children(|ui| {
+                                            ui.text(domain.clone())
+                                                .mono()
+                                                .text_sm()
+                                                .font_semibold()
+                                                .truncate()
+                                                .tooltip(domain.clone());
+                                            ui.text(secondary.clone())
+                                                .text_sm()
+                                                .muted()
+                                                .truncate();
+                                        });
+                                        ui.column().w_fill().gap(1).children(|ui| {
+                                            ui.text(ips.clone())
+                                                .mono()
+                                                .text_sm()
+                                                .font_medium()
+                                                .truncate()
+                                                .tooltip(ips.clone());
+                                            ui.text(source_secondary.clone())
+                                                .text_sm()
+                                                .muted()
+                                                .truncate();
+                                        });
+                                        ui.column().w(150.0).gap(1).children(|ui| {
+                                            ui.text(source_primary.clone())
+                                                .text_sm()
+                                                .font_medium()
+                                                .truncate()
+                                                .tooltip(source_primary.clone());
+                                            ui.text(expiry.clone())
+                                                .text_sm()
+                                                .muted()
+                                                .tabular_nums(true)
+                                                .truncate();
+                                        });
+                                        ui.column().w(58.0).gap(1).children(|ui| {
+                                            ui.text(ttl.clone())
+                                                .text_sm()
+                                                .font_medium()
+                                                .tabular_nums(true);
+                                        });
+                                        let remove_label = tr(
+                                            lang,
+                                            "删除缓存条目",
+                                            "Remove cache entry",
+                                        );
+                                        let clicked = if is_deleting {
+                                            ui.button(remove_label)
+                                                .ghost()
+                                                .icon(IconName::Trash)
+                                                .icon_only()
+                                                .loading(true)
+                                                .tooltip(remove_label)
+                                                .clicked()
+                                        } else if busy {
+                                            ui.with_theme(
+                                                disabled_button_theme(&ui.theme()),
+                                                |ui| {
+                                                    ui.button(remove_label)
+                                                        .ghost()
+                                                        .icon(IconName::Trash)
+                                                        .icon_only()
+                                                        .disabled(true)
+                                                        .tooltip(remove_label)
+                                                        .clicked()
+                                                },
+                                            )
+                                        } else {
+                                            ui.button(remove_label)
+                                                .ghost()
+                                                .icon(IconName::Trash)
+                                                .icon_only()
+                                                .tooltip(remove_label)
+                                                .clicked()
+                                        };
+                                        if clicked && !busy {
+                                            delete_id = Some(id.clone());
+                                        }
+                                    });
+                            }
+                        });
+                    });
+                }
+                ui.row().w_fill().justify_end().gap(8).pt(6).children(|ui| {
+                    if ui.button(tr(lang, "关闭", "Close")).outline().clicked() {
+                        close = true;
+                    }
+                });
+            });
+        self.dns_cache_ui.query = query;
+        if ui.dialog_dismissed(KEY) {
+            self.close_dns_cache();
+            return;
+        }
+        if close {
+            self.close_dns_cache();
+        } else if refresh {
+            self.load_dns_cache(true);
+        } else if let Some(id) = delete_id {
+            self.delete_dns_cache_entry(&id);
+        }
+    }
+
+    fn dns_export_dialog(&mut self, ui: &mut Ui<'_>) {
+        const KEY: &str = "dns-export";
+        if !self.dns_export_ui.open {
+            ui.close_dialog(KEY);
+            return;
+        }
+        let lang = self.lang;
+        let pending = self.dns_export_ui.pending;
+        let mut format = self.dns_export_ui.format.clone();
+        let mut scope = self.dns_export_ui.scope.clone();
+        let mut path = self.dns_export_ui.path.clone();
+        let error = self.dns_export_ui.error.clone();
+        let total = self.dns_records_ui.snapshot.records.len();
+        let filtered_count = if scope == "filtered" {
+            filter_dns_records(
+                &self.dns_records_ui.snapshot.records,
+                &self.dns_history_query,
+                self.dns_history_type,
+                self.dns_history_outcome,
+            )
+            .len()
+        } else {
+            total
+        };
+        let mut close = false;
+        let mut submit = false;
+        let format_label = tr(lang, "导出格式", "Export format");
+        let scope_label = tr(lang, "导出范围", "Export scope");
+        let filtered_label =
+            tr(lang, "当前筛选", "Filtered").to_string() + " (" + &filtered_count.to_string() + ")";
+        let all_label =
+            tr(lang, "全部记录", "All records").to_string() + " (" + &total.to_string() + ")";
+        ui.open_dialog(KEY);
+        let _ = ui
+            .dialog(KEY)
+            .title(tr(lang, "导出解析记录", "Export DNS history"))
+            .children(|ui| {
+                ui.grid_cols(2).w_fill().gap(8).children(|ui| {
+                    ui.column().gap(4).children(|ui| {
+                        field_label(ui, format_label);
+                        ui.segmented(&mut format)
+                            .aria_label(format_label)
+                            .children(|group| {
+                                group.item("json".to_string(), "JSON");
+                                group.item("csv".to_string(), "CSV");
+                            });
+                    });
+                    ui.column().gap(4).children(|ui| {
+                        field_label(ui, scope_label);
+                        ui.segmented(&mut scope)
+                            .w_fill()
+                            .aria_label(scope_label)
+                            .children(|group| {
+                                group.item("filtered".to_string(), filtered_label.clone());
+                                group.item("all".to_string(), all_label.clone());
+                            });
+                    });
+                });
+                ui.column().gap(4).w_fill().children(|ui| {
+                    field_label(ui, tr(lang, "导出路径", "Export path"));
+                    ui.text_input(&mut path)
+                        .placeholder("dns-records.json")
+                        .mono()
+                        .clearable()
+                        .aria_label(tr(lang, "导出文件路径", "Export file path"))
+                        .w_fill();
+                });
+                ui.text(tr(
+                    lang,
+                    "单次最多导出 300 条记录；路径缺少扩展名时会按所选格式补全。",
+                    "Exports up to 300 records at once; a missing extension follows the chosen format.",
+                ))
+                .text_sm()
+                .muted();
+                if let Some(message) = error.clone() {
+                    alert_error(
+                        ui,
+                        lang,
+                        "导出解析记录失败",
+                        "Failed to export DNS history",
+                        &message,
+                    );
+                }
+                ui.row().w_fill().justify_end().gap(8).pt(6).children(|ui| {
+                    if ui
+                        .button(tr(lang, "取消", "Cancel"))
+                        .outline()
+                        .disabled(pending)
+                        .clicked()
+                    {
+                        close = true;
+                    }
+                    if ui
+                        .button(tr(lang, "导出", "Export"))
+                        .primary()
+                        .icon(IconName::Download)
+                        .loading(pending)
+                        .disabled(pending || path.trim().is_empty())
+                        .clicked()
+                    {
+                        submit = true;
+                    }
+                });
+            });
+        if format != "json" && format != "csv" {
+            format = "json".into();
+        }
+        if format != self.dns_export_ui.format {
+            let updated = dns_export_path_with_format(&path, &format);
+            if !updated.is_empty() {
+                path = updated;
+            }
+        }
+        self.dns_export_ui.format = format;
+        self.dns_export_ui.scope = scope;
+        self.dns_export_ui.path = path;
+        if ui.dialog_dismissed(KEY) {
+            self.close_dns_export();
+            return;
+        }
+        if close {
+            self.close_dns_export();
+        } else if submit {
+            self.start_dns_export();
+        }
+    }
+
     pub(crate) fn page_dns(&mut self, ui: &mut Ui<'_>) {
+        self.dns_cache_dialog(ui);
+        self.dns_export_dialog(ui);
         let lang = self.lang;
         let page = self.page;
         let header_dirty = self
@@ -279,6 +705,14 @@ impl UiApp {
                 };
                 if discard_clicked {
                     ui.open_dialog("confirm-settings-discard");
+                }
+                if ui
+                    .button(tr(lang, "查看缓存", "View cache"))
+                    .ghost()
+                    .icon(IconName::Search)
+                    .clicked()
+                {
+                    header_actions.push(DnsAction::OpenDnsCache);
                 }
                 let clear_cache_clicked = if cache_busy {
                     ui.button(tr(lang, "清除 DNS 缓存", "Clear DNS cache"))
@@ -342,6 +776,17 @@ impl UiApp {
         let mut domain_rule_server = self.dns_domain_rule_server.clone();
         let mut domain_rule_err = self.dns_domain_rule_err.clone();
         let mut remove_domain_rule: Option<usize> = None;
+        let mut host_domain = self.dns_host_domain.clone();
+        let mut host_ip = self.dns_host_ip.clone();
+        let mut host_err = self.dns_host_err.clone();
+        let mut hosts: Vec<DnsHost> = match normalize_dns_hosts(&draft.dns_hosts) {
+            Ok(normalized) => normalized,
+            Err(_) => draft.dns_hosts.clone(),
+        };
+        let mut remove_host: Option<usize> = None;
+        let mut history_query = self.dns_history_query.clone();
+        let mut history_type = self.dns_history_type;
+        let mut history_outcome = self.dns_history_outcome;
         let mut actions: Vec<DnsAction> = header_actions;
 
         let mut dns_policy = draft.dns_policy.clone();
@@ -806,9 +1251,219 @@ impl UiApp {
             }
         });
 
+        section_header(ui, tr(lang, "自定义 Hosts", "Custom Hosts"));
+        group_surface(ui, |ui| {
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(8)
+                .flex_wrap()
+                .children(|ui| {
+                    ui.text(tr(lang, "Hosts 映射", "Host mappings")).font_semibold();
+                    info_tip(
+                        ui,
+                        tr(lang, "Hosts 优先级", "Hosts priority"),
+                        tr(
+                            lang,
+                            "仅支持精确域名到 IPv4 或 IPv6 的映射；解析时优先于缓存与上游，命中会写入解析记录（来源为自定义 Hosts），但不会写入 DNS 缓存。系统 DNS 策略不经过引擎解析，不会应用 Hosts。修改后需重启 TUN 生效。",
+                            "Maps exact domains to an IPv4 or IPv6 literal; lookups check Hosts before cache and upstreams, record hits in history with the Custom Hosts source, and never cache them. The System DNS policy bypasses engine resolution and does not apply Hosts. Restart TUN after changes.",
+                        ),
+                    );
+                    if !hosts.is_empty() {
+                        let count_label = match lang {
+                            Lang::Zh => hosts.len().to_string() + " 条映射",
+                            Lang::En => {
+                                hosts.len().to_string()
+                                    + if hosts.len() == 1 {
+                                        " mapping"
+                                    } else {
+                                        " mappings"
+                                    }
+                            }
+                        };
+                        ui.text(count_label).text_sm().muted();
+                    }
+                });
+            for (index, host) in hosts.iter().enumerate() {
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    ui.text(host.domain.clone())
+                        .mono()
+                        .text_sm()
+                        .w_fill()
+                        .truncate()
+                        .tooltip(host.domain.clone());
+                    ui.text("→").text_sm().muted();
+                    ui.text(host.ip.clone())
+                        .mono()
+                        .text_sm()
+                        .w_fill()
+                        .truncate()
+                        .tooltip(host.ip.clone());
+                    if ui
+                        .button(tr(lang, "删除", "Remove"))
+                        .ghost()
+                        .icon(IconName::Trash)
+                        .icon_only()
+                        .tooltip(tr(lang, "删除 Hosts 映射", "Remove Hosts mapping"))
+                        .clicked()
+                    {
+                        remove_host = Some(index);
+                    }
+                });
+            }
+            if let Some(index) = remove_host.take() {
+                if index < hosts.len() {
+                    hosts.remove(index);
+                    hosts = normalize_dns_hosts(&hosts).unwrap_or_else(|_| hosts.clone());
+                    host_err = None;
+                }
+            }
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(8)
+                .flex_wrap()
+                .children(|ui| {
+                    let domain_changed = ui
+                        .text_input(&mut host_domain)
+                        .placeholder("example.com")
+                        .mono()
+                        .clearable()
+                        .aria_label(tr(lang, "Hosts 域名", "Hosts domain"))
+                        .w(220.0)
+                        .changed();
+                    let ip_changed = ui
+                        .text_input(&mut host_ip)
+                        .placeholder("203.0.113.10 / 2001:db8::10")
+                        .mono()
+                        .clearable()
+                        .aria_label(tr(lang, "Hosts IP 地址", "Hosts IP address"))
+                        .w_fill()
+                        .changed();
+                    let add_clicked = ui
+                        .button(tr(lang, "添加", "Add"))
+                        .icon(IconName::Plus)
+                        .clicked();
+                    if add_clicked {
+                        match (
+                            normalize_dns_host_domain(&host_domain),
+                            normalize_dns_host_ip(&host_ip),
+                        ) {
+                            (Err(key), _) | (_, Err(key)) => {
+                                host_err = Some(dns_host_error_label(lang, key).to_string());
+                            }
+                            (Ok(domain), Ok(ip)) => {
+                                if hosts
+                                    .iter()
+                                    .any(|host| host.domain == domain && host.ip == ip)
+                                {
+                                    host_err = Some(
+                                        tr(
+                                            lang,
+                                            "该域名到 IP 的映射已存在",
+                                            "This domain-to-IP mapping already exists",
+                                        )
+                                        .to_string(),
+                                    );
+                                } else if hosts.len() >= MAX_DNS_HOSTS {
+                                    host_err =
+                                        Some(dns_host_error_label(lang, "hosts-limit").to_string());
+                                } else {
+                                    let mut next = hosts.clone();
+                                    next.push(DnsHost { domain, ip });
+                                    match normalize_dns_hosts(&next) {
+                                        Ok(normalized) => {
+                                            hosts = normalized;
+                                            host_domain.clear();
+                                            host_ip.clear();
+                                            host_err = None;
+                                        }
+                                        Err(_) => {
+                                            host_err = Some(
+                                                dns_host_error_label(lang, "hosts-limit")
+                                                    .to_string(),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if domain_changed || ip_changed {
+                        host_err = None;
+                    }
+                });
+            if let Some(error) = host_err.clone() {
+                let danger = ui.theme().danger;
+                ui.text(error).text_sm().text_color(danger);
+            }
+            let mut grouped: Vec<(String, Vec<String>)> = Vec::new();
+            for host in &hosts {
+                if let Some((_, ips)) = grouped
+                    .iter_mut()
+                    .find(|(domain, _)| domain == &host.domain)
+                {
+                    if !ips.contains(&host.ip) {
+                        ips.push(host.ip.clone());
+                    }
+                } else {
+                    grouped.push((host.domain.clone(), vec![host.ip.clone()]));
+                }
+            }
+            let conflicts: Vec<(String, Vec<String>)> = grouped
+                .into_iter()
+                .filter(|(_, ips)| ips.len() > 1)
+                .collect();
+            if !conflicts.is_empty() {
+                let lines: Vec<String> = conflicts
+                    .iter()
+                    .take(3)
+                    .map(|(domain, ips)| domain.clone() + " → " + &ips.join(", "))
+                    .collect();
+                let mut body = lines.join("\n");
+                if conflicts.len() > 3 {
+                    let extra = conflicts.len() - 3;
+                    let suffix = match lang {
+                        Lang::Zh => {
+                            "另有 ".to_string() + &extra.to_string() + " 个域名存在多个 IP 映射"
+                        }
+                        Lang::En => {
+                            "and ".to_string()
+                                + &extra.to_string()
+                                + if extra == 1 {
+                                    " more domain has multiple IP mappings"
+                                } else {
+                                    " more domains have multiple IP mappings"
+                                }
+                        }
+                    };
+                    body = body + "\n" + &suffix;
+                }
+                notice(
+                    ui,
+                    Tone::Warning,
+                    Some(tr(
+                        lang,
+                        "同一域名映射到多个 IP",
+                        "Multiple IPs configured for one domain",
+                    )),
+                    &body,
+                );
+            }
+        });
+
         section_header(ui, tr(lang, "解析记录", "DNS resolution history"));
         group_surface(ui, |ui| {
             let record_count = records_snapshot.records.len();
+            let filtered_records = if record_count == 0 {
+                Vec::new()
+            } else {
+                filter_dns_records(
+                    &records_snapshot.records,
+                    &history_query,
+                    history_type,
+                    history_outcome,
+                )
+            };
             let count_label = match lang {
                 Lang::Zh => format!("{record_count} 条记录"),
                 Lang::En => format!(
@@ -883,6 +1538,24 @@ impl UiApp {
                     if clear_clicked {
                         actions.push(DnsAction::ClearRecords);
                     }
+                    let export_disabled = record_count == 0;
+                    let export_clicked = if export_disabled {
+                        ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                            ui.button(tr(lang, "导出记录", "Export records"))
+                                .ghost()
+                                .icon(IconName::Download)
+                                .disabled(true)
+                                .clicked()
+                        })
+                    } else {
+                        ui.button(tr(lang, "导出记录", "Export records"))
+                            .ghost()
+                            .icon(IconName::Download)
+                            .clicked()
+                    };
+                    if export_clicked && !export_disabled {
+                        actions.push(DnsAction::OpenDnsExport);
+                    }
                 });
             if let Some(error) = records_clear_error.clone() {
                 alert_error(
@@ -915,6 +1588,49 @@ impl UiApp {
                     );
                 }
             }
+            if record_count > 0 {
+                let matched_label = match lang {
+                    Lang::Zh => {
+                        "显示 ".to_string()
+                            + &filtered_records.len().to_string()
+                            + " / "
+                            + &record_count.to_string()
+                            + " 条"
+                    }
+                    Lang::En => {
+                        filtered_records.len().to_string() + " of " + &record_count.to_string()
+                    }
+                };
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .gap(8)
+                    .flex_wrap()
+                    .children(|ui| {
+                        ui.text_input(&mut history_query)
+                            .placeholder(tr(lang, "按域名筛选", "Filter by domain"))
+                            .aria_label(tr(lang, "按域名筛选解析记录", "Filter history by domain"))
+                            .icon(IconName::Search)
+                            .clearable()
+                            .w(220.0);
+                        ui.segmented(&mut history_type)
+                            .aria_label(tr(lang, "记录类型", "Record type"))
+                            .children(|group| {
+                                for filter in DNS_RECORD_TYPE_FILTERS {
+                                    group.item(filter, dns_record_type_filter_label(lang, filter));
+                                }
+                            });
+                        ui.segmented(&mut history_outcome)
+                            .aria_label(tr(lang, "解析结果", "Outcome"))
+                            .children(|group| {
+                                for filter in DNS_OUTCOME_FILTERS {
+                                    group.item(filter, dns_outcome_filter_label(lang, filter));
+                                }
+                            });
+                        ui.spacer();
+                        ui.text(matched_label).text_sm().muted();
+                    });
+            }
             if !records_has_snapshot && records_loading {
                 ui.row().w_fill().items_center().gap(8).p(8).children(|ui| {
                     ui.spinner();
@@ -945,6 +1661,17 @@ impl UiApp {
                     };
                     empty_state(ui, IconName::Globe, title, description);
                 }
+            } else if filtered_records.is_empty() {
+                empty_state(
+                    ui,
+                    IconName::Search,
+                    tr(lang, "没有匹配的解析记录", "No matching history"),
+                    tr(
+                        lang,
+                        "调整域名关键词、记录类型或结果筛选条件。",
+                        "Adjust the domain keyword, record type or outcome filter.",
+                    ),
+                );
             } else {
                 ui.row()
                     .w_fill()
@@ -976,7 +1703,7 @@ impl UiApp {
                                 .muted();
                         });
                     });
-                for record in &records_snapshot.records {
+                for record in &filtered_records {
                     dns_record_row(ui, lang, record);
                 }
             }
@@ -987,6 +1714,7 @@ impl UiApp {
         draft.dns_egress_mode = dns_egress_mode;
         draft.dns_server = dns_server;
         draft.dns_domain_rules = domain_rules;
+        draft.dns_hosts = hosts;
 
         if ui
             .alert_dialog(
@@ -1018,6 +1746,12 @@ impl UiApp {
         self.dns_domain_rule_domain = domain_rule_domain;
         self.dns_domain_rule_server = domain_rule_server;
         self.dns_domain_rule_err = domain_rule_err;
+        self.dns_host_domain = host_domain;
+        self.dns_host_ip = host_ip;
+        self.dns_host_err = host_err;
+        self.dns_history_query = history_query;
+        self.dns_history_type = history_type;
+        self.dns_history_outcome = history_outcome;
         self.dns_test_ui.domain = test_domain;
 
         for action in actions {
@@ -1039,6 +1773,8 @@ impl UiApp {
                         self.start_op(OpTag::DnsClearCache);
                     }
                 }
+                DnsAction::OpenDnsCache => self.open_dns_cache(),
+                DnsAction::OpenDnsExport => self.open_dns_export(),
                 DnsAction::DnsTestResolve => self.start_dns_test_resolve(),
                 DnsAction::RefreshRecords => self.load_dns_records(true),
                 DnsAction::ClearRecords => self.clear_dns_records(),

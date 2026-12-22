@@ -109,6 +109,7 @@ type Resolver struct {
 	dial        DialFunc
 	now         func() time.Time
 	domainRules []parsedDomainRule
+	hosts       map[string][]parsedHostMapping
 
 	historyMu       sync.Mutex
 	historySequence uint64
@@ -158,12 +159,17 @@ func New(root context.Context, config Config, dial DialFunc) (*Resolver, error) 
 	if err != nil {
 		return nil, err
 	}
+	_, hosts, err := normalizeHostMappings(normalized.Hosts)
+	if err != nil {
+		return nil, err
+	}
 	resolver := &Resolver{
 		root:            root,
 		config:          normalized,
 		dial:            dial,
 		now:             time.Now,
 		domainRules:     domainRules,
+		hosts:           hosts,
 		cache:           make(map[cacheKey]cacheEntry),
 		inflight:        make(map[cacheKey]*lookup),
 		strictFailures:  make(map[string]int),
@@ -219,6 +225,17 @@ func (r *Resolver) ResolveWithRecord(ctx context.Context, query Query) (Result, 
 	r.queries.Add(1)
 
 	started := time.Now()
+	// Custom Hosts override cache and upstream lookups for every query served
+	// by the engine resolver (proxy internals, testResolve and the TUN wire
+	// listener). PolicySystem keeps its native/system DNS semantics intact and
+	// never consults Hosts; TUN system mode bypasses this listener entirely.
+	if r.config.Policy != PolicySystem {
+		if result, ok := hostsResult(domain, recordType, r.hosts); ok {
+			result.Adapter = binding.Name
+			record := r.recordResolution(resolutionRecord(result, binding, r.config.Policy, false, durationMilliseconds(started)))
+			return result, record, nil
+		}
+	}
 	now := r.now().UTC()
 	r.mu.Lock()
 	if entry, ok := r.cache[key]; ok {

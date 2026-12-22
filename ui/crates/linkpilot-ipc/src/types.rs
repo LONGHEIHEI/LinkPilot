@@ -148,6 +148,14 @@ pub struct DnsDomainRule {
     pub server: String,
 }
 
+/// One custom local DNS host override (exact domain -> IPv4/IPv6).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct DnsHost {
+    pub domain: String,
+    pub ip: String,
+}
+
 /// Mirrors `services.AppSettings` (all fields the UI reads; extras ignored).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -173,6 +181,8 @@ pub struct AppSettings {
     pub dns_mode: String,
     #[serde(default, deserialize_with = "null_as_default")]
     pub dns_domain_rules: Vec<DnsDomainRule>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub dns_hosts: Vec<DnsHost>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wfp_compatibility_state: Option<WfpCompatibilityState>,
     pub force_tun_connectivity_bypass: bool,
@@ -221,6 +231,7 @@ impl Default for AppSettings {
             tun_stack: String::new(),
             dns_mode: default_dns_mode(),
             dns_domain_rules: Vec::new(),
+            dns_hosts: Vec::new(),
             wfp_compatibility_state: None,
             force_tun_connectivity_bypass: false,
             blocked_domain_bypass: false,
@@ -544,6 +555,52 @@ pub struct DNSClearRecordsResult {
     pub cleared_records: i32,
 }
 
+/// One entry in the engine resolver cache snapshot.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct DNSCacheEntry {
+    pub id: String,
+    pub domain: String,
+    pub record_type: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub address: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub addresses: Vec<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub adapter: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub policy: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub transport: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub provider: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub server: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub doh_path: String,
+    pub expires_at: String,
+    pub ttl_seconds: i32,
+}
+
+/// `dns.cacheEntries` snapshot of the bounded resolver cache.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DNSCacheSnapshot {
+    pub phase: String,
+    pub mode: String,
+    pub sampled_at: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub entries: Vec<DNSCacheEntry>,
+    pub total: i32,
+}
+
+/// `dns.deleteCacheEntry` result.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DNSDeleteCacheEntryResult {
+    pub deleted: bool,
+}
+
 /// `dns.testResolve` result. Resolution failures are in-band with
 /// `success=false`; a stopped engine is reported through `engine_running=false`.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -627,8 +684,11 @@ pub const PHASE1_METHODS: &[&str] = &[
     "tun.preflight",
     "tun.latest",
     "dns.clearCache",
+    "dns.cacheEntries",
+    "dns.deleteCacheEntry",
     "dns.clearRecords",
     "dns.records",
+    "dns.exportRecords",
     "dns.testResolve",
     "wfp.repair",
     "appearance.snapshot",

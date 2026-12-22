@@ -466,11 +466,17 @@ fn app_settings_defaults_dns_mode_and_domain_rules_for_old_snapshots() {
     let null_rules: linkpilot_ipc::AppSettings =
         serde_json::from_value(json!({"dns_domain_rules": null})).expect("deserialize null rules");
     assert!(null_rules.dns_domain_rules.is_empty());
+    assert!(legacy.dns_hosts.is_empty());
+    assert!(linkpilot_ipc::AppSettings::default().dns_hosts.is_empty());
+    let null_hosts: linkpilot_ipc::AppSettings =
+        serde_json::from_value(json!({"dns_hosts": null})).expect("deserialize null hosts");
+    assert!(null_hosts.dns_hosts.is_empty());
 
     let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
     let snapshot = client.settings_snapshot().expect("settings.snapshot");
     assert_eq!(snapshot.settings.dns_mode, "fakeip");
     assert!(snapshot.settings.dns_domain_rules.is_empty());
+    assert!(snapshot.settings.dns_hosts.is_empty());
     client.shutdown();
 }
 
@@ -576,6 +582,90 @@ fn dns_test_resolve_round_trips_and_validates_domain() {
             "expected validation error for {bad:?}"
         );
     }
+    client.shutdown();
+}
+
+#[test]
+fn dns_hosts_round_trip_against_mock() {
+    let mut settings = linkpilot_ipc::AppSettings::default();
+    let hosts = vec![
+        linkpilot_ipc::DnsHost {
+            domain: "example.com".into(),
+            ip: "203.0.113.7".into(),
+        },
+        linkpilot_ipc::DnsHost {
+            domain: "example.com".into(),
+            ip: "2001:db8::7".into(),
+        },
+    ];
+    settings.dns_hosts = hosts.clone();
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    let updated = client
+        .settings_update(&settings, &["dns_hosts"])
+        .expect("settings.update");
+    assert_eq!(updated.settings.dns_hosts, hosts);
+    client.shutdown();
+}
+
+#[test]
+fn dns_cache_entries_and_delete_round_trip_against_mock() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    client.handshake();
+    let snapshot = client.dns_cache_entries().expect("dns.cacheEntries");
+    assert_eq!(snapshot.phase, "running");
+    assert_eq!(snapshot.total, 1);
+    assert_eq!(snapshot.entries.len(), 1);
+    let entry = &snapshot.entries[0];
+    assert_eq!(entry.id, "entry-1");
+    assert_eq!(entry.domain, "example.com");
+    assert_eq!(entry.record_type, "A");
+    assert_eq!(entry.addresses, vec!["203.0.113.7".to_string()]);
+    assert_eq!(entry.ttl_seconds, 300);
+
+    assert!(client
+        .dns_delete_cache_entry(" entry-1 ")
+        .expect("dns.deleteCacheEntry"));
+    assert!(!client
+        .dns_delete_cache_entry("missing")
+        .expect("dns.deleteCacheEntry missing"));
+    for bad in ["", "   ", "bad\0id"] {
+        assert!(
+            matches!(
+                client.dns_delete_cache_entry(bad),
+                Err(IpcError::Validation(_))
+            ),
+            "expected validation error for {bad:?}"
+        );
+    }
+    assert!(matches!(
+        client.dns_delete_cache_entry(&"a".repeat(129)),
+        Err(IpcError::Validation(_))
+    ));
+    client.shutdown();
+}
+
+#[test]
+fn dns_export_records_round_trips_and_validates() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    client.handshake();
+    let snapshot = client.dns_records().expect("dns.records");
+    let path = client
+        .dns_export_records("  C:\\exports\\dns.csv  ", " CSV ", &snapshot.records)
+        .expect("dns.exportRecords");
+    assert_eq!(path, "C:\\exports\\dns.csv");
+    assert!(matches!(
+        client.dns_export_records("", "json", &snapshot.records),
+        Err(IpcError::Validation(_))
+    ));
+    assert!(matches!(
+        client.dns_export_records("C:\\x.json", "xml", &snapshot.records),
+        Err(IpcError::Validation(_))
+    ));
+    let too_many = vec![snapshot.records[0].clone(); 301];
+    assert!(matches!(
+        client.dns_export_records("C:\\x.json", "json", &too_many),
+        Err(IpcError::Validation(_))
+    ));
     client.shutdown();
 }
 

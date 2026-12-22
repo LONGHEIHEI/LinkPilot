@@ -530,6 +530,30 @@ impl Default for DnsTestUi {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct DnsCacheUi {
+    pub open: bool,
+    pub snapshot: DNSCacheSnapshot,
+    pub has_snapshot: bool,
+    pub loading: bool,
+    pub refreshing: bool,
+    pub error: String,
+    pub query: String,
+    pub deleting_id: String,
+    pub delete_error: Option<String>,
+    pub request: u64,
+}
+
+#[derive(Default)]
+pub(crate) struct DnsExportUi {
+    pub open: bool,
+    pub format: String,
+    pub scope: String,
+    pub path: String,
+    pub pending: bool,
+    pub error: Option<String>,
+}
+
 static NEXT_UI_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn new_ui_id() -> String {
@@ -676,6 +700,18 @@ pub(crate) enum OpTag {
     WfpRepair,
     DnsClearCache,
     DnsClearRecords,
+    DnsCacheEntries {
+        request: u64,
+    },
+    DnsDeleteCacheEntry {
+        id: String,
+        request: u64,
+    },
+    DnsExportRecords {
+        path: String,
+        format: String,
+        records: Vec<DNSRecord>,
+    },
     DnsTestResolve {
         domain: String,
     },
@@ -763,6 +799,9 @@ impl OpTag {
             OpTag::TunPreflight { .. } => "tun.preflight",
             OpTag::WfpRepair => "wfp.repair",
             OpTag::DnsClearCache => "dns.clearCache",
+            OpTag::DnsCacheEntries { .. } => "dns.cacheEntries",
+            OpTag::DnsDeleteCacheEntry { .. } => "dns.deleteCacheEntry",
+            OpTag::DnsExportRecords { .. } => "dns.exportRecords",
             OpTag::DnsTestResolve { .. } => "dns.testResolve",
             OpTag::DnsClearRecords => "dns.clearRecords",
             OpTag::AppearanceUpdate { .. } => "appearance.update",

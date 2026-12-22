@@ -107,6 +107,14 @@ impl UiApp {
             dns_domain_rule_domain: String::new(),
             dns_domain_rule_server: String::new(),
             dns_domain_rule_err: None,
+            dns_host_domain: String::new(),
+            dns_host_ip: String::new(),
+            dns_host_err: None,
+            dns_history_query: String::new(),
+            dns_history_type: DnsRecordTypeFilter::All,
+            dns_history_outcome: DnsOutcomeFilter::All,
+            dns_cache_ui: DnsCacheUi::default(),
+            dns_export_ui: DnsExportUi::default(),
             appearance: None,
             appearance_err: None,
             appearance_base: json!({}),
@@ -214,6 +222,14 @@ impl UiApp {
         self.dns_domain_rule_domain.clear();
         self.dns_domain_rule_server.clear();
         self.dns_domain_rule_err = None;
+        self.dns_host_domain.clear();
+        self.dns_host_ip.clear();
+        self.dns_host_err = None;
+        self.dns_history_query.clear();
+        self.dns_history_type = DnsRecordTypeFilter::All;
+        self.dns_history_outcome = DnsOutcomeFilter::All;
+        self.dns_cache_ui = DnsCacheUi::default();
+        self.dns_export_ui = DnsExportUi::default();
         self.appearance = None;
         self.appearance_err = None;
         self.appearance_preview = None;
@@ -509,6 +525,9 @@ impl UiApp {
         self.dns_domain_rule_domain.clear();
         self.dns_domain_rule_server.clear();
         self.dns_domain_rule_err = None;
+        self.dns_host_domain.clear();
+        self.dns_host_ip.clear();
+        self.dns_host_err = None;
     }
 
     pub(crate) fn sync_settings_texts_to_draft(&mut self) -> Result<(), String> {

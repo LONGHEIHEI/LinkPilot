@@ -301,6 +301,25 @@ pub(crate) fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcEr
         OpTag::WfpRepair => client.wfp_repair(),
         OpTag::DnsClearCache => client.dns_clear_cache(),
         OpTag::DnsClearRecords => enc("dns.clearRecords", client.dns_clear_records()),
+        OpTag::DnsCacheEntries { request } => {
+            let mut value = enc("dns.cacheEntries", client.dns_cache_entries())?;
+            if let Some(map) = value.as_object_mut() {
+                map.insert("request".into(), json!(request));
+            }
+            Ok(value)
+        }
+        OpTag::DnsDeleteCacheEntry { id, .. } => {
+            let deleted = client.dns_delete_cache_entry(id)?;
+            Ok(json!({ "id": id, "deleted": deleted }))
+        }
+        OpTag::DnsExportRecords {
+            path,
+            format,
+            records,
+        } => enc(
+            "dns.exportRecords",
+            client.dns_export_records(path, format, records),
+        ),
         OpTag::DnsTestResolve { domain } => enc("dns.testResolve", client.dns_test_resolve(domain)),
         OpTag::AppearanceUpdate { payload } => {
             enc("appearance.update", client.appearance_update(payload))

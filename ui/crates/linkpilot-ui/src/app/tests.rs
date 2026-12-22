@@ -1173,6 +1173,223 @@ fn overview_poll_cancels_on_leave_disconnect_reset_and_enter() {
 }
 
 #[test]
+fn dns_cache_dialog_load_delete_and_reset_state() {
+    let mut app = UiApp::new(None, None);
+    app.open_dns_cache();
+    assert!(app.dns_cache_ui.open);
+    assert!(!app.dns_cache_ui.error.is_empty());
+    app.close_dns_cache();
+    assert!(!app.dns_cache_ui.open);
+
+    app.dns_cache_ui.open = true;
+    app.dns_cache_ui.request = 1;
+    app.dns_cache_ui.loading = true;
+    app.handle_done(
+        OpTag::DnsCacheEntries { request: 1 },
+        Ok(json!({
+            "phase": "running",
+            "mode": "proxy",
+            "sampled_at": "2026-12-22T01:02:03Z",
+            "total": 2,
+            "entries": [
+                {
+                    "id": "id-1",
+                    "domain": "example.com",
+                    "record_type": "A",
+                    "address": "203.0.113.7",
+                    "addresses": ["203.0.113.7"],
+                    "policy": "auto",
+                    "transport": "doh",
+                    "provider": "AliDNS DoH",
+                    "server": "dns.alidns.com@223.5.5.5:443",
+                    "expires_at": "2026-12-22T01:03:03Z",
+                    "ttl_seconds": 60
+                },
+                {
+                    "id": "id-2",
+                    "domain": "api.example",
+                    "record_type": "AAAA",
+                    "address": "2001:db8::1",
+                    "expires_at": "2026-12-22T01:03:03Z",
+                    "ttl_seconds": 30
+                }
+            ]
+        })),
+    );
+    assert!(app.dns_cache_ui.has_snapshot);
+    assert!(!app.dns_cache_ui.loading);
+    assert_eq!(app.dns_cache_ui.snapshot.entries.len(), 2);
+    assert_eq!(app.dns_cache_ui.snapshot.total, 2);
+    assert!(app.dns_cache_ui.error.is_empty());
+
+    app.dns_cache_ui.request = 2;
+    app.handle_done(
+        OpTag::DnsCacheEntries { request: 1 },
+        Ok(json!({"phase": "running", "entries": [], "total": 0})),
+    );
+    assert_eq!(app.dns_cache_ui.snapshot.entries.len(), 2);
+
+    app.delete_dns_cache_entry("id-1");
+    assert_eq!(app.dns_cache_ui.deleting_id, "id-1");
+    app.handle_done(
+        OpTag::DnsDeleteCacheEntry {
+            id: "id-1".into(),
+            request: 2,
+        },
+        Ok(json!({"deleted": true})),
+    );
+    assert!(app.dns_cache_ui.deleting_id.is_empty());
+    assert_eq!(app.dns_cache_ui.snapshot.entries.len(), 1);
+    assert_eq!(app.dns_cache_ui.snapshot.total, 1);
+    assert!(app.dns_cache_ui.delete_error.is_none());
+    assert!(!app.toasts.is_empty());
+
+    app.handle_done(
+        OpTag::DnsDeleteCacheEntry {
+            id: "gone".into(),
+            request: 2,
+        },
+        Ok(json!({"deleted": false})),
+    );
+    assert!(app.dns_cache_ui.delete_error.is_some());
+    app.dns_cache_ui.deleting_id = "id-2".into();
+    app.handle_done(
+        OpTag::DnsDeleteCacheEntry {
+            id: "id-2".into(),
+            request: 2,
+        },
+        Err(IpcError::Protocol("boom".into())),
+    );
+    assert!(app.dns_cache_ui.deleting_id.is_empty());
+    assert!(app
+        .dns_cache_ui
+        .delete_error
+        .as_deref()
+        .is_some_and(|error| error.contains("boom")));
+
+    app.dns_cache_ui.deleting_id.clear();
+    app.delete_dns_cache_entry("   ");
+    assert!(app.dns_cache_ui.deleting_id.is_empty());
+    assert_eq!(
+        OpTag::DnsCacheEntries { request: 1 }.label(),
+        "dns.cacheEntries"
+    );
+    assert_eq!(
+        OpTag::DnsDeleteCacheEntry {
+            id: "id".into(),
+            request: 1
+        }
+        .label(),
+        "dns.deleteCacheEntry"
+    );
+
+    app.reset_backend_state();
+    assert!(!app.dns_cache_ui.open);
+    assert!(!app.dns_cache_ui.has_snapshot);
+    assert!(app.dns_cache_ui.snapshot.entries.is_empty());
+    assert!(app.dns_cache_ui.error.is_empty());
+    assert!(app.dns_cache_ui.query.is_empty());
+}
+
+#[test]
+fn dns_export_dialog_scope_validation_and_reply_state() {
+    let mut app = UiApp::new(None, None);
+    app.dns_history_type = DnsRecordTypeFilter::A;
+    app.dns_history_outcome = DnsOutcomeFilter::All;
+    app.dns_history_query = "example".into();
+    app.dns_records_ui.has_snapshot = true;
+    app.dns_records_ui.snapshot.records = vec![
+        linkpilot_ipc::DNSRecord {
+            id: 1,
+            timestamp: "2026-12-22T01:02:03Z".into(),
+            domain: "example.com".into(),
+            record_type: "A".into(),
+            address: "203.0.113.7".into(),
+            addresses: vec!["203.0.113.7".into()],
+            success: true,
+            ..Default::default()
+        },
+        linkpilot_ipc::DNSRecord {
+            id: 2,
+            timestamp: "2026-12-22T01:02:04Z".into(),
+            domain: "other.test".into(),
+            record_type: "AAAA".into(),
+            address: "2001:db8::1".into(),
+            success: true,
+            ..Default::default()
+        },
+    ];
+    app.open_dns_export();
+    assert!(app.dns_export_ui.open);
+    assert_eq!(app.dns_export_ui.format, "json");
+    assert_eq!(app.dns_export_ui.scope, "filtered");
+    assert!(app.dns_export_ui.path.starts_with("dns-records-"));
+    assert!(app.dns_export_ui.path.ends_with(".json"));
+    assert_eq!(app.dns_export_records_for_scope().len(), 1);
+    app.dns_export_ui.scope = "all".into();
+    assert_eq!(app.dns_export_records_for_scope().len(), 2);
+
+    app.dns_export_ui.path.clear();
+    app.start_dns_export();
+    assert!(!app.dns_export_ui.pending);
+    assert!(app.dns_export_ui.error.is_some());
+
+    app.dns_export_ui.path = "C:\\out\\records.csv".into();
+    app.dns_export_ui.format = "csv".into();
+    app.start_dns_export();
+    assert!(app.dns_export_ui.pending);
+    app.handle_done(
+        OpTag::DnsExportRecords {
+            path: "C:\\out\\records.csv".into(),
+            format: "csv".into(),
+            records: Vec::new(),
+        },
+        Ok(json!("C:\\out\\records.csv")),
+    );
+    assert!(!app.dns_export_ui.pending);
+    assert!(!app.dns_export_ui.open);
+    assert!(app.dns_export_ui.error.is_none());
+    assert!(!app.toasts.is_empty());
+    assert_eq!(
+        OpTag::DnsExportRecords {
+            path: "p".into(),
+            format: "json".into(),
+            records: Vec::new()
+        }
+        .label(),
+        "dns.exportRecords"
+    );
+
+    app.open_dns_export();
+    app.dns_export_ui.pending = true;
+    app.handle_done(
+        OpTag::DnsExportRecords {
+            path: "p".into(),
+            format: "json".into(),
+            records: Vec::new(),
+        },
+        Err(IpcError::Protocol("disk full".into())),
+    );
+    assert!(!app.dns_export_ui.pending);
+    assert!(app.dns_export_ui.open);
+    assert!(app
+        .dns_export_ui
+        .error
+        .as_deref()
+        .is_some_and(|error| error.contains("disk full")));
+    app.close_dns_export();
+    assert!(!app.dns_export_ui.open);
+    assert!(app.dns_export_ui.error.is_none());
+
+    app.reset_backend_state();
+    assert!(!app.dns_export_ui.open);
+    assert!(!app.dns_export_ui.pending);
+    assert!(app.dns_history_query.is_empty());
+    assert_eq!(app.dns_history_type, DnsRecordTypeFilter::All);
+    assert_eq!(app.dns_history_outcome, DnsOutcomeFilter::All);
+}
+
+#[test]
 fn overview_poll_timer_key_routes_to_poll_handler() {
     let mut app = UiApp::new(None, None);
     app.page = Page::Overview;

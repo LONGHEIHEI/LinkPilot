@@ -2,8 +2,8 @@
 
 use super::*;
 use linkpilot_ipc::{
-    AdapterView, AppSettings, BlockedDomainEntry, DNSRecord, DNSTestResolveResult, DnsDomainRule,
-    Outbound, RoutingRule, RoutingTestMatchResult, RoutingTestRuleSetIssue,
+    AdapterView, AppSettings, BlockedDomainEntry, DNSCacheEntry, DNSRecord, DNSTestResolveResult,
+    DnsDomainRule, Outbound, RoutingRule, RoutingTestMatchResult, RoutingTestRuleSetIssue,
 };
 
 #[test]
@@ -460,6 +460,208 @@ fn backend_missing_hint_names_env_and_searched_paths() {
     let en = backend_not_found_hint(Lang::En, &[]);
     assert!(en.contains("LINKPILOT_BACKEND"));
     assert!(en.contains("no search paths"));
+}
+
+#[test]
+fn dns_history_filters_cover_domain_type_and_outcome() {
+    let records = vec![
+        DNSRecord {
+            id: 1,
+            domain: "example.com".into(),
+            record_type: "A".into(),
+            success: true,
+            ..Default::default()
+        },
+        DNSRecord {
+            id: 2,
+            domain: "example.com".into(),
+            record_type: "AAAA".into(),
+            success: true,
+            cached: true,
+            ..Default::default()
+        },
+        DNSRecord {
+            id: 3,
+            domain: "api.test".into(),
+            record_type: "a".into(),
+            success: false,
+            error: "timeout".into(),
+            ..Default::default()
+        },
+        DNSRecord {
+            id: 4,
+            domain: "Mail.Example.com".into(),
+            record_type: "TXT".into(),
+            success: true,
+            ..Default::default()
+        },
+    ];
+    let ids = |items: Vec<DNSRecord>| items.into_iter().map(|r| r.id).collect::<Vec<_>>();
+    assert_eq!(
+        ids(filter_dns_records(
+            &records,
+            "",
+            DnsRecordTypeFilter::All,
+            DnsOutcomeFilter::All
+        )),
+        vec![1, 2, 3, 4]
+    );
+    assert_eq!(
+        ids(filter_dns_records(
+            &records,
+            " EXAMPLE ",
+            DnsRecordTypeFilter::All,
+            DnsOutcomeFilter::All
+        )),
+        vec![1, 2, 4]
+    );
+    assert_eq!(
+        ids(filter_dns_records(
+            &records,
+            "",
+            DnsRecordTypeFilter::A,
+            DnsOutcomeFilter::All
+        )),
+        vec![1, 3]
+    );
+    assert_eq!(
+        ids(filter_dns_records(
+            &records,
+            "",
+            DnsRecordTypeFilter::Aaaa,
+            DnsOutcomeFilter::All
+        )),
+        vec![2]
+    );
+    assert_eq!(
+        ids(filter_dns_records(
+            &records,
+            "",
+            DnsRecordTypeFilter::Other,
+            DnsOutcomeFilter::All
+        )),
+        vec![4]
+    );
+    assert_eq!(
+        ids(filter_dns_records(
+            &records,
+            "",
+            DnsRecordTypeFilter::All,
+            DnsOutcomeFilter::Success
+        )),
+        vec![1, 2, 4]
+    );
+    assert_eq!(
+        ids(filter_dns_records(
+            &records,
+            "",
+            DnsRecordTypeFilter::All,
+            DnsOutcomeFilter::Cached
+        )),
+        vec![2]
+    );
+    assert_eq!(
+        ids(filter_dns_records(
+            &records,
+            "api",
+            DnsRecordTypeFilter::A,
+            DnsOutcomeFilter::Failed
+        )),
+        vec![3]
+    );
+    assert!(filter_dns_records(
+        &records,
+        "missing",
+        DnsRecordTypeFilter::All,
+        DnsOutcomeFilter::All
+    )
+    .is_empty());
+    assert!(!dns_record_type_filter_label(Lang::Zh, DnsRecordTypeFilter::Other).is_empty());
+    assert!(!dns_outcome_filter_label(Lang::En, DnsOutcomeFilter::Cached).is_empty());
+}
+
+#[test]
+fn dns_cache_entry_formatting_helpers() {
+    let entry = DNSCacheEntry {
+        id: "entry".into(),
+        domain: "example.com".into(),
+        record_type: "A".into(),
+        address: "203.0.113.7".into(),
+        addresses: vec!["203.0.113.7".into(), "2001:db8::7".into()],
+        policy: "auto".into(),
+        transport: "doh".into(),
+        provider: "".into(),
+        server: "dns.alidns.com@223.5.5.5:443".into(),
+        expires_at: "2026-12-22T01:02:03Z".into(),
+        ttl_seconds: 45,
+        ..Default::default()
+    };
+    assert_eq!(dns_cache_entry_ips(&entry), "203.0.113.7, 2001:db8::7");
+    assert_eq!(
+        dns_cache_entry_source_primary(&entry),
+        "dns.alidns.com@223.5.5.5:443"
+    );
+    assert_eq!(
+        dns_cache_entry_source_secondary(&entry),
+        "DoH · dns.alidns.com@223.5.5.5:443"
+    );
+    assert_eq!(format_dns_cache_ttl(45, Lang::En), "45s");
+    assert_eq!(format_dns_cache_ttl(45, Lang::Zh), "45 秒");
+    assert_eq!(format_dns_cache_ttl(0, Lang::En), "—");
+    assert_ne!(format_dns_cache_expiry(&entry.expires_at, Lang::En), "—");
+    assert_eq!(format_dns_cache_expiry("", Lang::En), "—");
+
+    let mut fallback = entry.clone();
+    fallback.provider = "AliDNS DoH".into();
+    fallback.addresses.clear();
+    assert_eq!(dns_cache_entry_ips(&fallback), "203.0.113.7");
+    assert_eq!(dns_cache_entry_source_primary(&fallback), "AliDNS DoH");
+    fallback.transport.clear();
+    fallback.server.clear();
+    assert_eq!(dns_cache_entry_source_primary(&fallback), "AliDNS DoH");
+    assert_eq!(dns_cache_entry_source_secondary(&fallback), "—");
+}
+
+#[test]
+fn dns_export_paths_are_timestamped_and_keep_format_extension() {
+    assert_eq!(
+        dns_export_filename("json", 1_700_000_000),
+        "dns-records-20231114-221320.json"
+    );
+    assert_eq!(
+        dns_export_filename("CSV", 1_700_000_000),
+        "dns-records-20231114-221320.csv"
+    );
+    assert_eq!(
+        dns_export_filename("json", 0),
+        "dns-records-00000000-000000.json"
+    );
+    assert_eq!(
+        dns_export_default_path("C:\\cfg", "json", 1_700_000_000),
+        "C:\\cfg\\exports\\dns-records-20231114-221320.json"
+    );
+    assert_eq!(
+        dns_export_default_path("/home/u/.linkpilot", "csv", 1_700_000_000),
+        "/home/u/.linkpilot/exports/dns-records-20231114-221320.csv"
+    );
+    assert_eq!(
+        dns_export_default_path("", "csv", 1_700_000_000),
+        "dns-records-20231114-221320.csv"
+    );
+    assert_eq!(
+        dns_export_config_dir("C:\\Users\\x\\.linkpilot\\settings.json"),
+        "C:\\Users\\x\\.linkpilot"
+    );
+    assert_eq!(dns_export_config_dir(""), "");
+    assert_eq!(
+        dns_export_path_with_format("C:\\out\\records.json", "csv"),
+        "C:\\out\\records.csv"
+    );
+    assert_eq!(
+        dns_export_path_with_format("C:\\out\\records", "json"),
+        "C:\\out\\records.json"
+    );
+    assert_eq!(dns_export_path_with_format("", "csv"), "");
 }
 
 #[test]

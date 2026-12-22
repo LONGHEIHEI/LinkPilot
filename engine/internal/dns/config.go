@@ -118,6 +118,9 @@ type Config struct {
 	// automatic policies, and never silently switches policies.
 	Strict      bool
 	DomainRules []DomainRule
+	// Hosts are exact local domain -> IPv4/IPv6 overrides consulted before
+	// cache and upstream resolution for non-system policies.
+	Hosts []HostMapping
 }
 
 type Binding struct {
@@ -202,6 +205,11 @@ func NormalizeConfig(config Config) (Config, error) {
 		return Config{}, err
 	}
 	config.DomainRules = domainRules
+	hosts, _, err := normalizeHostMappings(config.Hosts)
+	if err != nil {
+		return Config{}, err
+	}
+	config.Hosts = hosts
 
 	if config.CacheTTL <= 0 {
 		config.CacheTTL = DefaultCacheTTL
