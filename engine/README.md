@@ -77,8 +77,13 @@ Protocol-v1 methods:
 - `engine.stop`: close listeners and cancel all accepted and relayed
   connections with a bounded shutdown.
 - `engine.telemetry`: read cumulative per-adapter bytes, active connection
-  counts, optional connection details, DNS counters, adaptive health state,
-  and ordinary-proxy domain quarantines.
+  counts, DNS counters, adaptive health state, and ordinary-proxy domain
+  quarantines. Optional request flags `include_connections`,
+  `include_closed_connections` and `include_rate_history` add active details,
+  the bounded per-run closed-connection ring (500 newest completed
+  connections with start/end/duration and byte counts), and up to 120
+  one-second aggregate download/upload rate samples. History arrays stay
+  empty unless requested and reset when the engine stops.
 - `tun.activate`: validate and start sing-box under Go-owned process and
   network-resource containment after a TUN pool has returned its endpoints.
 - `tun.status`: inspect the managed sidecar state, PID, timestamps, exit code,

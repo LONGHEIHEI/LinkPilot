@@ -84,6 +84,22 @@ type connectionTelemetry struct {
 	BytesDown int64     `json:"bytes_down"`
 }
 
+type closedConnectionTelemetry struct {
+	ID         uint64    `json:"id"`
+	Protocol   string    `json:"protocol"`
+	Channel    string    `json:"channel,omitempty"`
+	Client     string    `json:"client,omitempty"`
+	Listener   string    `json:"listener,omitempty"`
+	Target     string    `json:"target,omitempty"`
+	Remote     string    `json:"remote,omitempty"`
+	Adapter    string    `json:"adapter,omitempty"`
+	StartedAt  time.Time `json:"started_at"`
+	EndedAt    time.Time `json:"ended_at"`
+	DurationMS int64     `json:"duration_ms"`
+	BytesUp    int64     `json:"bytes_up"`
+	BytesDown  int64     `json:"bytes_down"`
+}
+
 type telemetryResult struct {
 	Scheduling struct {
 		Strategy             string `json:"strategy"`
@@ -91,13 +107,15 @@ type telemetryResult struct {
 		UDPStrategy          string `json:"udp_strategy"`
 		UDPState             string `json:"udp_state"`
 	} `json:"scheduling"`
-	SteamCDN          SteamCDNStatus        `json:"steam_cdn"`
-	StartedAt         time.Time             `json:"started_at"`
-	SampledAt         time.Time             `json:"sampled_at"`
-	TCPProfile        string                `json:"tcp_profile,omitempty"`
-	UDPProfile        string                `json:"udp_profile,omitempty"`
-	Adapters          []adapterTelemetry    `json:"adapters"`
-	Connections       []connectionTelemetry `json:"active_connections"`
+	SteamCDN          SteamCDNStatus              `json:"steam_cdn"`
+	StartedAt         time.Time                   `json:"started_at"`
+	SampledAt         time.Time                   `json:"sampled_at"`
+	TCPProfile        string                      `json:"tcp_profile,omitempty"`
+	UDPProfile        string                      `json:"udp_profile,omitempty"`
+	Adapters          []adapterTelemetry          `json:"adapters"`
+	Connections       []connectionTelemetry       `json:"active_connections"`
+	ClosedConnections []closedConnectionTelemetry `json:"closed_connections"`
+	RateHistory       []TrafficRatePoint          `json:"rate_history"`
 	DomainQuarantines []struct {
 		Adapter   string    `json:"adapter"`
 		Domain    string    `json:"domain"`
@@ -132,22 +150,23 @@ type FamilyRuntimeHealth struct {
 }
 
 type EngineSnapshot struct {
-	Phase            string           `json:"phase"`
-	Mode             string           `json:"mode"`
-	Strategy         string           `json:"strategy,omitempty"`
-	Weighted         bool             `json:"weighted"`
-	Reason           string           `json:"reason,omitempty"`
-	CoreConnected    bool             `json:"core_connected"`
-	CoreVersion      string           `json:"core_version,omitempty"`
-	CoreElevated     bool             `json:"core_elevated"`
-	DownloadBPS      float64          `json:"download_bps"`
-	UploadBPS        float64          `json:"upload_bps"`
-	Connections      int              `json:"connections"`
-	SessionBytes     int64            `json:"session_bytes"`
-	TCPProfile       string           `json:"tcp_profile,omitempty"`
-	IPv4OnlyFallback bool             `json:"ipv4_only_fallback,omitempty"`
-	Adapters         []AdapterRuntime `json:"adapters"`
-	SampledAt        time.Time        `json:"sampled_at"`
+	Phase            string             `json:"phase"`
+	Mode             string             `json:"mode"`
+	Strategy         string             `json:"strategy,omitempty"`
+	Weighted         bool               `json:"weighted"`
+	Reason           string             `json:"reason,omitempty"`
+	CoreConnected    bool               `json:"core_connected"`
+	CoreVersion      string             `json:"core_version,omitempty"`
+	CoreElevated     bool               `json:"core_elevated"`
+	DownloadBPS      float64            `json:"download_bps"`
+	UploadBPS        float64            `json:"upload_bps"`
+	Connections      int                `json:"connections"`
+	SessionBytes     int64              `json:"session_bytes"`
+	TCPProfile       string             `json:"tcp_profile,omitempty"`
+	IPv4OnlyFallback bool               `json:"ipv4_only_fallback,omitempty"`
+	Adapters         []AdapterRuntime   `json:"adapters"`
+	RateHistory      []TrafficRatePoint `json:"rate_history,omitempty"`
+	SampledAt        time.Time          `json:"sampled_at"`
 }
 
 type WFPRepairResult struct {
@@ -219,6 +238,8 @@ type EngineService struct {
 	tunDNSBootstrap        dnsResolveResult
 	tunDefaultOutbound     string
 	closing                bool
+	trafficMu              sync.Mutex
+	traffic                trafficStatsState
 }
 
 type dnsFallbackEvent struct {
@@ -487,7 +508,10 @@ func (s *EngineService) Snapshot() (EngineSnapshot, error) {
 		quarantineToken = s.blockedDomains.runtimeSampleToken()
 	}
 	var telemetry telemetryResult
-	if err := s.client.Request(ctx, "engine.telemetry", map[string]any{"include_connections": false}, &telemetry); err != nil {
+	if err := s.client.Request(ctx, "engine.telemetry", map[string]any{
+		"include_connections":  false,
+		"include_rate_history": true,
+	}, &telemetry); err != nil {
 		return EngineSnapshot{}, fmt.Errorf("读取聚合遥测失败：%w", err)
 	}
 	s.mu.Lock()
@@ -510,6 +534,7 @@ func (s *EngineService) Snapshot() (EngineSnapshot, error) {
 	}
 	snapshot.Connections = telemetry.Total.Connections
 	snapshot.SessionBytes = telemetry.Total.BytesDown + telemetry.Total.BytesUp
+	snapshot.RateHistory = recentTrafficRatePoints(telemetry.RateHistory, trafficRateHistoryLimit)
 	s.mu.Lock()
 	s.last.update(telemetry)
 	snapshot.DownloadBPS = s.last.downloadBPS

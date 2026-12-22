@@ -161,8 +161,8 @@
 | CPUI 页面 | 对应旧版/矩阵功能 | 主要后端接口 | 当前状态 | 验收方式 |
 | --- | --- | --- | --- | --- |
 | App Shell（标题栏/侧边栏/托盘） | 应用壳层、紧凑导航、窗口/托盘/单实例 | `engine.trayStatus`、`settings.snapshot`、托盘原生菜单 | Wired | 无边框窗口、浅/深、中/英、侧边栏折叠、单实例、`--silent`、关闭到托盘代码路径已实现；真实 RDP 指针/托盘点击与多 DPI 人工验收待做 |
-| 概览 Overview | 首页引擎启停、调度模式与网卡选择 | `engine.snapshot/start/stop/saveScheduling`、`adapter.list/refresh/saveSelection`、`settings.snapshot` | Wired | UI 校验/展示与真实 Go 后端读写已接；停止确认、启停/调度真实引擎设备矩阵待实机复验 |
-| 连接 Connections | 连接列表与过滤 | `engine.connections` | Wired | 分页/过滤/空错误态 UI 测试；真实引擎连接快照待有引擎环境验证 |
+| 概览 Overview | 首页引擎启停、调度模式与网卡选择、近期速率曲线 | `engine.snapshot/start/stop/saveScheduling`、`adapter.list/refresh/saveSelection`、`settings.snapshot` | Wired | UI 校验/展示与真实 Go 后端读写已接；右侧近期速率曲线由 `engine.snapshot.rate_history` 驱动（无新增可见标签），停止确认、启停/调度真实引擎设备矩阵待实机复验 |
+| 连接 Connections | 连接列表与过滤、会话/今日流量统计与关闭连接历史 | `engine.connections`、`engine.trafficStats` | Wired | 分页/过滤/空错误态 UI 测试；“活动连接”/“流量统计”视图切换、累计、排行、最近关闭连接分页与引擎停止保留数据由 Go 服务/Rust UI 单测覆盖；真实引擎连接/统计快照已在隔离代理模式验证，TUN 模式未实机验证 |
 | 拦截域名 BlockedDomains | 拦截域名查询、添加、删除、清空 | `blockedDomains.list/add/remove/clear` | Wired | Go 真实服务测试与 Rust 真实后端垂直切片覆盖增删清与事件；UI 域名校验/分页/清空确认已实现 |
 | 路由 Routing | 分流规则编辑、校验、进程选择、测试匹配、导入/导出 | `routing.snapshot/save/validate/testMatch/listProcesses/import/export` | Wired | UI 草稿/校验/确认/分页、测试匹配弹窗（已保存配置、引擎停止可用）与真实路径参数测试；导出/导入文件交互与异常矩阵待人工复验 |
 | 规则集 RuleSets | 规则集启停、条目查看、更新 | `ruleSets.list/entries/save/update` | Wired | UI 条目分页/过滤/保存/更新；真实订阅下载、规则集服务依赖与网络矩阵待实机复验 |

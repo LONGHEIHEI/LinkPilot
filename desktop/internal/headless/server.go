@@ -191,6 +191,7 @@ func (s *Server) SupportedMethods() []string {
 		"engine.steamCdn.status",
 		"engine.start",
 		"engine.stop",
+		"engine.trafficStats",
 		"engine.trayStatus",
 		"host.openDirectory",
 		"host.openURL",

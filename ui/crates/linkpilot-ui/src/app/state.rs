@@ -14,6 +14,7 @@ pub(crate) enum LoadKind {
     Tray,
     Adapters,
     Connections,
+    TrafficStats,
     DnsRecords,
     Blocked,
     /// Routing snapshots load lazily through `OpTag::RoutingMeta`; kept so the
@@ -102,6 +103,7 @@ impl LoadKind {
             LoadKind::Tray => "tray",
             LoadKind::Adapters => "adapters",
             LoadKind::Connections => "connections",
+            LoadKind::TrafficStats => "traffic-stats",
             LoadKind::DnsRecords => "dns-records",
             LoadKind::Blocked => "blocked",
             LoadKind::Routing => "routing",
@@ -395,7 +397,27 @@ impl Default for RulesetsUi {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ConnectionsView {
+    #[default]
+    Active,
+    Statistics,
+}
+
+#[derive(Default)]
+pub(crate) struct TrafficStatsUi {
+    pub snapshot: TrafficStatsSnapshot,
+    pub has_snapshot: bool,
+    pub loading: bool,
+    pub refreshing: bool,
+    pub request_active: bool,
+    pub error: String,
+    pub error_announced: bool,
+    pub page: usize,
+}
+
 pub(crate) struct ConnectionsUi {
+    pub view: ConnectionsView,
     pub snapshot: ConnectionListSnapshot,
     pub has_snapshot: bool,
     pub load_error: bool,
@@ -417,11 +439,13 @@ pub(crate) struct ConnectionsUi {
     pub quick_rule: Option<QuickRuleUi>,
     pub quick_rule_open: bool,
     pub quick_rule_request: u64,
+    pub stats: TrafficStatsUi,
 }
 
 impl Default for ConnectionsUi {
     fn default() -> Self {
         Self {
+            view: ConnectionsView::Active,
             snapshot: ConnectionListSnapshot {
                 phase: "stopped".into(),
                 mode: "tun".into(),
@@ -451,6 +475,7 @@ impl Default for ConnectionsUi {
             quick_rule: None,
             quick_rule_open: false,
             quick_rule_request: 0,
+            stats: TrafficStatsUi::default(),
         }
     }
 }

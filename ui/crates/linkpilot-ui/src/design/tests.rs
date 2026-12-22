@@ -72,6 +72,16 @@ fn overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940() {
         OVERVIEW_SLIDER_SINGLE_COL_WIDTH
     );
     const { assert!(OVERVIEW_SLIDER_TWO_COL_WIDTH < OVERVIEW_SLIDER_SINGLE_COL_WIDTH) };
+    assert_eq!(connections_stats_columns(wide), 2);
+    assert_eq!(connections_stats_columns(narrow), 1);
+    assert_eq!(
+        connections_stats_columns(CONNECTIONS_STATS_RANK_TWO_COLUMN_MIN_WIDTH),
+        2
+    );
+    assert_eq!(
+        connections_stats_columns(CONNECTIONS_STATS_RANK_TWO_COLUMN_MIN_WIDTH - 0.01),
+        1
+    );
 
     let src = crate::test_sources::pages_source();
     let overview = src

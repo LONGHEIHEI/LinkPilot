@@ -358,8 +358,111 @@ pub struct EngineSnapshot {
     pub ipv4_only_fallback: bool,
     #[serde(default, deserialize_with = "null_as_default")]
     pub adapters: Vec<Value>,
+    /// Bounded recent throughput history for the Overview curve.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub rate_history: Vec<TrafficRatePoint>,
     #[serde(default)]
     pub sampled_at: String,
+}
+
+/// One sampled aggregate throughput point from the bounded engine ring.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+pub struct TrafficRatePoint {
+    pub at: String,
+    pub download_bps: f64,
+    pub upload_bps: f64,
+}
+
+/// Cumulative upload/download/total byte summary.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct TrafficTotals {
+    pub download_bytes: i64,
+    pub upload_bytes: i64,
+    pub total_bytes: i64,
+}
+
+/// One aggregated row in a session traffic ranking.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct TrafficRankItem {
+    /// Stable identity: domain, process, outbound id, `default`, or the rule
+    /// kind (`rule` / `rule_set`). Empty means unknown.
+    pub key: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+    /// Technical rule label when applicable.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    pub upload_bytes: i64,
+    pub download_bytes: i64,
+    pub total_bytes: i64,
+    pub connections: i64,
+}
+
+/// One completed connection retained in the bounded engine history with the
+/// desktop-side process/domain/rule attribution that was available.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct TrafficClosedConnection {
+    pub id: u64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub process: String,
+    pub protocol: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub client: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub target: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub domain: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub remote_ip: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub remote_port: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub adapter: String,
+    pub outbound: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub outbound_detail: String,
+    pub matched_by: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub matched_rule: String,
+    pub started_at: String,
+    pub ended_at: String,
+    pub duration_ms: i64,
+    pub bytes_up: i64,
+    pub bytes_down: i64,
+}
+
+/// `engine.trafficStats` result: bounded session/day totals, rankings, recent
+/// completed connections and recent rate history. Works while the engine is
+/// stopped (reporting retained day totals and empty live sections).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+pub struct TrafficStatsSnapshot {
+    pub phase: String,
+    pub mode: String,
+    pub sampled_at: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub engine_started_at: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub rate_history: Vec<TrafficRatePoint>,
+    #[serde(deserialize_with = "null_as_default")]
+    pub session: TrafficTotals,
+    #[serde(deserialize_with = "null_as_default")]
+    pub today: TrafficTotals,
+    pub active_connections: i32,
+    #[serde(deserialize_with = "null_as_default")]
+    pub top_domains: Vec<TrafficRankItem>,
+    #[serde(deserialize_with = "null_as_default")]
+    pub top_processes: Vec<TrafficRankItem>,
+    #[serde(deserialize_with = "null_as_default")]
+    pub top_outbounds: Vec<TrafficRankItem>,
+    #[serde(deserialize_with = "null_as_default")]
+    pub top_rules: Vec<TrafficRankItem>,
+    #[serde(deserialize_with = "null_as_default")]
+    pub recent_closed: Vec<TrafficClosedConnection>,
 }
 
 /// Parsed appearance document from `appearance.load`.
@@ -482,6 +585,7 @@ pub const PHASE1_METHODS: &[&str] = &[
     "engine.stop",
     "engine.restart",
     "engine.connections",
+    "engine.trafficStats",
     "engine.trayStatus",
     "engine.saveScheduling",
     "engine.hotspot.adapters",

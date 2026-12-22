@@ -65,6 +65,17 @@ pub(crate) fn appearance_material_columns(available_width: f32) -> u32 {
     }
 }
 
+/// Connections statistics ranking grid column count: two columns when the
+/// page is wide enough for paired labels and three numeric columns, one stack
+/// when narrow so values stay readable.
+pub(crate) fn connections_stats_columns(available_width: f32) -> u32 {
+    if available_width >= CONNECTIONS_STATS_RANK_TWO_COLUMN_MIN_WIDTH {
+        2
+    } else {
+        1
+    }
+}
+
 /// Available width for the About link text beside the fixed QR canvas. Keeping
 /// the text column capped prevents a long URL from pushing the QR to a new row.
 pub(crate) fn about_qr_text_width(content_width: f32) -> f32 {

@@ -27,6 +27,7 @@ var phase1Handlers = map[string]func(*Server, context.Context, json.RawMessage) 
 	"engine.stop":                    (*Server).handleEngineStop,
 	"engine.restart":                 (*Server).handleEngineRestart,
 	"engine.connections":             (*Server).handleEngineConnections,
+	"engine.trafficStats":            (*Server).handleEngineTrafficStats,
 	"dns.clearCache":                 (*Server).handleDNSClearCache,
 	"dns.records":                    (*Server).handleDNSRecords,
 	"dns.clearRecords":               (*Server).handleDNSClearRecords,
@@ -352,6 +353,21 @@ func (s *Server) handleEngineConnections(ctx context.Context, params json.RawMes
 		return nil, rpcErr, nil
 	}
 	snapshot, err := awaitOp(ctx, s.services.Engine.Connections)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, contextRPCError(ctx), nil
+		}
+		return nil, s.serviceError(ctx, err, "engine"), nil
+	}
+	return snapshot, nil, nil
+}
+
+func (s *Server) handleEngineTrafficStats(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var ignored struct{}
+	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	snapshot, err := awaitOp(ctx, s.services.Engine.TrafficStats)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, contextRPCError(ctx), nil

@@ -801,6 +801,99 @@ fn routing_test_match_state_validation_and_reply() {
 }
 
 #[test]
+fn traffic_stats_reply_reset_and_view_switch_state() {
+    let mut app = UiApp::new(None, None);
+    assert_eq!(app.connections_ui.view, ConnectionsView::Active);
+    assert!(!app.connections_ui.stats.has_snapshot);
+    assert_eq!(LoadKind::TrafficStats.label(), "traffic-stats");
+
+    app.page = Page::Connections;
+    let before = app.connections_ui.poll_generation;
+    app.connections_set_view(ConnectionsView::Statistics);
+    assert_eq!(app.connections_ui.view, ConnectionsView::Statistics);
+    assert_eq!(app.connections_ui.poll_generation, before + 1);
+    assert!(app.connections_ui.stats.loading);
+    assert!(!app.connections_ui.stats.request_active);
+    assert!(app.connections_ui.context_menu_id.is_none());
+    app.connections_set_view(ConnectionsView::Statistics);
+    assert_eq!(app.connections_ui.poll_generation, before + 1);
+
+    app.connections_ui.stats.loading = true;
+    app.connections_ui.stats.request_active = true;
+    app.inflight.insert(LoadKind::TrafficStats);
+    app.handle_reply(
+        LoadKind::TrafficStats,
+        1,
+        Ok(json!({
+            "phase": "running",
+            "mode": "proxy",
+            "sampled_at": "2026-12-22T01:02:03Z",
+            "session": {"download_bytes": 10, "upload_bytes": 5, "total_bytes": 15},
+            "today": {"download_bytes": 20, "upload_bytes": 7, "total_bytes": 27},
+            "active_connections": 1,
+            "top_domains": [{
+                "key": "example.com",
+                "upload_bytes": 5,
+                "download_bytes": 10,
+                "total_bytes": 15,
+                "connections": 1
+            }],
+            "recent_closed": [{
+                "id": 9,
+                "process": "curl.exe",
+                "protocol": "tcp",
+                "domain": "example.com",
+                "outbound": "direct",
+                "matched_by": "default",
+                "started_at": "2026-12-22T01:02:03Z",
+                "ended_at": "2026-12-22T01:02:13Z",
+                "duration_ms": 10000,
+                "bytes_up": 5,
+                "bytes_down": 10
+            }]
+        })),
+    );
+    assert!(app.connections_ui.stats.has_snapshot);
+    assert!(!app.connections_ui.stats.loading);
+    assert!(!app.connections_ui.stats.request_active);
+    assert!(app.connections_ui.stats.error.is_empty());
+    assert_eq!(app.connections_ui.stats.snapshot.today.total_bytes, 27);
+    assert_eq!(app.connections_ui.stats.snapshot.top_domains.len(), 1);
+    assert_eq!(app.connections_ui.stats.snapshot.recent_closed.len(), 1);
+
+    let toast_count = app.toasts.len();
+    app.inflight.insert(LoadKind::TrafficStats);
+    app.connections_ui.stats.request_active = true;
+    app.handle_reply(
+        LoadKind::TrafficStats,
+        1,
+        Err(IpcError::Protocol("stats boom".into())),
+    );
+    assert!(app.connections_ui.stats.has_snapshot);
+    assert!(app.connections_ui.stats.error.contains("stats boom"));
+    assert!(!app.connections_ui.stats.request_active);
+    assert_eq!(app.toasts.len(), toast_count + 1);
+
+    app.inflight.insert(LoadKind::TrafficStats);
+    app.connections_ui.stats.request_active = true;
+    app.handle_reply(
+        LoadKind::TrafficStats,
+        1,
+        Err(IpcError::Protocol("stats boom 2".into())),
+    );
+    assert_eq!(app.toasts.len(), toast_count + 1);
+
+    app.connections_ui.stats.page = 3;
+    app.connections_ui.context_menu_id = Some(7);
+    app.reset_backend_state();
+    assert_eq!(app.connections_ui.view, ConnectionsView::Active);
+    assert!(!app.connections_ui.stats.has_snapshot);
+    assert!(app.connections_ui.stats.error.is_empty());
+    assert_eq!(app.connections_ui.stats.page, 0);
+    assert!(app.connections_ui.context_menu_id.is_none());
+}
+
+#[test]
 fn startup_loads_defer_page_specific_snapshots() {
     assert_eq!(STARTUP_LOADS.len(), 5);
     assert!(STARTUP_LOADS.contains(&LoadKind::Settings));
@@ -811,6 +904,7 @@ fn startup_loads_defer_page_specific_snapshots() {
     for deferred in [
         LoadKind::Autostart,
         LoadKind::Connections,
+        LoadKind::TrafficStats,
         LoadKind::DnsRecords,
         LoadKind::Blocked,
         LoadKind::Routing,

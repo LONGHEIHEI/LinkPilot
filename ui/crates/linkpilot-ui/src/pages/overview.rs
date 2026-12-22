@@ -1,7 +1,10 @@
 //! Overview engine/speed helpers and Overview page renderer.
 
-use cpui::{ButtonVariant, Color, IconName, Style, Theme, Tone, Ui};
-use linkpilot_ipc::{AdapterView, EngineSnapshot};
+use cpui::{
+    ButtonVariant, Color, ColorStop, FillRule, GradientShape, IconName, LineCap, LineJoin, Path,
+    Rect, StrokeStyle, Style, Theme, Tone, Ui,
+};
+use linkpilot_ipc::{AdapterView, EngineSnapshot, TrafficRatePoint};
 
 use super::STRATEGIES;
 use crate::design::*;
@@ -102,6 +105,169 @@ pub(crate) fn overview_speed_colors(theme: &Theme, available: bool) -> (Color, C
     } else {
         (theme.muted_foreground, theme.muted_foreground)
     }
+}
+
+/// Normalized recent throughput curve for the Overview hero. X runs across
+/// the sample window 0..1 and Y is each series value divided by the shared
+/// maximum, clamped to 0..1.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct OverviewSpeedChart {
+    pub max_bps: f32,
+    pub download: Vec<(f32, f32)>,
+    pub upload: Vec<(f32, f32)>,
+}
+
+impl OverviewSpeedChart {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.download.is_empty() && self.upload.is_empty()
+    }
+}
+
+fn overview_chart_bps(value: f64) -> f32 {
+    if value.is_finite() && value > 0.0 {
+        value.min(f32::MAX as f64) as f32
+    } else {
+        0.0
+    }
+}
+
+/// Builds the bounded Overview speed chart from the recent rate history,
+/// keeping the newest points and sanitizing non-finite or negative samples.
+pub(crate) fn overview_speed_chart(history: &[TrafficRatePoint]) -> OverviewSpeedChart {
+    let start = history.len().saturating_sub(OVERVIEW_RATE_HISTORY_MAX);
+    let points = &history[start..];
+    let max_bps = points
+        .iter()
+        .map(|point| {
+            overview_chart_bps(point.download_bps).max(overview_chart_bps(point.upload_bps))
+        })
+        .fold(0.0_f32, f32::max);
+    let last_index = points.len().saturating_sub(1);
+    let x_at = |index: usize| {
+        if last_index == 0 {
+            0.0
+        } else {
+            index as f32 / last_index as f32
+        }
+    };
+    let y_at = |value: f32| {
+        if max_bps > 0.0 {
+            (value / max_bps).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+    let download = points
+        .iter()
+        .enumerate()
+        .map(|(index, point)| (x_at(index), y_at(overview_chart_bps(point.download_bps))))
+        .collect();
+    let upload = points
+        .iter()
+        .enumerate()
+        .map(|(index, point)| (x_at(index), y_at(overview_chart_bps(point.upload_bps))))
+        .collect();
+    OverviewSpeedChart {
+        max_bps,
+        download,
+        upload,
+    }
+}
+
+fn overview_chart_series_points(series: &[(f32, f32)]) -> Vec<(f32, f32)> {
+    if series.len() == 1 {
+        vec![(0.0, series[0].1), (1.0, series[0].1)]
+    } else {
+        series.to_vec()
+    }
+}
+
+fn render_overview_speed_chart(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    chart: &OverviewSpeedChart,
+    speed: &OverviewSpeedDisplay,
+) {
+    if chart.is_empty() {
+        return;
+    }
+    let t = ui.theme();
+    let (down_color, up_color) = overview_speed_colors(&t, speed.available);
+    let detail = if speed.available {
+        format!(
+            "{} {} · {} {}",
+            tr(lang, "下行", "Down"),
+            speed.download,
+            tr(lang, "上行", "Up"),
+            speed.upload
+        )
+    } else {
+        tr(lang, "暂无速率数据", "No throughput data yet").to_string()
+    };
+    let response = ui
+        .canvas(OVERVIEW_SPEED_CHART_WIDTH, OVERVIEW_SPEED_CHART_HEIGHT)
+        .aria_label(tr(lang, "近期速率曲线", "Recent throughput curve"))
+        .paint(|p| {
+            let (width, height) = p.size();
+            if width <= 0.0 || height <= 0.0 {
+                return;
+            }
+            let plot_top = 3.0_f32;
+            let baseline_y = (height - 3.0).max(plot_top);
+            let plot_height = (baseline_y - plot_top).max(1.0);
+            let baseline_color = t.border.alpha(if t.is_dark() { 0.45 } else { 0.35 });
+            p.line((0.0, baseline_y), (width, baseline_y), 1.0, baseline_color);
+            for (series, color, fill_alpha) in [
+                (&chart.upload, up_color, 0.10_f32),
+                (&chart.download, down_color, 0.16_f32),
+            ] {
+                if series.is_empty() {
+                    continue;
+                }
+                let points = overview_chart_series_points(series);
+                let coords: Vec<(f32, f32)> = points
+                    .iter()
+                    .map(|(x, y)| {
+                        (
+                            x.clamp(0.0, 1.0) * width,
+                            baseline_y - y.clamp(0.0, 1.0) * plot_height,
+                        )
+                    })
+                    .collect();
+                let first = coords[0];
+                let last = coords[coords.len() - 1];
+                let mut line = Path::new();
+                line.move_to(first.0, first.1);
+                for &(x, y) in coords.iter().skip(1) {
+                    line.line_to(x, y);
+                }
+                let mut area = Path::new();
+                area.move_to(first.0, baseline_y);
+                for &(x, y) in &coords {
+                    area.line_to(x, y);
+                }
+                area.line_to(last.0, baseline_y).close();
+                let stops = [
+                    ColorStop::new(color.alpha(fill_alpha), 0.0),
+                    ColorStop::new(color.alpha(0.0), 1.0),
+                ];
+                p.fill_path_gradient(
+                    &area,
+                    FillRule::NonZero,
+                    GradientShape::Linear(180.0),
+                    &stops,
+                    Rect::new(0.0, 0.0, width, height),
+                );
+                p.stroke_path(
+                    &line,
+                    StrokeStyle::new(1.5)
+                        .cap(LineCap::Round)
+                        .join(LineJoin::Round),
+                    color,
+                );
+            }
+        });
+    ui.tooltip(&response, detail);
 }
 
 pub(crate) fn overview_speed_metric(
@@ -301,6 +467,12 @@ impl UiApp {
             })
             .unwrap_or_else(|| "round-robin".into());
         let speed = overview_speed_display(self.engine.as_ref());
+        let rate_chart = overview_speed_chart(
+            self.engine
+                .as_ref()
+                .map(|engine| engine.rate_history.as_slice())
+                .unwrap_or(&[]),
+        );
 
         // Hero surface: engine controls on the left, live speed on the right.
         group_surface_with(
@@ -427,6 +599,7 @@ impl UiApp {
                         // Right column: live speed aligned to the right edge.
                         ui.column().items_end().children(|ui| {
                             overview_speed_strip(ui, lang, &speed);
+                            render_overview_speed_chart(ui, lang, &rate_chart, &speed);
                         });
                     });
                 if let Some(engine) = self.engine.clone() {

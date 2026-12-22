@@ -65,6 +65,7 @@ pub(crate) fn pages_parity_source() -> String {
     join(&[
         include_str!("pages_parity/connections.rs"),
         include_str!("pages_parity/connections_quick_rule.rs"),
+        include_str!("pages_parity/connections_stats.rs"),
         include_str!("pages_parity/connections_rows.rs"),
         include_str!("pages_parity/routing.rs"),
         include_str!("pages_parity/routing_dialogs.rs"),

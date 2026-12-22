@@ -261,7 +261,9 @@ type EngineStopResult struct {
 }
 
 type EngineTelemetryParams struct {
-	IncludeConnections bool `json:"include_connections"`
+	IncludeConnections       bool `json:"include_connections"`
+	IncludeClosedConnections bool `json:"include_closed_connections"`
+	IncludeRateHistory       bool `json:"include_rate_history"`
 }
 
 type TunActivateParams struct {

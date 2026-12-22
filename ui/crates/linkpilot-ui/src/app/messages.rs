@@ -110,7 +110,7 @@ impl UiApp {
                     return;
                 }
                 if self.page == Page::Connections && self.connections_ui.live && self.connected() {
-                    self.load_connections(false);
+                    self.connections_reload_current(false);
                 }
             }
             Some("dns-records-poll") => {
@@ -260,6 +260,46 @@ impl UiApp {
                             );
                         }
                     }
+                }
+                self.connections_schedule_poll();
+            }
+            LoadKind::TrafficStats => {
+                let mut announce_error = None;
+                {
+                    let ui = &mut self.connections_ui.stats;
+                    ui.request_active = false;
+                    ui.loading = false;
+                    ui.refreshing = false;
+                    match decode_reply::<TrafficStatsSnapshot>(result) {
+                        Ok(snapshot) => {
+                            ui.snapshot = snapshot;
+                            ui.has_snapshot = true;
+                            ui.error.clear();
+                            ui.error_announced = false;
+                        }
+                        Err(error) => {
+                            ui.error = error.clone();
+                            if !ui.error_announced {
+                                ui.error_announced = true;
+                                announce_error = Some(error);
+                            }
+                        }
+                    }
+                }
+                if let Some(error) = announce_error {
+                    let lang = self.lang;
+                    self.push_toast(
+                        format!(
+                            "{} · {}",
+                            tr(
+                                lang,
+                                "无法读取流量统计",
+                                "Unable to load traffic statistics"
+                            ),
+                            error,
+                        ),
+                        ToastKind::Error,
+                    );
                 }
                 self.connections_schedule_poll();
             }

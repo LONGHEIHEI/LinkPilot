@@ -7,6 +7,7 @@
 mod connections;
 mod connections_quick_rule;
 mod connections_rows;
+mod connections_stats;
 mod routing;
 mod routing_dialogs;
 mod rulesets;

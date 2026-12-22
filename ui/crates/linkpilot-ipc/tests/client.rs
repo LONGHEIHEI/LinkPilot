@@ -580,6 +580,25 @@ fn dns_test_resolve_round_trips_and_validates_domain() {
 }
 
 #[test]
+fn traffic_stats_snapshot_tolerates_missing_optional_fields() {
+    let legacy: linkpilot_ipc::TrafficStatsSnapshot = serde_json::from_value(json!({
+        "phase": "stopped",
+        "mode": "proxy",
+        "session": null,
+        "today": null,
+        "rate_history": null,
+        "recent_closed": null
+    }))
+    .expect("deserialize partial traffic stats");
+    assert_eq!(legacy.phase, "stopped");
+    assert_eq!(legacy.session.total_bytes, 0);
+    assert!(legacy.rate_history.is_empty());
+    assert!(legacy.top_domains.is_empty());
+    assert!(legacy.recent_closed.is_empty());
+    assert!(legacy.engine_started_at.is_empty());
+}
+
+#[test]
 fn routing_test_match_round_trips_and_validates_input() {
     let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
     client.handshake();
@@ -681,6 +700,15 @@ fn phase1_typed_helpers_round_trip_against_mock() {
     let connections = client.engine_connections().expect("engine.connections");
     assert_eq!(connections["phase"], "running");
     assert_eq!(connections["connections"][0]["process"], "mock.exe");
+    let stats = client.engine_traffic_stats().expect("engine.trafficStats");
+    assert_eq!(stats.phase, "running");
+    assert_eq!(stats.mode, "rule");
+    assert_eq!(stats.active_connections, 1);
+    assert_eq!(stats.today.total_bytes, 10240);
+    assert_eq!(stats.rate_history.len(), 2);
+    assert_eq!(stats.top_domains[0].key, "example.com");
+    assert_eq!(stats.recent_closed[0].matched_by, "rule");
+    assert_eq!(stats.recent_closed[0].duration_ms, 30000);
     assert!(client.engine_tray_status().is_ok());
     assert!(client.engine_save_scheduling("rule", None, &[]).is_ok());
     assert!(client.engine_start(None).is_ok());

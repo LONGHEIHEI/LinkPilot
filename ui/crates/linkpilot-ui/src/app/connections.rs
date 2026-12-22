@@ -21,6 +21,48 @@ impl UiApp {
         self.start_load(LoadKind::Connections);
     }
 
+    pub(crate) fn load_traffic_stats(&mut self, manual: bool) {
+        if !self.connected() || self.connections_ui.stats.request_active {
+            return;
+        }
+        if self.inflight.contains(&LoadKind::TrafficStats) {
+            return;
+        }
+        let stats = &mut self.connections_ui.stats;
+        stats.request_active = true;
+        if manual {
+            stats.refreshing = true;
+        } else if !stats.has_snapshot {
+            stats.loading = true;
+        }
+        self.start_load(LoadKind::TrafficStats);
+    }
+
+    pub(crate) fn connections_reload_current(&mut self, manual: bool) {
+        match self.connections_ui.view {
+            ConnectionsView::Active => self.load_connections(manual),
+            ConnectionsView::Statistics => self.load_traffic_stats(manual),
+        }
+    }
+
+    pub(crate) fn connections_set_view(&mut self, view: ConnectionsView) {
+        if self.connections_ui.view == view {
+            return;
+        }
+        self.connections_ui.view = view;
+        self.connections_ui.poll_generation += 1;
+        self.connections_ui.context_menu_id = None;
+        match view {
+            ConnectionsView::Active => {
+                self.connections_ui.loading = !self.connections_ui.has_snapshot;
+            }
+            ConnectionsView::Statistics => {
+                self.connections_ui.stats.loading = !self.connections_ui.stats.has_snapshot;
+            }
+        }
+        self.connections_reload_current(false);
+    }
+
     pub(crate) fn connections_schedule_poll(&mut self) {
         let generation = {
             let ui = &mut self.connections_ui;
@@ -39,7 +81,10 @@ impl UiApp {
     pub(crate) fn connections_on_page_enter(&mut self) {
         let ui = &mut self.connections_ui;
         ui.poll_generation += 1;
-        ui.loading = !ui.has_snapshot;
+        match ui.view {
+            ConnectionsView::Active => ui.loading = !ui.has_snapshot,
+            ConnectionsView::Statistics => ui.stats.loading = !ui.stats.has_snapshot,
+        }
         if ui.outbound_filter == "adapter"
             && !ui
                 .snapshot
@@ -49,7 +94,7 @@ impl UiApp {
         {
             ui.outbound_filter = "all".into();
         }
-        self.load_connections(false);
+        self.connections_reload_current(false);
     }
 
     pub(crate) fn connections_on_page_leave(&mut self) {

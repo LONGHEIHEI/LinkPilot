@@ -82,32 +82,48 @@ func (s *EngineService) Connections() (ConnectionListSnapshot, error) {
 		if strings.TrimSpace(item.Target) == "" {
 			continue
 		}
-		targetHost, targetPort := splitConnectionEndpoint(item.Target)
-		remoteHost, remotePort := splitConnectionEndpoint(item.Remote)
-		domain := ""
-		if targetHost != "" && net.ParseIP(strings.Trim(targetHost, "[]")) == nil {
-			domain = targetHost
-		}
-		if domain == "" {
-			domain = clashDetails[item.ID].Domain
-		}
-		if remoteHost == "" && net.ParseIP(strings.Trim(targetHost, "[]")) != nil {
-			remoteHost = targetHost
-		}
-		if remotePort == "" {
-			remotePort = targetPort
-		}
-		outbound, detail := connectionOutbound(item.Channel, item.Adapter)
-		process := connectionProcessLabel(processes[item.ID], item.Channel)
-		result.Connections = append(result.Connections, ConnectionView{
-			ID: item.ID, Process: process, Protocol: item.Protocol, Client: item.Client,
-			Target: item.Target, Domain: domain, RemoteIP: remoteHost, RemotePort: remotePort,
-			Adapter: item.Adapter, Outbound: outbound, OutboundDetail: detail,
-			StartedAt: item.StartedAt, BytesUp: item.BytesUp, BytesDown: item.BytesDown,
-		})
+		result.Connections = append(
+			result.Connections,
+			connectionViewFromTelemetry(item, processes[item.ID], clashDetails[item.ID]),
+		)
 	}
 	sortConnectionViews(result.Connections)
 	return result, nil
+}
+
+// connectionViewFromTelemetry converts one engine connection record into the
+// shared desktop view used by both the active list and session statistics.
+func connectionViewFromTelemetry(
+	item connectionTelemetry,
+	process string,
+	details clashConnectionDetails,
+) ConnectionView {
+	targetHost, targetPort := splitConnectionEndpoint(item.Target)
+	remoteHost, remotePort := splitConnectionEndpoint(item.Remote)
+	domain := ""
+	if targetHost != "" && net.ParseIP(strings.Trim(targetHost, "[]")) == nil {
+		domain = targetHost
+	}
+	if domain == "" {
+		domain = details.Domain
+	}
+	if remoteHost == "" && net.ParseIP(strings.Trim(targetHost, "[]")) != nil {
+		remoteHost = targetHost
+	}
+	if remotePort == "" {
+		remotePort = targetPort
+	}
+	outbound, detail := connectionOutbound(item.Channel, item.Adapter)
+	if strings.TrimSpace(process) == "" {
+		process = details.Process
+	}
+	process = connectionProcessLabel(process, item.Channel)
+	return ConnectionView{
+		ID: item.ID, Process: process, Protocol: item.Protocol, Client: item.Client,
+		Target: item.Target, Domain: domain, RemoteIP: remoteHost, RemotePort: remotePort,
+		Adapter: item.Adapter, Outbound: outbound, OutboundDetail: detail,
+		StartedAt: item.StartedAt, BytesUp: item.BytesUp, BytesDown: item.BytesDown,
+	}
 }
 
 // TUN channels are dialed by LinkPilot's own sing-box, which hides the real app,

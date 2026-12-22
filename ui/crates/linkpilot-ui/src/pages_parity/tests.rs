@@ -1,6 +1,9 @@
 //! Unit tests for parity renderers and source guards.
 
 use super::connections::*;
+use super::connections_stats::*;
+use crate::util::Lang;
+use linkpilot_ipc::{TrafficClosedConnection, TrafficRankItem};
 
 #[test]
 fn routing_tabs_and_match_order_share_one_wrapping_row() {
@@ -62,6 +65,174 @@ fn routing_tabs_and_match_order_share_one_wrapping_row() {
         .nth(1)
         .expect("match order wiring exists");
     assert!(tail.contains("self.routing_set_match_order(&match_order);"));
+}
+
+#[test]
+fn closed_connections_page_bounds_clamp_and_slice() {
+    let empty = closed_connections_page_bounds(0, 3);
+    assert_eq!(
+        (empty.page, empty.pages, empty.start, empty.end),
+        (0, 0, 0, 0)
+    );
+    let first = closed_connections_page_bounds(15, 4);
+    assert_eq!(first.page, 0);
+    assert_eq!(first.pages, 1);
+    assert_eq!((first.start, first.end), (0, 15));
+    let second = closed_connections_page_bounds(16, 1);
+    assert_eq!(second.page, 1);
+    assert_eq!(second.pages, 2);
+    assert_eq!((second.start, second.end), (15, 16));
+    let clamped = closed_connections_page_bounds(31, usize::MAX);
+    assert_eq!(clamped.page, 2);
+    assert_eq!(clamped.pages, 3);
+    assert_eq!((clamped.start, clamped.end), (30, 31));
+}
+
+#[test]
+fn traffic_rank_labels_and_tooltips_cover_known_and_unknown_values() {
+    assert_eq!(
+        traffic_outbound_label(Lang::Zh, "aggregation", "Ethernet"),
+        "多网卡聚合 · Ethernet"
+    );
+    assert_eq!(
+        traffic_outbound_label(Lang::En, "aggregation", "Ethernet"),
+        "Multi-NIC Aggregation · Ethernet"
+    );
+    assert_eq!(traffic_outbound_label(Lang::En, "direct", ""), "Direct");
+    assert_eq!(
+        traffic_outbound_label(Lang::En, "adapter", "Wi-Fi"),
+        "Single-NIC routing · Wi-Fi"
+    );
+    assert_eq!(traffic_outbound_label(Lang::En, "", ""), "Unknown egress");
+    assert_eq!(traffic_outbound_label(Lang::En, "", "Wi-Fi"), "Wi-Fi");
+
+    assert_eq!(traffic_rule_label(Lang::En, "default", ""), "Default rule");
+    assert_eq!(
+        traffic_rule_label(Lang::En, "rule", "DOMAIN-SUFFIX example.com"),
+        "Rule DOMAIN-SUFFIX example.com"
+    );
+    assert_eq!(
+        traffic_rule_label(Lang::En, "rule_set", "Ads"),
+        "Rule set Ads"
+    );
+
+    let domain = TrafficRankItem {
+        key: String::new(),
+        connections: 2,
+        upload_bytes: 100,
+        download_bytes: 200,
+        ..Default::default()
+    };
+    assert_eq!(
+        traffic_rank_primary(Lang::En, TrafficRankKind::Domain, &domain),
+        "Unknown domain"
+    );
+    assert_eq!(
+        traffic_rank_primary(Lang::Zh, TrafficRankKind::Process, &domain),
+        "未知进程"
+    );
+    assert_eq!(traffic_rank_total(&domain), 300);
+    let tooltip = traffic_rank_tooltip(
+        Lang::En,
+        TrafficRankKind::Domain,
+        &domain,
+        "Unknown domain",
+        "",
+    );
+    assert!(tooltip.contains("2 connections"));
+    assert!(tooltip.contains("Up"));
+    assert!(tooltip.contains("Down"));
+    assert!(tooltip.contains("Total"));
+
+    let outbound = TrafficRankItem {
+        key: "adapter".into(),
+        detail: "Wi-Fi".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        traffic_rank_primary(Lang::En, TrafficRankKind::Outbound, &outbound),
+        "Single-NIC routing · Wi-Fi"
+    );
+    assert_eq!(
+        traffic_rank_detail(Lang::En, TrafficRankKind::Outbound, &outbound),
+        ""
+    );
+
+    let rule = TrafficRankItem {
+        key: "rule_set".into(),
+        label: "RuleSet Ads".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        traffic_rank_primary(Lang::En, TrafficRankKind::Rule, &rule),
+        "RuleSet Ads"
+    );
+    assert_eq!(
+        traffic_rank_detail(Lang::En, TrafficRankKind::Rule, &rule),
+        "Rule set"
+    );
+    let default_rule = TrafficRankItem {
+        key: "default".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        traffic_rank_primary(Lang::En, TrafficRankKind::Rule, &default_rule),
+        "Default rule"
+    );
+    assert_eq!(
+        traffic_rank_detail(Lang::En, TrafficRankKind::Rule, &default_rule),
+        ""
+    );
+}
+
+#[test]
+fn closed_connection_labels_handle_destinations_clients_and_timing() {
+    assert_eq!(traffic_duration_label(0), "0:00");
+    assert_eq!(traffic_duration_label(61_000), "1:01");
+    assert_eq!(traffic_duration_label(3_661_000), "1:01:01");
+    assert_eq!(traffic_duration_label(-5), "0:00");
+
+    let mut connection = TrafficClosedConnection {
+        process: "curl.exe".into(),
+        protocol: "tcp".into(),
+        client: "curl".into(),
+        domain: "example.com".into(),
+        remote_ip: "203.0.113.7".into(),
+        remote_port: "443".into(),
+        started_at: "2026-12-22T01:02:03Z".into(),
+        ended_at: "2026-12-22T01:02:13Z".into(),
+        duration_ms: 0,
+        ..Default::default()
+    };
+    let (primary, secondary) = traffic_closed_destination(Lang::En, &connection);
+    assert_eq!(primary, "example.com");
+    assert_eq!(secondary, "203.0.113.7:443");
+    assert_eq!(traffic_closed_client_label(&connection), "TCP · curl");
+    let (duration, range, full) = traffic_closed_time_range(&connection, Lang::En);
+    assert_eq!(duration, "0:10");
+    assert!(range.contains('→'));
+    assert!(full.contains('→'));
+
+    connection.process = " ".into();
+    connection.protocol.clear();
+    connection.client.clear();
+    connection.domain.clear();
+    connection.remote_ip.clear();
+    connection.remote_port.clear();
+    connection.target = "https://example.com/path".into();
+    let (primary, secondary) = traffic_closed_destination(Lang::Zh, &connection);
+    assert_eq!(primary, "https://example.com/path");
+    assert!(secondary.is_empty());
+    assert!(traffic_closed_client_label(&connection).is_empty());
+
+    let unknown = TrafficClosedConnection::default();
+    let (primary, secondary) = traffic_closed_destination(Lang::En, &unknown);
+    assert_eq!(primary, "Unknown destination");
+    assert!(secondary.is_empty());
+    let (duration, range, full) = traffic_closed_time_range(&unknown, Lang::En);
+    assert_eq!(duration, "—");
+    assert_eq!(range, "—");
+    assert_eq!(full, "—");
 }
 
 #[test]
