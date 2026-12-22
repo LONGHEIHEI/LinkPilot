@@ -1,6 +1,6 @@
 # 指定域名走指定 DNS（Domain-specific DNS）
 
-本文记录 LinkPilot 后端与 IPC 层的“指定域名走指定 DNS”实现。规则列表默认为空，此时 DNS/TUN 行为与之前完全一致。CPUI 设置页的域名规则编辑/校验/截图集成不在本轮后端提交范围内（见文末“未验证项与后续”）。
+本文记录 LinkPilot 后端、引擎与 IPC 层的“指定域名走指定 DNS”实现。规则列表默认为空，此时 DNS/TUN 行为与之前完全一致。CPUI 的 DNS 页面已集成域名规则编辑、校验与地址族策略（见 `docs/cpui-dns-features.md`）。
 
 ## 设置字段与兼容性
 
@@ -9,15 +9,16 @@
 ```json
 {
   "dns_domain_rules": [
-    {"domain": "example.com", "server": "1.1.1.1"},
-    {"domain": ".cn", "server": "223.5.5.5"},
-    {"domain": "*.internal.example", "server": "tls://223.5.5.5"}
+    {"domain": "example.com", "server": "1.1.1.1", "address_family": "auto"},
+    {"domain": ".cn", "server": "223.5.5.5", "address_family": "ipv4"},
+    {"domain": "*.internal.example", "server": "", "address_family": "prefer_ipv6"}
   ]
 }
 ```
 
 - 字段名：Go `AppSettings.DNSDomainRules []DNSDomainRule`，JSON 标签 `dns_domain_rules,omitempty`；Rust `AppSettings.dns_domain_rules: Vec<DnsDomainRule>`（缺失或 `null` 按空数组处理）。
-- 规则只有 `domain` 和 `server` 两个字段，不含 `enabled`，所有已保存规则均启用。
+- 规则字段为 `domain`、`server`、`address_family`（取值 `auto`/`ipv4`/`ipv6`/`prefer_ipv4`/`prefer_ipv6`），不含 `enabled`，所有已保存规则均启用。Go `address_family` 可缺省，Rust 类型以 `auto` 作为 serde 缺省；加载/保存/比较时缺失或空值归一化为显式 `auto`。未知值拒绝。
+- `server` 在 `address_family` 为 `auto` 时必填；非 `auto` 时允许留空，表示沿用全局 DNS 上游/策略解析（仅附加地址族策略）。`auto` + 空服务器判为非法（`server-required` / 中文“地址族为自动时必须填写 DNS 服务器”）。
 - 默认值为空数组；旧配置缺少 `dns_domain_rules` 时加载为空列表。
 - 加载、迁移、更新、提交都会归一化并校验规则；已保存配置中存在非法规则时加载失败并拒绝覆盖原文件。
 - 部分更新 `settings.update` / `UpdateFields(..., ["dns_domain_rules"])`：省略或 `null` 规则值会清空列表，显式 `[]` 同样清空。
@@ -40,7 +41,7 @@
 
 拒绝：空值/仅空白/仅点、非法字符、IP 字面量、通配符误用（如 `*example.com`、`a.*.example.com`、多余 `*`）、超长标签（>63）或域名（>253）、超过 64 条规则。
 
-- 同一规范化域名（包括 `.example.com` 与 `*.example.com` 视为同一后缀规则）去重：后者覆盖服务器，但保留首次出现的槽位。
+- 同一规范化域名（包括 `.example.com` 与 `*.example.com` 视为同一后缀规则）去重：后者覆盖服务器与地址族策略，但保留首次出现的槽位。
 - 生成 sing-box DNS 规则前稳定排序：标签数多者优先（更具体优先）；同标签数时普通域名优先于仅后缀规则；其余保持输入顺序。因此 `sub.example.com` 先于 `example.com` 先于 `*.example.com`；`example.com` 同时生成 `domain: ["example.com"]` 与 `domain_suffix: [".example.com"]`，`*.example.com` 只生成 `domain_suffix: [".example.com"]`。
 - 这避免先宽后窄的误匹配，文档/UI 也应按此顺序向用户说明。
 
@@ -53,8 +54,27 @@
 - 仅 `https://` DoH 支持域名主机（如 `https://dns.google/dns-query`），保存时统一小写、去掉末尾点并校验标签/拒绝空标签与纯数字伪 IP；`udp://`、`tcp://`、`tls://` 与裸主机仅支持 IP 字面量，域名上游（如 `tls://dns.google`、`dns.google`）会明确报错拒绝。
 - 拒绝未指定地址（`0.0.0.0`/`::`）、组播、链路本地、非法端口（范围外/空端口/非数字）、用户名信息、片段、DoH 非 `/` 开头路径、`tcp/tls` 路径或查询参数，以及超过 512 字符的输入；不引入新依赖。
 - 规范化：IPv6 使用裸地址存储/连接时按需加方括号；IPv4-mapped IPv6 归一化为 IPv4；UDP 省略协议前缀与默认端口，TCP/TLS/HTTPS 保留协议并省略默认端口，HTTPS 补全默认路径；DoH 域名统一小写。规范化后的服务器用于去重、manifest 指纹与 `dns-rule-N` 标签分配，解析得到的 IP 不写入规则/指纹。
+- 空白服务器（仅当 `address_family != "auto"`）不创建独立 `dns-rule-N` 上游，规则只携带地址族策略并沿用全局 DNS 上游；不会为纯策略规则分配空服务器记录。
 - 每个唯一规范化服务器生成稳定 tag `dns-rule-N`（按规则顺序首次出现编号），沿用现有 DNS upstream 的网卡绑定（`bind_interface`/`inet4_bind_address`）、egress 语义与解析服务器路由排除（`route_exclude_address`），不绕过既有防泄漏/防回环逻辑。
 - 域名 `https://` 规则在 TUN 启动生成配置前通过 Core 的 `dns.resolve`（`bootstrap: true`）按所选网卡地址族（A/AAAA）做源绑定传统 DNS 引导解析，复用 Core 的缓存/TTL/同查合并与策略绕过机制并避免递归 DoH；只解析相关 hostname 一次。sing-box 的 `server` 使用解析后的 IP，`tls.server_name` 保留原域名，所有解析出的可用 IP 都加入 `route_exclude_address`；IPv4-only 回退配置从解析结果中选择 IPv4 地址。引导失败或当前网卡地址族无可用地址时启动会给出明确错误并回滚。
+
+## 地址族策略（address_family）
+
+每条域名规则可设置一个地址族策略；同域重复规则按“后者覆盖 server + address_family”处理，匹配仍按最具体域名优先。未命中任何规则的域名使用全局 DNS 策略。
+
+| 值 | 含义 |
+| --- | --- |
+| `auto`（默认） | 不附加地址族限制，保持原有全局 DNS 策略/上游行为；必须提供 `server`。 |
+| `ipv4` | 严格仅 IPv4：拦截该域的 `AAAA` 查询（返回成功的空答案/NODATA，不访问 Hosts、缓存或上游），引擎内部连接强制 IPv4。 |
+| `ipv6` | 严格仅 IPv6：拦截该域的 `A` 查询，引擎内部连接强制 IPv6。 |
+| `prefer_ipv4` | 不拦截任何地址族；引擎内部连接优先 IPv4，仅在 IPv4 不可用/答案为空/连接失败时回退 IPv6。 |
+| `prefer_ipv6` | 不拦截任何地址族；引擎内部连接优先 IPv6，仅在不可用/空/失败时回退 IPv4。 |
+
+- **严格拦截优先级**：`ipv4`/`ipv6` 的拦截在引擎 Resolver 中先于自定义 Hosts、缓存、inflight 与上游查询执行，且不受 Hosts 中另一地址族映射影响（Hosts 不能绕过严格拦截，也不能覆盖规则优先级）。被拦截查询作为成功空结果写入解析记录与 `dns.testResolve` 结果：`success=true`、地址为空、`transport="rule"`、`provider="Domain rule"`、`matched_rule`、`address_family`、`blocked=true`，不写缓存、不误记为未命中规则/上游失败，且 `queries` 计数仍递增。
+- **偏好与内部连接**：`prefer_*` 由引擎内部拨号逻辑先尝试首选地址族，再按需回退次选族；选择仍遵守候选网卡能力、健康状态、显式路由与 NAT64（例如无可用 IPv6 时不会强求 IPv6）。`auto` 保持既有双栈并发/回退竞速语义。
+- **解析结果归属**：普通规则命中的解析结果与记录会携带 `matched_rule` 与 `address_family`（未命中时 `address_family` 为 `auto`，`matched_rule` 为空）；`dns.testResolve` 与 `dns.records` 同步返回 `blocked`。`dns.testResolve` 省略 `record_type` 时仍先探测 A 再按既有回退 AAAA；严格规则对不允许的族返回上述成功空结果而不是失败。
+- **TUN 行为**：sing-box DNS 配置为严格规则生成先匹配的 `query_type` 拦截（如 `ipv4` 规则拦截 AAAA；若更具体规则允许该族，则从更宽规则的拦截条件中排除，保持与引擎 Resolver 一致的最具体优先）；启用引擎 DNS 监听时被拦截查询转发到 `dns-local` 以记录规则与拦截结果，否则由 sing-box 直接返回 `NOERROR` 空答案。FakeIP 的 `resolve` 规则按策略生成 `ipv4_only`/`ipv6_only`/`prefer_ipv4`/`prefer_ipv6`（按当前网卡能力选择可用族，避免请求不可用族）；Redir-Host 直接返回真实地址。空白上游的纯策略规则不绑定额外 server。
+- **外部应用与查询顺序限制**：以上策略只约束引擎内部解析/拨号与 TUN DNS 配置，不能强制系统/浏览器先查哪个地址族；系统或浏览器自行选择地址族时查询顺序无法保证，外部程序仍可能直接使用另一地址族（以及自己缓存的答案）。严格策略拦截的是经过引擎/TUN DNS 的另一族查询并记录为 blocked，不宣称阻止外部应用绕过引擎建立连接。
 
 ## TUN/DNS 配置生成与模式差异
 
@@ -75,25 +95,26 @@
 
 ## 限制
 
-- 每个域名规则只在当前 sing-box DNS 配置内匹配；不支持正则/地理规则/进程条件。
+- 每个域名规则只在当前引擎 Resolver / sing-box DNS 配置内匹配；不支持正则/地理规则/进程条件。
 - 域名上游仅支持 `https://` DoH；仍需通过 Core 传统 DNS 引导解析域名（不递归调用 DoH，缓存/TTL 与全局 DoH 主机引导一致）；DoT/TCP/UDP 域名上游仍不支持。
-- 最多 64 条规则；域名最大 253 字符、单标签最大 63 字符；服务器字符串最大 512 字符。
+- 最多 64 条规则；域名最大 253 字符、单标签最大 63 字符；服务器字符串最大 512 字符；服务器可为空仅限非 `auto` 地址族策略。
 - 规则无单独启用开关，删除即停止使用。
-- `off`/`system` 策略下不劫持系统 DNS，因此普通应用查询不会走指定 server。
-- 真实 Windows TUN 网卡、路由、WFP、系统 DNS 与真实公网上游未在云主机 RDP 环境执行。
+- `off`/`system` 策略下不劫持系统 DNS，因此普通应用查询不会走指定 server；地址族策略对引擎内部解析/连接仍生效，但系统/浏览器自行发起的查询顺序与地址族不受引擎保证。
+- 真实 Windows TUN 网卡、路由、WFP、系统 DNS、TUN 下严格地址族拦截/偏好策略与真实公网上游未在云主机 RDP 环境执行。
 
 ## 测试与验证结果
 
-- Go 单元/兼容测试：`desktop/internal/services/dns_domain_rules_test.go` 覆盖默认值、旧配置/全量写入/部分更新/迁移/回滚/非法规则拒绝、域名与服务器归一化/校验、去重排序与指纹、DNS server/rule 生成、adapter 绑定、排除与可用性。
-- 重启提示测试：`desktop/internal/services/dns_domain_rules_restart_test.go` 覆盖 manifest 指纹、等价规则不误报、`dns_domain_rules_changed` 与 `enable_fakeip` 优先级、路由快照重启要求。
+- 域名/地址族校验测试：`desktop/internal/services/dns_domain_rules_test.go` 覆盖默认值、旧配置/全量写入/部分更新/迁移/回滚/非法规则拒绝、域名与服务器归一化/校验、`address_family` 归一化与非法值拒绝、空白服务器仅限非 `auto`、去重覆盖 server+family、排序与指纹、DNS server/rule 生成、adapter 绑定、排除与可用性。
+- 地址族与 TUN 回环测试：`desktop/internal/services/tun_dns_family_test.go`、`tun_dns_family_config_windows_test.go` 覆盖严格拦截规则的最具体优先排除、FakeIP resolve strategy 选择、网卡能力/IPv6 可用性/NAT64 回退以及 TUN 配置生成；`engine/internal/dns/domain_family_test.go`、`engine/internal/proxy/dns_family_test.go` 覆盖宿主 Resolver 的严格拦截先于 Hosts/缓存/上游、成功空结果与记录归属、empty-type 回退、偏好地址族顺序/失败回退/健康跳过/取消、NAT64 与适配器能力约束。
+- 重启提示测试：`desktop/internal/services/dns_domain_rules_restart_test.go` 覆盖 manifest 指纹、等价规则不误报、`dns_domain_rules_changed` 与 `enable_fakeip` 优先级、路由快照重启要求；地址族变化同样改变指纹。
 - TUN 配置矩阵：`desktop/internal/services/dns_domain_rules_tun_config_windows_test.go` 覆盖 `FakeIP`/`Redir-Host` × `auto`/`custom`/`dot`/`off`/`system`/`alidns` × 单 upstream/pool × 有/无域名规则共 48 组，逐个使用 bundled `bin/sing-box.exe check` 校验生成的 JSON，并断言 DNS servers/rules 顺序、resolve 行为、路由排除、off/system 行为与 manifest 状态；另覆盖域名 DoH 规则的引导 IP 写入、TLS `server_name` 保留、路由排除与 IPv4-only 回退配置检查。
 - 域名 DoH 引导测试：`desktop/internal/services/dns_domain_rules_bootstrap_test.go` 使用假解析回调验证仅对去重后的 `https://` 域名主机按网卡地址族（A/AAAA）查询一次、过滤不兼容地址并汇总引导失败；`dns_domain_rules_test.go` 覆盖域名格式校验、规范化/指纹、引导地址选择/地址族错误与排除生成。
 - 回环行为测试：`desktop/internal/services/dns_domain_rules_live_windows_test.go` 使用 bundled `sing-box.exe` 与本地回环 mock DNS/SOCKS/HTTP，覆盖 Redir-Host/FakeIP × 单 upstream/pool 四种场景：Redir-Host 命中返回指定 server 真实结果、未命中走默认；FakeIP 拦截查询返回 FakeIP 且不查询上游、路由 resolve 命中域名走指定 DNS、未命中走默认 DNS。仅绑定 `127.0.0.1` 临时端口，不创建 TUN、不改路由/DNS/网卡/服务。
-- headless IPC：`desktop/internal/headless/dns_domain_rules_test.go` 覆盖 snapshot/update 归一化回写、非法规则拒绝不落盘、清空、`routingSettingsKey` 对 DNS 模式/域名规则/顺序敏感、更新触发 `routing.changed`。
-- Rust：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked --offline -- -D warnings`、`cargo test --workspace --locked --offline`（12 IPC 单元 + 14 IPC 集成 + 76 UI 单元）与 `cargo build --workspace --release --locked --offline` 通过；`linkpilot-ipc/tests/client.rs` 覆盖旧快照缺省/`null`、默认值与 mock backend 往返。
-- Go 验证：`gofmt`、`go vet ./internal/services ./internal/headless`、`go test ./internal/services ./internal/headless -count=1` 通过（完整测试含既有回归与上述新增测试）。
+- headless IPC：`desktop/internal/headless/dns_domain_rules_test.go` 覆盖 snapshot/update 归一化回写（含 `address_family` 默认 `auto`、非 `auto` 空白上游、同域覆盖 server+family、非法地址族/空 Auto 上游拒绝）、不落盘、清空、`routingSettingsKey` 对 DNS 模式/域名规则/顺序敏感、更新触发 `routing.changed`。
+- Rust：`cargo fmt --all -- --check`、`cargo clippy -p linkpilot-ui -p linkpilot-ipc --all-targets --locked --offline -- -D warnings`、`cargo test -p linkpilot-ui --locked --offline`（150 项）与 `cargo test -p linkpilot-ipc --locked --offline`（mock 单元/集成测试；真实后端切片需按隔离运行时配置 `LINKPILOT_BACKEND`）通过；`linkpilot-ipc/tests/client.rs` 覆盖旧快照缺省/`null`、`address_family` 缺省、`matched_rule`/`address_family`/`blocked` 字段与 mock backend 往返。
+- Go 验证：`gofmt`、`go vet ./internal/dns ./internal/proxy ./internal/api/v1 ./internal/server ./internal/services ./internal/headless`、`go test ./internal/dns ./internal/proxy ./internal/api/v1 ./internal/server -count=1`、`go test ./internal/services -count=1` 与定向 headless DNS/设置用例通过。
 
 ## 未验证项与后续
 
-- CPUI 设置页（`ui/crates/linkpilot-ui/src/{main,pages_prefs,models}.rs`）已集成：FakeIP / Redir-Host 选择、域名指定 DNS 规则列表（添加、删除、同域去重、最具体优先排序、简短本地校验错误、草稿/脏字段/保存/放弃/重载）以及 DNS 缓存清除操作与结果提示；完整说明见 `docs/cpui-dns-features.md`。截图矩阵与资源测量未在本轮重跑。
-- 真实 TUN 下的域名解析与分流、真实 DoT/DoH/UDP 上游、系统 DNS `off`/`system` 场景、Windows 网卡/路由/WFP 交互需在本地桌面或隔离实机人工验收；本轮仅在云主机上使用临时目录、mock、回环与 bundled sing-box `check`/回环进程验证。
+- CPUI 设置页（`ui/crates/linkpilot-ui/src/{main,pages_prefs,models}.rs`）已集成：FakeIP / Redir-Host 选择、域名指定 DNS 规则列表（添加、删除、同域去重、最具体优先排序、每条规则的地址族策略、非 Auto 可留空上游、简短本地校验错误、草稿/脏字段/保存/放弃/重载）、DNS 解析记录/测试解析的匹配规则/地址族/拦截状态展示以及 DNS 缓存清除操作与结果提示；完整说明见 `docs/cpui-dns-features.md`。截图矩阵与资源测量未在本轮重跑。
+- 真实 TUN 下的域名解析与分流、严格/偏好地址族策略（含 FakeIP resolve 与 TUN DNS 拦截）、真实 DoT/DoH/UDP 上游、系统 DNS `off`/`system` 场景、Windows 网卡/路由/WFP 交互需在本地桌面或隔离实机人工验收；系统/浏览器自行选择地址族的查询顺序不受引擎保证。本轮仅在云主机上使用临时目录、mock、回环与 bundled sing-box `check`/回环进程验证。

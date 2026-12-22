@@ -48,6 +48,13 @@ pub(super) const DNS_MODE_OPTIONS: [(&str, &str, &str); 2] = [
     ("fakeip", "FakeIP", "FakeIP"),
     ("redir-host", "Redir-Host", "Redir-Host"),
 ];
+pub(super) const DNS_ADDRESS_FAMILY_OPTIONS: [(&str, &str, &str); 5] = [
+    ("auto", "自动", "Auto"),
+    ("ipv4", "仅 IPv4", "IPv4 only"),
+    ("ipv6", "仅 IPv6", "IPv6 only"),
+    ("prefer_ipv4", "优先 IPv4", "Prefer IPv4"),
+    ("prefer_ipv6", "优先 IPv6", "Prefer IPv6"),
+];
 
 pub(super) fn select_options(
     items: &[(&str, &'static str, &'static str)],
@@ -562,19 +569,56 @@ pub(crate) fn parse_dns_domain_rule_server(value: &str) -> Result<String, &'stat
     }
 }
 
+pub(crate) fn normalize_dns_domain_address_family(value: &str) -> Result<String, &'static str> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "" | "auto" => Ok("auto".into()),
+        "ipv4" => Ok("ipv4".into()),
+        "ipv6" => Ok("ipv6".into()),
+        "prefer_ipv4" => Ok("prefer_ipv4".into()),
+        "prefer_ipv6" => Ok("prefer_ipv6".into()),
+        _ => Err("family-invalid"),
+    }
+}
+
+/// Parses a domain-rule upstream. A blank upstream is allowed only when an
+/// address-family policy other than `auto` is selected, in which case the
+/// engine falls through to the global DNS upstream chain.
+pub(crate) fn parse_dns_domain_rule_upstream(
+    value: &str,
+    address_family: &str,
+) -> Result<String, &'static str> {
+    let family = normalize_dns_domain_address_family(address_family)?;
+    if value.trim().is_empty() {
+        if family == "auto" {
+            return Err("server-required");
+        }
+        return Ok(String::new());
+    }
+    parse_dns_domain_rule_server(value)
+}
+
 fn domain_rule_error_message(key: &str) -> &'static str {
     match key {
         "domain-empty" => "domain is required",
         "domain-wildcard" => "only *.example.com wildcards are supported",
         "domain-ip" => "enter a domain, not an IP address",
         "domain-too-long" => "domain is too long",
+        "domain-invalid" => "domain format is invalid",
         _ => "domain format is invalid",
+    }
+}
+
+fn address_family_error_message(key: &str) -> &'static str {
+    match key {
+        "family-invalid" => "address family policy is invalid",
+        _ => "address family policy is invalid",
     }
 }
 
 fn server_rule_error_message(key: &str) -> &'static str {
     match key {
         "server-empty" => "DNS server is required",
+        "server-required" => "DNS server is required when address family is Auto",
         "server-too-long" => "DNS server is too long",
         "server-scheme" => {
             "use an IP, udp://, tcp://, tls:// or https:// server (https:// supports DoH domains)"
@@ -603,7 +647,18 @@ pub(super) fn domain_rule_error_label(lang: Lang, key: &str) -> &'static str {
             "Enter a domain, not an IP address",
         ),
         "domain-too-long" => tr(lang, "域名过长", "Domain is too long"),
+        "domain-invalid" => tr(lang, "域名格式无效", "Domain format is invalid"),
+        "family-invalid" => tr(
+            lang,
+            "地址族策略无效",
+            "Address-family policy is invalid",
+        ),
         "server-empty" => tr(lang, "DNS 服务器不能为空", "DNS server is required"),
+        "server-required" => tr(
+            lang,
+            "地址族为自动时必须填写 DNS 服务器",
+            "DNS server is required when address family is Auto",
+        ),
         "server-too-long" => tr(lang, "DNS 服务器地址过长", "DNS server is too long"),
         "server-scheme" => tr(
             lang,
@@ -626,14 +681,14 @@ pub(super) fn domain_rule_error_label(lang: Lang, key: &str) -> &'static str {
             "DNS 服务器路径或查询参数无效",
             "DNS server path or query is invalid",
         ),
-        "domain-invalid" => tr(lang, "域名格式无效", "Domain format is invalid"),
         _ => tr(lang, "DNS 服务器格式无效", "DNS server format is invalid"),
     }
 }
 
 /// Validates, canonicalizes, de-duplicates and orders per-domain DNS rules
 /// the same way as the backend: most specific suffix first, later duplicate
-/// domains replace the server while keeping their first slot.
+/// domains replace the server and address-family policy while keeping their
+/// first slot. Missing/empty address family persists as explicit `auto`.
 pub(crate) fn normalize_dns_domain_rules(
     rules: &[DnsDomainRule],
 ) -> Result<Vec<DnsDomainRule>, String> {
@@ -642,7 +697,7 @@ pub(crate) fn normalize_dns_domain_rules(
             "at most {MAX_DNS_DOMAIN_RULES} domain-specific DNS rules are supported"
         ));
     }
-    let mut compiled: Vec<(String, String, bool, usize)> = Vec::new();
+    let mut compiled: Vec<(String, String, String, bool, usize)> = Vec::new();
     for (index, rule) in rules.iter().enumerate() {
         let (base, suffix_only, canonical) =
             normalize_dns_domain_pattern(&rule.domain).map_err(|key| {
@@ -652,7 +707,14 @@ pub(crate) fn normalize_dns_domain_rules(
                     domain_rule_error_message(key)
                 )
             })?;
-        let server = parse_dns_domain_rule_server(&rule.server).map_err(|key| {
+        let family = normalize_dns_domain_address_family(&rule.address_family).map_err(|key| {
+            format!(
+                "DNS domain rule #{}: {}",
+                index + 1,
+                address_family_error_message(key)
+            )
+        })?;
+        let server = parse_dns_domain_rule_upstream(&rule.server, &family).map_err(|key| {
             format!(
                 "DNS domain rule #{}: {}",
                 index + 1,
@@ -662,32 +724,43 @@ pub(crate) fn normalize_dns_domain_rules(
         let labels = base.split('.').count();
         if let Some(existing) = compiled.iter_mut().find(|entry| entry.0 == canonical) {
             existing.1 = server;
+            existing.2 = family;
         } else {
-            compiled.push((canonical, server, suffix_only, labels));
+            compiled.push((canonical, server, family, suffix_only, labels));
         }
     }
-    compiled.sort_by(|left, right| right.3.cmp(&left.3).then_with(|| left.2.cmp(&right.2)));
+    compiled.sort_by(|left, right| right.4.cmp(&left.4).then_with(|| left.3.cmp(&right.3)));
     Ok(compiled
         .into_iter()
-        .map(|(domain, server, _, _)| DnsDomainRule { domain, server })
+        .map(|(domain, server, address_family, _, _)| DnsDomainRule {
+            domain,
+            server,
+            address_family,
+        })
         .collect())
 }
 
 pub(crate) fn canonical_dns_domain_rules_for_compare(
     rules: &[DnsDomainRule],
-) -> Vec<(String, String)> {
+) -> Vec<(String, String, String)> {
     match normalize_dns_domain_rules(rules) {
         Ok(normalized) => normalized
             .into_iter()
-            .map(|rule| (rule.domain, rule.server))
+            .map(|rule| (rule.domain, rule.server, rule.address_family))
             .collect(),
         Err(_) => {
-            let mut raw: Vec<(String, String)> = rules
+            let mut raw: Vec<(String, String, String)> = rules
                 .iter()
                 .map(|rule| {
+                    let family = rule.address_family.trim().to_ascii_lowercase();
                     (
                         rule.domain.trim().to_ascii_lowercase(),
                         rule.server.trim().to_string(),
+                        if family.is_empty() {
+                            "auto".into()
+                        } else {
+                            family
+                        },
                     )
                 })
                 .collect();

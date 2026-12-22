@@ -38,6 +38,9 @@ type DNSTestResolveResult struct {
 	Provider      string     `json:"provider,omitempty"`
 	Server        string     `json:"server,omitempty"`
 	DoHPath       string     `json:"doh_path,omitempty"`
+	MatchedRule   string     `json:"matched_rule,omitempty"`
+	AddressFamily string     `json:"address_family,omitempty"`
+	Blocked       bool       `json:"blocked,omitempty"`
 	Cached        bool       `json:"cached"`
 	DurationMS    float64    `json:"duration_ms"`
 	ExpiresAt     *time.Time `json:"expires_at,omitempty"`

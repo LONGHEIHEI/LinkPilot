@@ -108,6 +108,7 @@ impl UiApp {
             dns_cache_busy: false,
             dns_domain_rule_domain: String::new(),
             dns_domain_rule_server: String::new(),
+            dns_domain_rule_address_family: "auto".into(),
             dns_domain_rule_err: None,
             dns_host_domain: String::new(),
             dns_host_ip: String::new(),
@@ -223,6 +224,7 @@ impl UiApp {
         self.dns_cache_busy = false;
         self.dns_domain_rule_domain.clear();
         self.dns_domain_rule_server.clear();
+        self.dns_domain_rule_address_family = "auto".into();
         self.dns_domain_rule_err = None;
         self.dns_host_domain.clear();
         self.dns_host_ip.clear();
@@ -528,6 +530,7 @@ impl UiApp {
         self.dns_adapter_id_text = draft.dns_adapter_id.clone().unwrap_or_default();
         self.dns_domain_rule_domain.clear();
         self.dns_domain_rule_server.clear();
+        self.dns_domain_rule_address_family = "auto".into();
         self.dns_domain_rule_err = None;
         self.dns_host_domain.clear();
         self.dns_host_ip.clear();

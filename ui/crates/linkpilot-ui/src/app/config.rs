@@ -264,6 +264,7 @@ pub(crate) struct UiApp {
     pub(crate) dns_cache_busy: bool,
     pub(crate) dns_domain_rule_domain: String,
     pub(crate) dns_domain_rule_server: String,
+    pub(crate) dns_domain_rule_address_family: String,
     pub(crate) dns_domain_rule_err: Option<String>,
     pub(crate) dns_host_domain: String,
     pub(crate) dns_host_ip: String,

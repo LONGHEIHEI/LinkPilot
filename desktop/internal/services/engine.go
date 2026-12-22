@@ -945,6 +945,7 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 	dnsStartPayload := map[string]any{
 		"policy": effectiveDNSPolicy, "legacy_servers": settingsDNSServers(settings), "doh_servers": settings.DoHServers, "dot_servers": settings.DoTServers,
 		"hosts":        settings.DNSHosts,
+		"domain_rules": settings.DNSDomainRules,
 		"cache_ttl_ms": 60000, "query_timeout_ms": 4000,
 	}
 	if mode == "tun" {
@@ -952,7 +953,6 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 		// must honor user settings without inheriting adapter/ISP DNS.
 		dnsStartPayload["strict"] = true
 		dnsStartPayload["egress_adapter"] = dnsEgress.Adapter.Name
-		dnsStartPayload["domain_rules"] = settings.DNSDomainRules
 	}
 	startPayload := map[string]any{
 		"mode": mode, "listen_host": "127.0.0.1", "weighted": settings.Weighted, "strategy": effectiveSchedulingStrategy(settings),

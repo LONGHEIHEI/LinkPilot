@@ -160,6 +160,7 @@ fn dns_record_formatting_helpers() {
         "Resolved: 203.0.113.7, 2001:db8::7",
         "DNS source: AliDNS DoH",
         "Protocol: DoH",
+        "Address family: Auto",
         "Path: /dns-query",
         "Latency: 13 ms",
         "Status: Cache hit",
@@ -187,6 +188,42 @@ fn dns_record_formatting_helpers() {
     let details = format_dns_record_details(Lang::En, &legacy);
     assert!(details.contains("Error: timeout"));
     assert!(details.contains("Status: Failed"));
+    assert!(details.contains("Address family: Auto"));
+
+    let blocked = DNSRecord {
+        domain: "blocked.example".into(),
+        record_type: "AAAA".into(),
+        matched_rule: "blocked.example".into(),
+        address_family: "ipv4".into(),
+        blocked: true,
+        success: true,
+        transport: "rule".into(),
+        provider: "Domain rule".into(),
+        ..Default::default()
+    };
+    assert_eq!(dns_record_status_label(Lang::En, &blocked), "Blocked");
+    let details = format_dns_record_details(Lang::En, &blocked);
+    for marker in [
+        "Matched rule: blocked.example",
+        "Address family: IPv4 only",
+        "Blocked: Yes",
+        "Protocol: Rule",
+    ] {
+        assert!(
+            details.contains(marker),
+            "blocked details missing {marker}: {details}"
+        );
+    }
+    assert_eq!(dns_address_family_label(Lang::En, "auto"), "Auto");
+    assert_eq!(dns_address_family_label(Lang::Zh, "ipv4"), "仅 IPv4");
+    assert_eq!(
+        dns_address_family_label(Lang::En, "prefer_ipv6"),
+        "Prefer IPv6"
+    );
+    assert_eq!(format_dns_transport("rule"), "Rule");
+    assert!(
+        dns_address_family_help(Lang::En).contains("external apps may still use the other family")
+    );
 }
 
 #[test]
@@ -225,6 +262,7 @@ fn dns_takeover_summary_and_test_result_helpers() {
         dns_domain_rules: vec![DnsDomainRule {
             domain: "example.com".into(),
             server: "1.1.1.1".into(),
+            address_family: "auto".into(),
         }],
         ..Default::default()
     };
@@ -283,8 +321,15 @@ fn dns_takeover_summary_and_test_result_helpers() {
         transport: "doh".into(),
         server: "dns.alidns.com@223.5.5.5:443".into(),
         doh_path: "/dns-query".into(),
+        matched_rule: "example.com".into(),
+        address_family: "prefer_ipv4".into(),
         ..Default::default()
     };
+    assert_eq!(result.matched_rule, "example.com");
+    assert_eq!(
+        dns_address_family_label(Lang::Zh, &result.address_family),
+        "优先 IPv4"
+    );
     assert_eq!(dns_test_resolved_ips(&result), "203.0.113.7");
     assert_eq!(
         dns_test_source_secondary(&result),

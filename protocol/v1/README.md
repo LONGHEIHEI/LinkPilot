@@ -110,11 +110,29 @@ channel listeners still accept only already-resolved IP destinations.
 
 `dns.testResolve` accepts `{domain, record_type?, timeout_ms?}` and resolves
 through the same resolver binding as the TUN DNS listener, including the
-configured policy, upstreams, domain rules and DNS egress adapter. An omitted
-`record_type` probes A and falls back to AAAA. Resolution failures are returned
-in-band with `success: false` and still appear in `dns.records`; the result
-reports policy, adapter, transport, server, latency, cache state and history
-record attribution. A stopped engine returns `invalid_state`.
+configured policy, upstreams, domain rules, per-rule address-family policy and
+DNS egress adapter. An omitted `record_type` probes A and falls back to AAAA as
+before; strict family rules still block the disallowed family with a successful
+empty answer and `blocked: true`. Resolution failures are returned in-band with
+`success: false` and still appear in `dns.records`; the result reports policy,
+adapter, transport, server, latency, cache state, history record attribution,
+and the additive `matched_rule`, `address_family` (`auto` when unmatched) and
+`blocked` fields. `dns.records` entries carry the same additive fields. A
+stopped engine returns `invalid_state`.
+
+Per-domain DNS rules accept an optional `address_family` of `auto` (default and
+the canonical value for missing/empty input), `ipv4`, `ipv6`, `prefer_ipv4` or
+`prefer_ipv6`. `ipv4`/`ipv6` are strict: the other family is blocked before
+Hosts, cache and upstreams, forced for engine-internal dials, and reported with
+`blocked: true`, transport `rule` and the matched rule name. `prefer_*` never
+blocks a family; engine-internal connections try the preferred family first
+and fall back when it is unavailable, empty or fails, subject to adapter
+capability, health and NAT64. External applications and the system/browser stub
+resolver may still query or use either family; engine rules cannot guarantee
+query order outside the engine. A blank upstream is valid only when
+`address_family` is not `auto` and means "use the configured global DNS
+upstreams". Matching follows the domain rules' most-specific-first precedence;
+`auto` keeps the existing global DNS policy.
 
 `engine.start.dns.hosts` accepts an additive list of `{domain, ip}` custom
 Hosts overrides (exact domains, usable unicast IPv4/IPv6). For all non-`system`
@@ -123,7 +141,8 @@ policies the engine resolver consults Hosts before cache and upstream queries
 listener) and records hits in `dns.records` with transport `hosts` and provider
 `Hosts` without caching the answer. Policy `system` keeps native/system DNS
 semantics and never applies Hosts; TUN `system` bypasses the engine listener.
-Only mappings matching the requested record family are returned.
+Only mappings matching the requested record family are returned, and Hosts
+cannot bypass a strict domain-rule family block.
 
 `dns.cacheEntries` accepts an optional `{max}` (bounded to the resolver limit,
 default 500) and returns `{entries, total, sampled_at}` where each entry carries

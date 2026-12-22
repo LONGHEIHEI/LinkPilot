@@ -487,10 +487,12 @@ fn dns_domain_rules_round_trip_against_mock() {
         linkpilot_ipc::DnsDomainRule {
             domain: "example.com".into(),
             server: "1.1.1.1".into(),
+            address_family: "auto".into(),
         },
         linkpilot_ipc::DnsDomainRule {
             domain: "*.example.net".into(),
-            server: "tls://1.1.1.1".into(),
+            server: String::new(),
+            address_family: "ipv6".into(),
         },
     ];
     settings.dns_domain_rules = rules.clone();
@@ -498,6 +500,16 @@ fn dns_domain_rules_round_trip_against_mock() {
     assert_eq!(
         encoded["dns_domain_rules"].as_array().map(Vec::len),
         Some(2)
+    );
+    assert_eq!(encoded["dns_domain_rules"][1]["address_family"], "ipv6");
+
+    let legacy: linkpilot_ipc::DnsDomainRule =
+        serde_json::from_value(json!({"domain": "example.com", "server": "1.1.1.1"}))
+            .expect("legacy domain rule");
+    assert_eq!(legacy.address_family, "auto");
+    assert_eq!(
+        linkpilot_ipc::DnsDomainRule::default().address_family,
+        "auto"
     );
 
     let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
@@ -551,9 +563,22 @@ fn dns_records_and_clear_round_trip_against_mock() {
     assert_eq!(record.transport, "doh");
     assert_eq!(record.provider, "AliDNS DoH");
     assert_eq!(record.server, "dns.alidns.com@223.5.5.5:443");
+    assert_eq!(record.matched_rule, "example.com");
+    assert_eq!(record.address_family, "prefer_ipv4");
+    assert!(!record.blocked);
     assert!(!record.cached);
     assert!(record.success);
     assert!(record.duration_ms > 0.0);
+    let legacy: linkpilot_ipc::DNSRecord = serde_json::from_value(json!({
+        "domain": "legacy.example",
+        "record_type": "A",
+        "success": true
+    }))
+    .expect("legacy DNS record");
+    assert_eq!(legacy.address_family, "auto");
+    assert!(legacy.matched_rule.is_empty());
+    assert!(!legacy.blocked);
+    assert_eq!(linkpilot_ipc::DNSRecord::default().address_family, "auto");
     let cleared = client.dns_clear_records().expect("dns.clearRecords");
     assert_eq!(cleared.cleared_records, 1);
     client.shutdown();
@@ -574,8 +599,24 @@ fn dns_test_resolve_round_trips_and_validates_domain() {
     assert_eq!(result.adapter, "Ethernet");
     assert_eq!(result.transport, "doh");
     assert_eq!(result.provider, "AliDNS DoH");
+    assert_eq!(result.matched_rule, "example.com");
+    assert_eq!(result.address_family, "prefer_ipv4");
+    assert!(!result.blocked);
     assert!(result.recorded);
     assert_eq!(result.record_id, 2);
+    let legacy: linkpilot_ipc::DNSTestResolveResult = serde_json::from_value(json!({
+        "engine_running": true,
+        "success": true,
+        "domain": "legacy.example"
+    }))
+    .expect("legacy test resolve result");
+    assert_eq!(legacy.address_family, "auto");
+    assert!(legacy.matched_rule.is_empty());
+    assert!(!legacy.blocked);
+    assert_eq!(
+        linkpilot_ipc::DNSTestResolveResult::default().address_family,
+        "auto"
+    );
     for bad in ["", "   ", "bad domain", "example.com\nnext"] {
         assert!(
             matches!(client.dns_test_resolve(bad), Err(IpcError::Validation(_))),

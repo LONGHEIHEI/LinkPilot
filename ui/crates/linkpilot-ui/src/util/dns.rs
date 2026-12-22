@@ -54,8 +54,33 @@ pub fn format_dns_transport(transport: &str) -> String {
         "dot" => "DoT".into(),
         "udp" => "UDP".into(),
         "tcp" => "TCP".into(),
+        "rule" => "Rule".into(),
+        "hosts" => "Hosts".into(),
         other => other.to_ascii_uppercase(),
     }
+}
+
+/// Localized label for a per-domain DNS address-family policy.
+pub fn dns_address_family_label(lang: Lang, value: &str) -> String {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "" | "auto" => tr(lang, "自动", "Auto").to_string(),
+        "ipv4" => tr(lang, "仅 IPv4", "IPv4 only").to_string(),
+        "ipv6" => tr(lang, "仅 IPv6", "IPv6 only").to_string(),
+        "prefer_ipv4" => tr(lang, "优先 IPv4", "Prefer IPv4").to_string(),
+        "prefer_ipv6" => tr(lang, "优先 IPv6", "Prefer IPv6").to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Tooltip for the per-domain address-family selector. It spells out that
+/// strict modes work by blocking the other family while preferences only guide
+/// engine-internal connections; system/browser resolver ordering stays external.
+pub fn dns_address_family_help(lang: Lang) -> &'static str {
+    tr(
+        lang,
+        "自动：使用全局 DNS 策略。仅 IPv4 / 仅 IPv6：拦截另一地址族的查询，并在引擎内部连接中强制该地址族。优先 IPv4 / 优先 IPv6：引擎内部连接优先该地址族，不可用时回退。系统或浏览器自行选择地址族时，查询顺序无法保证，外部程序仍可能使用另一地址族。",
+        "Auto follows the global DNS policy. IPv4 only / IPv6 only block the other family's queries and force that family for engine-internal connections. Prefer IPv4 / Prefer IPv6 prefer that family for engine-internal connections and fall back when unavailable. System or browser resolvers choose address families on their own, so query order is not guaranteed and external apps may still use the other family.",
+    )
 }
 
 fn join_dns_addresses(addresses: &[String], primary: &str) -> String {
@@ -135,6 +160,9 @@ pub fn dns_record_source_secondary(record: &DNSRecord) -> String {
 
 /// Short status label for a DNS history row.
 pub fn dns_record_status_label(lang: Lang, record: &DNSRecord) -> String {
+    if record.blocked {
+        return tr(lang, "已拦截", "Blocked").to_string();
+    }
     if !record.success {
         return tr(lang, "失败", "Failed").to_string();
     }
@@ -197,6 +225,25 @@ pub fn format_dns_record_details(lang: Lang, record: &DNSRecord) -> String {
             dns_record_status_label(lang, record)
         ),
     ];
+    if !record.matched_rule.trim().is_empty() {
+        lines.push(format!(
+            "{}: {}",
+            tr(lang, "匹配规则", "Matched rule"),
+            record.matched_rule.trim()
+        ));
+    }
+    lines.push(format!(
+        "{}: {}",
+        tr(lang, "地址族", "Address family"),
+        dns_address_family_label(lang, &record.address_family)
+    ));
+    if record.blocked {
+        lines.push(format!(
+            "{}: {}",
+            tr(lang, "拦截", "Blocked"),
+            tr(lang, "是", "Yes")
+        ));
+    }
     if !record.doh_path.trim().is_empty() {
         lines.push(format!("Path: {}", record.doh_path.trim()));
     }

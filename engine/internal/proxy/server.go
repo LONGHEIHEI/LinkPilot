@@ -452,14 +452,77 @@ func (s *Server) ResolveDNS(
 	if err != nil {
 		return dns.Result{}, err
 	}
-	if recordType == "" && selected.SourceIP == "" {
-		result, err := resolver.Resolve(ctx, dns.Query{Domain: domain, RecordType: dns.RecordAAAA, Binding: adapterDNSBinding(*selected), LegacyDNS: len(bootstrap) > 0 && bootstrap[0]})
-		if err == nil || ctx.Err() != nil {
-			return result, err
-		}
-		recordType = dns.RecordA
+	binding := adapterDNSBinding(*selected)
+	legacy := len(bootstrap) > 0 && bootstrap[0]
+	if recordType != "" {
+		return resolver.Resolve(ctx, dns.Query{Domain: domain, RecordType: recordType, Binding: binding, LegacyDNS: legacy})
 	}
-	return resolver.Resolve(ctx, dns.Query{Domain: domain, RecordType: recordType, Binding: adapterDNSBinding(*selected), LegacyDNS: len(bootstrap) > 0 && bootstrap[0]})
+	policy := resolver.DomainPolicy(domain)
+	var candidates []dns.RecordType
+	switch policy.AddressFamily {
+	case dns.AddressFamilyIPv4:
+		candidates = []dns.RecordType{dns.RecordA}
+	case dns.AddressFamilyIPv6:
+		candidates = []dns.RecordType{dns.RecordAAAA}
+	case dns.AddressFamilyPreferIPv4:
+		candidates = emptyTypeCandidates(selected, []dns.RecordType{dns.RecordA, dns.RecordAAAA})
+	case dns.AddressFamilyPreferIPv6:
+		candidates = emptyTypeCandidates(selected, []dns.RecordType{dns.RecordAAAA, dns.RecordA})
+	default:
+		// Preserve the existing bootstrap default: IPv6-only adapters probe
+		// AAAA before A; other adapters resolve A.
+		if selected.SourceIP == "" && selected.SourceIPv6 != "" {
+			candidates = []dns.RecordType{dns.RecordAAAA, dns.RecordA}
+		} else {
+			candidates = []dns.RecordType{dns.RecordA}
+		}
+	}
+	prefer := policy.AddressFamily == dns.AddressFamilyPreferIPv4 || policy.AddressFamily == dns.AddressFamilyPreferIPv6
+	var lastErr error
+	var emptyResult *dns.Result
+	for _, candidate := range candidates {
+		result, resolveErr := resolver.Resolve(ctx, dns.Query{Domain: domain, RecordType: candidate, Binding: binding, LegacyDNS: legacy})
+		if resolveErr == nil {
+			if !prefer || result.Address != "" || len(result.Addresses) > 0 {
+				return result, nil
+			}
+			emptyCopy := result
+			emptyResult = &emptyCopy
+			continue
+		}
+		lastErr = resolveErr
+		if ctx.Err() != nil {
+			return dns.Result{}, resolveErr
+		}
+	}
+	if emptyResult != nil {
+		return *emptyResult, nil
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no DNS address family matches adapter %q", selected.Name)
+	}
+	return dns.Result{}, lastErr
+}
+
+// emptyTypeCandidates keeps only families the selected adapter can use while
+// preserving the requested preference order.
+func emptyTypeCandidates(selected *Adapter, order []dns.RecordType) []dns.RecordType {
+	if selected == nil {
+		return order
+	}
+	canV4 := selected.SourceIP != "" || (selected.SourceIPv6 != "" && len(selected.DNSServers) > 0)
+	canV6 := selected.SourceIPv6 != ""
+	result := make([]dns.RecordType, 0, len(order))
+	for _, record := range order {
+		if (record == dns.RecordA && !canV4) || (record == dns.RecordAAAA && !canV6) {
+			continue
+		}
+		result = append(result, record)
+	}
+	if len(result) == 0 && len(order) > 0 {
+		return order[:1]
+	}
+	return result
 }
 
 func (s *Server) StartDNSDoHRelay(adapterName string, endpoint dns.Endpoint) (string, error) {

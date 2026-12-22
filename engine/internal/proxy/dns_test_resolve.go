@@ -13,23 +13,26 @@ import (
 // mirrors the resolver history entry so the DNS page can show the actual
 // upstream, egress adapter, latency, cache state and history attribution.
 type DNSTestOutcome struct {
-	Success    bool
-	Error      string
-	Domain     string
-	RecordType dns.RecordType
-	Address    string
-	Addresses  []string
-	Policy     string
-	Adapter    string
-	Transport  string
-	Provider   string
-	Server     string
-	DoHPath    string
-	Cached     bool
-	DurationMS float64
-	ExpiresAt  *time.Time
-	Recorded   bool
-	RecordID   uint64
+	Success       bool
+	Error         string
+	Domain        string
+	RecordType    dns.RecordType
+	Address       string
+	Addresses     []string
+	Policy        string
+	Adapter       string
+	Transport     string
+	Provider      string
+	Server        string
+	DoHPath       string
+	MatchedRule   string
+	AddressFamily string
+	Blocked       bool
+	Cached        bool
+	DurationMS    float64
+	ExpiresAt     *time.Time
+	Recorded      bool
+	RecordID      uint64
 }
 
 // TestResolveDNS resolves a domain through the same resolver binding the TUN
@@ -77,16 +80,17 @@ func (s *Server) TestResolveDNS(
 			RecordType: dns.RecordAAAA,
 			Binding:    binding,
 		})
-		if altErr == nil {
+		if altErr == nil && !altRecord.Blocked {
 			result, record, resolveErr = altResult, altRecord, nil
 		}
 	}
 	outcome := DNSTestOutcome{
-		Success:    resolveErr == nil,
-		Domain:     domain,
-		RecordType: recordType,
-		Policy:     policy,
-		Adapter:    binding.Name,
+		Success:       resolveErr == nil,
+		Domain:        domain,
+		RecordType:    recordType,
+		Policy:        policy,
+		Adapter:       binding.Name,
+		AddressFamily: dns.AddressFamilyAuto,
 	}
 	if resolveErr != nil {
 		outcome.Error = resolveErr.Error()
@@ -121,6 +125,16 @@ func (s *Server) TestResolveDNS(
 	if outcome.DoHPath == "" {
 		outcome.DoHPath = result.DoHPath
 	}
+	outcome.MatchedRule = record.MatchedRule
+	if outcome.MatchedRule == "" {
+		outcome.MatchedRule = result.MatchedRule
+	}
+	if record.AddressFamily != "" {
+		outcome.AddressFamily = record.AddressFamily
+	} else if result.AddressFamily != "" {
+		outcome.AddressFamily = result.AddressFamily
+	}
+	outcome.Blocked = record.Blocked || result.Blocked
 	outcome.Cached = result.Cached
 	outcome.DurationMS = record.DurationMS
 	outcome.ExpiresAt = result.ExpiresAt

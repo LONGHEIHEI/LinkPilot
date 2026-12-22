@@ -141,11 +141,27 @@ fn default_dns_mode() -> String {
     "fakeip".to_string()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+fn default_dns_address_family() -> String {
+    "auto".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct DnsDomainRule {
     pub domain: String,
     pub server: String,
+    #[serde(default = "default_dns_address_family")]
+    pub address_family: String,
+}
+
+impl Default for DnsDomainRule {
+    fn default() -> Self {
+        Self {
+            domain: String::new(),
+            server: String::new(),
+            address_family: default_dns_address_family(),
+        }
+    }
 }
 
 /// One custom local DNS host override (exact domain -> IPv4/IPv6).
@@ -588,7 +604,7 @@ impl HandshakeResult {
 }
 
 /// One captured DNS resolution record shown in the DNS page history.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct DNSRecord {
     pub id: u64,
@@ -604,10 +620,40 @@ pub struct DNSRecord {
     pub provider: String,
     pub server: String,
     pub doh_path: String,
+    pub matched_rule: String,
+    #[serde(default = "default_dns_address_family")]
+    pub address_family: String,
+    pub blocked: bool,
     pub cached: bool,
     pub duration_ms: f64,
     pub success: bool,
     pub error: String,
+}
+
+impl Default for DNSRecord {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            timestamp: String::new(),
+            domain: String::new(),
+            record_type: String::new(),
+            address: String::new(),
+            addresses: Vec::new(),
+            adapter: String::new(),
+            policy: String::new(),
+            transport: String::new(),
+            provider: String::new(),
+            server: String::new(),
+            doh_path: String::new(),
+            matched_rule: String::new(),
+            address_family: default_dns_address_family(),
+            blocked: false,
+            cached: false,
+            duration_ms: 0.0,
+            success: false,
+            error: String::new(),
+        }
+    }
 }
 
 /// `dns.records` snapshot of the engine resolver history.
@@ -676,7 +722,7 @@ pub struct DNSDeleteCacheEntryResult {
 
 /// `dns.testResolve` result. Resolution failures are in-band with
 /// `success=false`; a stopped engine is reported through `engine_running=false`.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct DNSTestResolveResult {
     pub engine_running: bool,
@@ -695,12 +741,46 @@ pub struct DNSTestResolveResult {
     pub provider: String,
     pub server: String,
     pub doh_path: String,
+    pub matched_rule: String,
+    #[serde(default = "default_dns_address_family")]
+    pub address_family: String,
+    pub blocked: bool,
     pub cached: bool,
     pub duration_ms: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<String>,
     pub recorded: bool,
     pub record_id: u64,
+}
+
+impl Default for DNSTestResolveResult {
+    fn default() -> Self {
+        Self {
+            engine_running: false,
+            phase: String::new(),
+            mode: String::new(),
+            success: false,
+            error: String::new(),
+            domain: String::new(),
+            record_type: String::new(),
+            address: String::new(),
+            addresses: Vec::new(),
+            policy: String::new(),
+            adapter: String::new(),
+            transport: String::new(),
+            provider: String::new(),
+            server: String::new(),
+            doh_path: String::new(),
+            matched_rule: String::new(),
+            address_family: default_dns_address_family(),
+            blocked: false,
+            cached: false,
+            duration_ms: 0.0,
+            expires_at: None,
+            recorded: false,
+            record_id: 0,
+        }
+    }
 }
 
 /// Phase 1 method names (additive to the Phase 0 read-only surface).

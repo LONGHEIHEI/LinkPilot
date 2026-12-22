@@ -11,7 +11,7 @@
 - [AI 助手与外部 MCP（旧 Wails 历史说明）](AI_ASSISTANT.md)：模型接入、API 密钥的 DPAPI 加密存储、外部 MCP 数据边界；CPUI/无头后端已移除内置助手，仅保留 MCP，见 [mcp-only.md](mcp-only.md)。
 - [AI 功能开关（旧 Wails 历史说明）](AI_FEATURE_SWITCH.md)：旧 Wails 桌面端 AI 相关功能的启用与关闭；CPUI 已移除该设置开关，见 [mcp-only.md](mcp-only.md)。
 - [AI 提供方兼容性](AI_PROVIDER_COMPATIBILITY.md)：不同模型 API 的协议与鉴权差异。
-- [指定域名走指定 DNS](domain-specific-dns.md)：`dns_domain_rules` 设置字段、域名/服务器校验与匹配顺序、FakeIP/Redir-Host/off/system 与 DNS 池交互、重启提示、限制及测试范围。
+- [指定域名走指定 DNS](domain-specific-dns.md)：`dns_domain_rules` 设置字段、域名/服务器/地址族策略校验与匹配顺序、严格拦截与偏好回退、FakeIP/Redir-Host/off/system 与 DNS 池交互、解析记录归属、重启提示、限制及测试范围。
 - [热点聚合](AGGREGATION_HOTSPOT.md)：移动热点下的多网卡聚合行为与限制。
 - [MTU 检测](MTU_DETECTION.md)：MTU 探测流程与恢复动作。
 - [支持与诊断工具](../tools/support/README.md)：安装诊断、网络诊断与升级修复脚本的用法。

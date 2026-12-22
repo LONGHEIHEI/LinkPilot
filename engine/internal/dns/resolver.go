@@ -37,16 +37,19 @@ type Query struct {
 }
 
 type Result struct {
-	Addresses  []string   `json:"addresses,omitempty"`
-	Domain     string     `json:"domain"`
-	Address    string     `json:"address"`
-	RecordType RecordType `json:"record_type"`
-	Adapter    string     `json:"adapter"`
-	Transport  string     `json:"transport"`
-	Server     string     `json:"server"`
-	DoHPath    string     `json:"doh_path,omitempty"`
-	Cached     bool       `json:"cached"`
-	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	Addresses     []string   `json:"addresses,omitempty"`
+	Domain        string     `json:"domain"`
+	Address       string     `json:"address"`
+	RecordType    RecordType `json:"record_type"`
+	Adapter       string     `json:"adapter"`
+	Transport     string     `json:"transport"`
+	Server        string     `json:"server"`
+	DoHPath       string     `json:"doh_path,omitempty"`
+	MatchedRule   string     `json:"matched_rule,omitempty"`
+	AddressFamily string     `json:"address_family,omitempty"`
+	Blocked       bool       `json:"blocked,omitempty"`
+	Cached        bool       `json:"cached"`
+	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
 }
 
 type Status struct {
@@ -225,6 +228,24 @@ func (r *Resolver) ResolveWithRecord(ctx context.Context, query Query) (Result, 
 	r.queries.Add(1)
 
 	started := time.Now()
+	matchedRule := r.matchDomainRule(domain)
+	// Strict address-family rules (ipv4/ipv6) block the disallowed query family
+	// before Hosts, cache or any upstream so a blocked AAAA never records an
+	// upstream failure, never touches cache/counters and still appears in
+	// history/test-resolve as a successful empty rule answer.
+	if matchedRule != nil && domainRuleBlocks(matchedRule.AddressFamily, recordType) {
+		result := Result{
+			Domain:        domain,
+			RecordType:    recordType,
+			Adapter:       binding.Name,
+			Transport:     "rule",
+			MatchedRule:   matchedRule.Domain,
+			AddressFamily: matchedRule.AddressFamily,
+			Blocked:       true,
+		}
+		record := r.recordResolution(resolutionRecord(result, binding, r.config.Policy, false, durationMilliseconds(started)))
+		return result, record, nil
+	}
 	// Custom Hosts override cache and upstream lookups for every query served
 	// by the engine resolver (proxy internals, testResolve and the TUN wire
 	// listener). PolicySystem keeps its native/system DNS semantics intact and
@@ -232,6 +253,7 @@ func (r *Resolver) ResolveWithRecord(ctx context.Context, query Query) (Result, 
 	if r.config.Policy != PolicySystem {
 		if result, ok := hostsResult(domain, recordType, r.hosts); ok {
 			result.Adapter = binding.Name
+			result = applyDomainRuleMetadata(result, matchedRule)
 			record := r.recordResolution(resolutionRecord(result, binding, r.config.Policy, false, durationMilliseconds(started)))
 			return result, record, nil
 		}
@@ -245,6 +267,7 @@ func (r *Resolver) ResolveWithRecord(ctx context.Context, query Query) (Result, 
 		} else {
 			result := entry.result
 			result.Addresses = append([]string(nil), result.Addresses...)
+			result = applyDomainRuleMetadata(result, matchedRule)
 			result.Cached = true
 			r.mu.Unlock()
 			r.cacheHits.Add(1)
@@ -348,7 +371,9 @@ func (r *Resolver) runLookup(key cacheKey, binding Binding, call *lookup) {
 		result, ttl, err = r.resolveUncached(ctx, key.domain, key.recordType, binding)
 	}
 	call.cancel()
+	rule := r.matchDomainRule(key.domain)
 	if err == nil {
+		result = applyDomainRuleMetadata(result, rule)
 		result.Domain = key.domain
 		result.RecordType = key.recordType
 		result.Adapter = binding.Name
@@ -367,6 +392,15 @@ func (r *Resolver) runLookup(key cacheKey, binding Binding, call *lookup) {
 		record = resolutionRecord(result, binding, r.config.Policy, false, durationMS)
 	} else {
 		record = failureResolutionRecord(key.domain, key.recordType, binding, r.config.Policy, durationMS, err)
+		if rule != nil {
+			record.MatchedRule = rule.Domain
+			record.AddressFamily = rule.AddressFamily
+			if rule.Server != "" {
+				record.Transport = domainRuleHistoryTransport(rule.Transport)
+				record.Provider = "Domain rule"
+				record.Server = rule.Server
+			}
+		}
 	}
 	r.mu.Lock()
 	if err == nil && result.ExpiresAt != nil && call.generation == r.generation {
@@ -392,10 +426,27 @@ func (r *Resolver) resolveUncached(
 	recordType RecordType,
 	binding Binding,
 ) (Result, time.Duration, error) {
+	rule := r.matchDomainRule(domain)
+	result, ttl, err := r.resolveUncachedRule(ctx, domain, recordType, binding, rule)
+	if err == nil {
+		result = applyDomainRuleMetadata(result, rule)
+	}
+	return result, ttl, err
+}
+
+func (r *Resolver) resolveUncachedRule(
+	ctx context.Context,
+	domain string,
+	recordType RecordType,
+	binding Binding,
+	rule *parsedDomainRule,
+) (Result, time.Duration, error) {
 	_, wireType, _ := normalizeRecordType(recordType)
 	// Domain-specific rules are evaluated most-specific first and bypass the
 	// global provider/fallback chain so a configured server is authoritative.
-	if rule := r.matchDomainRule(domain); rule != nil {
+	// Policy-only rules (blank server) keep global upstream selection while
+	// still enforcing strict blocks and preference metadata.
+	if rule != nil && rule.Server != "" {
 		return r.resolveDomainRule(ctx, domain, wireType, binding, rule)
 	}
 	if r.config.Policy == PolicyDoT {

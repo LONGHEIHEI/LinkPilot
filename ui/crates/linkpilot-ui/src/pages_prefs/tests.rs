@@ -258,26 +258,32 @@ fn settings_validator_checks_dns_mode_and_domain_rules() {
         DnsDomainRule {
             domain: "example.com".into(),
             server: "1.1.1.1".into(),
+            address_family: String::new(),
         },
         DnsDomainRule {
             domain: " cn ".into(),
             server: "223.5.5.5".into(),
+            address_family: "auto".into(),
         },
         DnsDomainRule {
             domain: "sub.example.com".into(),
             server: "tls://1.1.1.1".into(),
+            address_family: "ipv6".into(),
         },
         DnsDomainRule {
             domain: "EXAMPLE.com.".into(),
             server: "8.8.8.8".into(),
+            address_family: "prefer_ipv4".into(),
         },
         DnsDomainRule {
             domain: "*.example.com".into(),
             server: "https://1.1.1.1".into(),
+            address_family: "auto".into(),
         },
         DnsDomainRule {
             domain: "dot.example.com".into(),
             server: "tcp://[2606:4700:4700::1111]:5353".into(),
+            address_family: "ipv4".into(),
         },
     ];
     let normalized = normalize_dns_domain_rules(&raw).expect("valid rules");
@@ -293,9 +299,54 @@ fn settings_validator_checks_dns_mode_and_domain_rules() {
         ]
     );
     assert_eq!(normalized[2].server, "8.8.8.8");
+    assert_eq!(normalized[2].address_family, "prefer_ipv4");
     assert_eq!(normalized[0].server, "tls://1.1.1.1");
+    assert_eq!(normalized[0].address_family, "ipv6");
     assert_eq!(normalized[3].server, "https://1.1.1.1/dns-query");
+    assert_eq!(normalized[3].address_family, "auto");
     assert_eq!(normalized[1].server, "tcp://[2606:4700:4700::1111]:5353");
+    assert_eq!(normalized[1].address_family, "ipv4");
+
+    let blank_policy = vec![
+        DnsDomainRule {
+            domain: "v4.example.com".into(),
+            server: "   ".into(),
+            address_family: " IPv4 ".into(),
+        },
+        DnsDomainRule {
+            domain: "prefer.example.com".into(),
+            server: String::new(),
+            address_family: "prefer_ipv6".into(),
+        },
+    ];
+    let blank_normalized =
+        normalize_dns_domain_rules(&blank_policy).expect("blank upstream allowed for non-auto");
+    assert_eq!(blank_normalized[0].address_family, "ipv4");
+    assert!(blank_normalized[0].server.is_empty());
+    assert_eq!(blank_normalized[1].address_family, "prefer_ipv6");
+    assert!(blank_normalized[1].server.is_empty());
+    assert!(normalize_dns_domain_rules(&[DnsDomainRule {
+        domain: "blank-auto.example.com".into(),
+        server: String::new(),
+        address_family: "auto".into(),
+    }])
+    .is_err());
+    assert!(normalize_dns_domain_rules(&[DnsDomainRule {
+        domain: "bad-family.example.com".into(),
+        server: "1.1.1.1".into(),
+        address_family: "prefer_v4".into(),
+    }])
+    .is_err());
+    assert_eq!(
+        parse_dns_domain_rule_upstream("", "ipv4"),
+        Ok(String::new())
+    );
+    assert_eq!(
+        parse_dns_domain_rule_upstream("", "auto"),
+        Err("server-required")
+    );
+    assert!(domain_rule_error_label(Lang::En, "server-required").contains("Auto"));
+    assert!(domain_rule_error_label(Lang::Zh, "family-invalid").contains("地址族"));
 
     for (domain, server) in [
         ("", "1.1.1.1"),
@@ -303,7 +354,6 @@ fn settings_validator_checks_dns_mode_and_domain_rules() {
         ("a.*.example.com", "1.1.1.1"),
         ("2606:4700:4700::1111", "1.1.1.1"),
         ("bad/domain", "1.1.1.1"),
-        ("example.com", ""),
         ("example.com", "tls://dns.google"),
         ("example.com", "0.0.0.0"),
         ("example.com", "1.1.1.1:99999"),
@@ -328,6 +378,7 @@ fn settings_validator_checks_dns_mode_and_domain_rules() {
         let rules = vec![DnsDomainRule {
             domain: domain.into(),
             server: server.into(),
+            address_family: "auto".into(),
         }];
         assert!(
             normalize_dns_domain_rules(&rules).is_err(),
@@ -379,12 +430,14 @@ fn settings_validator_checks_dns_mode_and_domain_rules() {
         .map(|i| DnsDomainRule {
             domain: "d".to_string() + &i.to_string() + ".example.com",
             server: "1.1.1.1".into(),
+            address_family: "auto".into(),
         })
         .collect();
     assert!(normalize_dns_domain_rules(&too_many).is_ok());
     too_many.push(DnsDomainRule {
         domain: "extra.example.com".into(),
         server: "1.1.1.1".into(),
+        address_family: "auto".into(),
     });
     assert!(normalize_dns_domain_rules(&too_many).is_err());
     settings.dns_domain_rules = normalized;
@@ -392,6 +445,7 @@ fn settings_validator_checks_dns_mode_and_domain_rules() {
     settings.dns_domain_rules = vec![DnsDomainRule {
         domain: "bad/domain".into(),
         server: "1.1.1.1".into(),
+        address_family: "auto".into(),
     }];
     assert!(validate_settings_draft(&settings).is_err());
 
@@ -402,21 +456,31 @@ fn settings_validator_checks_dns_mode_and_domain_rules() {
     with_rules.dns_domain_rules = vec![DnsDomainRule {
         domain: "example.com".into(),
         server: "1.1.1.1:53".into(),
+        address_family: String::new(),
     }];
     let mut base_rules = valid_settings();
     base_rules.dns_domain_rules = vec![DnsDomainRule {
         domain: "example.com".into(),
         server: "1.1.1.1".into(),
+        address_family: "auto".into(),
     }];
     assert!(crate::settings_dirty_fields(&base_rules, &with_rules).is_empty());
     with_rules.dns_domain_rules[0].server = "8.8.8.8".into();
     assert!(crate::settings_dirty_fields(&base_rules, &with_rules).contains(&"dns_domain_rules"));
+    with_rules.dns_domain_rules[0].server = "1.1.1.1".into();
+    with_rules.dns_domain_rules[0].address_family = "prefer_ipv6".into();
+    assert!(crate::settings_dirty_fields(&base_rules, &with_rules).contains(&"dns_domain_rules"));
+    with_rules.dns_domain_rules[0].server = "8.8.8.8".into();
     let mut merged = valid_settings();
     crate::copy_settings_field(&mut merged, &wrong_mode, "dns_mode");
     assert_eq!(merged.dns_mode, "bogus");
     let mut merged_rules = valid_settings();
     crate::copy_settings_field(&mut merged_rules, &with_rules, "dns_domain_rules");
     assert_eq!(merged_rules.dns_domain_rules[0].server, "8.8.8.8");
+    assert_eq!(
+        merged_rules.dns_domain_rules[0].address_family,
+        "prefer_ipv6"
+    );
 }
 
 #[test]
@@ -669,7 +733,12 @@ fn dns_controls_live_on_dns_page_not_settings() {
         "Domain-specific DNS",
         "dns_domain_rules",
         "normalize_dns_domain_rules",
-        "parse_dns_domain_rule_server",
+        "build_dns_domain_rule",
+        "parse_dns_domain_rule_upstream",
+        "normalize_dns_domain_address_family",
+        "DNS_ADDRESS_FAMILY_OPTIONS",
+        "dns_address_family_help",
+        "address_family",
         "Clear DNS cache",
         "OpTag::DnsClearCache",
         "DNS resolution history",
@@ -685,6 +754,14 @@ fn dns_controls_live_on_dns_page_not_settings() {
         "confirm-settings-discard",
     ] {
         assert!(dns.contains(marker), "DNS page is missing {marker}");
+    }
+    for marker in [
+        "matched_rule",
+        "blocked",
+        "dns_test_result_view",
+        "dns_record_row",
+    ] {
+        assert!(src.contains(marker), "DNS source is missing {marker}");
     }
 
     let header_end = dns

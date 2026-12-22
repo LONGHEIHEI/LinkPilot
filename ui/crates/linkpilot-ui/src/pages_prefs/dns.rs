@@ -15,11 +15,27 @@ use linkpilot_ipc::DNSTestResolveResult;
 
 use super::validation::{
     dns_adapter_options, dns_host_error_label, domain_rule_error_label,
-    normalize_dns_domain_pattern, normalize_dns_domain_rules, normalize_dns_host_domain,
-    normalize_dns_host_ip, normalize_dns_hosts, parse_dns_domain_rule_server, select_options,
-    ALLOWED_DNS_MODES, ALLOWED_DNS_POLICIES, ALLOWED_EGRESS_MODES, DNS_EGRESS_OPTIONS,
-    DNS_MODE_OPTIONS, DNS_POLICY_OPTIONS, MAX_DNS_HOSTS,
+    normalize_dns_domain_address_family, normalize_dns_domain_pattern, normalize_dns_domain_rules,
+    normalize_dns_host_domain, normalize_dns_host_ip, normalize_dns_hosts,
+    parse_dns_domain_rule_upstream, select_options, ALLOWED_DNS_MODES, ALLOWED_DNS_POLICIES,
+    ALLOWED_EGRESS_MODES, DNS_ADDRESS_FAMILY_OPTIONS, DNS_EGRESS_OPTIONS, DNS_MODE_OPTIONS,
+    DNS_POLICY_OPTIONS, MAX_DNS_HOSTS,
 };
+
+fn build_dns_domain_rule(
+    domain: &str,
+    server: &str,
+    address_family: &str,
+) -> Result<DnsDomainRule, &'static str> {
+    let (_, _, canonical) = normalize_dns_domain_pattern(domain)?;
+    let family = normalize_dns_domain_address_family(address_family)?;
+    let server = parse_dns_domain_rule_upstream(server, &family)?;
+    Ok(DnsDomainRule {
+        domain: canonical,
+        server,
+        address_family: family,
+    })
+}
 
 enum DnsAction {
     Save,
@@ -63,7 +79,9 @@ fn dns_test_result_view(ui: &mut Ui<'_>, lang: Lang, result: &DNSTestResolveResu
             if !record_type.is_empty() {
                 tag(ui, record_type, Tone::Neutral);
             }
-            if result.success {
+            if result.blocked {
+                tag(ui, tr(lang, "已拦截", "Blocked"), Tone::Warning);
+            } else if result.success {
                 tag(ui, tr(lang, "解析成功", "Resolved"), Tone::Success);
                 tag(
                     ui,
@@ -130,6 +148,12 @@ fn dns_test_result_view(ui: &mut Ui<'_>, lang: Lang, result: &DNSTestResolveResu
     } else {
         result.adapter.trim().to_string()
     };
+    let matched_rule = if result.matched_rule.trim().is_empty() {
+        "—".to_string()
+    } else {
+        result.matched_rule.trim().to_string()
+    };
+    let address_family = dns_address_family_label(lang, &result.address_family);
     ui.grid_cols(2).w_fill().gap(8).children(|ui| {
         summary_cell(ui, tr(lang, "解析结果", "Resolved IPs"), &ips, &ips);
         summary_cell(
@@ -144,6 +168,18 @@ fn dns_test_result_view(ui: &mut Ui<'_>, lang: Lang, result: &DNSTestResolveResu
             tr(lang, "出口网卡", "Egress adapter"),
             &adapter,
             &adapter,
+        );
+        summary_cell(
+            ui,
+            tr(lang, "匹配规则", "Matched rule"),
+            &matched_rule,
+            &matched_rule,
+        );
+        summary_cell(
+            ui,
+            tr(lang, "地址族", "Address family"),
+            &address_family,
+            &address_family,
         );
     });
 }
@@ -162,6 +198,17 @@ fn dns_record_row(ui: &mut Ui<'_>, lang: Lang, record: &DNSRecord) {
         record.domain.trim().to_string()
     };
     let mut secondary_parts: Vec<String> = Vec::new();
+    if !record.matched_rule.trim().is_empty() {
+        secondary_parts.push(format!(
+            "{} {}",
+            tr(lang, "规则", "Rule"),
+            record.matched_rule.trim()
+        ));
+    }
+    let family = record.address_family.trim().to_ascii_lowercase();
+    if !family.is_empty() && family != "auto" {
+        secondary_parts.push(dns_address_family_label(lang, &family));
+    }
     if !record.policy.trim().is_empty() {
         secondary_parts.push(record.policy.trim().to_string());
     }
@@ -180,7 +227,9 @@ fn dns_record_row(ui: &mut Ui<'_>, lang: Lang, record: &DNSRecord) {
     let status = dns_record_status_label(lang, record);
     let details = format_dns_record_details(lang, record);
     let error = record.error.trim().to_string();
-    let ip_secondary = if !record.success && !error.is_empty() {
+    let ip_secondary = if record.blocked {
+        tr(lang, "已按策略拦截", "Blocked by policy").to_string()
+    } else if !record.success && !error.is_empty() {
         error.clone()
     } else if record.cached {
         tr(lang, "复用缓存", "Served from cache").to_string()
@@ -774,6 +823,9 @@ impl UiApp {
         let adapters = self.adapters.clone();
         let mut domain_rule_domain = self.dns_domain_rule_domain.clone();
         let mut domain_rule_server = self.dns_domain_rule_server.clone();
+        let mut domain_rule_family =
+            normalize_dns_domain_address_family(&self.dns_domain_rule_address_family)
+                .unwrap_or_else(|_| "auto".into());
         let mut domain_rule_err = self.dns_domain_rule_err.clone();
         let mut remove_domain_rule: Option<usize> = None;
         let mut host_domain = self.dns_host_domain.clone();
@@ -813,6 +865,7 @@ impl UiApp {
         let policy_options = select_options(&DNS_POLICY_OPTIONS, lang);
         let mode_options = select_options(&DNS_MODE_OPTIONS, lang);
         let egress_options = select_options(&DNS_EGRESS_OPTIONS, lang);
+        let address_family_options = select_options(&DNS_ADDRESS_FAMILY_OPTIONS, lang);
         let adapter_options = dns_adapter_options(&adapters, &dns_adapter_selection, lang);
         let engine_running = self
             .engine
@@ -1142,26 +1195,66 @@ impl UiApp {
                         tr(lang, "匹配顺序", "Match order"),
                         tr(
                             lang,
-                            "示例：example.com 匹配自身及子域名；*.example.com 或 .cn 仅匹配子域名；单标签按后缀处理。更具体的域名优先，同长度按添加顺序；未命中域名使用上方 DNS 策略。上游支持 IP、tcp://、tls://、https://；其中 https:// DoH 也支持域名（如 https://dns.google/dns-query）。修改后需重启 TUN 生效；解析策略为关闭或系统 DNS 时仅影响内部解析。",
-                            "Example: example.com matches itself and subdomains; *.example.com or .cn matches subdomains only; a single label is treated as a suffix. More specific domains match first, ties keep input order; unmatched domains use the DNS policy above. Upstreams accept IP literals via IP, tcp://, tls:// or https://; https:// DoH also accepts domain hostnames (for example https://dns.google/dns-query). Restart TUN after changes; with DNS policy Off or System these rules only affect internal resolution.",
+                            "示例：example.com 匹配自身及子域名；*.example.com 或 .cn 仅匹配子域名；单标签按后缀处理。更具体的域名优先，同长度按添加顺序；未命中域名使用上方 DNS 策略。可为规则选择地址族策略；非自动地址族可留空上游以使用全局 DNS 上游。上游支持 IP、tcp://、tls://、https://；其中 https:// DoH 也支持域名（如 https://dns.google/dns-query）。修改后需重启 TUN 生效；解析策略为关闭或系统 DNS 时仅影响内部解析。",
+                            "Example: example.com matches itself and subdomains; *.example.com or .cn matches subdomains only; a single label is treated as a suffix. More specific domains match first, ties keep input order; unmatched domains use the DNS policy above. Each rule can pick an address-family policy; non-Auto families may leave the upstream blank to use global DNS upstreams. Upstreams accept IP literals via IP, tcp://, tls:// or https://; https:// DoH also accepts domain hostnames (for example https://dns.google/dns-query). Restart TUN after changes; with DNS policy Off or System these rules only affect internal resolution.",
                         ),
                     );
                 });
-            for (index, rule) in domain_rules.iter().enumerate() {
+            for index in 0..domain_rules.len() {
+                let domain = domain_rules[index].domain.clone();
+                let server = domain_rules[index].server.clone();
+                let rule_family =
+                    normalize_dns_domain_address_family(&domain_rules[index].address_family)
+                        .unwrap_or_else(|_| "auto".into());
+                let mut family_value = rule_family;
                 ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    ui.text(rule.domain.clone())
+                    ui.text(domain.clone())
                         .mono()
                         .text_sm()
                         .w_fill()
                         .truncate()
-                        .tooltip(rule.domain.clone());
+                        .tooltip(domain.clone());
                     ui.text("→").text_sm().muted();
-                    ui.text(rule.server.clone())
-                        .mono()
-                        .text_sm()
-                        .w_fill()
-                        .truncate()
-                        .tooltip(rule.server.clone());
+                    if server.is_empty() {
+                        ui.text(tr(lang, "默认上游", "Default upstream"))
+                            .text_sm()
+                            .muted()
+                            .w_fill()
+                            .truncate()
+                            .tooltip(tr(
+                                lang,
+                                "上游留空：按全局 DNS 上游解析。",
+                                "Blank upstream: resolve through global DNS upstreams.",
+                            ));
+                    } else {
+                        ui.text(server.clone())
+                            .mono()
+                            .text_sm()
+                            .w_fill()
+                            .truncate()
+                            .tooltip(server.clone());
+                    }
+                    if ui
+                        .select(&mut family_value, &address_family_options)
+                        .aria_label(tr(lang, "地址族策略", "Address-family policy"))
+                        .tooltip(dns_address_family_help(lang))
+                        .w(132.0)
+                        .changed()
+                    {
+                        match parse_dns_domain_rule_upstream(&server, &family_value) {
+                            Ok(server) => {
+                                if let Some(rule) = domain_rules.get_mut(index) {
+                                    rule.address_family = family_value;
+                                    rule.server = server;
+                                }
+                                domain_rule_err = None;
+                            }
+                            Err(key) => {
+                                domain_rule_err =
+                                    Some(domain_rule_error_label(lang, key).to_string());
+                            }
+                        }
+                    }
                     if ui
                         .button(tr(lang, "删除", "Remove"))
                         .ghost()
@@ -1196,36 +1289,45 @@ impl UiApp {
                         .changed();
                     let server_changed = ui
                         .text_input(&mut domain_rule_server)
-                        .placeholder("1.1.1.1 / tls://1.1.1.1 / https://dns.google/dns-query")
+                        .placeholder(tr(
+                            lang,
+                            "1.1.1.1 / tls://1.1.1.1（非自动地址族可留空）",
+                            "1.1.1.1 / tls://1.1.1.1 (optional for non-Auto)",
+                        ))
                         .mono()
                         .clearable()
                         .aria_label(tr(lang, "DNS 服务器", "DNS server"))
                         .w_fill()
+                        .changed();
+                    let family_changed = ui
+                        .select(&mut domain_rule_family, &address_family_options)
+                        .aria_label(tr(lang, "地址族策略", "Address-family policy"))
+                        .tooltip(dns_address_family_help(lang))
+                        .w(132.0)
                         .changed();
                     let add_clicked = ui
                         .button(tr(lang, "添加", "Add"))
                         .icon(IconName::Plus)
                         .clicked();
                     if add_clicked {
-                        match (
-                            normalize_dns_domain_pattern(&domain_rule_domain),
-                            parse_dns_domain_rule_server(&domain_rule_server),
+                        match build_dns_domain_rule(
+                            &domain_rule_domain,
+                            &domain_rule_server,
+                            &domain_rule_family,
                         ) {
-                            (Err(key), _) | (_, Err(key)) => {
+                            Err(key) => {
                                 domain_rule_err =
                                     Some(domain_rule_error_label(lang, key).to_string());
                             }
-                            (Ok((_, _, canonical)), Ok(server)) => {
+                            Ok(rule) => {
                                 let mut next = domain_rules.clone();
-                                next.push(DnsDomainRule {
-                                    domain: canonical,
-                                    server,
-                                });
+                                next.push(rule);
                                 match normalize_dns_domain_rules(&next) {
                                     Ok(normalized) => {
                                         domain_rules = normalized;
                                         domain_rule_domain.clear();
                                         domain_rule_server.clear();
+                                        domain_rule_family = "auto".into();
                                         domain_rule_err = None;
                                     }
                                     Err(_) => {
@@ -1241,7 +1343,7 @@ impl UiApp {
                                 }
                             }
                         }
-                    } else if domain_changed || server_changed {
+                    } else if domain_changed || server_changed || family_changed {
                         domain_rule_err = None;
                     }
                 });
@@ -1745,6 +1847,7 @@ impl UiApp {
         self.dns_adapter_id_text = dns_adapter_id_text;
         self.dns_domain_rule_domain = domain_rule_domain;
         self.dns_domain_rule_server = domain_rule_server;
+        self.dns_domain_rule_address_family = domain_rule_family;
         self.dns_domain_rule_err = domain_rule_err;
         self.dns_host_domain = host_domain;
         self.dns_host_ip = host_ip;

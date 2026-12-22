@@ -14,22 +14,25 @@ const (
 
 // DNSRecord mirrors one engine resolver history entry.
 type DNSRecord struct {
-	ID         uint64    `json:"id"`
-	Timestamp  time.Time `json:"timestamp"`
-	Domain     string    `json:"domain"`
-	RecordType string    `json:"record_type"`
-	Address    string    `json:"address,omitempty"`
-	Addresses  []string  `json:"addresses,omitempty"`
-	Adapter    string    `json:"adapter,omitempty"`
-	Policy     string    `json:"policy,omitempty"`
-	Transport  string    `json:"transport,omitempty"`
-	Provider   string    `json:"provider,omitempty"`
-	Server     string    `json:"server,omitempty"`
-	DoHPath    string    `json:"doh_path,omitempty"`
-	Cached     bool      `json:"cached"`
-	DurationMS float64   `json:"duration_ms"`
-	Success    bool      `json:"success"`
-	Error      string    `json:"error,omitempty"`
+	ID            uint64    `json:"id"`
+	Timestamp     time.Time `json:"timestamp"`
+	Domain        string    `json:"domain"`
+	RecordType    string    `json:"record_type"`
+	Address       string    `json:"address,omitempty"`
+	Addresses     []string  `json:"addresses,omitempty"`
+	Adapter       string    `json:"adapter,omitempty"`
+	Policy        string    `json:"policy,omitempty"`
+	Transport     string    `json:"transport,omitempty"`
+	Provider      string    `json:"provider,omitempty"`
+	Server        string    `json:"server,omitempty"`
+	DoHPath       string    `json:"doh_path,omitempty"`
+	MatchedRule   string    `json:"matched_rule,omitempty"`
+	AddressFamily string    `json:"address_family,omitempty"`
+	Blocked       bool      `json:"blocked,omitempty"`
+	Cached        bool      `json:"cached"`
+	DurationMS    float64   `json:"duration_ms"`
+	Success       bool      `json:"success"`
+	Error         string    `json:"error,omitempty"`
 }
 
 // DNSRecordsSnapshot is the backend-facing view of the engine resolver history.

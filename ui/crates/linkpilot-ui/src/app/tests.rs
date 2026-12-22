@@ -496,6 +496,7 @@ fn dns_cache_clear_handles_completion_error_and_reset() {
     app.dns_cache_busy = true;
     app.dns_domain_rule_domain = "example.com".into();
     app.dns_domain_rule_server = "1.1.1.1".into();
+    app.dns_domain_rule_address_family = "ipv6".into();
     app.dns_domain_rule_err = Some("old".into());
     app.handle_done(
         OpTag::DnsClearCache,
@@ -521,6 +522,7 @@ fn dns_cache_clear_handles_completion_error_and_reset() {
     assert!(!app.dns_cache_busy);
     assert!(app.dns_domain_rule_domain.is_empty());
     assert!(app.dns_domain_rule_server.is_empty());
+    assert_eq!(app.dns_domain_rule_address_family, "auto");
     assert!(app.dns_domain_rule_err.is_none());
 }
 

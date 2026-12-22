@@ -222,14 +222,15 @@ func writeSingBoxConfigWithOptions(
 		// above must remain ahead of resolution to avoid routing loops. In
 		// redir-host mode destinations already carry real IPs, so resolving again
 		// would only add redundant/recursive lookups.
-		strategy := "prefer_ipv4"
-		if options.IPv6Available && options.IPv4Unavailable {
-			strategy = "prefer_ipv6"
-		}
-		resolveRule := map[string]any{"action": "resolve", "server": "dns-local", "strategy": strategy}
-		if !useEngineDNSListener && (len(options.DNSUpstreams) > 0 || len(domainRouting.Rules) > 0) {
+		omitResolveServer := !useEngineDNSListener && (len(options.DNSUpstreams) > 0 || len(domainRouting.Rules) > 0)
+		routeRules = append(routeRules, buildTUNDomainResolveRules(
+			domainRouting.Compiled, omitResolveServer, options.IPv6Available, options.IPv4Unavailable,
+		)...)
+		strategy := tunDomainResolveStrategy(DNSAddressFamilyAuto, options.IPv6Available, options.IPv4Unavailable)
+		resolveRule := map[string]any{"action": "resolve", "strategy": strategy}
+		if !omitResolveServer {
 			// Let the DNS router select the pool or a per-domain server.
-			delete(resolveRule, "server")
+			resolveRule["server"] = "dns-local"
 		}
 		routeRules = append(routeRules, resolveRule)
 	}
@@ -290,17 +291,29 @@ func writeSingBoxConfigWithOptions(
 		dnsConfig["servers"] = dnsServers
 	}
 	var dnsRules []any
+	// Strict family blocks must run before the FakeIP catch-all and before any
+	// per-domain/pool routing. A listener-backed Redir-Host config has no
+	// FakeIP catch-all and forwards every query to the engine resolver, so no
+	// sing-box block rules are needed there.
+	if dnsPolicy != "system" && (!useEngineDNSListener || usesFakeIP) {
+		dnsRules = append(dnsRules, buildTUNDomainBlockRules(domainRouting.Compiled, useEngineDNSListener)...)
+	}
 	if usesFakeIP {
-		dnsServers = append(dnsServers, map[string]any{
-			"type": "fakeip", "tag": "dns-fakeip",
-			"inet4_range": "198.18.0.0/15", "inet6_range": "fc00::/18",
-		})
+		fakeServer := map[string]any{
+			"type": "fakeip", "tag": "dns-fakeip", "inet4_range": "198.18.0.0/15",
+		}
+		fakeQueryTypes := []string{tunDNSQueryA}
+		if options.IPv6Available {
+			fakeServer["inet6_range"] = "fc00::/18"
+			fakeQueryTypes = append(fakeQueryTypes, tunDNSQueryAAAA)
+		}
+		dnsServers = append(dnsServers, fakeServer)
 		dnsConfig["servers"] = dnsServers
 		// Intercepted DNS queries use FakeIP, while route resolve gets real
 		// addresses from the DNS rules below because its metadata is not a DNS
 		// protocol query. This holds with or without an explicit DNS pool.
 		fakeRule := map[string]any{
-			"query_type": []string{"A", "AAAA"}, "protocol": []string{"dns"}, "server": "dns-fakeip",
+			"query_type": fakeQueryTypes, "protocol": []string{"dns"}, "server": "dns-fakeip",
 		}
 		dnsRules = append(dnsRules, fakeRule)
 		dnsConfig["reverse_mapping"] = true
