@@ -45,7 +45,7 @@ enum DnsAction {
     ClearDnsCache,
     OpenDnsCache,
     OpenDnsExport,
-    DnsTestResolve,
+    OpenDnsTest,
     RefreshRecords,
     ClearRecords,
 }
@@ -334,6 +334,89 @@ fn dns_record_row(ui: &mut Ui<'_>, lang: Lang, record: &DNSRecord) {
 }
 
 impl UiApp {
+    fn dns_test_dialog(&mut self, ui: &mut Ui<'_>) {
+        const KEY: &str = "dns-test";
+        if !self.dns_test_ui.open {
+            ui.close_dialog(KEY);
+            return;
+        }
+        let lang = self.lang;
+        let loading = self.dns_test_ui.loading;
+        let result = self.dns_test_ui.result.clone();
+        let error = self.dns_test_ui.error.clone();
+        let mut domain = self.dns_test_ui.domain.clone();
+        let mut run = false;
+        let mut close = false;
+        ui.open_dialog(KEY);
+        let _ = ui
+            .dialog(KEY)
+            .title(tr(lang, "测试 DNS 解析", "Test DNS resolution"))
+            .children(|ui| {
+                ui.text(tr(
+                    lang,
+                    "使用与代理流量相同的策略、上游、域名规则和出口网卡解析。",
+                    "Resolves with the same policy, upstreams, domain rules and egress adapter as proxy traffic.",
+                ))
+                .text_sm()
+                .muted()
+                .w_fill();
+                field_label(ui, tr(lang, "域名", "Domain"));
+                let submitted = ui
+                    .text_input(&mut domain)
+                    .placeholder("example.com")
+                    .mono()
+                    .clearable()
+                    .aria_label(tr(lang, "要测试解析的域名", "Domain to resolve"))
+                    .w_fill()
+                    .autofocus()
+                    .submitted();
+                if loading {
+                    ui.row().items_center().gap(8).children(|ui| {
+                        loading_spinner(ui, self.animations_enabled());
+                        ui.text(tr(lang, "正在解析…", "Resolving…"))
+                            .text_sm()
+                            .muted();
+                    });
+                } else if let Some(result) = result.as_ref() {
+                    dns_test_result_view(ui, lang, result);
+                }
+                if !error.is_empty() {
+                    alert_error(
+                        ui,
+                        lang,
+                        "测试 DNS 解析失败",
+                        "DNS resolution test failed",
+                        &error,
+                    );
+                }
+                ui.row().w_fill().justify_end().gap(8).pt(6).children(|ui| {
+                    if ui.button(tr(lang, "关闭", "Close")).outline().clicked() {
+                        close = true;
+                    }
+                    let clicked = ui
+                        .button(tr(lang, "测试解析", "Test resolution"))
+                        .primary()
+                        .icon(IconName::Search)
+                        .loading(loading)
+                        .disabled(loading)
+                        .clicked();
+                    if clicked || submitted {
+                        run = true;
+                    }
+                });
+            });
+        self.dns_test_ui.domain = domain;
+        if ui.dialog_dismissed(KEY) {
+            self.dns_test_ui.open = false;
+            return;
+        }
+        if close {
+            self.dns_test_ui.open = false;
+        } else if run {
+            self.start_dns_test_resolve();
+        }
+    }
+
     fn dns_cache_dialog(&mut self, ui: &mut Ui<'_>) {
         const KEY: &str = "dns-cache";
         if !self.dns_cache_ui.open {
@@ -756,6 +839,7 @@ impl UiApp {
     }
 
     pub(crate) fn page_dns(&mut self, ui: &mut Ui<'_>) {
+        self.dns_test_dialog(ui);
         self.dns_cache_dialog(ui);
         self.dns_export_dialog(ui);
         let lang = self.lang;
@@ -801,6 +885,14 @@ impl UiApp {
                 };
                 if discard_clicked {
                     ui.open_dialog("confirm-settings-discard");
+                }
+                if ui
+                    .button(tr(lang, "测试 DNS 解析", "Test DNS"))
+                    .ghost()
+                    .icon(IconName::Globe)
+                    .clicked()
+                {
+                    header_actions.push(DnsAction::OpenDnsTest);
                 }
                 if ui
                     .button(tr(lang, "查看缓存", "View cache"))
@@ -939,10 +1031,6 @@ impl UiApp {
             &self.adapters,
         );
         let (summary_headline, summary_tag) = dns_takeover_labels(lang, summary.state);
-        let mut test_domain = self.dns_test_ui.domain.clone();
-        let test_loading = self.dns_test_ui.loading;
-        let test_result = self.dns_test_ui.result.clone();
-        let test_error = self.dns_test_ui.error.clone();
 
         section_header(ui, tr(lang, "DNS 接管概览", "DNS takeover overview"));
         group_surface(ui, |ui| {
@@ -1057,62 +1145,6 @@ impl UiApp {
                     &adapter_text,
                 );
             });
-        });
-
-        section_header(ui, tr(lang, "测试 DNS 解析", "Test DNS resolution"));
-        group_surface(ui, |ui| {
-            ui.row()
-                .w_fill()
-                .items_end()
-                .gap(8)
-                .flex_wrap()
-                .children(|ui| {
-                    ui.column().w_fill().min_w(220.0).gap(4).children(|ui| {
-                        field_label(ui, tr(lang, "域名", "Domain"));
-                        ui.text_input(&mut test_domain)
-                            .placeholder("example.com")
-                            .mono()
-                            .clearable()
-                            .aria_label(tr(lang, "要测试解析的域名", "Domain to resolve"))
-                            .w_fill();
-                    });
-                    let clicked = if test_loading {
-                        ui.button(tr(lang, "测试解析", "Test resolution"))
-                            .primary()
-                            .icon(IconName::Search)
-                            .loading(true)
-                            .clicked()
-                    } else {
-                        ui.button(tr(lang, "测试解析", "Test resolution"))
-                            .primary()
-                            .icon(IconName::Search)
-                            .clicked()
-                    };
-                    if clicked {
-                        actions.push(DnsAction::DnsTestResolve);
-                    }
-                });
-            if let Some(result) = test_result.as_ref() {
-                dns_test_result_view(ui, lang, result);
-            }
-            if !test_error.is_empty() {
-                alert_error(
-                    ui,
-                    lang,
-                    "测试 DNS 解析失败",
-                    "DNS resolution test failed",
-                    &test_error,
-                );
-            }
-            if test_result.is_none() && test_error.is_empty() && !test_loading {
-                ui.text(tr(
-                    lang,
-                    "使用与代理流量相同的策略、上游、域名规则和出口网卡解析。",
-                    "Resolves with the same policy, upstreams, domain rules and egress adapter as proxy traffic.",
-                ))
-                .text_sm()
-                .muted();
-            }
         });
 
         group_surface(ui, |ui| {
@@ -2124,7 +2156,6 @@ impl UiApp {
         self.dns_history_query = history_query;
         self.dns_history_type = history_type;
         self.dns_history_outcome = history_outcome;
-        self.dns_test_ui.domain = test_domain;
 
         for action in actions {
             match action {
@@ -2147,7 +2178,7 @@ impl UiApp {
                 }
                 DnsAction::OpenDnsCache => self.open_dns_cache(),
                 DnsAction::OpenDnsExport => self.open_dns_export(),
-                DnsAction::DnsTestResolve => self.start_dns_test_resolve(),
+                DnsAction::OpenDnsTest => self.dns_test_ui.open = true,
                 DnsAction::RefreshRecords => self.load_dns_records(true),
                 DnsAction::ClearRecords => self.clear_dns_records(),
             }

@@ -1272,7 +1272,7 @@ fn dns_page_shows_takeover_summary_and_test_resolution() {
         "summary_cell(",
         "Test DNS resolution",
         "example.com",
-        "DnsAction::DnsTestResolve",
+        "DnsAction::OpenDnsTest",
         "start_dns_test_resolve",
         "dns_test_result_view(",
         "dns_effective_policy_label",
@@ -1280,15 +1280,63 @@ fn dns_page_shows_takeover_summary_and_test_resolution() {
     ] {
         assert!(dns.contains(marker), "DNS page is missing {marker}");
     }
+    let page_body = dns
+        .split("pub(crate) fn page_dns(")
+        .nth(1)
+        .expect("page_dns exists");
     assert!(
-        dns.find("DNS takeover overview").unwrap()
-            < dns.find("ui.grid_cols(2).w_fill().gap(10)").unwrap(),
-        "DNS takeover summary should render before the resolution settings grid"
+        page_body.contains("self.dns_test_dialog(ui);"),
+        "DNS page should render the test resolution dialog"
     );
     assert!(
-        dns.find("Test DNS resolution").unwrap()
-            < dns.find("ui.grid_cols(2).w_fill().gap(10)").unwrap(),
-        "DNS test lookup should render before the resolution settings grid"
+        !page_body.contains("section_header(ui, tr(lang, \"测试 DNS 解析\""),
+        "The inline test resolution section should be removed from the DNS page"
+    );
+    assert!(
+        !page_body.contains("field_label(ui, tr(lang, \"域名\", \"Domain\"))"),
+        "The DNS test domain input should live in the dialog, not inline"
+    );
+    let page_header = page_body
+        .split("let Some(snapshot) = self.settings.clone()")
+        .next()
+        .expect("DNS page header");
+    assert!(
+        page_header.contains("button_group(ui, |ui| {")
+            && page_header.contains(".button(tr(lang, \"测试 DNS 解析\", \"Test DNS\"))")
+            && page_header.contains("DnsAction::OpenDnsTest"),
+        "DNS test resolution should open from a compact header action"
+    );
+    let dialog = dns
+        .split("fn dns_test_dialog(")
+        .nth(1)
+        .expect("dns_test_dialog exists")
+        .split("fn dns_cache_dialog(")
+        .next()
+        .expect("DNS test dialog body");
+    for marker in [
+        "dns-test",
+        "Test DNS resolution",
+        "example.com",
+        "mono()",
+        "clearable()",
+        "autofocus()",
+        "submitted()",
+        "loading_spinner",
+        "dns_test_result_view(",
+        "alert_error(",
+        "Test resolution",
+        "loading(loading)",
+        "disabled(loading)",
+        "Close",
+        "start_dns_test_resolve",
+        "dns_test_ui.open = false",
+    ] {
+        assert!(dialog.contains(marker), "DNS test dialog missing {marker}");
+    }
+    assert!(
+        page_body.find("DNS takeover overview").unwrap()
+            < page_body.find("ui.grid_cols(2).w_fill().gap(10)").unwrap(),
+        "DNS takeover summary should render before the resolution settings grid"
     );
     let engine_page_enter = crate::test_sources::main_source();
     let dns_page = engine_page_enter

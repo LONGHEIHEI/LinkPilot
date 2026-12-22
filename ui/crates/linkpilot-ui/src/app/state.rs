@@ -531,6 +531,7 @@ impl Default for DnsRecordsUi {
 }
 
 pub(crate) struct DnsTestUi {
+    pub open: bool,
     pub domain: String,
     pub loading: bool,
     pub result: Option<DNSTestResolveResult>,
@@ -540,6 +541,7 @@ pub(crate) struct DnsTestUi {
 impl Default for DnsTestUi {
     fn default() -> Self {
         Self {
+            open: false,
             domain: "example.com".into(),
             loading: false,
             result: None,

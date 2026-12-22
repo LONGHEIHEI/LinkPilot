@@ -91,6 +91,14 @@ Settings no longer contains DNS controls.
     Manifest `dns_rewrites_hash` tracks enabled canonical rules and changes
     surface `restartReason="dns_rewrites_changed"` after
     `dns_domain_rules_changed`.
+- **Test DNS resolution dialog** — a compact `Test DNS` header action opens a
+  modal dialog with the domain input (default `example.com`, monospace,
+  clearable, autofocused, Enter submits), a loading-disabled `Test resolution`
+  button, the same result view (rule/family/block/source/latency/cache/history),
+  inline validation/engine errors and concise help. Closing via Close, Escape
+  or the scrim preserves the last input and result and does not cancel the
+  in-flight reply; reopening restores it. The page no longer renders the inline
+  test section.
 - **DNS cache inspection and clear** — compact row at the bottom of the DNS
   group with a `Clear DNS cache` button (busy/spinner while the RPC runs),
   `View cache` (opens a compact dialog listing bounded entries with expiry/TTL

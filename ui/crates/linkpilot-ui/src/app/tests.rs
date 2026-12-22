@@ -632,6 +632,8 @@ fn dns_records_reply_poll_and_clear_state() {
 fn dns_test_resolve_state_validation_and_reply() {
     let mut app = UiApp::new(None, None);
     assert_eq!(app.dns_test_ui.domain, "example.com");
+    assert!(!app.dns_test_ui.open);
+    app.dns_test_ui.open = true;
     app.dns_test_ui.domain.clear();
     app.start_dns_test_resolve();
     assert!(!app.dns_test_ui.loading);
@@ -681,6 +683,14 @@ fn dns_test_resolve_state_validation_and_reply() {
     assert_eq!(result.record_id, 4);
     assert!(app.dns_records_ui.discard_next_reply);
 
+    // Closing and reopening the dialog keeps the last input and result.
+    app.dns_test_ui.open = false;
+    assert_eq!(app.dns_test_ui.domain, "example.com");
+    assert!(app.dns_test_ui.result.is_some());
+    app.dns_test_ui.open = true;
+    assert_eq!(app.dns_test_ui.domain, "example.com");
+    assert!(app.dns_test_ui.result.is_some());
+
     app.dns_records_ui.discard_next_reply = false;
     app.dns_test_ui.loading = true;
     app.handle_done(
@@ -701,10 +711,23 @@ fn dns_test_resolve_state_validation_and_reply() {
         "dns.testResolve"
     );
 
+    // A loading test ignores duplicate submits without clearing its result.
+    app.dns_test_ui.loading = true;
+    app.dns_test_ui.domain = "duplicate.example".into();
+    app.dns_test_ui.result = Some(Default::default());
+    app.dns_test_ui.error = "previous".into();
+    app.start_dns_test_resolve();
+    assert!(app.dns_test_ui.loading);
+    assert!(app.dns_test_ui.result.is_some());
+    assert_eq!(app.dns_test_ui.error, "previous");
+    assert_eq!(app.dns_test_ui.domain, "duplicate.example");
+
+    app.dns_test_ui.open = true;
     app.dns_test_ui.domain = "other.example".into();
     app.dns_test_ui.result = Some(Default::default());
     app.dns_test_ui.error = "old".into();
     app.reset_backend_state();
+    assert!(!app.dns_test_ui.open);
     assert_eq!(app.dns_test_ui.domain, "example.com");
     assert!(app.dns_test_ui.result.is_none());
     assert!(app.dns_test_ui.error.is_empty());
