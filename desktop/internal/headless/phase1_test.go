@@ -139,7 +139,7 @@ func TestPhase1HandshakeSettingsAppearanceAndHost(t *testing.T) {
 		"settings.update", "engine.start", "engine.stop", "engine.restart", "adapter.refresh", "adapter.saveSelection",
 		"blockedDomains.add", "blockedDomains.replaceRuntime", "routing.save", "routing.validate",
 		"routing.listProcesses", "routing.import", "routing.export", "diagnostics.run", "diagnostics.cancel",
-		"dns.clearCache", "mtu.detect", "tun.preflight", "wfp.repair",
+		"dns.clearCache", "dns.clearRecords", "dns.records", "mtu.detect", "tun.preflight", "wfp.repair",
 		"appearance.update", "appearance.importWallpaper", "autostart.get", "autostart.set",
 		"updater.check", "updater.download", "updater.launchInstaller", "updater.progress",
 		"host.openDirectory", "host.openURL", "host.quit", "system.about", "mcp.status", "mcp.enable",
@@ -532,6 +532,21 @@ func TestPhase1DNSClearCache(t *testing.T) {
 	}
 	if _, err := os.Stat(storePath); !os.IsNotExist(err) {
 		t.Fatalf("sing-box store was not removed: %v", err)
+	}
+}
+
+func TestPhase1DNSRecordsHandlersRejectUnavailableCore(t *testing.T) {
+	srv, _ := newTestServices(t)
+	session := startSession(t, NewServer(srv, nil))
+	session.handshake()
+	for _, method := range []string{"dns.records", "dns.clearRecords"} {
+		msg := session.call(2, method, nil, 0)
+		if msg.Error == nil {
+			t.Fatalf("%s returned success without a Core: %s", method, msg.Result)
+		}
+		if msg.Error.Data["kind"] != "service_error" {
+			t.Fatalf("%s error = %+v", method, msg.Error)
+		}
 	}
 }
 

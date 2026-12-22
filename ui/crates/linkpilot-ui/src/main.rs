@@ -33,8 +33,9 @@ use cpui_desktop::{Acquired, SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu
 use dwm::{DwmApplyReport, DwmPlan};
 use linkpilot_ipc::{
     AdapterView, AppSettings, AppearanceDocument, AutostartStatus, BackendClient, BackendConfig,
-    BackendEvent, BlockedDomainSnapshot, EngineSnapshot, EventNotification, HandshakeResult,
-    IpcError, Outbound, RoutingRule, RoutingSnapshot, SettingsSnapshot, SystemAbout, WriteQueue,
+    BackendEvent, BlockedDomainSnapshot, DNSClearRecordsResult, DNSRecordsSnapshot, EngineSnapshot,
+    EventNotification, HandshakeResult, IpcError, Outbound, RoutingRule, RoutingSnapshot,
+    SettingsSnapshot, SystemAbout, WriteQueue,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -54,6 +55,7 @@ enum LoadKind {
     Tray,
     Adapters,
     Connections,
+    DnsRecords,
     Blocked,
     /// Routing snapshots load lazily through `OpTag::RoutingMeta`; kept so the
     /// deferred load kind stays aligned with the other pages.
@@ -141,6 +143,7 @@ impl LoadKind {
             LoadKind::Tray => "tray",
             LoadKind::Adapters => "adapters",
             LoadKind::Connections => "connections",
+            LoadKind::DnsRecords => "dns-records",
             LoadKind::Blocked => "blocked",
             LoadKind::Routing => "routing",
             LoadKind::RuleSets => "rulesets",
@@ -481,6 +484,38 @@ impl Default for ConnectionsUi {
     }
 }
 
+pub(crate) struct DnsRecordsUi {
+    pub snapshot: DNSRecordsSnapshot,
+    pub has_snapshot: bool,
+    pub load_error: String,
+    pub load_error_announced: bool,
+    pub loading: bool,
+    pub refreshing: bool,
+    pub clearing: bool,
+    pub clear_error: Option<String>,
+    pub request_active: bool,
+    pub poll_generation: u64,
+    pub discard_next_reply: bool,
+}
+
+impl Default for DnsRecordsUi {
+    fn default() -> Self {
+        Self {
+            snapshot: DNSRecordsSnapshot::default(),
+            has_snapshot: false,
+            load_error: String::new(),
+            load_error_announced: false,
+            loading: true,
+            refreshing: false,
+            clearing: false,
+            clear_error: None,
+            request_active: false,
+            poll_generation: 0,
+            discard_next_reply: false,
+        }
+    }
+}
+
 static NEXT_UI_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn new_ui_id() -> String {
@@ -620,6 +655,7 @@ enum OpTag {
     },
     WfpRepair,
     DnsClearCache,
+    DnsClearRecords,
     AppearanceUpdate {
         payload: String,
     },
@@ -703,6 +739,7 @@ impl OpTag {
             OpTag::TunPreflight { .. } => "tun.preflight",
             OpTag::WfpRepair => "wfp.repair",
             OpTag::DnsClearCache => "dns.clearCache",
+            OpTag::DnsClearRecords => "dns.clearRecords",
             OpTag::AppearanceUpdate { .. } => "appearance.update",
             OpTag::AppearanceImportWallpaper { .. } => "appearance.importWallpaper",
             OpTag::UpdaterCheck => "updater.check",
@@ -775,6 +812,7 @@ fn fetch(client: &BackendClient, kind: LoadKind) -> Result<Value, IpcError> {
         LoadKind::Tray => client.engine_tray_status(),
         LoadKind::Adapters => enc("adapter.list", client.adapter_list()),
         LoadKind::Connections => client.engine_connections(),
+        LoadKind::DnsRecords => enc("dns.records", client.dns_records()),
         LoadKind::Blocked => enc("blockedDomains.list", client.blocked_domains_list()),
         LoadKind::Routing => enc("routing.snapshot", client.routing_snapshot()),
         LoadKind::RuleSets => enc("ruleSets.list", client.rulesets_list()),
@@ -1023,6 +1061,7 @@ fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcError> {
         OpTag::TunPreflight { adapter_ids } => client.tun_preflight(adapter_ids),
         OpTag::WfpRepair => client.wfp_repair(),
         OpTag::DnsClearCache => client.dns_clear_cache(),
+        OpTag::DnsClearRecords => enc("dns.clearRecords", client.dns_clear_records()),
         OpTag::AppearanceUpdate { payload } => {
             enc("appearance.update", client.appearance_update(payload))
         }
@@ -1272,6 +1311,7 @@ pub(crate) struct UiApp {
     adapters: Vec<AdapterView>,
     adapters_err: Option<String>,
     connections_ui: ConnectionsUi,
+    dns_records_ui: DnsRecordsUi,
     blocked: Option<BlockedDomainSnapshot>,
     blocked_err: Option<String>,
     blocked_filter: String,
@@ -1471,6 +1511,7 @@ impl UiApp {
             adapters: Vec::new(),
             adapters_err: None,
             connections_ui: ConnectionsUi::default(),
+            dns_records_ui: DnsRecordsUi::default(),
             blocked: None,
             blocked_err: None,
             blocked_filter: String::new(),
@@ -1585,6 +1626,7 @@ impl UiApp {
         self.adapters.clear();
         self.adapters_err = None;
         self.connections_ui = ConnectionsUi::default();
+        self.dns_records_ui = DnsRecordsUi::default();
         self.blocked = None;
         self.blocked_err = None;
         self.routing_ui = RoutingUi::default();
@@ -1737,6 +1779,7 @@ impl UiApp {
             }
             Page::Dns => {
                 self.start_load(LoadKind::Settings);
+                self.dns_records_on_page_enter();
             }
             Page::Diagnostics => {
                 self.start_load(LoadKind::Diagnostics);
@@ -3440,6 +3483,60 @@ impl UiApp {
         self.connections_ui.context_menu_id = None;
     }
 
+    // ---- DNS resolution history -----------------------------------------
+
+    pub(crate) fn load_dns_records(&mut self, manual: bool) {
+        if !self.connected()
+            || self.dns_records_ui.request_active
+            || self.dns_records_ui.clearing
+            || self.inflight.contains(&LoadKind::DnsRecords)
+        {
+            return;
+        }
+        self.dns_records_ui.request_active = true;
+        if manual {
+            self.dns_records_ui.refreshing = true;
+        } else if !self.dns_records_ui.has_snapshot {
+            self.dns_records_ui.loading = true;
+        }
+        self.start_load(LoadKind::DnsRecords);
+    }
+
+    pub(crate) fn dns_records_schedule_poll(&mut self) {
+        let generation = {
+            let ui = &mut self.dns_records_ui;
+            ui.poll_generation += 1;
+            ui.poll_generation
+        };
+        if self.page != Page::Dns || !self.connected() {
+            return;
+        }
+        self.start_timer(
+            format!("dns-records-poll|{generation}"),
+            Duration::from_millis(1500),
+        );
+    }
+
+    pub(crate) fn dns_records_on_page_enter(&mut self) {
+        let ui = &mut self.dns_records_ui;
+        ui.poll_generation += 1;
+        ui.loading = !ui.has_snapshot;
+        self.load_dns_records(false);
+    }
+
+    fn dns_records_on_page_leave(&mut self) {
+        self.dns_records_ui.poll_generation += 1;
+    }
+
+    pub(crate) fn clear_dns_records(&mut self) {
+        if !self.connected() || self.dns_records_ui.clearing {
+            return;
+        }
+        self.dns_records_ui.clearing = true;
+        self.dns_records_ui.clear_error = None;
+        self.start_op(OpTag::DnsClearRecords);
+    }
+
     pub(crate) fn connections_sort_by(&mut self, key: ConnectionSortKey) {
         let default_ascending = match key {
             ConnectionSortKey::Process => true,
@@ -4221,6 +4318,22 @@ impl UiApp {
                     self.load_connections(false);
                 }
             }
+            Some("dns-records-poll") => {
+                let Some(generation) = parts.next().and_then(|value| value.parse::<u64>().ok())
+                else {
+                    return;
+                };
+                if generation != self.dns_records_ui.poll_generation {
+                    return;
+                }
+                if self.page == Page::Dns && self.connected() {
+                    if self.dns_records_ui.clearing {
+                        self.dns_records_schedule_poll();
+                    } else {
+                        self.load_dns_records(false);
+                    }
+                }
+            }
             Some("overview-poll") => {
                 let Some(generation) = parts.next().and_then(|value| value.parse::<u64>().ok())
                 else {
@@ -4349,6 +4462,54 @@ impl UiApp {
                     }
                 }
                 self.connections_schedule_poll();
+            }
+            LoadKind::DnsRecords => {
+                let discard = self.dns_records_ui.discard_next_reply;
+                self.dns_records_ui.discard_next_reply = false;
+                let mut announce_error = None;
+                {
+                    let ui = &mut self.dns_records_ui;
+                    ui.request_active = false;
+                    ui.loading = false;
+                    ui.refreshing = false;
+                    if !discard {
+                        match decode_reply::<DNSRecordsSnapshot>(result) {
+                            Ok(snapshot) => {
+                                ui.snapshot = snapshot;
+                                ui.has_snapshot = true;
+                                ui.load_error.clear();
+                                ui.load_error_announced = false;
+                            }
+                            Err(error) => {
+                                ui.load_error = error.clone();
+                                if !ui.load_error_announced {
+                                    ui.load_error_announced = true;
+                                    announce_error = Some(error);
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(error) = announce_error {
+                    let lang = self.lang;
+                    self.push_toast(
+                        format!(
+                            "{} · {}",
+                            tr(
+                                lang,
+                                "无法读取 DNS 解析记录",
+                                "Unable to load DNS resolution history"
+                            ),
+                            error,
+                        ),
+                        ToastKind::Error,
+                    );
+                }
+                if discard {
+                    self.load_dns_records(false);
+                } else {
+                    self.dns_records_schedule_poll();
+                }
             }
             LoadKind::Blocked => match decode_reply::<BlockedDomainSnapshot>(result) {
                 Ok(snapshot) => {
@@ -4880,6 +5041,38 @@ impl UiApp {
                     }
                 }
             }
+            OpTag::DnsClearRecords => {
+                self.dns_records_ui.clearing = false;
+                match decode_reply::<DNSClearRecordsResult>(result) {
+                    Ok(cleared) => {
+                        self.dns_records_ui.clear_error = None;
+                        self.dns_records_ui.snapshot.records.clear();
+                        if self.inflight.contains(&LoadKind::DnsRecords) {
+                            self.dns_records_ui.discard_next_reply = true;
+                        } else {
+                            self.load_dns_records(false);
+                        }
+                        if cleared.cleared_records > 0 {
+                            let message = match self.lang {
+                                Lang::Zh => {
+                                    format!("已清空 {} 条解析记录", cleared.cleared_records)
+                                }
+                                Lang::En => {
+                                    format!("Cleared {} DNS records", cleared.cleared_records)
+                                }
+                            };
+                            self.push_toast(message, ToastKind::Success);
+                        } else {
+                            self.info_toast("没有可清空的解析记录", "No DNS records to clear");
+                        }
+                    }
+                    Err(error) => {
+                        self.dns_records_ui.clear_error = Some(error.clone());
+                        self.dns_records_schedule_poll();
+                        self.toast_error(error);
+                    }
+                }
+            }
             OpTag::AppearanceUpdate { .. } => {
                 match decode_reply::<String>(result) {
                     Ok(payload) => match self.apply_appearance_payload(&payload) {
@@ -5339,6 +5532,7 @@ impl UiApp {
             match self.page {
                 Page::Overview => self.overview_on_page_leave(),
                 Page::Connections => self.connections_on_page_leave(),
+                Page::Dns => self.dns_records_on_page_leave(),
                 _ => {}
             }
             self.page = target;
@@ -5525,6 +5719,9 @@ impl App for UiApp {
         if self.connected() && self.last_loaded_page != Some(self.page) {
             if self.last_loaded_page == Some(Page::Connections) && self.page != Page::Connections {
                 self.connections_on_page_leave();
+            }
+            if self.last_loaded_page == Some(Page::Dns) && self.page != Page::Dns {
+                self.dns_records_on_page_leave();
             }
             if self.last_loaded_page == Some(Page::Overview) && self.page != Page::Overview {
                 self.overview_on_page_leave();
@@ -6210,6 +6407,108 @@ mod tests {
     }
 
     #[test]
+    fn dns_records_reply_poll_and_clear_state() {
+        let mut app = UiApp::new(None, None);
+        app.page = Page::Dns;
+        app.inflight.insert(LoadKind::DnsRecords);
+        app.dns_records_ui.request_active = true;
+        app.dns_records_ui.loading = true;
+        let record = linkpilot_ipc::DNSRecord {
+            id: 1,
+            timestamp: "2026-12-22T01:02:03Z".into(),
+            domain: "example.com".into(),
+            record_type: "A".into(),
+            address: "203.0.113.7".into(),
+            addresses: vec!["203.0.113.7".into()],
+            transport: "doh".into(),
+            provider: "AliDNS DoH".into(),
+            server: "dns.alidns.com@223.5.5.5:443".into(),
+            duration_ms: 12.5,
+            success: true,
+            ..Default::default()
+        };
+        let snapshot = DNSRecordsSnapshot {
+            phase: "running".into(),
+            mode: "proxy".into(),
+            sampled_at: "2026-12-22T01:02:03Z".into(),
+            records: vec![record],
+        };
+        app.handle_reply(
+            LoadKind::DnsRecords,
+            1,
+            Ok(serde_json::to_value(snapshot).unwrap()),
+        );
+        assert!(app.dns_records_ui.has_snapshot);
+        assert!(!app.dns_records_ui.loading);
+        assert!(!app.dns_records_ui.request_active);
+        assert_eq!(app.dns_records_ui.snapshot.records.len(), 1);
+        assert_eq!(app.dns_records_ui.snapshot.phase, "running");
+
+        app.inflight.insert(LoadKind::DnsRecords);
+        app.dns_records_ui.request_active = true;
+        app.handle_reply(
+            LoadKind::DnsRecords,
+            1,
+            Err(IpcError::Protocol("boom".into())),
+        );
+        assert!(app.dns_records_ui.has_snapshot);
+        assert!(app.dns_records_ui.load_error.contains("boom"));
+        assert_eq!(app.dns_records_ui.snapshot.records.len(), 1);
+
+        // A clear reply with a pre-clear poll still in flight discards the
+        // stale poll instead of repopulating cleared rows.
+        app.inflight.insert(LoadKind::DnsRecords);
+        app.dns_records_ui.request_active = true;
+        app.dns_records_ui.clearing = true;
+        app.handle_done(OpTag::DnsClearRecords, Ok(json!({"cleared_records": 1})));
+        assert!(!app.dns_records_ui.clearing);
+        assert!(app.dns_records_ui.snapshot.records.is_empty());
+        assert!(app.dns_records_ui.discard_next_reply);
+        app.handle_reply(
+            LoadKind::DnsRecords,
+            1,
+            Ok(json!({
+                "phase": "running",
+                "mode": "proxy",
+                "sampled_at": "2026-12-22T01:02:04Z",
+                "records": [{
+                    "id": 2,
+                    "timestamp": "2026-12-22T01:02:04Z",
+                    "domain": "stale.example",
+                    "record_type": "A",
+                    "address": "203.0.113.8",
+                    "provider": "AliDNS DoH",
+                    "transport": "doh",
+                    "success": true
+                }]
+            })),
+        );
+        assert!(!app.dns_records_ui.discard_next_reply);
+        assert!(app.dns_records_ui.snapshot.records.is_empty());
+
+        app.dns_records_ui.clearing = true;
+        app.handle_done(
+            OpTag::DnsClearRecords,
+            Err(IpcError::Protocol("clear failed".into())),
+        );
+        assert!(!app.dns_records_ui.clearing);
+        assert!(app
+            .dns_records_ui
+            .clear_error
+            .as_deref()
+            .is_some_and(|error| error.contains("clear failed")));
+        assert_eq!(OpTag::DnsClearRecords.label(), "dns.clearRecords");
+        assert_eq!(LoadKind::DnsRecords.label(), "dns-records");
+
+        app.reset_backend_state();
+        assert!(app.dns_records_ui.snapshot.records.is_empty());
+        assert!(!app.dns_records_ui.has_snapshot);
+        assert!(app.dns_records_ui.load_error.is_empty());
+        assert!(app.dns_records_ui.clear_error.is_none());
+        assert!(!app.dns_records_ui.clearing);
+    }
+
+    #[test]
     fn startup_loads_defer_page_specific_snapshots() {
         assert_eq!(STARTUP_LOADS.len(), 5);
         assert!(STARTUP_LOADS.contains(&LoadKind::Settings));
@@ -6220,6 +6519,7 @@ mod tests {
         for deferred in [
             LoadKind::Autostart,
             LoadKind::Connections,
+            LoadKind::DnsRecords,
             LoadKind::Blocked,
             LoadKind::Routing,
             LoadKind::RuleSets,

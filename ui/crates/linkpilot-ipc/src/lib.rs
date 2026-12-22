@@ -26,10 +26,11 @@ pub use error::{IpcError, RpcError};
 pub use queue::WriteQueue;
 pub use types::{
     AdapterView, AppSettings, AppearanceDocument, AutostartStatus, BackendEvent,
-    BlockedDomainEntry, BlockedDomainSnapshot, DnsDomainRule, EngineSnapshot, EventNotification,
-    HandshakeResult, MCPConnection, MCPPendingApproval, MCPPendingSnapshot, MCPStatus, Outbound,
-    PingResult, RoutingRule, RoutingSnapshot, SettingsSnapshot, SystemAbout, CLIENT_NAME,
-    EVENT_TOPICS, PHASE1_METHODS, PROTOCOL_VERSION,
+    BlockedDomainEntry, BlockedDomainSnapshot, DNSClearRecordsResult, DNSRecord,
+    DNSRecordsSnapshot, DnsDomainRule, EngineSnapshot, EventNotification, HandshakeResult,
+    MCPConnection, MCPPendingApproval, MCPPendingSnapshot, MCPStatus, Outbound, PingResult,
+    RoutingRule, RoutingSnapshot, SettingsSnapshot, SystemAbout, CLIENT_NAME, EVENT_TOPICS,
+    PHASE1_METHODS, PROTOCOL_VERSION,
 };
 pub use validate::{
     validate_directory_path, validate_path, validate_port, validate_required, validate_url,

@@ -807,10 +807,15 @@ func TestServerReportsDNSStatusAndStructuredResolutionFailure(t *testing.T) {
 
 func TestServerClearsDNSCacheOnlyWhileRunning(t *testing.T) {
 	input := strings.Join([]string{
+		`{"protocol":1,"id":"records-stopped","method":"dns.records"}`,
+		`{"protocol":1,"id":"clear-records-stopped","method":"dns.clearRecords"}`,
 		`{"protocol":1,"id":"clear-stopped","method":"dns.clearCache"}`,
 		`{"protocol":1,"id":"start-1","method":"engine.start","params":{"mode":"proxy","socks_port":0,"http_port":0,"dns":{"policy":"off","legacy_servers":["127.0.0.1"]},"adapters":[{"name":"loopback","source_ip":"127.0.0.1"}]}}`,
+		`{"protocol":1,"id":"records-running","method":"dns.records"}`,
+		`{"protocol":1,"id":"clear-records-running","method":"dns.clearRecords"}`,
 		`{"protocol":1,"id":"clear-running","method":"dns.clearCache"}`,
 		`{"protocol":1,"id":"stop-1","method":"engine.stop"}`,
+		`{"protocol":1,"id":"records-after-stop","method":"dns.records"}`,
 		`{"protocol":1,"id":"clear-after-stop","method":"dns.clearCache"}`,
 		`{"protocol":1,"id":"shutdown-1","method":"host.shutdown"}`,
 	}, "\n")
@@ -826,7 +831,7 @@ func TestServerClearsDNSCacheOnlyWhileRunning(t *testing.T) {
 			byID[id] = message
 		}
 	}
-	for _, id := range []string{"clear-stopped", "clear-after-stop"} {
+	for _, id := range []string{"clear-stopped", "clear-after-stop", "records-stopped", "clear-records-stopped", "records-after-stop"} {
 		message, ok := byID[id]
 		if !ok {
 			t.Fatalf("missing response %q in %s", id, output.String())
@@ -835,6 +840,20 @@ func TestServerClearsDNSCacheOnlyWhileRunning(t *testing.T) {
 		if !ok || errorObject["code"] != "invalid_state" {
 			t.Fatalf("%s response = %#v", id, message)
 		}
+	}
+	records, ok := byID["records-running"]
+	if !ok {
+		t.Fatalf("missing response records-running in %s", output.String())
+	}
+	if recordsResult := resultObject(t, records); recordsResult["records"] == nil {
+		t.Fatalf("records-running result = %#v", recordsResult)
+	}
+	clearRecords, ok := byID["clear-records-running"]
+	if !ok {
+		t.Fatalf("missing response clear-records-running in %s", output.String())
+	}
+	if clearResult := resultObject(t, clearRecords); clearResult["cleared_records"] != float64(0) {
+		t.Fatalf("clear-records-running result = %#v", clearResult)
 	}
 	running, ok := byID["clear-running"]
 	if !ok {

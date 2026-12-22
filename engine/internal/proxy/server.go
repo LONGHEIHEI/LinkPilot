@@ -364,6 +364,30 @@ func (s *Server) ClearDNSCache() (int, bool) {
 	return resolver.ClearCache(), true
 }
 
+// DNSRecords returns the captured resolver history while the proxy is
+// running. The history is owned by the current resolver generation.
+func (s *Server) DNSRecords() ([]dns.Record, bool) {
+	s.mu.RLock()
+	resolver := s.resolver
+	running := s.running
+	s.mu.RUnlock()
+	if resolver == nil || !running {
+		return nil, false
+	}
+	return resolver.Records(), true
+}
+
+func (s *Server) ClearDNSRecords() (int, bool) {
+	s.mu.RLock()
+	resolver := s.resolver
+	running := s.running
+	s.mu.RUnlock()
+	if resolver == nil || !running {
+		return 0, false
+	}
+	return resolver.ClearRecords(), true
+}
+
 func (s *Server) ResolveDNS(
 	ctx context.Context,
 	domain string,

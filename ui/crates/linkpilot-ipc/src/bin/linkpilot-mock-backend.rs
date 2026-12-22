@@ -340,6 +340,29 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
             "persistent_pending": false,
             "tun_running": false
         })),
+        "dns.records" => Ok(json!({
+            "phase": "running",
+            "mode": "rule",
+            "sampled_at": "2026-01-01T00:00:00Z",
+            "records": [{
+                "id": 1,
+                "timestamp": "2026-01-01T00:00:00Z",
+                "domain": "example.com",
+                "record_type": "A",
+                "address": "203.0.113.7",
+                "addresses": ["203.0.113.7"],
+                "adapter": "Ethernet",
+                "policy": "auto",
+                "transport": "doh",
+                "provider": "AliDNS DoH",
+                "server": "dns.alidns.com@223.5.5.5:443",
+                "doh_path": "/dns-query",
+                "cached": false,
+                "duration_ms": 12.5,
+                "success": true
+            }]
+        })),
+        "dns.clearRecords" => Ok(json!({"cleared_records": 1})),
         "appearance.load" => Ok(json!({"payload": "{}"})),
         "appearance.snapshot" => Ok(json!({"payload": "{\"preset\":\"glass\"}"})),
         "appearance.update" => {
@@ -538,7 +561,7 @@ fn handle(
                         "diagnostics.latest", "diagnostics.run", "diagnostics.cancel",
                         "diagnostics.logs", "diagnostics.exportLogs", "diagnostics.openLogDirectory",
                         "mtu.current", "mtu.detect", "mtu.cancel", "mtu.apply", "mtu.restore",
-                        "tun.preflight", "tun.latest", "dns.clearCache", "wfp.repair",
+                        "tun.preflight", "tun.latest", "dns.clearCache", "dns.clearRecords", "dns.records", "wfp.repair",
                         "appearance.load", "appearance.snapshot", "appearance.update",
                         "appearance.importWallpaper",
                         "updater.check", "updater.download", "updater.launchInstaller", "updater.progress",

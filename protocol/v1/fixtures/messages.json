@@ -1,6 +1,10 @@
 [
   {"name":"dns_clear_cache_request","kind":"request","method":"dns.clearCache","message":{"protocol":1,"id":"fixture-dns-clear-cache","method":"dns.clearCache"}},
   {"name":"dns_clear_cache_response","kind":"response","method":"dns.clearCache","message":{"protocol":1,"id":"fixture-dns-clear-cache","result":{"cleared_entries":2}}},
+  {"name":"dns_records_request","kind":"request","method":"dns.records","message":{"protocol":1,"id":"fixture-dns-records","method":"dns.records"}},
+  {"name":"dns_records_response","kind":"response","method":"dns.records","message":{"protocol":1,"id":"fixture-dns-records","result":{"records":[{"id":1,"timestamp":"2026-07-30T00:00:00Z","domain":"example.com","record_type":"A","address":"192.0.2.44","addresses":["192.0.2.44"],"adapter":"Ethernet","policy":"auto","transport":"doh","provider":"AliDNS DoH","server":"dns.alidns.com@223.5.5.5:443","doh_path":"/dns-query","cached":false,"duration_ms":12.5,"success":true}]}}},
+  {"name":"dns_clear_records_request","kind":"request","method":"dns.clearRecords","message":{"protocol":1,"id":"fixture-dns-clear-records","method":"dns.clearRecords"}},
+  {"name":"dns_clear_records_response","kind":"response","method":"dns.clearRecords","message":{"protocol":1,"id":"fixture-dns-clear-records","result":{"cleared_records":1}}},
   {"name":"dns_doh_relay_request","kind":"request","method":"dns.dohRelay","message":{"protocol":1,"id":"fixture-doh-relay","method":"dns.dohRelay","params":{"adapter":"Ethernet","endpoint":{"ip":"192.0.2.53","host":"dns.example.com","path":"/dns-query?profile=test","port":8443}}}},
   {"name":"dns_doh_relay_response","kind":"response","method":"dns.dohRelay","message":{"protocol":1,"id":"fixture-doh-relay","result":{"address":"127.0.0.1:19153"}}},
   {"name":"mtu_set_request","kind":"request","method":"mtu.set","message":{"protocol":1,"id":"fixture-mtu","method":"mtu.set","params":{"if_index":7,"guid":"12345678-1234-1234-1234-123456789abc","expected":1500,"value":1492}}},

@@ -1098,6 +1098,14 @@ impl BackendClient {
         self.phase1_ok("dns.clearCache", json!({}), Some(Duration::from_secs(10)))
     }
 
+    pub fn dns_records(&self) -> Result<DNSRecordsSnapshot, IpcError> {
+        self.phase1("dns.records", json!({}), Some(Duration::from_secs(20)))
+    }
+
+    pub fn dns_clear_records(&self) -> Result<DNSClearRecordsResult, IpcError> {
+        self.phase1("dns.clearRecords", json!({}), Some(Duration::from_secs(10)))
+    }
+
     // Appearance.
 
     pub fn appearance_snapshot(&self) -> Result<String, IpcError> {

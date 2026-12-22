@@ -27,6 +27,8 @@ var phase1Handlers = map[string]func(*Server, context.Context, json.RawMessage) 
 	"engine.restart":                 (*Server).handleEngineRestart,
 	"engine.connections":             (*Server).handleEngineConnections,
 	"dns.clearCache":                 (*Server).handleDNSClearCache,
+	"dns.records":                    (*Server).handleDNSRecords,
+	"dns.clearRecords":               (*Server).handleDNSClearRecords,
 	"engine.trayStatus":              (*Server).handleEngineTrayStatus,
 	"engine.saveScheduling":          (*Server).handleEngineSaveScheduling,
 	"engine.hotspot.adapters":        (*Server).handleEngineHotspotAdapters,
@@ -369,6 +371,36 @@ func (s *Server) handleDNSClearCache(ctx context.Context, params json.RawMessage
 		return nil, s.serviceError(ctx, err, "dns"), nil
 	}
 	return result, nil, nil
+}
+
+func (s *Server) handleDNSRecords(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var ignored struct{}
+	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	snapshot, err := awaitOp(ctx, s.services.Engine.DNSRecords)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, contextRPCError(ctx), nil
+		}
+		return nil, s.serviceError(ctx, err, "dns"), nil
+	}
+	return snapshot, nil, nil
+}
+
+func (s *Server) handleDNSClearRecords(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var ignored struct{}
+	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	cleared, err := awaitOp(ctx, s.services.Engine.ClearDNSRecords)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, contextRPCError(ctx), nil
+		}
+		return nil, s.serviceError(ctx, err, "dns"), nil
+	}
+	return map[string]any{"cleared_records": cleared}, nil, nil
 }
 
 func (s *Server) handleEngineTrayStatus(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {

@@ -11,7 +11,7 @@ use std::path::Path;
 
 use cpui::{IconName, Tone, Ui};
 use linkpilot_ipc::{
-    validate_directory_path, validate_path, validate_url, AppSettings, DnsDomainRule,
+    validate_directory_path, validate_path, validate_url, AppSettings, DNSRecord, DnsDomainRule,
     SettingsSnapshot,
 };
 use serde_json::{json, Value};
@@ -19,9 +19,9 @@ use serde_json::{json, Value};
 use crate::appearance::AppearanceVisual;
 use crate::design::{
     about_qr_text_width, action_row_end, appearance_material_columns, appearance_preview_card,
-    button_group, danger_button_theme, disabled_button_theme, excerpt, group_surface,
+    button_group, danger_button_theme, disabled_button_theme, empty_state, excerpt, group_surface,
     group_surface_with, info_tip, meta_pair, notice, notice_auto, notice_with_detail,
-    page_header_with, section_header, settings_switch_columns, status_text, ABOUT_QR_GAP,
+    page_header_with, section_header, settings_switch_columns, status_text, tag, ABOUT_QR_GAP,
     ABOUT_QR_SIZE, SUMMARY_MAX_CHARS,
 };
 use crate::dwm::WindowMaterial;
@@ -1620,6 +1620,97 @@ enum DnsAction {
     Reload,
     Discard,
     ClearDnsCache,
+    RefreshRecords,
+    ClearRecords,
+}
+
+fn dns_record_row(ui: &mut Ui<'_>, lang: Lang, record: &DNSRecord) {
+    let t = ui.theme();
+    let time = format_dns_record_time(&record.timestamp, lang);
+    let record_type = if record.record_type.trim().is_empty() {
+        "—".to_string()
+    } else {
+        record.record_type.trim().to_string()
+    };
+    let domain = if record.domain.trim().is_empty() {
+        tr(lang, "未知域名", "Unknown domain").to_string()
+    } else {
+        record.domain.trim().to_string()
+    };
+    let mut secondary_parts: Vec<String> = Vec::new();
+    if !record.policy.trim().is_empty() {
+        secondary_parts.push(record.policy.trim().to_string());
+    }
+    if !record.adapter.trim().is_empty() {
+        secondary_parts.push(record.adapter.trim().to_string());
+    }
+    let secondary = if secondary_parts.is_empty() {
+        "—".to_string()
+    } else {
+        secondary_parts.join(" · ")
+    };
+    let ips = dns_record_ips(record);
+    let source_primary = dns_record_source_primary(record);
+    let source_secondary = dns_record_source_secondary(record);
+    let latency = format_dns_latency(record.duration_ms);
+    let status = dns_record_status_label(lang, record);
+    let details = format_dns_record_details(lang, record);
+    let error = record.error.trim().to_string();
+    let ip_secondary = if !record.success && !error.is_empty() {
+        error.clone()
+    } else if record.cached {
+        tr(lang, "复用缓存", "Served from cache").to_string()
+    } else {
+        tr(lang, "实时解析", "Fresh lookup").to_string()
+    };
+    let (_, response) = ui
+        .row()
+        .w_fill()
+        .items_center()
+        .gap(10)
+        .px(8)
+        .py(7)
+        .rounded(8.0)
+        .hover(move |style| style.bg(t.muted.alpha(0.55)))
+        .children_with_response(|ui| {
+            ui.column().w(86.0).gap(1).children(|ui| {
+                ui.text(time).text_sm().font_medium().tabular_nums(true);
+                ui.text(record_type).text_sm().muted();
+            });
+            ui.column().w_fill().gap(1).children(|ui| {
+                ui.text(domain).font_semibold().truncate();
+                ui.text(secondary).text_sm().muted().truncate();
+            });
+            ui.column().w_fill().gap(1).children(|ui| {
+                if record.success {
+                    ui.text(ips).text_sm().font_medium().truncate();
+                } else {
+                    ui.text(ips).text_sm().muted().truncate();
+                }
+                if !record.success && !error.is_empty() {
+                    ui.text(ip_secondary.clone())
+                        .text_sm()
+                        .text_color(t.danger)
+                        .truncate();
+                } else {
+                    ui.text(ip_secondary.clone()).text_sm().muted().truncate();
+                }
+            });
+            ui.column().w(240.0).gap(1).children(|ui| {
+                ui.text(source_primary).font_medium().truncate();
+                ui.text(source_secondary).text_sm().muted().truncate();
+            });
+            ui.column().w(110.0).gap(1).children(|ui| {
+                ui.text(latency).font_medium().tabular_nums(true);
+                let color = if record.success {
+                    t.muted_foreground
+                } else {
+                    t.danger
+                };
+                ui.text(status).text_sm().text_color(color);
+            });
+        });
+    ui.tooltip(&response, details);
 }
 
 impl UiApp {
@@ -1739,6 +1830,13 @@ impl UiApp {
         let cache_busy = self.dns_cache_busy;
         let cache_result = self.dns_cache_result.clone();
         let cache_err = self.dns_cache_err.clone();
+        let records_snapshot = self.dns_records_ui.snapshot.clone();
+        let records_has_snapshot = self.dns_records_ui.has_snapshot;
+        let records_loading = self.dns_records_ui.loading;
+        let records_refreshing = self.dns_records_ui.refreshing;
+        let records_clearing = self.dns_records_ui.clearing;
+        let records_load_error = self.dns_records_ui.load_error.clone();
+        let records_clear_error = self.dns_records_ui.clear_error.clone();
         let policy_options = select_options(&DNS_POLICY_OPTIONS, lang);
         let mode_options = select_options(&DNS_MODE_OPTIONS, lang);
         let egress_options = select_options(&DNS_EGRESS_OPTIONS, lang);
@@ -2081,6 +2179,190 @@ impl UiApp {
             });
         });
 
+        section_header(
+            ui,
+            tr(lang, "解析记录", "DNS resolution history"),
+            Some(tr(
+                lang,
+                "最近实际解析的域名、IP 与 DNS 来源",
+                "Recent domains, resolved IPs and the DNS source that answered",
+            )),
+        );
+        group_surface(ui, |ui| {
+            let record_count = records_snapshot.records.len();
+            let count_label = match lang {
+                Lang::Zh => format!("{record_count} 条记录"),
+                Lang::En => format!(
+                    "{record_count} {}",
+                    if record_count == 1 {
+                        "record"
+                    } else {
+                        "records"
+                    }
+                ),
+            };
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(8)
+                .flex_wrap()
+                .children(|ui| {
+                    ui.text(tr(lang, "最近解析", "Recent lookups")).font_semibold();
+                    info_tip(
+                        ui,
+                        tr(lang, "解析记录说明", "Resolution history details"),
+                        tr(
+                            lang,
+                            "仅保留最近 300 条解析记录；缓存命中保留原始 DNS 来源。悬停任意记录可查看完整域名、服务器、路径、策略、网卡与错误详情。",
+                            "Keeps the latest 300 lookups; cache hits keep the original DNS source. Hover any row for the full domain, server, path, policy, adapter and error details.",
+                        ),
+                    );
+                    if records_has_snapshot {
+                        ui.text(count_label).text_sm().muted();
+                        if records_snapshot.phase != "running" {
+                            tag(
+                                ui,
+                                tr(lang, "引擎未运行", "Engine stopped"),
+                                Tone::Neutral,
+                            );
+                        }
+                    }
+                    ui.spacer();
+                    let refresh_clicked = if records_refreshing || records_clearing {
+                        ui.button(tr(lang, "刷新", "Refresh"))
+                            .ghost()
+                            .icon(IconName::Refresh)
+                            .loading(records_refreshing)
+                            .disabled(true)
+                            .clicked()
+                    } else {
+                        ui.button(tr(lang, "刷新", "Refresh"))
+                            .ghost()
+                            .icon(IconName::Refresh)
+                            .clicked()
+                    };
+                    if refresh_clicked {
+                        actions.push(DnsAction::RefreshRecords);
+                    }
+                    let clear_disabled = records_clearing || record_count == 0;
+                    let clear_clicked = if clear_disabled {
+                        ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                            ui.button(tr(lang, "清空记录", "Clear records"))
+                                .ghost()
+                                .icon(IconName::Trash)
+                                .loading(records_clearing)
+                                .disabled(true)
+                                .clicked()
+                        })
+                    } else {
+                        ui.button(tr(lang, "清空记录", "Clear records"))
+                            .ghost()
+                            .icon(IconName::Trash)
+                            .loading(records_clearing)
+                            .clicked()
+                    };
+                    if clear_clicked {
+                        actions.push(DnsAction::ClearRecords);
+                    }
+                });
+            if let Some(error) = records_clear_error.clone() {
+                alert_error(
+                    ui,
+                    lang,
+                    "清空解析记录失败",
+                    "Failed to clear DNS records",
+                    &error,
+                );
+            }
+            if !records_load_error.is_empty() {
+                if records_has_snapshot {
+                    notice(
+                        ui,
+                        Tone::Warning,
+                        Some(tr(
+                            lang,
+                            "无法刷新解析记录；下方保留最近一次成功结果。",
+                            "Unable to refresh resolution history; showing the last successful sample.",
+                        )),
+                        &records_load_error,
+                    );
+                } else {
+                    alert_error(
+                        ui,
+                        lang,
+                        "解析记录读取失败",
+                        "DNS resolution history failed to load",
+                        &records_load_error,
+                    );
+                }
+            }
+            if !records_has_snapshot && records_loading {
+                ui.row().w_fill().items_center().gap(8).p(8).children(|ui| {
+                    ui.spinner();
+                    ui.text(tr(lang, "正在读取解析记录…", "Loading resolution history…"))
+                        .text_sm()
+                        .muted();
+                });
+            } else if record_count == 0 {
+                if records_load_error.is_empty() {
+                    let stopped = records_has_snapshot && records_snapshot.phase != "running";
+                    let title = if stopped {
+                        tr(lang, "引擎未运行", "Engine is not running")
+                    } else {
+                        tr(lang, "暂无解析记录", "No resolution history yet")
+                    };
+                    let description = if stopped {
+                        tr(
+                            lang,
+                            "启动引擎并通过代理访问域名后，这里会显示每次解析实际使用的 DNS 协议与服务器。",
+                            "Start the engine and visit domains through the proxy; each lookup will show the DNS protocol and server actually used.",
+                        )
+                    } else {
+                        tr(
+                            lang,
+                            "通过代理访问域名后，这里会显示解析结果、DNS 来源与耗时。",
+                            "Visit domains through the proxy to see resolved IPs, DNS sources and latency here.",
+                        )
+                    };
+                    empty_state(ui, IconName::Globe, title, description);
+                }
+            } else {
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .gap(10)
+                    .px(8)
+                    .pt(4)
+                    .pb(2)
+                    .children(|ui| {
+                        ui.column().w(86.0).children(|ui| {
+                            ui.text(tr(lang, "时间", "Time")).text_sm().muted();
+                        });
+                        ui.column().w_fill().children(|ui| {
+                            ui.text(tr(lang, "域名", "Domain")).text_sm().muted();
+                        });
+                        ui.column().w_fill().children(|ui| {
+                            ui.text(tr(lang, "解析结果", "Resolved IPs"))
+                                .text_sm()
+                                .muted();
+                        });
+                        ui.column().w(240.0).children(|ui| {
+                            ui.text(tr(lang, "DNS 来源", "DNS source"))
+                                .text_sm()
+                                .muted();
+                        });
+                        ui.column().w(110.0).children(|ui| {
+                            ui.text(tr(lang, "耗时/状态", "Latency / status"))
+                                .text_sm()
+                                .muted();
+                        });
+                    });
+                for record in &records_snapshot.records {
+                    dns_record_row(ui, lang, record);
+                }
+            }
+        });
+
         draft.dns_mode = dns_mode;
         draft.dns_policy = dns_policy;
         draft.dns_egress_mode = dns_egress_mode;
@@ -2139,6 +2421,8 @@ impl UiApp {
                         self.start_op(OpTag::DnsClearCache);
                     }
                 }
+                DnsAction::RefreshRecords => self.load_dns_records(true),
+                DnsAction::ClearRecords => self.clear_dns_records(),
             }
         }
     }
@@ -4151,6 +4435,13 @@ mod tests {
             "DNS cache",
             "Clear DNS cache",
             "OpTag::DnsClearCache",
+            "DNS resolution history",
+            "Clear records",
+            "dns_record_row",
+            "DnsAction::ClearRecords",
+            "DnsAction::RefreshRecords",
+            "self.clear_dns_records()",
+            "self.load_dns_records(true)",
             "begin_settings_save",
             "start_load(LoadKind::Settings)",
             "sync_texts_from_draft",

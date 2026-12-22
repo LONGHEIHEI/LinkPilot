@@ -357,6 +357,47 @@ impl HandshakeResult {
     }
 }
 
+/// One captured DNS resolution record shown in the DNS page history.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+pub struct DNSRecord {
+    pub id: u64,
+    pub timestamp: String,
+    pub domain: String,
+    pub record_type: String,
+    pub address: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub addresses: Vec<String>,
+    pub adapter: String,
+    pub policy: String,
+    pub transport: String,
+    pub provider: String,
+    pub server: String,
+    pub doh_path: String,
+    pub cached: bool,
+    pub duration_ms: f64,
+    pub success: bool,
+    pub error: String,
+}
+
+/// `dns.records` snapshot of the engine resolver history.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DNSRecordsSnapshot {
+    pub phase: String,
+    pub mode: String,
+    pub sampled_at: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub records: Vec<DNSRecord>,
+}
+
+/// `dns.clearRecords` result.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DNSClearRecordsResult {
+    pub cleared_records: i32,
+}
+
 /// Phase 1 method names (additive to the Phase 0 read-only surface).
 /// Kept in sync with `phase1Handlers` in `desktop/internal/headless/handlers.go`.
 pub const PHASE1_METHODS: &[&str] = &[
@@ -409,6 +450,8 @@ pub const PHASE1_METHODS: &[&str] = &[
     "tun.preflight",
     "tun.latest",
     "dns.clearCache",
+    "dns.clearRecords",
+    "dns.records",
     "wfp.repair",
     "appearance.snapshot",
     "appearance.update",
