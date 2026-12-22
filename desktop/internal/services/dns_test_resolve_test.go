@@ -45,8 +45,11 @@ func TestDNSTestResolveFlowRunningForwardsParamsAndResult(t *testing.T) {
 				Success: true, Domain: "example.com", RecordType: "A",
 				Address: "192.0.2.44", Addresses: []string{"192.0.2.44"},
 				Policy: "auto", Adapter: "Ethernet", Transport: "doh",
-				Provider: "AliDNS DoH", Server: "223.5.5.5:443", Cached: true,
-				DurationMS: 1.5, Recorded: true, RecordID: 9,
+				Provider: "AliDNS DoH", Server: "223.5.5.5:443",
+				MatchedRule: "example.com", AddressFamily: "prefer_ipv6",
+				RewriteRule: "*.example.com", RewriteMode: "wildcard",
+				RewriteTargets: []string{"192.0.2.44"},
+				Cached:         true, DurationMS: 1.5, Recorded: true, RecordID: 9,
 			}
 			return nil
 		default:
@@ -61,7 +64,10 @@ func TestDNSTestResolveFlowRunningForwardsParamsAndResult(t *testing.T) {
 		t.Fatalf("result = %+v", result)
 	}
 	if result.Address != "192.0.2.44" || !result.Cached || !result.Recorded || result.RecordID != 9 ||
-		result.Policy != "auto" || result.Adapter != "Ethernet" || result.Transport != "doh" {
+		result.Policy != "auto" || result.Adapter != "Ethernet" || result.Transport != "doh" ||
+		result.MatchedRule != "example.com" || result.AddressFamily != "prefer_ipv6" ||
+		result.RewriteRule != "*.example.com" || result.RewriteMode != "wildcard" ||
+		len(result.RewriteTargets) != 1 || result.RewriteTargets[0] != "192.0.2.44" {
 		t.Fatalf("result = %+v", result)
 	}
 	if got.Domain != "example.com" || got.TimeoutMS != dnsTestResolveTimeout {

@@ -2,8 +2,8 @@
 
 use super::*;
 use linkpilot_ipc::{
-    AdapterView, AppSettings, BlockedDomainEntry, DNSRecord, DNSTestResolveResult, DnsDomainRule,
-    Outbound, RoutingRule, RoutingTestMatchResult, RoutingTestRuleSetIssue,
+    AdapterView, AppSettings, BlockedDomainEntry, DNSCacheEntry, DNSRecord, DNSTestResolveResult,
+    DnsDomainRule, Outbound, RoutingRule, RoutingTestMatchResult, RoutingTestRuleSetIssue,
 };
 
 #[test]
@@ -160,6 +160,7 @@ fn dns_record_formatting_helpers() {
         "Resolved: 203.0.113.7, 2001:db8::7",
         "DNS source: AliDNS DoH",
         "Protocol: DoH",
+        "Address family: Auto",
         "Path: /dns-query",
         "Latency: 13 ms",
         "Status: Cache hit",
@@ -187,6 +188,126 @@ fn dns_record_formatting_helpers() {
     let details = format_dns_record_details(Lang::En, &legacy);
     assert!(details.contains("Error: timeout"));
     assert!(details.contains("Status: Failed"));
+    assert!(details.contains("Address family: Auto"));
+
+    let blocked = DNSRecord {
+        domain: "blocked.example".into(),
+        record_type: "AAAA".into(),
+        matched_rule: "blocked.example".into(),
+        address_family: "ipv4".into(),
+        blocked: true,
+        success: true,
+        transport: "rule".into(),
+        provider: "Domain rule".into(),
+        ..Default::default()
+    };
+    assert_eq!(dns_record_status_label(Lang::En, &blocked), "Blocked");
+    let details = format_dns_record_details(Lang::En, &blocked);
+    for marker in [
+        "Matched rule: blocked.example",
+        "Address family: IPv4 only",
+        "Blocked: Yes",
+        "Protocol: Rule",
+    ] {
+        assert!(
+            details.contains(marker),
+            "blocked details missing {marker}: {details}"
+        );
+    }
+    assert_eq!(dns_address_family_label(Lang::En, "auto"), "Auto");
+    assert_eq!(dns_address_family_label(Lang::Zh, "ipv4"), "仅 IPv4");
+    assert_eq!(
+        dns_address_family_label(Lang::En, "prefer_ipv6"),
+        "Prefer IPv6"
+    );
+    assert_eq!(format_dns_transport("rule"), "Rule");
+    assert!(
+        dns_address_family_help(Lang::En).contains("external apps may still use the other family")
+    );
+}
+
+#[test]
+fn dns_rewrite_metadata_and_nodata_formatting() {
+    assert_eq!(dns_rewrite_mode_label(Lang::En, "exact"), "Exact");
+    assert_eq!(
+        dns_rewrite_mode_label(Lang::En, "wildcard"),
+        "Wildcard subdomains"
+    );
+    assert_eq!(dns_rewrite_mode_label(Lang::Zh, "wildcard"), "通配子域");
+    assert_eq!(
+        dns_rewrite_rule_summary(Lang::En, "*.example.com", "wildcard"),
+        "*.example.com · Wildcard subdomains"
+    );
+    assert_eq!(
+        dns_rewrite_rule_summary(Lang::En, "example.com", ""),
+        "example.com"
+    );
+    assert_eq!(dns_rewrite_rule_summary(Lang::En, "", "exact"), "—");
+    assert_eq!(
+        dns_rewrite_targets_summary(&["203.0.113.7".into(), "2001:db8::7".into()]),
+        "203.0.113.7, 2001:db8::7"
+    );
+    assert_eq!(dns_rewrite_targets_summary(&[]), "—");
+
+    let record = DNSRecord {
+        timestamp: "2026-12-22T01:02:03Z".into(),
+        domain: "api.example.com".into(),
+        record_type: "AAAA".into(),
+        transport: "hosts".into(),
+        provider: "Hosts".into(),
+        server: "hosts".into(),
+        success: true,
+        rewrite_rule: "*.example.com".into(),
+        rewrite_mode: "wildcard".into(),
+        rewrite_targets: vec!["203.0.113.7".into()],
+        ..Default::default()
+    };
+    assert!(dns_record_is_nodata(&record));
+    assert_eq!(
+        dns_record_status_label(Lang::En, &record),
+        "No data (NODATA)"
+    );
+    assert_eq!(dns_record_source_primary(&record), "Hosts");
+    assert_eq!(dns_record_source_secondary(&record), "Hosts · hosts");
+    let details = format_dns_record_details(Lang::En, &record);
+    for marker in [
+        "DNS source: Hosts",
+        "Protocol: Hosts",
+        "Rewrite rule: *.example.com · Wildcard subdomains",
+        "Rewrite targets: 203.0.113.7",
+        "Status: No data (NODATA)",
+    ] {
+        assert!(
+            details.contains(marker),
+            "rewrite details missing {marker}: {details}"
+        );
+    }
+
+    let result = DNSTestResolveResult {
+        success: true,
+        domain: "api.example.com".into(),
+        record_type: "AAAA".into(),
+        transport: "hosts".into(),
+        provider: "Hosts".into(),
+        server: "hosts".into(),
+        rewrite_rule: "api.example.com".into(),
+        rewrite_mode: "exact".into(),
+        rewrite_targets: vec!["203.0.113.7".into()],
+        ..Default::default()
+    };
+    assert!(dns_test_is_nodata(&result));
+    let answered = DNSTestResolveResult {
+        address: "192.0.2.10".into(),
+        addresses: vec!["192.0.2.10".into()],
+        ..result.clone()
+    };
+    assert!(!dns_test_is_nodata(&answered));
+    assert_eq!(dns_test_resolved_ips(&answered), "192.0.2.10");
+    let failed = DNSTestResolveResult {
+        success: false,
+        ..result
+    };
+    assert!(!dns_test_is_nodata(&failed));
 }
 
 #[test]
@@ -225,6 +346,7 @@ fn dns_takeover_summary_and_test_result_helpers() {
         dns_domain_rules: vec![DnsDomainRule {
             domain: "example.com".into(),
             server: "1.1.1.1".into(),
+            address_family: "auto".into(),
         }],
         ..Default::default()
     };
@@ -283,8 +405,15 @@ fn dns_takeover_summary_and_test_result_helpers() {
         transport: "doh".into(),
         server: "dns.alidns.com@223.5.5.5:443".into(),
         doh_path: "/dns-query".into(),
+        matched_rule: "example.com".into(),
+        address_family: "prefer_ipv4".into(),
         ..Default::default()
     };
+    assert_eq!(result.matched_rule, "example.com");
+    assert_eq!(
+        dns_address_family_label(Lang::Zh, &result.address_family),
+        "优先 IPv4"
+    );
     assert_eq!(dns_test_resolved_ips(&result), "203.0.113.7");
     assert_eq!(
         dns_test_source_secondary(&result),
@@ -460,6 +589,208 @@ fn backend_missing_hint_names_env_and_searched_paths() {
     let en = backend_not_found_hint(Lang::En, &[]);
     assert!(en.contains("LINKPILOT_BACKEND"));
     assert!(en.contains("no search paths"));
+}
+
+#[test]
+fn dns_history_filters_cover_domain_type_and_outcome() {
+    let records = vec![
+        DNSRecord {
+            id: 1,
+            domain: "example.com".into(),
+            record_type: "A".into(),
+            success: true,
+            ..Default::default()
+        },
+        DNSRecord {
+            id: 2,
+            domain: "example.com".into(),
+            record_type: "AAAA".into(),
+            success: true,
+            cached: true,
+            ..Default::default()
+        },
+        DNSRecord {
+            id: 3,
+            domain: "api.test".into(),
+            record_type: "a".into(),
+            success: false,
+            error: "timeout".into(),
+            ..Default::default()
+        },
+        DNSRecord {
+            id: 4,
+            domain: "Mail.Example.com".into(),
+            record_type: "TXT".into(),
+            success: true,
+            ..Default::default()
+        },
+    ];
+    let ids = |items: Vec<DNSRecord>| items.into_iter().map(|r| r.id).collect::<Vec<_>>();
+    assert_eq!(
+        ids(filter_dns_records(
+            &records,
+            "",
+            DnsRecordTypeFilter::All,
+            DnsOutcomeFilter::All
+        )),
+        vec![1, 2, 3, 4]
+    );
+    assert_eq!(
+        ids(filter_dns_records(
+            &records,
+            " EXAMPLE ",
+            DnsRecordTypeFilter::All,
+            DnsOutcomeFilter::All
+        )),
+        vec![1, 2, 4]
+    );
+    assert_eq!(
+        ids(filter_dns_records(
+            &records,
+            "",
+            DnsRecordTypeFilter::A,
+            DnsOutcomeFilter::All
+        )),
+        vec![1, 3]
+    );
+    assert_eq!(
+        ids(filter_dns_records(
+            &records,
+            "",
+            DnsRecordTypeFilter::Aaaa,
+            DnsOutcomeFilter::All
+        )),
+        vec![2]
+    );
+    assert_eq!(
+        ids(filter_dns_records(
+            &records,
+            "",
+            DnsRecordTypeFilter::Other,
+            DnsOutcomeFilter::All
+        )),
+        vec![4]
+    );
+    assert_eq!(
+        ids(filter_dns_records(
+            &records,
+            "",
+            DnsRecordTypeFilter::All,
+            DnsOutcomeFilter::Success
+        )),
+        vec![1, 2, 4]
+    );
+    assert_eq!(
+        ids(filter_dns_records(
+            &records,
+            "",
+            DnsRecordTypeFilter::All,
+            DnsOutcomeFilter::Cached
+        )),
+        vec![2]
+    );
+    assert_eq!(
+        ids(filter_dns_records(
+            &records,
+            "api",
+            DnsRecordTypeFilter::A,
+            DnsOutcomeFilter::Failed
+        )),
+        vec![3]
+    );
+    assert!(filter_dns_records(
+        &records,
+        "missing",
+        DnsRecordTypeFilter::All,
+        DnsOutcomeFilter::All
+    )
+    .is_empty());
+    assert!(!dns_record_type_filter_label(Lang::Zh, DnsRecordTypeFilter::Other).is_empty());
+    assert!(!dns_outcome_filter_label(Lang::En, DnsOutcomeFilter::Cached).is_empty());
+}
+
+#[test]
+fn dns_cache_entry_formatting_helpers() {
+    let entry = DNSCacheEntry {
+        id: "entry".into(),
+        domain: "example.com".into(),
+        record_type: "A".into(),
+        address: "203.0.113.7".into(),
+        addresses: vec!["203.0.113.7".into(), "2001:db8::7".into()],
+        policy: "auto".into(),
+        transport: "doh".into(),
+        provider: "".into(),
+        server: "dns.alidns.com@223.5.5.5:443".into(),
+        expires_at: "2026-12-22T01:02:03Z".into(),
+        ttl_seconds: 45,
+        ..Default::default()
+    };
+    assert_eq!(dns_cache_entry_ips(&entry), "203.0.113.7, 2001:db8::7");
+    assert_eq!(
+        dns_cache_entry_source_primary(&entry),
+        "dns.alidns.com@223.5.5.5:443"
+    );
+    assert_eq!(
+        dns_cache_entry_source_secondary(&entry),
+        "DoH · dns.alidns.com@223.5.5.5:443"
+    );
+    assert_eq!(format_dns_cache_ttl(45, Lang::En), "45s");
+    assert_eq!(format_dns_cache_ttl(45, Lang::Zh), "45 秒");
+    assert_eq!(format_dns_cache_ttl(0, Lang::En), "—");
+    assert_ne!(format_dns_cache_expiry(&entry.expires_at, Lang::En), "—");
+    assert_eq!(format_dns_cache_expiry("", Lang::En), "—");
+
+    let mut fallback = entry.clone();
+    fallback.provider = "AliDNS DoH".into();
+    fallback.addresses.clear();
+    assert_eq!(dns_cache_entry_ips(&fallback), "203.0.113.7");
+    assert_eq!(dns_cache_entry_source_primary(&fallback), "AliDNS DoH");
+    fallback.transport.clear();
+    fallback.server.clear();
+    assert_eq!(dns_cache_entry_source_primary(&fallback), "AliDNS DoH");
+    assert_eq!(dns_cache_entry_source_secondary(&fallback), "—");
+}
+
+#[test]
+fn dns_export_paths_are_timestamped_and_keep_format_extension() {
+    assert_eq!(
+        dns_export_filename("json", 1_700_000_000),
+        "dns-records-20231114-221320.json"
+    );
+    assert_eq!(
+        dns_export_filename("CSV", 1_700_000_000),
+        "dns-records-20231114-221320.csv"
+    );
+    assert_eq!(
+        dns_export_filename("json", 0),
+        "dns-records-00000000-000000.json"
+    );
+    assert_eq!(
+        dns_export_default_path("C:\\cfg", "json", 1_700_000_000),
+        "C:\\cfg\\exports\\dns-records-20231114-221320.json"
+    );
+    assert_eq!(
+        dns_export_default_path("/home/u/.linkpilot", "csv", 1_700_000_000),
+        "/home/u/.linkpilot/exports/dns-records-20231114-221320.csv"
+    );
+    assert_eq!(
+        dns_export_default_path("", "csv", 1_700_000_000),
+        "dns-records-20231114-221320.csv"
+    );
+    assert_eq!(
+        dns_export_config_dir("C:\\Users\\x\\.linkpilot\\settings.json"),
+        "C:\\Users\\x\\.linkpilot"
+    );
+    assert_eq!(dns_export_config_dir(""), "");
+    assert_eq!(
+        dns_export_path_with_format("C:\\out\\records.json", "csv"),
+        "C:\\out\\records.csv"
+    );
+    assert_eq!(
+        dns_export_path_with_format("C:\\out\\records", "json"),
+        "C:\\out\\records.json"
+    );
+    assert_eq!(dns_export_path_with_format("", "csv"), "");
 }
 
 #[test]

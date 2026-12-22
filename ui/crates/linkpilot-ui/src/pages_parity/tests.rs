@@ -3,7 +3,11 @@
 use super::connections::*;
 use super::connections_stats::*;
 use crate::util::{format_duration_ms, Lang};
-use linkpilot_ipc::{TrafficClosedConnection, TrafficRankItem};
+use crate::{TrafficRuleScope, TrafficRuleSort};
+use linkpilot_ipc::{
+    Outbound, TrafficClosedConnection, TrafficRankItem, TrafficRuleAttribution, TrafficRuleMetrics,
+    TrafficRuleStat,
+};
 
 #[test]
 fn routing_tabs_and_match_order_share_one_wrapping_row() {
@@ -473,4 +477,269 @@ fn parity_pages_keep_main_titles_without_explanatory_copy() {
     assert!(production.contains("每行一个进程名；空格与标点完整保留，也可用 Tab 分隔。"));
     assert!(production.contains("尚无本地规则"));
     assert!(production.contains("No local rules yet"));
+}
+
+#[test]
+fn traffic_rule_stats_labels_scope_status_and_sorting() {
+    let outbounds = vec![Outbound {
+        id: "proxy".into(),
+        label: "Proxy".into(),
+    }];
+    let manual = TrafficRuleStat {
+        key: "manual:domain:example.com".into(),
+        kind: "manual_rule".into(),
+        rule_index: 1,
+        match_type: "domain".into(),
+        value: "example.com".into(),
+        description: "#1 domain example.com -> proxy".into(),
+        outbound: "proxy".into(),
+        status: "enabled".into(),
+        session: TrafficRuleMetrics {
+            hits: 3,
+            upload_bytes: 10,
+            download_bytes: 20,
+            total_bytes: 30,
+        },
+        today: TrafficRuleMetrics {
+            hits: 1,
+            upload_bytes: 1,
+            download_bytes: 2,
+            total_bytes: 3,
+        },
+        ..Default::default()
+    };
+    assert_eq!(
+        traffic_rule_stat_primary(Lang::En, &manual),
+        "Manual rule #1"
+    );
+    assert_eq!(traffic_rule_stat_primary(Lang::Zh, &manual), "手动规则 #1");
+    assert_eq!(
+        traffic_rule_stat_detail(Lang::En, &manual, &outbounds),
+        "Domain example.com · Proxy"
+    );
+    assert_eq!(
+        traffic_rule_stat_status_label(Lang::En, &manual, TrafficRuleScope::Session),
+        ""
+    );
+    assert_eq!(
+        traffic_rule_metric_total(traffic_rule_metrics(&manual, TrafficRuleScope::Session)),
+        30
+    );
+    assert_eq!(
+        traffic_rule_metric_total(traffic_rule_metrics(&manual, TrafficRuleScope::Today)),
+        3
+    );
+
+    let set = TrafficRuleStat {
+        key: "rule_set:ads".into(),
+        kind: "rule_set".into(),
+        rule_set_id: "ads".into(),
+        rule_set_name: "Ads".into(),
+        outbound: "reject".into(),
+        status: "enabled".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        traffic_rule_stat_primary(Lang::En, &set),
+        "Rule set \"Ads\""
+    );
+    assert_eq!(traffic_rule_stat_primary(Lang::Zh, &set), "规则集「Ads」");
+    assert_eq!(
+        traffic_rule_stat_detail(Lang::En, &set, &outbounds),
+        "Reject connection"
+    );
+    assert_eq!(
+        traffic_rule_stat_status_label(Lang::En, &set, TrafficRuleScope::Session),
+        "No hits"
+    );
+    assert_eq!(
+        traffic_rule_stat_status_label(Lang::Zh, &set, TrafficRuleScope::Today),
+        "未命中"
+    );
+    assert_eq!(traffic_rule_stat_status_tone(&set), cpui::Tone::Neutral);
+
+    let disabled = TrafficRuleStat {
+        status: "disabled".into(),
+        disabled: true,
+        ..set.clone()
+    };
+    assert_eq!(
+        traffic_rule_stat_status_label(Lang::En, &disabled, TrafficRuleScope::Session),
+        "Disabled"
+    );
+    let unavailable = TrafficRuleStat {
+        status: "unavailable".into(),
+        status_reason: "not_downloaded".into(),
+        ..set.clone()
+    };
+    assert_eq!(
+        traffic_rule_stat_status_label(Lang::En, &unavailable, TrafficRuleScope::Session),
+        "Unavailable · Not downloaded"
+    );
+    assert_eq!(
+        traffic_rule_stat_status_label(Lang::Zh, &unavailable, TrafficRuleScope::Session),
+        "不可用 · 尚未下载"
+    );
+    assert_eq!(
+        traffic_rule_stat_status_tone(&unavailable),
+        cpui::Tone::Warning
+    );
+
+    let default = TrafficRuleStat {
+        key: "default".into(),
+        kind: "default".into(),
+        outbound: "aggregation".into(),
+        status: "enabled".into(),
+        session: TrafficRuleMetrics {
+            hits: 2,
+            upload_bytes: 100,
+            download_bytes: 5,
+            total_bytes: 105,
+        },
+        today: TrafficRuleMetrics {
+            hits: 5,
+            upload_bytes: 10,
+            download_bytes: 10,
+            total_bytes: 20,
+        },
+        ..Default::default()
+    };
+    assert_eq!(
+        traffic_rule_stat_primary(Lang::En, &default),
+        "Default rule"
+    );
+    assert_eq!(
+        traffic_rule_stat_detail(Lang::En, &default, &outbounds),
+        "Multi-NIC Aggregation"
+    );
+
+    let stats = vec![manual, set, default];
+    assert_eq!(
+        traffic_rule_stat_order(&stats, TrafficRuleScope::Session, TrafficRuleSort::Hits),
+        vec![0, 2, 1]
+    );
+    assert_eq!(
+        traffic_rule_stat_order(&stats, TrafficRuleScope::Session, TrafficRuleSort::Traffic),
+        vec![2, 0, 1]
+    );
+    assert_eq!(
+        traffic_rule_stat_order(&stats, TrafficRuleScope::Today, TrafficRuleSort::Hits),
+        vec![2, 0, 1]
+    );
+    assert_eq!(
+        traffic_rule_stat_order(&stats, TrafficRuleScope::Today, TrafficRuleSort::Traffic),
+        vec![2, 0, 1]
+    );
+}
+
+#[test]
+fn traffic_attribution_labels_and_fallbacks_cover_structured_connections() {
+    let outbounds = vec![Outbound {
+        id: "proxy".into(),
+        label: "Proxy".into(),
+    }];
+    let manual = TrafficRuleAttribution {
+        matched_by: "rule".into(),
+        rule_key: "manual:domain:example.com".into(),
+        rule_index: 2,
+        match_type: "domain".into(),
+        value: "example.com".into(),
+        description: "#2 domain example.com -> proxy".into(),
+        outbound: "proxy".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        traffic_attribution_label(Lang::En, &manual),
+        "Manual rule #2"
+    );
+    assert_eq!(traffic_attribution_label(Lang::Zh, &manual), "手动规则 #2");
+    assert_eq!(
+        traffic_attribution_detail(Lang::En, &manual, &outbounds),
+        "Domain example.com · Proxy"
+    );
+    let manual_tooltip = traffic_attribution_tooltip(Lang::En, &manual);
+    assert!(manual_tooltip.contains("Manual rule #2"));
+    assert!(manual_tooltip.contains("Domain example.com"));
+
+    let set = TrafficRuleAttribution {
+        matched_by: "rule_set".into(),
+        rule_set_id: "ads".into(),
+        rule_set_name: "Ads".into(),
+        rule_set_entry_kind: "domain_suffix".into(),
+        rule_set_entry_value: "ads.example".into(),
+        outbound: "reject".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        traffic_attribution_label(Lang::En, &set),
+        "Rule set \"Ads\""
+    );
+    assert_eq!(
+        traffic_attribution_detail(Lang::En, &set, &outbounds),
+        "domain suffix ads.example · Reject connection"
+    );
+    assert!(traffic_attribution_tooltip(Lang::Zh, &set).contains("域名后缀 ads.example"));
+
+    let default = TrafficRuleAttribution {
+        matched_by: "default".into(),
+        outbound: "direct".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        traffic_attribution_label(Lang::En, &default),
+        "Default rule"
+    );
+    assert_eq!(
+        traffic_attribution_detail(Lang::En, &default, &outbounds),
+        "Direct"
+    );
+
+    let legacy = TrafficClosedConnection {
+        matched_by: "rule".into(),
+        matched_rule: "DOMAIN legacy.example".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        traffic_closed_rule_label(Lang::En, &legacy),
+        "Rule DOMAIN legacy.example"
+    );
+    let structured = TrafficClosedConnection {
+        matched_by: "rule".into(),
+        matched_rule: "DOMAIN legacy.example".into(),
+        rule_attribution: Some(set),
+        ..Default::default()
+    };
+    assert_eq!(
+        traffic_closed_rule_label(Lang::En, &structured),
+        "Rule set \"Ads\""
+    );
+    let empty_attr = TrafficClosedConnection {
+        matched_by: "default".into(),
+        rule_attribution: Some(TrafficRuleAttribution::default()),
+        ..Default::default()
+    };
+    assert_eq!(
+        traffic_closed_rule_label(Lang::En, &empty_attr),
+        "Default rule"
+    );
+}
+
+#[test]
+fn connections_stats_include_rule_hit_table_and_controls() {
+    let src = crate::test_sources::pages_parity_source();
+    for marker in [
+        "snapshot.rule_stats",
+        "规则命中",
+        "Rule hits",
+        "TrafficRuleScope::Session",
+        "TrafficRuleScope::Today",
+        "TrafficRuleSort::Hits",
+        "TrafficRuleSort::Traffic",
+        "traffic_rule_stat_order",
+        "traffic_rule_stat_status_label",
+        "traffic_closed_rule_label",
+        "traffic_attribution_label(lang, attr)",
+    ] {
+        assert!(src.contains(marker), "parity pages missing {marker}");
+    }
 }

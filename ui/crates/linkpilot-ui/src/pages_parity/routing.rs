@@ -414,7 +414,7 @@ impl UiApp {
                 .gap(8)
                 .p(12)
                 .children(|ui| {
-                    ui.spinner();
+                    loading_spinner(ui, self.animations_enabled());
                     ui.text(tr(
                         lang,
                         "正在读取真实规则配置",
@@ -567,7 +567,7 @@ impl UiApp {
                         row.cell(|ui| {
                             if draft.validating {
                                 ui.row().items_center().gap(6).children(|ui| {
-                                    ui.spinner();
+                                    loading_spinner(ui, self.animations_enabled());
                                     ui.text(tr(lang, "校验中", "Validating")).text_sm().muted();
                                 });
                             } else if let Some(error) = &draft.error {

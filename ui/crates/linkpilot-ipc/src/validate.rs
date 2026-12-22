@@ -147,6 +147,42 @@ pub fn validate_required(field: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Maximum DNS history records accepted by `dns.exportRecords`.
+pub const MAX_DNS_EXPORT_RECORDS: usize = 300;
+/// Maximum accepted DNS cache entry id length.
+pub const MAX_DNS_CACHE_ENTRY_ID_LEN: usize = 128;
+
+/// Validates a DNS cache entry id for `dns.deleteCacheEntry`.
+pub fn validate_dns_cache_entry_id(id: &str) -> Result<(), String> {
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return Err("cache entry id is required".into());
+    }
+    if trimmed.len() > MAX_DNS_CACHE_ENTRY_ID_LEN {
+        return Err(format!(
+            "cache entry id is longer than {MAX_DNS_CACHE_ENTRY_ID_LEN} bytes"
+        ));
+    }
+    if trimmed.contains('\0') {
+        return Err("cache entry id must not contain NUL".into());
+    }
+    Ok(())
+}
+
+/// Validates the format and record count for `dns.exportRecords`.
+pub fn validate_dns_export(format: &str, count: usize) -> Result<(), String> {
+    let format = format.trim().to_ascii_lowercase();
+    if format != "json" && format != "csv" {
+        return Err("format must be json or csv".into());
+    }
+    if count > MAX_DNS_EXPORT_RECORDS {
+        return Err(format!(
+            "at most {MAX_DNS_EXPORT_RECORDS} DNS records can be exported"
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,5 +241,21 @@ mod tests {
         assert!(validate_required("name", "").is_err());
         assert!(validate_required("name", "  ").is_err());
         assert!(validate_required("name", "proxy").is_ok());
+    }
+
+    #[test]
+    fn dns_cache_id_and_export_validation() {
+        assert!(validate_dns_cache_entry_id("abc123").is_ok());
+        assert!(validate_dns_cache_entry_id("").is_err());
+        assert!(validate_dns_cache_entry_id("   ").is_err());
+        assert!(validate_dns_cache_entry_id("a\0b").is_err());
+        assert!(validate_dns_cache_entry_id(&"a".repeat(MAX_DNS_CACHE_ENTRY_ID_LEN)).is_ok());
+        assert!(validate_dns_cache_entry_id(&"a".repeat(MAX_DNS_CACHE_ENTRY_ID_LEN + 1)).is_err());
+
+        assert!(validate_dns_export("json", 0).is_ok());
+        assert!(validate_dns_export(" CSV ", MAX_DNS_EXPORT_RECORDS).is_ok());
+        assert!(validate_dns_export("xml", 1).is_err());
+        assert!(validate_dns_export("", 1).is_err());
+        assert!(validate_dns_export("json", MAX_DNS_EXPORT_RECORDS + 1).is_err());
     }
 }

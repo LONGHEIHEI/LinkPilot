@@ -31,9 +31,9 @@ func TestDNSDomainRulesSettingsDefaultsCompatibilityAndPersistence(t *testing.T)
 		t.Fatal(err)
 	}
 	want := []DNSDomainRule{
-		{Domain: "*.sub.example.com", Server: "tcp://1.1.1.1"},
-		{Domain: "example.com", Server: "tls://1.0.0.1"},
-		{Domain: "*.cn", Server: "223.5.5.5"},
+		{Domain: "*.sub.example.com", Server: "tcp://1.1.1.1", AddressFamily: DNSAddressFamilyAuto},
+		{Domain: "example.com", Server: "tls://1.0.0.1", AddressFamily: DNSAddressFamilyAuto},
+		{Domain: "*.cn", Server: "223.5.5.5", AddressFamily: DNSAddressFamilyAuto},
 	}
 	if !reflect.DeepEqual(saved.DNSDomainRules, want) {
 		t.Fatalf("saved dns_domain_rules = %#v, want %#v", saved.DNSDomainRules, want)
@@ -160,8 +160,8 @@ func TestDNSDomainRulesReloadCompatibilityAndValidation(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := []DNSDomainRule{
-			{Domain: "example.com", Server: "tls://223.5.5.5"},
-			{Domain: "*.example.com", Server: "1.1.1.1"},
+			{Domain: "example.com", Server: "tls://223.5.5.5", AddressFamily: DNSAddressFamilyAuto},
+			{Domain: "*.example.com", Server: "1.1.1.1", AddressFamily: DNSAddressFamilyAuto},
 		}
 		if got := service.Get().DNSDomainRules; !reflect.DeepEqual(got, want) {
 			t.Fatalf("loaded dns_domain_rules = %#v, want %#v", got, want)
@@ -320,12 +320,12 @@ func TestDNSDomainRulesDedupeOrderingAndFingerprint(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []DNSDomainRule{
-		{Domain: "b.a.example.com", Server: "9.9.9.9"},
-		{Domain: "a.example.com", Server: "1.0.0.1"},
-		{Domain: "sub.example.com", Server: "203.0.113.53"},
-		{Domain: "*.a.example.com", Server: "8.8.8.8"},
-		{Domain: "example.com", Server: "9.9.9.9"},
-		{Domain: "*.example.com", Server: "223.5.5.5"},
+		{Domain: "b.a.example.com", Server: "9.9.9.9", AddressFamily: DNSAddressFamilyAuto},
+		{Domain: "a.example.com", Server: "1.0.0.1", AddressFamily: DNSAddressFamilyAuto},
+		{Domain: "sub.example.com", Server: "203.0.113.53", AddressFamily: DNSAddressFamilyAuto},
+		{Domain: "*.a.example.com", Server: "8.8.8.8", AddressFamily: DNSAddressFamilyAuto},
+		{Domain: "example.com", Server: "9.9.9.9", AddressFamily: DNSAddressFamilyAuto},
+		{Domain: "*.example.com", Server: "223.5.5.5", AddressFamily: DNSAddressFamilyAuto},
 	}
 	if !reflect.DeepEqual(normalized, want) {
 		t.Fatalf("normalized rules = %#v, want %#v", normalized, want)

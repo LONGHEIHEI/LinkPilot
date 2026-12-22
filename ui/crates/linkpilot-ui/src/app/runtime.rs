@@ -29,6 +29,8 @@ impl UiApp {
             page,
             last_loaded_page: None,
             overview_poll: OverviewPollState::default(),
+            throttle: BackgroundThrottle::default(),
+            logs_refresh_pending: false,
             compact_nav: false,
             started: false,
             waker: None,
@@ -77,6 +79,7 @@ impl UiApp {
             connections_ui: ConnectionsUi::default(),
             dns_records_ui: DnsRecordsUi::default(),
             dns_test_ui: DnsTestUi::default(),
+            dns_ui: DnsUi::default(),
             blocked: None,
             blocked_err: None,
             blocked_filter: String::new(),
@@ -106,7 +109,17 @@ impl UiApp {
             dns_cache_busy: false,
             dns_domain_rule_domain: String::new(),
             dns_domain_rule_server: String::new(),
+            dns_domain_rule_address_family: "auto".into(),
             dns_domain_rule_err: None,
+            dns_rewrite_pattern: String::new(),
+            dns_rewrite_targets: String::new(),
+            dns_rewrite_err: None,
+            dns_rewrite_rule_target_inputs: Vec::new(),
+            dns_history_query: String::new(),
+            dns_history_type: DnsRecordTypeFilter::All,
+            dns_history_outcome: DnsOutcomeFilter::All,
+            dns_cache_ui: DnsCacheUi::default(),
+            dns_export_ui: DnsExportUi::default(),
             appearance: None,
             appearance_err: None,
             appearance_base: json!({}),
@@ -194,6 +207,7 @@ impl UiApp {
         self.connections_ui = ConnectionsUi::default();
         self.dns_records_ui = DnsRecordsUi::default();
         self.dns_test_ui = DnsTestUi::default();
+        self.dns_ui = DnsUi::default();
         self.blocked = None;
         self.blocked_err = None;
         self.routing_ui = RoutingUi::default();
@@ -213,7 +227,17 @@ impl UiApp {
         self.dns_cache_busy = false;
         self.dns_domain_rule_domain.clear();
         self.dns_domain_rule_server.clear();
+        self.dns_domain_rule_address_family = "auto".into();
         self.dns_domain_rule_err = None;
+        self.dns_rewrite_pattern.clear();
+        self.dns_rewrite_targets.clear();
+        self.dns_rewrite_err = None;
+        self.dns_rewrite_rule_target_inputs.clear();
+        self.dns_history_query.clear();
+        self.dns_history_type = DnsRecordTypeFilter::All;
+        self.dns_history_outcome = DnsOutcomeFilter::All;
+        self.dns_cache_ui = DnsCacheUi::default();
+        self.dns_export_ui = DnsExportUi::default();
         self.appearance = None;
         self.appearance_err = None;
         self.appearance_preview = None;
@@ -233,6 +257,7 @@ impl UiApp {
         self.update_downloaded_path = None;
         self.last_loaded_page = None;
         self.overview_poll.cancel();
+        self.logs_refresh_pending = false;
     }
 
     pub(crate) fn spawn_backend(&mut self, waker: Waker) {
@@ -394,20 +419,21 @@ impl UiApp {
             self.overview_poll.cancel();
             return;
         }
+        let Some(delay) = self.poll_delay(OVERVIEW_SPEED_POLL_INTERVAL) else {
+            self.overview_poll.cancel();
+            return;
+        };
         let Some(generation) = self.overview_poll.schedule() else {
             return;
         };
-        self.start_timer(
-            format!("overview-poll|{generation}"),
-            OVERVIEW_SPEED_POLL_INTERVAL,
-        );
+        self.start_timer(format!("overview-poll|{generation}"), delay);
     }
 
     pub(crate) fn overview_poll_tick(&mut self, generation: u64) -> bool {
         if !self.overview_poll.timer_fired(generation) {
             return false;
         }
-        if !self.overview_poll_active() {
+        if !self.overview_poll_active() || self.window_activity().is_paused() {
             self.overview_poll.cancel();
             return false;
         }
@@ -508,7 +534,12 @@ impl UiApp {
         self.dns_adapter_id_text = draft.dns_adapter_id.clone().unwrap_or_default();
         self.dns_domain_rule_domain.clear();
         self.dns_domain_rule_server.clear();
+        self.dns_domain_rule_address_family = "auto".into();
         self.dns_domain_rule_err = None;
+        self.dns_rewrite_pattern.clear();
+        self.dns_rewrite_targets.clear();
+        self.dns_rewrite_err = None;
+        self.dns_rewrite_rule_target_inputs.clear();
     }
 
     pub(crate) fn sync_settings_texts_to_draft(&mut self) -> Result<(), String> {

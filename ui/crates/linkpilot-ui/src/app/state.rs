@@ -404,6 +404,22 @@ pub(crate) enum ConnectionsView {
     Statistics,
 }
 
+/// Session vs today scope for the rule-hit table.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TrafficRuleScope {
+    #[default]
+    Session,
+    Today,
+}
+
+/// Sort key for the rule-hit table (descending, ties keep catalog order).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TrafficRuleSort {
+    #[default]
+    Hits,
+    Traffic,
+}
+
 #[derive(Default)]
 pub(crate) struct TrafficStatsUi {
     pub snapshot: TrafficStatsSnapshot,
@@ -414,6 +430,8 @@ pub(crate) struct TrafficStatsUi {
     pub error: String,
     pub error_announced: bool,
     pub page: usize,
+    pub rule_scope: TrafficRuleScope,
+    pub rule_sort: TrafficRuleSort,
 }
 
 pub(crate) struct ConnectionsUi {
@@ -513,6 +531,7 @@ impl Default for DnsRecordsUi {
 }
 
 pub(crate) struct DnsTestUi {
+    pub open: bool,
     pub domain: String,
     pub loading: bool,
     pub result: Option<DNSTestResolveResult>,
@@ -522,12 +541,51 @@ pub(crate) struct DnsTestUi {
 impl Default for DnsTestUi {
     fn default() -> Self {
         Self {
+            open: false,
             domain: "example.com".into(),
             loading: false,
             result: None,
             error: String::new(),
         }
     }
+}
+
+#[derive(Default)]
+pub(crate) struct DnsCacheUi {
+    pub open: bool,
+    pub snapshot: DNSCacheSnapshot,
+    pub has_snapshot: bool,
+    pub loading: bool,
+    pub refreshing: bool,
+    pub error: String,
+    pub query: String,
+    pub deleting_id: String,
+    pub delete_error: Option<String>,
+    pub request: u64,
+}
+
+#[derive(Default)]
+pub(crate) struct DnsExportUi {
+    pub open: bool,
+    pub format: String,
+    pub scope: String,
+    pub path: String,
+    pub pending: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum DnsTab {
+    #[default]
+    General,
+    DomainRules,
+    Rewrites,
+    History,
+}
+
+#[derive(Default)]
+pub(crate) struct DnsUi {
+    pub active_tab: DnsTab,
 }
 
 static NEXT_UI_ID: AtomicU64 = AtomicU64::new(1);
@@ -676,6 +734,18 @@ pub(crate) enum OpTag {
     WfpRepair,
     DnsClearCache,
     DnsClearRecords,
+    DnsCacheEntries {
+        request: u64,
+    },
+    DnsDeleteCacheEntry {
+        id: String,
+        request: u64,
+    },
+    DnsExportRecords {
+        path: String,
+        format: String,
+        records: Vec<DNSRecord>,
+    },
     DnsTestResolve {
         domain: String,
     },
@@ -763,6 +833,9 @@ impl OpTag {
             OpTag::TunPreflight { .. } => "tun.preflight",
             OpTag::WfpRepair => "wfp.repair",
             OpTag::DnsClearCache => "dns.clearCache",
+            OpTag::DnsCacheEntries { .. } => "dns.cacheEntries",
+            OpTag::DnsDeleteCacheEntry { .. } => "dns.deleteCacheEntry",
+            OpTag::DnsExportRecords { .. } => "dns.exportRecords",
             OpTag::DnsTestResolve { .. } => "dns.testResolve",
             OpTag::DnsClearRecords => "dns.clearRecords",
             OpTag::AppearanceUpdate { .. } => "appearance.update",

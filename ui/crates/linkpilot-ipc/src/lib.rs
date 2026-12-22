@@ -26,15 +26,18 @@ pub use error::{IpcError, RpcError};
 pub use queue::WriteQueue;
 pub use types::{
     AdapterView, AppSettings, AppearanceDocument, AutostartStatus, BackendEvent,
-    BlockedDomainEntry, BlockedDomainSnapshot, DNSClearRecordsResult, DNSRecord,
-    DNSRecordsSnapshot, DNSTestResolveResult, DnsDomainRule, EngineSnapshot, EventNotification,
-    HandshakeResult, MCPConnection, MCPPendingApproval, MCPPendingSnapshot, MCPStatus, Outbound,
-    PingResult, RoutingRule, RoutingSnapshot, RoutingTestMatchResult, RoutingTestRuleSetIssue,
-    SettingsSnapshot, SystemAbout, TrafficClosedConnection, TrafficRankItem, TrafficRatePoint,
+    BlockedDomainEntry, BlockedDomainSnapshot, DNSCacheEntry, DNSCacheSnapshot,
+    DNSClearRecordsResult, DNSDeleteCacheEntryResult, DNSRecord, DNSRecordsSnapshot,
+    DNSTestResolveResult, DnsDomainRule, DnsHost, DnsRewriteRule, EngineSnapshot,
+    EventNotification, HandshakeResult, MCPConnection, MCPPendingApproval, MCPPendingSnapshot,
+    MCPStatus, Outbound, PingResult, RoutingRule, RoutingSnapshot, RoutingTestMatchResult,
+    RoutingTestRuleSetIssue, SettingsSnapshot, SystemAbout, TrafficClosedConnection,
+    TrafficRankItem, TrafficRatePoint, TrafficRuleAttribution, TrafficRuleMetrics, TrafficRuleStat,
     TrafficStatsSnapshot, TrafficTotals, CLIENT_NAME, EVENT_TOPICS, PHASE1_METHODS,
     PROTOCOL_VERSION,
 };
 pub use validate::{
-    validate_directory_path, validate_path, validate_port, validate_required,
-    validate_routing_test_input, validate_url, MAX_PATH_LEN, MAX_URL_LEN,
+    validate_directory_path, validate_dns_cache_entry_id, validate_dns_export, validate_path,
+    validate_port, validate_required, validate_routing_test_input, validate_url,
+    MAX_DNS_CACHE_ENTRY_ID_LEN, MAX_DNS_EXPORT_RECORDS, MAX_PATH_LEN, MAX_URL_LEN,
 };

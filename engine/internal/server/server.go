@@ -239,6 +239,10 @@ func (s *Server) handle(ctx context.Context, line []byte) (protocol.Response, bo
 		return s.dnsStatus(request.ID), false
 	case api.MethodDNSClearCache:
 		return s.dnsClearCache(request.ID), false
+	case api.MethodDNSCacheEntries:
+		return s.dnsCacheEntries(request), false
+	case api.MethodDNSDeleteCacheEntry:
+		return s.dnsDeleteCacheEntry(request), false
 	case api.MethodDNSRecords:
 		return s.dnsRecords(request.ID), false
 	case api.MethodDNSClearRecords:
@@ -617,23 +621,29 @@ func (s *Server) testResolveDNS(ctx context.Context, request protocol.Request) p
 		)
 	}
 	return protocol.Result(request.ID, api.DNSTestResolveResult{
-		Success:    outcome.Success,
-		Error:      outcome.Error,
-		Domain:     outcome.Domain,
-		RecordType: outcome.RecordType,
-		Address:    outcome.Address,
-		Addresses:  outcome.Addresses,
-		Policy:     outcome.Policy,
-		Adapter:    outcome.Adapter,
-		Transport:  outcome.Transport,
-		Provider:   outcome.Provider,
-		Server:     outcome.Server,
-		DoHPath:    outcome.DoHPath,
-		Cached:     outcome.Cached,
-		DurationMS: outcome.DurationMS,
-		ExpiresAt:  outcome.ExpiresAt,
-		Recorded:   outcome.Recorded,
-		RecordID:   outcome.RecordID,
+		Success:        outcome.Success,
+		Error:          outcome.Error,
+		Domain:         outcome.Domain,
+		RecordType:     outcome.RecordType,
+		Address:        outcome.Address,
+		Addresses:      outcome.Addresses,
+		Policy:         outcome.Policy,
+		Adapter:        outcome.Adapter,
+		Transport:      outcome.Transport,
+		Provider:       outcome.Provider,
+		Server:         outcome.Server,
+		DoHPath:        outcome.DoHPath,
+		MatchedRule:    outcome.MatchedRule,
+		AddressFamily:  outcome.AddressFamily,
+		RewriteRule:    outcome.RewriteRule,
+		RewriteMode:    outcome.RewriteMode,
+		RewriteTargets: outcome.RewriteTargets,
+		Blocked:        outcome.Blocked,
+		Cached:         outcome.Cached,
+		DurationMS:     outcome.DurationMS,
+		ExpiresAt:      outcome.ExpiresAt,
+		Recorded:       outcome.Recorded,
+		RecordID:       outcome.RecordID,
 	})
 }
 
@@ -678,6 +688,53 @@ func (s *Server) dnsClearCache(requestID string) protocol.Response {
 		return protocol.Failure(requestID, "invalid_state", "proxy engine is not running", nil)
 	}
 	return protocol.Result(requestID, api.DNSClearCacheResult{ClearedEntries: cleared})
+}
+
+func (s *Server) dnsCacheEntries(request protocol.Request) protocol.Response {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	if s.proxy == nil {
+		return protocol.Failure(request.ID, "invalid_state", "proxy engine is not running", nil)
+	}
+	var params api.DNSCacheEntriesParams
+	if len(request.Params) > 0 {
+		if err := json.Unmarshal(request.Params, &params); err != nil {
+			return protocol.Failure(request.ID, "invalid_params", "invalid DNS cache params", nil)
+		}
+	}
+	snapshot, ok := s.proxy.DNSCacheEntries(params.Max)
+	if !ok {
+		return protocol.Failure(request.ID, "invalid_state", "proxy engine is not running", nil)
+	}
+	if snapshot.Entries == nil {
+		snapshot.Entries = []dns.CacheEntry{}
+	}
+	return protocol.Result(request.ID, api.DNSCacheEntriesResult{
+		Entries:   snapshot.Entries,
+		Total:     snapshot.Total,
+		SampledAt: snapshot.SampledAt,
+	})
+}
+
+func (s *Server) dnsDeleteCacheEntry(request protocol.Request) protocol.Response {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	if s.proxy == nil {
+		return protocol.Failure(request.ID, "invalid_state", "proxy engine is not running", nil)
+	}
+	var params api.DNSDeleteCacheEntryParams
+	if err := json.Unmarshal(request.Params, &params); err != nil {
+		return protocol.Failure(request.ID, "invalid_params", "invalid DNS cache entry params", nil)
+	}
+	id := strings.TrimSpace(params.ID)
+	if id == "" || len(id) > 128 || strings.ContainsRune(id, 0) {
+		return protocol.Failure(request.ID, "invalid_params", "cache entry id is required", nil)
+	}
+	deleted, ok := s.proxy.DeleteDNSCacheEntry(id)
+	if !ok {
+		return protocol.Failure(request.ID, "invalid_state", "proxy engine is not running", nil)
+	}
+	return protocol.Result(request.ID, api.DNSDeleteCacheEntryResult{Deleted: deleted})
 }
 
 func (s *Server) dnsRecords(requestID string) protocol.Response {

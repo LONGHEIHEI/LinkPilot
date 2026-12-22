@@ -207,9 +207,12 @@ func TestDNSDomainRulesTunConfigMatrix(t *testing.T) {
 							}
 							fakeRule := config.DNS.Rules[0]
 							if fakeRule["server"] != "dns-fakeip" ||
-								!reflect.DeepEqual(stringSliceValues(fakeRule["query_type"]), []string{"A", "AAAA"}) ||
+								!reflect.DeepEqual(stringSliceValues(fakeRule["query_type"]), []string{"A"}) ||
 								!reflect.DeepEqual(stringSliceValues(fakeRule["protocol"]), []string{"dns"}) {
 								t.Fatalf("fakeip DNS rule = %#v", fakeRule)
+							}
+							if _, hasV6Range := byTag["dns-fakeip"]["inet6_range"]; hasV6Range {
+								t.Fatalf("IPv6-less fakeip server configured inet6_range: %#v", byTag["dns-fakeip"])
 							}
 							rulesStart = 1
 						}

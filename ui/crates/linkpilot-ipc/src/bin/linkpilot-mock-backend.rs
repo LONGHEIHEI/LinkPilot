@@ -120,7 +120,7 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
     match method {
         "settings.snapshot" => Ok(json!({
             "config_path": "/mock/settings.json",
-            "settings": {"language": "en", "mode": "rule", "socks_port": 7890, "http_port": 7891, "dns_mode": "fakeip", "dns_domain_rules": []}
+            "settings": {"language": "en", "mode": "rule", "socks_port": 7890, "http_port": 7891, "dns_mode": "fakeip", "dns_domain_rules": [], "dns_hosts": [], "dns_rewrites": []}
         })),
         "settings.update" => {
             let fields = params
@@ -137,6 +137,10 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
                 map.entry("dns_mode".to_string())
                     .or_insert_with(|| json!("fakeip"));
                 map.entry("dns_domain_rules".to_string())
+                    .or_insert_with(|| json!([]));
+                map.entry("dns_hosts".to_string())
+                    .or_insert_with(|| json!([]));
+                map.entry("dns_rewrites".to_string())
                     .or_insert_with(|| json!([]));
             }
             Ok(json!({
@@ -179,6 +183,15 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
                 "remote_port": "443",
                 "adapter": "Ethernet",
                 "outbound": "direct",
+                "rule_attribution": {
+                    "matched_by": "rule",
+                    "rule_key": "manual:domain:example.com",
+                    "rule_index": 1,
+                    "match_type": "domain",
+                    "value": "example.com",
+                    "description": "#1 domain example.com -> direct",
+                    "outbound": "direct"
+                },
                 "started_at": "2026-01-01T00:00:00Z",
                 "bytes_up": 120,
                 "bytes_down": 2048
@@ -224,6 +237,35 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
                 "total_bytes": 2168,
                 "connections": 1
             }],
+            "rule_stats": [{
+                "key": "manual:domain:example.com",
+                "kind": "manual_rule",
+                "rule_index": 1,
+                "match_type": "domain",
+                "value": "example.com",
+                "description": "#1 domain example.com -> direct",
+                "outbound": "direct",
+                "status": "enabled",
+                "session": {"hits": 1, "upload_bytes": 120, "download_bytes": 2048, "total_bytes": 2168},
+                "today": {"hits": 1, "upload_bytes": 120, "download_bytes": 2048, "total_bytes": 2168}
+            }, {
+                "key": "rule_set:ads",
+                "kind": "rule_set",
+                "description": "Ads",
+                "outbound": "reject",
+                "rule_set_id": "ads",
+                "rule_set_name": "Ads",
+                "status": "enabled",
+                "session": {"hits": 0, "upload_bytes": 0, "download_bytes": 0, "total_bytes": 0},
+                "today": {"hits": 0, "upload_bytes": 0, "download_bytes": 0, "total_bytes": 0}
+            }, {
+                "key": "default",
+                "kind": "default",
+                "outbound": "aggregation",
+                "status": "enabled",
+                "session": {"hits": 0, "upload_bytes": 0, "download_bytes": 0, "total_bytes": 0},
+                "today": {"hits": 0, "upload_bytes": 0, "download_bytes": 0, "total_bytes": 0}
+            }],
             "recent_closed": [{
                 "id": 2,
                 "process": "mock.exe",
@@ -237,6 +279,15 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
                 "outbound": "direct",
                 "matched_by": "rule",
                 "matched_rule": "DOMAIN example.com",
+                "rule_attribution": {
+                    "matched_by": "rule",
+                    "rule_key": "manual:domain:example.com",
+                    "rule_index": 1,
+                    "match_type": "domain",
+                    "value": "example.com",
+                    "description": "#1 domain example.com -> direct",
+                    "outbound": "direct"
+                },
                 "started_at": "2026-01-01T00:01:00Z",
                 "ended_at": "2026-01-01T00:01:30Z",
                 "duration_ms": 30000,
@@ -484,11 +535,55 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
                 "provider": "AliDNS DoH",
                 "server": "dns.alidns.com@223.5.5.5:443",
                 "doh_path": "/dns-query",
+                "matched_rule": "example.com",
+                "address_family": "prefer_ipv4",
+                "blocked": false,
                 "cached": false,
                 "duration_ms": 12.5,
                 "success": true
             }]
         })),
+        "dns.cacheEntries" => Ok(json!({
+            "phase": "running",
+            "mode": "rule",
+            "sampled_at": "2026-01-01T00:00:00Z",
+            "total": 1,
+            "entries": [{
+                "id": "entry-1",
+                "domain": "example.com",
+                "record_type": "A",
+                "address": "203.0.113.7",
+                "addresses": ["203.0.113.7"],
+                "adapter": "Ethernet",
+                "policy": "auto",
+                "transport": "doh",
+                "provider": "AliDNS DoH",
+                "server": "dns.alidns.com@223.5.5.5:443",
+                "doh_path": "/dns-query",
+                "expires_at": "2026-01-01T00:05:00Z",
+                "ttl_seconds": 300
+            }]
+        })),
+        "dns.deleteCacheEntry" => {
+            if !field_ok(params, "id") {
+                return Err(bad);
+            }
+            let id = params.get("id").and_then(Value::as_str).unwrap_or("");
+            Ok(json!({"deleted": id == "entry-1"}))
+        }
+        "dns.exportRecords" => {
+            let format = params.get("format").and_then(Value::as_str).unwrap_or("");
+            let count = params
+                .get("records")
+                .and_then(Value::as_array)
+                .map(Vec::len)
+                .unwrap_or(0);
+            if !path_ok(params.get("path")) || (format != "json" && format != "csv") || count > 300
+            {
+                return Err(bad);
+            }
+            Ok(json!({"path": params.get("path").and_then(Value::as_str).unwrap_or("")}))
+        }
         "dns.clearRecords" => Ok(json!({"cleared_records": 1})),
         "dns.testResolve" => {
             if !field_ok(params, "domain") {
@@ -509,6 +604,9 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
                 "provider": "AliDNS DoH",
                 "server": "dns.alidns.com@223.5.5.5:443",
                 "doh_path": "/dns-query",
+                "matched_rule": "example.com",
+                "address_family": "prefer_ipv4",
+                "blocked": false,
                 "cached": false,
                 "duration_ms": 12.5,
                 "recorded": true,
@@ -713,7 +811,7 @@ fn handle(
                         "diagnostics.latest", "diagnostics.run", "diagnostics.cancel",
                         "diagnostics.logs", "diagnostics.exportLogs", "diagnostics.openLogDirectory",
                         "mtu.current", "mtu.detect", "mtu.cancel", "mtu.apply", "mtu.restore",
-                        "tun.preflight", "tun.latest", "dns.clearCache", "dns.clearRecords", "dns.records", "dns.testResolve", "wfp.repair",
+                        "tun.preflight", "tun.latest", "dns.clearCache", "dns.cacheEntries", "dns.deleteCacheEntry", "dns.clearRecords", "dns.records", "dns.exportRecords", "dns.testResolve", "wfp.repair",
                         "appearance.load", "appearance.snapshot", "appearance.update",
                         "appearance.importWallpaper",
                         "updater.check", "updater.download", "updater.launchInstaller", "updater.progress",

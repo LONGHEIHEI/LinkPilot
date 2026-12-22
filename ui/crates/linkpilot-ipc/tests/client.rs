@@ -466,11 +466,25 @@ fn app_settings_defaults_dns_mode_and_domain_rules_for_old_snapshots() {
     let null_rules: linkpilot_ipc::AppSettings =
         serde_json::from_value(json!({"dns_domain_rules": null})).expect("deserialize null rules");
     assert!(null_rules.dns_domain_rules.is_empty());
+    assert!(legacy.dns_hosts.is_empty());
+    assert!(linkpilot_ipc::AppSettings::default().dns_hosts.is_empty());
+    let null_hosts: linkpilot_ipc::AppSettings =
+        serde_json::from_value(json!({"dns_hosts": null})).expect("deserialize null hosts");
+    assert!(null_hosts.dns_hosts.is_empty());
+    assert!(legacy.dns_rewrites.is_empty());
+    assert!(linkpilot_ipc::AppSettings::default()
+        .dns_rewrites
+        .is_empty());
+    let null_rewrites: linkpilot_ipc::AppSettings =
+        serde_json::from_value(json!({"dns_rewrites": null})).expect("deserialize null rewrites");
+    assert!(null_rewrites.dns_rewrites.is_empty());
 
     let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
     let snapshot = client.settings_snapshot().expect("settings.snapshot");
     assert_eq!(snapshot.settings.dns_mode, "fakeip");
     assert!(snapshot.settings.dns_domain_rules.is_empty());
+    assert!(snapshot.settings.dns_hosts.is_empty());
+    assert!(snapshot.settings.dns_rewrites.is_empty());
     client.shutdown();
 }
 
@@ -481,10 +495,12 @@ fn dns_domain_rules_round_trip_against_mock() {
         linkpilot_ipc::DnsDomainRule {
             domain: "example.com".into(),
             server: "1.1.1.1".into(),
+            address_family: "auto".into(),
         },
         linkpilot_ipc::DnsDomainRule {
             domain: "*.example.net".into(),
-            server: "tls://1.1.1.1".into(),
+            server: String::new(),
+            address_family: "ipv6".into(),
         },
     ];
     settings.dns_domain_rules = rules.clone();
@@ -492,6 +508,16 @@ fn dns_domain_rules_round_trip_against_mock() {
     assert_eq!(
         encoded["dns_domain_rules"].as_array().map(Vec::len),
         Some(2)
+    );
+    assert_eq!(encoded["dns_domain_rules"][1]["address_family"], "ipv6");
+
+    let legacy: linkpilot_ipc::DnsDomainRule =
+        serde_json::from_value(json!({"domain": "example.com", "server": "1.1.1.1"}))
+            .expect("legacy domain rule");
+    assert_eq!(legacy.address_family, "auto");
+    assert_eq!(
+        linkpilot_ipc::DnsDomainRule::default().address_family,
+        "auto"
     );
 
     let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
@@ -545,9 +571,22 @@ fn dns_records_and_clear_round_trip_against_mock() {
     assert_eq!(record.transport, "doh");
     assert_eq!(record.provider, "AliDNS DoH");
     assert_eq!(record.server, "dns.alidns.com@223.5.5.5:443");
+    assert_eq!(record.matched_rule, "example.com");
+    assert_eq!(record.address_family, "prefer_ipv4");
+    assert!(!record.blocked);
     assert!(!record.cached);
     assert!(record.success);
     assert!(record.duration_ms > 0.0);
+    let legacy: linkpilot_ipc::DNSRecord = serde_json::from_value(json!({
+        "domain": "legacy.example",
+        "record_type": "A",
+        "success": true
+    }))
+    .expect("legacy DNS record");
+    assert_eq!(legacy.address_family, "auto");
+    assert!(legacy.matched_rule.is_empty());
+    assert!(!legacy.blocked);
+    assert_eq!(linkpilot_ipc::DNSRecord::default().address_family, "auto");
     let cleared = client.dns_clear_records().expect("dns.clearRecords");
     assert_eq!(cleared.cleared_records, 1);
     client.shutdown();
@@ -568,14 +607,209 @@ fn dns_test_resolve_round_trips_and_validates_domain() {
     assert_eq!(result.adapter, "Ethernet");
     assert_eq!(result.transport, "doh");
     assert_eq!(result.provider, "AliDNS DoH");
+    assert_eq!(result.matched_rule, "example.com");
+    assert_eq!(result.address_family, "prefer_ipv4");
+    assert!(!result.blocked);
     assert!(result.recorded);
     assert_eq!(result.record_id, 2);
+    let legacy: linkpilot_ipc::DNSTestResolveResult = serde_json::from_value(json!({
+        "engine_running": true,
+        "success": true,
+        "domain": "legacy.example"
+    }))
+    .expect("legacy test resolve result");
+    assert_eq!(legacy.address_family, "auto");
+    assert!(legacy.matched_rule.is_empty());
+    assert!(!legacy.blocked);
+    assert_eq!(
+        linkpilot_ipc::DNSTestResolveResult::default().address_family,
+        "auto"
+    );
     for bad in ["", "   ", "bad domain", "example.com\nnext"] {
         assert!(
             matches!(client.dns_test_resolve(bad), Err(IpcError::Validation(_))),
             "expected validation error for {bad:?}"
         );
     }
+    client.shutdown();
+}
+
+#[test]
+fn dns_hosts_round_trip_against_mock() {
+    let mut settings = linkpilot_ipc::AppSettings::default();
+    let hosts = vec![
+        linkpilot_ipc::DnsHost {
+            domain: "example.com".into(),
+            ip: "203.0.113.7".into(),
+        },
+        linkpilot_ipc::DnsHost {
+            domain: "example.com".into(),
+            ip: "2001:db8::7".into(),
+        },
+    ];
+    settings.dns_hosts = hosts.clone();
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    let updated = client
+        .settings_update(&settings, &["dns_hosts"])
+        .expect("settings.update");
+    assert_eq!(updated.settings.dns_hosts, hosts);
+    client.shutdown();
+}
+
+#[test]
+fn dns_rewrites_round_trip_against_mock_and_default_enabled() {
+    let omitted: linkpilot_ipc::DnsRewriteRule = serde_json::from_value(json!({
+        "pattern": "*.example.com",
+        "targets": ["203.0.113.7", "2001:db8::7"]
+    }))
+    .expect("omitted enabled defaults true");
+    assert!(omitted.enabled);
+    assert!(linkpilot_ipc::DnsRewriteRule::default().enabled);
+    let explicit_false: linkpilot_ipc::DnsRewriteRule = serde_json::from_value(json!({
+        "pattern": "example.com",
+        "targets": ["203.0.113.7"],
+        "enabled": false
+    }))
+    .expect("explicit disabled");
+    assert!(!explicit_false.enabled);
+    let null_targets: linkpilot_ipc::DnsRewriteRule = serde_json::from_value(json!({
+        "pattern": "example.com",
+        "targets": null
+    }))
+    .expect("null targets default empty");
+    assert!(null_targets.targets.is_empty());
+    let encoded = serde_json::to_value(&omitted).expect("serialize rewrite rule");
+    assert_eq!(encoded["enabled"], true);
+    assert_eq!(encoded["targets"].as_array().map(Vec::len), Some(2));
+
+    let mut settings = linkpilot_ipc::AppSettings::default();
+    let rules = vec![
+        linkpilot_ipc::DnsRewriteRule {
+            pattern: "example.com".into(),
+            targets: vec!["203.0.113.7".into(), "2001:db8::7".into()],
+            enabled: true,
+        },
+        linkpilot_ipc::DnsRewriteRule {
+            pattern: "*.example.net".into(),
+            targets: vec!["203.0.113.8".into()],
+            enabled: false,
+        },
+    ];
+    settings.dns_rewrites = rules.clone();
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    let updated = client
+        .settings_update(&settings, &["dns_rewrites"])
+        .expect("settings.update");
+    assert_eq!(updated.settings.dns_rewrites, rules);
+    client.shutdown();
+}
+
+#[test]
+fn dns_rewrite_metadata_deserializes_with_legacy_defaults() {
+    let record: linkpilot_ipc::DNSRecord = serde_json::from_value(json!({
+        "domain": "www.example.com",
+        "record_type": "A",
+        "success": true,
+        "transport": "hosts",
+        "provider": "Hosts",
+        "rewrite_rule": "*.example.com",
+        "rewrite_mode": "wildcard",
+        "rewrite_targets": ["203.0.113.7", "2001:db8::7"]
+    }))
+    .expect("record with rewrite metadata");
+    assert_eq!(record.rewrite_rule, "*.example.com");
+    assert_eq!(record.rewrite_mode, "wildcard");
+    assert_eq!(
+        record.rewrite_targets,
+        vec!["203.0.113.7".to_string(), "2001:db8::7".to_string()]
+    );
+    let legacy_record: linkpilot_ipc::DNSRecord = serde_json::from_value(json!({
+        "domain": "legacy.example",
+        "record_type": "A",
+        "success": true
+    }))
+    .expect("legacy record");
+    assert!(legacy_record.rewrite_rule.is_empty());
+    assert!(legacy_record.rewrite_mode.is_empty());
+    assert!(legacy_record.rewrite_targets.is_empty());
+
+    let result: linkpilot_ipc::DNSTestResolveResult = serde_json::from_value(json!({
+        "engine_running": true,
+        "success": true,
+        "domain": "www.example.com",
+        "rewrite_rule": "*.example.com",
+        "rewrite_mode": "wildcard",
+        "rewrite_targets": ["203.0.113.7"]
+    }))
+    .expect("test resolve with rewrite metadata");
+    assert_eq!(result.rewrite_rule, "*.example.com");
+    assert_eq!(result.rewrite_mode, "wildcard");
+    assert_eq!(result.rewrite_targets, vec!["203.0.113.7".to_string()]);
+    let legacy_result: linkpilot_ipc::DNSTestResolveResult =
+        serde_json::from_value(json!({"domain": "legacy.example"})).expect("legacy result");
+    assert!(legacy_result.rewrite_rule.is_empty());
+    assert!(legacy_result.rewrite_targets.is_empty());
+}
+
+#[test]
+fn dns_cache_entries_and_delete_round_trip_against_mock() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    client.handshake();
+    let snapshot = client.dns_cache_entries().expect("dns.cacheEntries");
+    assert_eq!(snapshot.phase, "running");
+    assert_eq!(snapshot.total, 1);
+    assert_eq!(snapshot.entries.len(), 1);
+    let entry = &snapshot.entries[0];
+    assert_eq!(entry.id, "entry-1");
+    assert_eq!(entry.domain, "example.com");
+    assert_eq!(entry.record_type, "A");
+    assert_eq!(entry.addresses, vec!["203.0.113.7".to_string()]);
+    assert_eq!(entry.ttl_seconds, 300);
+
+    assert!(client
+        .dns_delete_cache_entry(" entry-1 ")
+        .expect("dns.deleteCacheEntry"));
+    assert!(!client
+        .dns_delete_cache_entry("missing")
+        .expect("dns.deleteCacheEntry missing"));
+    for bad in ["", "   ", "bad\0id"] {
+        assert!(
+            matches!(
+                client.dns_delete_cache_entry(bad),
+                Err(IpcError::Validation(_))
+            ),
+            "expected validation error for {bad:?}"
+        );
+    }
+    assert!(matches!(
+        client.dns_delete_cache_entry(&"a".repeat(129)),
+        Err(IpcError::Validation(_))
+    ));
+    client.shutdown();
+}
+
+#[test]
+fn dns_export_records_round_trips_and_validates() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    client.handshake();
+    let snapshot = client.dns_records().expect("dns.records");
+    let path = client
+        .dns_export_records("  C:\\exports\\dns.csv  ", " CSV ", &snapshot.records)
+        .expect("dns.exportRecords");
+    assert_eq!(path, "C:\\exports\\dns.csv");
+    assert!(matches!(
+        client.dns_export_records("", "json", &snapshot.records),
+        Err(IpcError::Validation(_))
+    ));
+    assert!(matches!(
+        client.dns_export_records("C:\\x.json", "xml", &snapshot.records),
+        Err(IpcError::Validation(_))
+    ));
+    let too_many = vec![snapshot.records[0].clone(); 301];
+    assert!(matches!(
+        client.dns_export_records("C:\\x.json", "json", &too_many),
+        Err(IpcError::Validation(_))
+    ));
     client.shutdown();
 }
 
@@ -594,8 +828,52 @@ fn traffic_stats_snapshot_tolerates_missing_optional_fields() {
     assert_eq!(legacy.session.total_bytes, 0);
     assert!(legacy.rate_history.is_empty());
     assert!(legacy.top_domains.is_empty());
+    assert!(legacy.top_rules.is_empty());
+    assert!(legacy.rule_stats.is_empty());
     assert!(legacy.recent_closed.is_empty());
     assert!(legacy.engine_started_at.is_empty());
+
+    let populated: linkpilot_ipc::TrafficStatsSnapshot = serde_json::from_value(json!({
+        "phase": "running",
+        "mode": "tun",
+        "rule_stats": [{
+            "key": "rule_set:ads",
+            "kind": "rule_set",
+            "outbound": "reject",
+            "rule_set_id": "ads",
+            "rule_set_name": "Ads",
+            "status": "unavailable",
+            "status_reason": "not_downloaded",
+            "session": null,
+            "today": {"hits": 2, "upload_bytes": 10, "download_bytes": 20, "total_bytes": 30}
+        }],
+        "recent_closed": [{
+            "id": 9,
+            "protocol": "tcp",
+            "outbound": "reject",
+            "matched_by": "rule_set",
+            "rule_attribution": {
+                "matched_by": "rule_set",
+                "rule_key": "rule_set:ads",
+                "rule_set_id": "ads",
+                "rule_set_name": "Ads",
+                "rule_set_entry_kind": "domain_suffix",
+                "rule_set_entry_value": "ads.example",
+                "outbound": "reject"
+            }
+        }]
+    }))
+    .expect("deserialize structured rule stats");
+    assert_eq!(populated.rule_stats.len(), 1);
+    assert_eq!(populated.rule_stats[0].status_reason, "not_downloaded");
+    assert_eq!(populated.rule_stats[0].session, Default::default());
+    assert_eq!(populated.rule_stats[0].today.hits, 2);
+    let attribution = populated.recent_closed[0]
+        .rule_attribution
+        .as_ref()
+        .expect("structured attribution");
+    assert_eq!(attribution.rule_set_name, "Ads");
+    assert_eq!(attribution.rule_set_entry_value, "ads.example");
 }
 
 #[test]
@@ -709,6 +987,17 @@ fn phase1_typed_helpers_round_trip_against_mock() {
     assert_eq!(stats.top_domains[0].key, "example.com");
     assert_eq!(stats.recent_closed[0].matched_by, "rule");
     assert_eq!(stats.recent_closed[0].duration_ms, 30000);
+    assert_eq!(
+        stats.recent_closed[0]
+            .rule_attribution
+            .as_ref()
+            .map(|attr| attr.rule_index),
+        Some(1)
+    );
+    assert_eq!(stats.rule_stats.len(), 3);
+    assert_eq!(stats.rule_stats[1].kind, "rule_set");
+    assert_eq!(stats.rule_stats[1].status, "enabled");
+    assert_eq!(stats.rule_stats[1].session.hits, 0);
     assert!(client.engine_tray_status().is_ok());
     assert!(client.engine_save_scheduling("rule", None, &[]).is_ok());
     assert!(client.engine_start(None).is_ok());

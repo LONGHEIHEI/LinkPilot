@@ -359,7 +359,7 @@ impl UiApp {
                 .gap(8)
                 .p(12)
                 .children(|ui| {
-                    ui.spinner();
+                    loading_spinner(ui, self.animations_enabled());
                     ui.text(tr(lang, "正在读取实时连接", "Loading live connections"))
                         .text_sm()
                         .muted();

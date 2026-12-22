@@ -298,3 +298,39 @@
 | Rust IPC / mock | 新增 `DnsDomainRule` 与 `AppSettings.dns_domain_rules`（缺失/`null` 默认空）；mock backend 默认/保留该字段；旧快照往返测试 | `ui/crates/linkpilot-ipc/src/{types.rs,lib.rs}`、`bin/linkpilot-mock-backend.rs`、`tests/client.rs` | Implemented（IPC 层） | `cargo fmt --all -- --check`、`cargo clippy -p linkpilot-ipc --all-targets --locked --offline -- -D warnings`、`cargo test -p linkpilot-ipc --locked --offline` |
 | CPUI 设置页 UI | 域名规则列表/输入校验/草稿/保存/截图矩阵 | `ui/crates/linkpilot-ui/**` 未修改 | Pending（任务边界排除） | 待 UI 集成后补 UI 单测与隔离截图/资源测量 |
 | 安全边界与文档 | 不执行真实 TUN/路由/网卡/DNS/WFP/服务/RDP 操作；仅临时目录、mock、回环与 bundled `sing-box check`；CPUI 仍 `=0.4.0`，无新依赖 | `docs/domain-specific-dns.md`、`docs/README.md`、`ui/README.md`、本矩阵 | Implemented（文档/离线验证） | 真实 TUN 下域名解析与分流待本地桌面/隔离实机人工验收 |
+
+## CPUI DNS 增强与规则/规则集命中统计补充说明
+
+> 本节记录 DNS 页面增强（自定义 Hosts、缓存查看/单条删除、历史筛选与 JSON/CSV 导出）以及连接页规则/规则集命中统计。不修改上方历史矩阵状态；所有运行验证仅使用隔离代理 profile，不触碰真实主机网络。
+
+| 范围 | 变更 | 主要实现 | 当前状态 | 验收方式 |
+| --- | --- | --- | --- | --- |
+| DNS 自定义 Hosts / 重写 | 精确/通配子域模式 → 多 IPv4/IPv6 目标，规范化/去重/优先级（精确先于通配、通配长后缀优先、同长保持添加顺序）；命中单条最具体规则，按 A/AAAA 过滤，缺失允许族返回 NODATA，不缓存、不回退上游；旧 `dns_hosts` 迁移/投影兼容；非 `system` 策略生效，严格地址族拦截先于重写，`system` 绕过；TUN 配置先于 FakeIP catch-all，清单指纹与 `dns_rewrites_changed` 重启提示 | `engine/internal/dns/{rewrites.go,resolver.go,history.go}`、`engine/internal/proxy/dns_test_resolve.go`、`desktop/internal/services/{dns_rewrites.go,tun_dns_rewrites.go,settings.go,tun_config.go,singbox_rules.go}`、`desktop/internal/headless/events.go`、`pages_prefs/dns.rs`、`linkpilot-ipc` 类型 | Implemented（真实 TUN 未实机） | Go 重写匹配/优先级/NODATA/设置迁移/TUN 配置/重启/headless 测试；Rust 校验/投影/格式化/页面源码单测；隔离代理最小运行验证；真实 TUN/FakeIP/系统 DNS 未在本机验证 |
+| DNS 缓存查看与单条删除 | `dns.cacheEntries`/`dns.deleteCacheEntry` 紧凑对话框，空/搜索/错误态与清空全部行为并存；缓存项 ID 为键字段 SHA-256 前 16 字节十六进制，过期项先清理，默认 500/最大 1000 | engine cache snapshot/delete、`dns_cache_entries.go`、headless handlers、`linkpilot-ipc` client/mock、`pages_prefs/dns.rs` | Wired | Go 缓存快照/删除/过期与校验测试；IPC mock/类型与 UI 状态单测 |
+| DNS 历史筛选与导出 | 域名子串/类型（All/A/AAAA/Other）/成功/缓存命中筛选；筛选或全部记录导出 JSON/CSV，时间戳文件名、绝对路径校验、上限 300，双语成功/失败提示 | `dns_export.go`、`dns.cacheEntries` 等 headless RPC、`linkpilot-ipc` 类型/校验、`pages_prefs/dns.rs` | Wired | Go 导出格式/上限/路径安全测试；IPC 客户端 mock 往返与校验；UI 筛选/导出/错误态单测 |
+| 规则/规则集溯源 | 复用 `routing.testMatch` 的已保存规则/规则集/例外/DNS carve-out/优先级语义；活动连接与关闭连接携带 `rule_attribution`（手动规则序号/说明、规则集名称/命中条目、默认出站）；无结构化归属的旧数据保留既有 `matched_rule`/`matched_by` 回退 | `desktop/internal/services/traffic_rules.go`、`routing_test_match.go`、`traffic_stats.go`、`connections.go`、`engine.go`；`linkpilot-ipc/src/types.rs` | Wired | Go 服务测试覆盖 carve-out/直连/排除/不可用规则集/默认出站/HTTP+SOCKS 连接/关闭历史/重新归属/按日重置/停止后保留今日；headless `engine.trafficStats` 断言 `rule_stats` |
+| 规则命中统计 UI | 统计视图新增“规则命中”表：每个启用手动规则、禁用规则、启用/禁用/不可用规则集和默认出站均列出，含会话/今日命中次数与上/下行/总流量，可按命中或流量排序；显式显示未命中/已禁用/不可用（及原因），名称与路由/规则集页一致；活动/关闭连接行显示归属 | `pages_parity/connections_stats.rs`、`connections_rows.rs`、`app/state.rs`、`models.rs`、`pages_parity/tests.rs` | Wired | Rust UI 标签/范围/状态/排序/归属回退单测与源码扫描；`cargo fmt`/`clippy`/UI 测试；真实 TUN 归属与长时间运行未实机验证 |
+| 安全边界 | 不执行真实 TUN/路由/网卡/DNS/系统代理/WFP/服务/RDP 操作；隔离代理 profile 仅用于只读/新功能最小验证 | 测试使用临时目录、mock、隔离 profile | Implemented（离线+隔离代理） | 真实 TUN 归因与 Hosts/TUN DNS 行为待本地桌面/隔离机人工验收 |
+
+## 域名级地址族策略（Feature 9）补充说明
+
+> 本节记录域名规则 `address_family` 策略（`auto`/`ipv4`/`ipv6`/`prefer_ipv4`/`prefer_ipv6`）在引擎、桌面服务、TUN 配置、IPC 与 CPUI 的联动。不修改上方历史矩阵状态；仅执行定向离线/代理运行验证，真实 TUN/系统 DNS 未实机验证。
+
+| 范围 | 变更 | 主要实现 | 当前状态 | 验收方式 |
+| --- | --- | --- | --- | --- |
+| 设置与校验 | 规则新增 `address_family`，缺失/空/`auto` 归一化为显式 `auto`，未知值拒绝；非 `auto` 允许空白 `server` 表示使用全局上游，`auto`+空服务器拒绝；同域后者同时覆盖 server 与 address_family 并保留首槽；最具体优先与稳定排序不变；指纹与规范化比较包含地址族 | `engine/internal/dns/domain_rules.go`、`desktop/internal/services/dns_domain_rules.go`、`ui/crates/linkpilot-ui/src/pages_prefs/validation.rs`、`ui/crates/linkpilot-ipc/src/types.rs` | Implemented | Go 域名/地址族/空白上游/去重/排序/指纹测试；Rust 校验/归一化/脏字段/复制测试；IPC 缺省/往返测试 |
+| Engine Resolver 与记录 | 严格 `ipv4`/`ipv6` 在 Hosts、缓存、inflight、上游之前拦截另一族，返回成功空结果（`success=true`、空地址、`transport="rule"`、`provider="Domain rule"`、`matched_rule`、`address_family`、`blocked=true`）并写入解析记录，不缓存、不误归因；Hosts 不能绕过严格拦截；记录与 `dns.testResolve` 增加 `matched_rule`/`address_family`/`blocked` | `engine/internal/dns/{resolver.go,domain_rules.go,history.go}`、`engine/internal/proxy/{dns_test_resolve.go,server.go}`、`engine/internal/api/v1/types.go`、`desktop/internal/services/{dns_records.go,dns_test_resolve.go,engine.go}`、`ui/crates/linkpilot-ipc/src/types.rs` | Implemented | `domain_family_test.go`、`dns_family_test.go` 覆盖拦截优先级、成功空结果、记录/缓存/Hosts 隔离、empty-type 回退与 wire 字段 |
+| 引擎内部拨号 | `auto` 保持并发双栈竞速；严格族强制单族；`prefer_*` 顺序尝试首选族并在不可用/空/失败时回退，取消落败查询，遵守网卡能力、健康、显式路由与 NAT64 | `engine/internal/proxy/{dual_stack.go,server.go}` | Implemented | `dns_family_test.go` 覆盖首选顺序、失败回退、健康冷却跳过、取消、NAT64 与适配器能力 |
+| TUN/DNS 配置 | 严格规则生成先匹配的 `query_type` 拦截并按最具体优先排除更具体允许规则；启用引擎监听时转发 `dns-local` 以记录拦截，否则返回空 NOERROR；FakeIP `resolve` 映射 `ipv4_only`/`ipv6_only`/`prefer_*` 并按网卡能力回退；空白上游纯策略规则不分配 `dns-rule-N` | `desktop/internal/services/{tun_config.go,tun_dns_family.go}` | Wired（真实 TUN 未实机） | `tun_dns_family_test.go`、`tun_dns_family_config_windows_test.go` 与既有 sing-box check 配置测试；真实 TUN/系统 DNS 未实机 |
+| CPUI/协议/文档 | 每条规则紧凑地址族选择器（添加默认/重置 `auto`）、工具提示说明内部连接与系统/浏览器不保证；记录与 `dns.testResolve` 展示匹配规则/地址族/已拦截；`protocol/v1` README 与 fixtures 更新 `matched_rule`/`address_family`/`blocked` 及空白上游/拦截语义；功能文档与限制同步 | `ui/crates/linkpilot-ui/src/{pages_prefs/dns.rs,pages_prefs/validation.rs,pages_prefs/tests.rs,util/dns.rs,app/*}`、`protocol/v1/{README.md,fixtures/messages.json}`、`docs/{domain-specific-dns.md,cpui-dns-features.md}` | Implemented（真实 TUN 未实机） | `cargo fmt`/`clippy`/UI 单测、IPC 测试、Go contract fixture 解码测试与定向 Go 测试；隔离代理最小运行验证 |
+
+## CPUI 后台刷新节流补充说明
+
+> 本节记录窗口在后台、未聚焦、最小化或隐藏时的 UI 刷新与动画节流。不修改上方历史矩阵状态；运行验证仅使用隔离代理 profile，不触碰真实主机网络。
+
+| 范围 | 变更 | 主要实现 | 当前状态 | 验收方式 |
+| --- | --- | --- | --- | --- |
+| 窗口活动状态与节流策略 | 单一状态机依据可见、最小化和焦点派生 Active / Unfocused / Paused；非 Active 禁用动画并延迟背景刷新；失去焦点只降低频率，恢复 Active 或离开 Paused 时要求一次刷新；无持久化新设置 | `app/throttle.rs`、`app/runtime.rs`、`app/controls.rs`、`app/shell.rs`、`test_sources.rs` | Wired | Rust 纯策略/状态转移/恢复刷新单测；隔离 profile 前后台最小运行确认 |
+| 轮询与事件刷新 | Active 保持原节奏（Overview 1 s、连接 1.5 s、DNS 解析记录 1.5 s）；Unfocused 均匀 4× 降频（4 s/6 s/6 s）；Paused 停止非必要定时轮询；`logs.changed` 等事件驱动后台刷新在节流期间暂存，恢复后立即补刷一次；后端重置不丢弃窗口活动状态 | `app/throttle.rs`、`app/runtime.rs`、`app/connections.rs`、`app/messages.rs`、`app/config.rs` | Wired | `window_activity_scales_background_cadence_and_animation_policy`、`window_observation_prioritizes_hidden_or_minimized`、`background_throttle_transitions_refresh_only_when_activity_returns`、`ui_throttle_defers_logs_and_forces_recovery_refresh` |
+| 动画与重绘 | 加载指示器动画门控：仅 Active 使用动画 spinner，其余使用静态 spinner 且保留 `ProgressIndicator` 可访问角色和 tooltip；外观/主题过渡动画时长归零并切换主题键避免后台无意义重绘；引擎、后端、代理与托盘功能不受影响 | `design/components.rs`、`app/controls.rs`、`pages/**`、`pages_parity/**`、`pages_prefs/**`、`pages_tools/**` | Wired | UI 单测与源码扫描；隔离运行确认后台 CPU/刷新降低、托盘与关闭到托盘语义不变 |
+| 安全与兼容 | 无新依赖，`ui/Cargo.lock` 未变；不修改引擎/系统网络行为；不执行真实 TUN/路由/网卡/DNS/系统代理/WFP/服务/RDP 操作 | `ui/Cargo.lock` 未变；隔离代理 profile | Implemented（离线+隔离代理） | `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings`、`cargo test -p linkpilot-ui --offline --locked`（150 项）；真实 TUN/多 DPI 未实机验证 |

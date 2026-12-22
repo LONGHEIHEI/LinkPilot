@@ -64,7 +64,7 @@ impl UiApp {
                     &error,
                 );
             } else {
-                loading_row(ui, lang);
+                loading_row(ui, lang, self.animations_enabled());
             }
             return;
         }

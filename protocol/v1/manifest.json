@@ -103,6 +103,18 @@
       "cancellation": "not_applicable"
     },
     {
+      "name": "dns.cacheEntries",
+      "idempotency": "read_only",
+      "privilege": "none",
+      "cancellation": "not_applicable"
+    },
+    {
+      "name": "dns.deleteCacheEntry",
+      "idempotency": "idempotent",
+      "privilege": "none",
+      "cancellation": "not_applicable"
+    },
+    {
       "name": "dns.records",
       "idempotency": "read_only",
       "privilege": "none",

@@ -3,7 +3,7 @@
 use super::appearance_validation::*;
 use super::*;
 use crate::util::*;
-use linkpilot_ipc::{AdapterView, AppSettings, DnsDomainRule};
+use linkpilot_ipc::{AdapterView, AppSettings, DnsDomainRule, DnsHost, DnsRewriteRule};
 use serde_json::json;
 
 fn valid_settings() -> AppSettings {
@@ -258,26 +258,32 @@ fn settings_validator_checks_dns_mode_and_domain_rules() {
         DnsDomainRule {
             domain: "example.com".into(),
             server: "1.1.1.1".into(),
+            address_family: String::new(),
         },
         DnsDomainRule {
             domain: " cn ".into(),
             server: "223.5.5.5".into(),
+            address_family: "auto".into(),
         },
         DnsDomainRule {
             domain: "sub.example.com".into(),
             server: "tls://1.1.1.1".into(),
+            address_family: "ipv6".into(),
         },
         DnsDomainRule {
             domain: "EXAMPLE.com.".into(),
             server: "8.8.8.8".into(),
+            address_family: "prefer_ipv4".into(),
         },
         DnsDomainRule {
             domain: "*.example.com".into(),
             server: "https://1.1.1.1".into(),
+            address_family: "auto".into(),
         },
         DnsDomainRule {
             domain: "dot.example.com".into(),
             server: "tcp://[2606:4700:4700::1111]:5353".into(),
+            address_family: "ipv4".into(),
         },
     ];
     let normalized = normalize_dns_domain_rules(&raw).expect("valid rules");
@@ -293,9 +299,54 @@ fn settings_validator_checks_dns_mode_and_domain_rules() {
         ]
     );
     assert_eq!(normalized[2].server, "8.8.8.8");
+    assert_eq!(normalized[2].address_family, "prefer_ipv4");
     assert_eq!(normalized[0].server, "tls://1.1.1.1");
+    assert_eq!(normalized[0].address_family, "ipv6");
     assert_eq!(normalized[3].server, "https://1.1.1.1/dns-query");
+    assert_eq!(normalized[3].address_family, "auto");
     assert_eq!(normalized[1].server, "tcp://[2606:4700:4700::1111]:5353");
+    assert_eq!(normalized[1].address_family, "ipv4");
+
+    let blank_policy = vec![
+        DnsDomainRule {
+            domain: "v4.example.com".into(),
+            server: "   ".into(),
+            address_family: " IPv4 ".into(),
+        },
+        DnsDomainRule {
+            domain: "prefer.example.com".into(),
+            server: String::new(),
+            address_family: "prefer_ipv6".into(),
+        },
+    ];
+    let blank_normalized =
+        normalize_dns_domain_rules(&blank_policy).expect("blank upstream allowed for non-auto");
+    assert_eq!(blank_normalized[0].address_family, "ipv4");
+    assert!(blank_normalized[0].server.is_empty());
+    assert_eq!(blank_normalized[1].address_family, "prefer_ipv6");
+    assert!(blank_normalized[1].server.is_empty());
+    assert!(normalize_dns_domain_rules(&[DnsDomainRule {
+        domain: "blank-auto.example.com".into(),
+        server: String::new(),
+        address_family: "auto".into(),
+    }])
+    .is_err());
+    assert!(normalize_dns_domain_rules(&[DnsDomainRule {
+        domain: "bad-family.example.com".into(),
+        server: "1.1.1.1".into(),
+        address_family: "prefer_v4".into(),
+    }])
+    .is_err());
+    assert_eq!(
+        parse_dns_domain_rule_upstream("", "ipv4"),
+        Ok(String::new())
+    );
+    assert_eq!(
+        parse_dns_domain_rule_upstream("", "auto"),
+        Err("server-required")
+    );
+    assert!(domain_rule_error_label(Lang::En, "server-required").contains("Auto"));
+    assert!(domain_rule_error_label(Lang::Zh, "family-invalid").contains("地址族"));
 
     for (domain, server) in [
         ("", "1.1.1.1"),
@@ -303,7 +354,6 @@ fn settings_validator_checks_dns_mode_and_domain_rules() {
         ("a.*.example.com", "1.1.1.1"),
         ("2606:4700:4700::1111", "1.1.1.1"),
         ("bad/domain", "1.1.1.1"),
-        ("example.com", ""),
         ("example.com", "tls://dns.google"),
         ("example.com", "0.0.0.0"),
         ("example.com", "1.1.1.1:99999"),
@@ -328,6 +378,7 @@ fn settings_validator_checks_dns_mode_and_domain_rules() {
         let rules = vec![DnsDomainRule {
             domain: domain.into(),
             server: server.into(),
+            address_family: "auto".into(),
         }];
         assert!(
             normalize_dns_domain_rules(&rules).is_err(),
@@ -379,12 +430,14 @@ fn settings_validator_checks_dns_mode_and_domain_rules() {
         .map(|i| DnsDomainRule {
             domain: "d".to_string() + &i.to_string() + ".example.com",
             server: "1.1.1.1".into(),
+            address_family: "auto".into(),
         })
         .collect();
     assert!(normalize_dns_domain_rules(&too_many).is_ok());
     too_many.push(DnsDomainRule {
         domain: "extra.example.com".into(),
         server: "1.1.1.1".into(),
+        address_family: "auto".into(),
     });
     assert!(normalize_dns_domain_rules(&too_many).is_err());
     settings.dns_domain_rules = normalized;
@@ -392,6 +445,7 @@ fn settings_validator_checks_dns_mode_and_domain_rules() {
     settings.dns_domain_rules = vec![DnsDomainRule {
         domain: "bad/domain".into(),
         server: "1.1.1.1".into(),
+        address_family: "auto".into(),
     }];
     assert!(validate_settings_draft(&settings).is_err());
 
@@ -402,21 +456,31 @@ fn settings_validator_checks_dns_mode_and_domain_rules() {
     with_rules.dns_domain_rules = vec![DnsDomainRule {
         domain: "example.com".into(),
         server: "1.1.1.1:53".into(),
+        address_family: String::new(),
     }];
     let mut base_rules = valid_settings();
     base_rules.dns_domain_rules = vec![DnsDomainRule {
         domain: "example.com".into(),
         server: "1.1.1.1".into(),
+        address_family: "auto".into(),
     }];
     assert!(crate::settings_dirty_fields(&base_rules, &with_rules).is_empty());
     with_rules.dns_domain_rules[0].server = "8.8.8.8".into();
     assert!(crate::settings_dirty_fields(&base_rules, &with_rules).contains(&"dns_domain_rules"));
+    with_rules.dns_domain_rules[0].server = "1.1.1.1".into();
+    with_rules.dns_domain_rules[0].address_family = "prefer_ipv6".into();
+    assert!(crate::settings_dirty_fields(&base_rules, &with_rules).contains(&"dns_domain_rules"));
+    with_rules.dns_domain_rules[0].server = "8.8.8.8".into();
     let mut merged = valid_settings();
     crate::copy_settings_field(&mut merged, &wrong_mode, "dns_mode");
     assert_eq!(merged.dns_mode, "bogus");
     let mut merged_rules = valid_settings();
     crate::copy_settings_field(&mut merged_rules, &with_rules, "dns_domain_rules");
     assert_eq!(merged_rules.dns_domain_rules[0].server, "8.8.8.8");
+    assert_eq!(
+        merged_rules.dns_domain_rules[0].address_family,
+        "prefer_ipv6"
+    );
 }
 
 #[test]
@@ -640,7 +704,7 @@ fn dns_controls_live_on_dns_page_not_settings() {
     let src = crate::test_sources::pages_prefs_source();
     let settings_start = src.find("pub(crate) fn page_settings").unwrap();
     let dns_section = src.find("// DNS page").unwrap();
-    let dns_start = src.find("pub(crate) fn page_dns").unwrap();
+    let dns_start = src.find("pub(crate) fn dns_save").unwrap();
     let appearance_start = src.find("pub(crate) fn page_appearance").unwrap();
     let settings = &src[settings_start..dns_section];
     let dns = &src[dns_start..appearance_start];
@@ -669,7 +733,12 @@ fn dns_controls_live_on_dns_page_not_settings() {
         "Domain-specific DNS",
         "dns_domain_rules",
         "normalize_dns_domain_rules",
-        "parse_dns_domain_rule_server",
+        "build_dns_domain_rule",
+        "parse_dns_domain_rule_upstream",
+        "normalize_dns_domain_address_family",
+        "DNS_ADDRESS_FAMILY_OPTIONS",
+        "dns_address_family_help",
+        "address_family",
         "Clear DNS cache",
         "OpTag::DnsClearCache",
         "DNS resolution history",
@@ -685,6 +754,14 @@ fn dns_controls_live_on_dns_page_not_settings() {
         "confirm-settings-discard",
     ] {
         assert!(dns.contains(marker), "DNS page is missing {marker}");
+    }
+    for marker in [
+        "matched_rule",
+        "blocked",
+        "dns_test_result_view",
+        "dns_record_row",
+    ] {
+        assert!(src.contains(marker), "DNS source is missing {marker}");
     }
 
     let header_end = dns
@@ -731,6 +808,455 @@ fn dns_controls_live_on_dns_page_not_settings() {
 }
 
 #[test]
+fn dns_hosts_validation_normalizes_deduplicates_and_validates() {
+    assert_eq!(
+        normalize_dns_host_domain(" EXAMPLE.com. "),
+        Ok("example.com".into())
+    );
+    assert_eq!(
+        normalize_dns_host_domain("a-1.example.com"),
+        Ok("a-1.example.com".into())
+    );
+    for bad in [
+        "",
+        "*",
+        "*.example.com",
+        "1.2.3.4",
+        "203.0.113.7",
+        "bad/domain",
+        "a..example.com",
+        "-bad.example.com",
+        "bad-.example.com",
+        "bad_host.example.com",
+        "示例.com",
+    ] {
+        assert!(
+            normalize_dns_host_domain(bad).is_err(),
+            "{bad} should be rejected as a Hosts domain"
+        );
+    }
+    let long_domain = (0..60)
+        .map(|i| "a".repeat(4) + &i.to_string())
+        .collect::<Vec<_>>()
+        .join(".");
+    assert!(normalize_dns_host_domain(&long_domain).is_err());
+
+    assert_eq!(
+        normalize_dns_host_ip(" 2001:0db8::0001 "),
+        Ok("2001:db8::1".into())
+    );
+    assert_eq!(
+        normalize_dns_host_ip("203.0.113.7"),
+        Ok("203.0.113.7".into())
+    );
+    for bad in [
+        "",
+        "not-an-ip",
+        "0.0.0.0",
+        "224.0.0.1",
+        "fe80::1%eth0",
+        "ff02::1",
+    ] {
+        assert!(
+            normalize_dns_host_ip(bad).is_err(),
+            "{bad} should be rejected as a Hosts IP"
+        );
+    }
+
+    let raw = vec![
+        DnsHost {
+            domain: "Zeta.example.com.".into(),
+            ip: " 2001:0db8::0001 ".into(),
+        },
+        DnsHost {
+            domain: "EXAMPLE.com".into(),
+            ip: "203.0.113.7".into(),
+        },
+        DnsHost {
+            domain: "example.com".into(),
+            ip: "203.0.113.7".into(),
+        },
+        DnsHost {
+            domain: "example.com".into(),
+            ip: "2001:db8::2".into(),
+        },
+    ];
+    let normalized = normalize_dns_hosts(&raw).expect("valid hosts");
+    let pairs: Vec<(&str, &str)> = normalized
+        .iter()
+        .map(|host| (host.domain.as_str(), host.ip.as_str()))
+        .collect();
+    assert_eq!(
+        pairs,
+        vec![
+            ("example.com", "2001:db8::2"),
+            ("example.com", "203.0.113.7"),
+            ("zeta.example.com", "2001:db8::1"),
+        ]
+    );
+    assert!(normalize_dns_hosts(&vec![raw[0].clone(); MAX_DNS_HOSTS + 1]).is_err());
+    let wildcard_err = normalize_dns_hosts(&[DnsHost {
+        domain: "*.example.com".into(),
+        ip: "203.0.113.7".into(),
+    }])
+    .unwrap_err();
+    assert!(wildcard_err.contains("wildcards"));
+    let ip_err = normalize_dns_hosts(&[DnsHost {
+        domain: "example.com".into(),
+        ip: "224.0.0.1".into(),
+    }])
+    .unwrap_err();
+    assert!(ip_err.contains("unicast"));
+
+    let mut settings = valid_settings();
+    settings.dns_hosts = normalized;
+    assert!(validate_settings_draft(&settings).is_ok());
+    settings.dns_hosts = vec![DnsHost {
+        domain: "*.example.com".into(),
+        ip: "203.0.113.7".into(),
+    }];
+    assert!(validate_settings_draft(&settings).is_err());
+    settings.dns_hosts = vec![DnsHost {
+        domain: "example.com".into(),
+        ip: "0.0.0.0".into(),
+    }];
+    assert!(validate_settings_draft(&settings).is_err());
+
+    let base = valid_settings();
+    let mut canonical = valid_settings();
+    canonical.dns_hosts = vec![
+        DnsHost {
+            domain: "b.example.com".into(),
+            ip: "203.0.113.8".into(),
+        },
+        DnsHost {
+            domain: "a.example.com".into(),
+            ip: "203.0.113.7".into(),
+        },
+    ];
+    let mut same_canonical = valid_settings();
+    same_canonical.dns_hosts = vec![
+        DnsHost {
+            domain: "A.EXAMPLE.COM.".into(),
+            ip: "203.0.113.7".into(),
+        },
+        DnsHost {
+            domain: "b.example.com".into(),
+            ip: "203.0.113.8".into(),
+        },
+    ];
+    assert!(crate::settings_dirty_fields(&base, &canonical).contains(&"dns_hosts"));
+    assert!(crate::settings_dirty_fields(&canonical, &same_canonical).is_empty());
+    let mut changed = canonical.clone();
+    changed.dns_hosts[0].ip = "203.0.113.9".into();
+    assert!(crate::settings_dirty_fields(&canonical, &changed).contains(&"dns_hosts"));
+    let mut merged = valid_settings();
+    crate::copy_settings_field(&mut merged, &changed, "dns_hosts");
+    assert_eq!(merged.dns_hosts[0].ip, "203.0.113.9");
+}
+
+#[test]
+fn dns_rewrite_validation_projection_and_dirty_helpers() {
+    assert_eq!(
+        normalize_dns_rewrite_pattern(" EXAMPLE.com. "),
+        Ok(("example.com".into(), false, "example.com".into()))
+    );
+    assert_eq!(
+        normalize_dns_rewrite_pattern("*.Sub.Example.COM."),
+        Ok(("sub.example.com".into(), true, "*.sub.example.com".into()))
+    );
+    assert_eq!(
+        normalize_dns_rewrite_pattern(".example.com"),
+        Ok(("example.com".into(), true, "*.example.com".into()))
+    );
+    for bad in [
+        "",
+        "*",
+        "*.",
+        "*example.com",
+        "a.*.example.com",
+        "203.0.113.7",
+        "bad/domain",
+        "a..example.com",
+        "-bad.example.com",
+        "bad-.example.com",
+        "bad_host.example.com",
+        "示例.com",
+    ] {
+        assert!(
+            normalize_dns_rewrite_pattern(bad).is_err(),
+            "{bad} should be rejected as a rewrite pattern"
+        );
+    }
+    let long_domain = (0..60)
+        .map(|i| "a".repeat(4) + &i.to_string())
+        .collect::<Vec<_>>()
+        .join(".");
+    assert!(normalize_dns_rewrite_pattern(&long_domain).is_err());
+
+    assert_eq!(
+        normalize_dns_rewrite_targets(&[
+            " 2001:0db8::0001 ".into(),
+            "203.0.113.7".into(),
+            "::ffff:203.0.113.7".into(),
+        ]),
+        Ok(vec!["2001:db8::1".into(), "203.0.113.7".into()])
+    );
+    assert_eq!(
+        normalize_dns_rewrite_targets(&[]),
+        Err(DnsRewriteError::EmptyTargets)
+    );
+    assert_eq!(
+        normalize_dns_rewrite_targets(&[" ".into()]),
+        Err(DnsRewriteError::EmptyTarget)
+    );
+    for bad in [
+        "not-an-ip",
+        "0.0.0.0",
+        "224.0.0.1",
+        "fe80::1%eth0",
+        "ff02::1",
+    ] {
+        assert!(
+            normalize_dns_rewrite_targets(&[bad.into()]).is_err(),
+            "{bad} should be rejected as a rewrite target"
+        );
+    }
+    assert_eq!(
+        parse_dns_rewrite_targets_input(" 203.0.113.8, 203.0.113.7 2001:db8::1 "),
+        Ok(vec![
+            "2001:db8::1".into(),
+            "203.0.113.7".into(),
+            "203.0.113.8".into()
+        ])
+    );
+    assert_eq!(
+        parse_dns_rewrite_targets_input("203.0.113.7, 203.0.113.7"),
+        Err(DnsRewriteError::DuplicateTarget("203.0.113.7".into()))
+    );
+    assert_eq!(
+        parse_dns_rewrite_targets_input(" , "),
+        Err(DnsRewriteError::EmptyTargets)
+    );
+
+    let base_rule = DnsRewriteRule {
+        pattern: "example.com".into(),
+        targets: vec!["203.0.113.7".into()],
+        enabled: true,
+    };
+    let wildcard_rule = DnsRewriteRule {
+        pattern: "*.wild.example".into(),
+        targets: vec!["2001:db8::1".into(), "203.0.113.8".into()],
+        enabled: true,
+    };
+    assert_eq!(
+        normalize_dns_rewrites(&[base_rule.clone(), wildcard_rule.clone()]),
+        Ok(vec![
+            base_rule.clone(),
+            DnsRewriteRule {
+                pattern: "*.wild.example".into(),
+                targets: vec!["2001:db8::1".into(), "203.0.113.8".into()],
+                enabled: true,
+            }
+        ])
+    );
+    assert_eq!(
+        normalize_dns_rewrites(&[
+            wildcard_rule.clone(),
+            DnsRewriteRule {
+                pattern: ".wild.example".into(),
+                targets: vec!["203.0.113.8".into()],
+                enabled: true,
+            }
+        ]),
+        Err(DnsRewriteError::Duplicate("*.wild.example".into()))
+    );
+    assert_eq!(
+        normalize_dns_rewrites(&[DnsRewriteRule {
+            pattern: "example.com".into(),
+            targets: Vec::new(),
+            enabled: true,
+        }]),
+        Err(DnsRewriteError::EmptyTargets)
+    );
+    assert_eq!(
+        normalize_dns_rewrites(&[base_rule.clone(), base_rule.clone()]),
+        Err(DnsRewriteError::Duplicate("example.com".into()))
+    );
+    assert_eq!(
+        normalize_dns_rewrites(&vec![base_rule.clone(); MAX_DNS_REWRITES + 1]),
+        Err(DnsRewriteError::Limit)
+    );
+    assert!(
+        dns_rewrite_error_label(Lang::Zh, &DnsRewriteError::InvalidWildcard).contains("通配符")
+    );
+    assert!(dns_rewrite_error_label(
+        Lang::En,
+        &DnsRewriteError::DuplicateTarget("203.0.113.7".into())
+    )
+    .contains("203.0.113.7"));
+    assert!(dns_rewrite_mode_label(Lang::Zh, "wildcard").contains("通配"));
+
+    let disabled_exact = DnsRewriteRule {
+        pattern: "disabled.example".into(),
+        targets: vec!["203.0.113.9".into()],
+        enabled: false,
+    };
+    let rules = vec![
+        DnsRewriteRule {
+            pattern: "example.com".into(),
+            targets: vec!["2001:db8::7".into(), "203.0.113.7".into()],
+            enabled: true,
+        },
+        wildcard_rule.clone(),
+        disabled_exact.clone(),
+    ];
+    let projected = project_dns_hosts_from_rewrites(&rules);
+    assert_eq!(
+        projected,
+        vec![
+            DnsHost {
+                domain: "example.com".into(),
+                ip: "2001:db8::7".into(),
+            },
+            DnsHost {
+                domain: "example.com".into(),
+                ip: "203.0.113.7".into(),
+            },
+        ]
+    );
+    let migrated = dns_rewrites_from_legacy_hosts(&[
+        DnsHost {
+            domain: "Example.com.".into(),
+            ip: "203.0.113.7".into(),
+        },
+        DnsHost {
+            domain: "example.com".into(),
+            ip: "2001:db8::7".into(),
+        },
+        DnsHost {
+            domain: "b.example.com".into(),
+            ip: "203.0.113.8".into(),
+        },
+    ]);
+    assert_eq!(migrated.len(), 2);
+    assert_eq!(migrated[0].pattern, "b.example.com");
+    assert_eq!(migrated[1].pattern, "example.com");
+    assert_eq!(
+        migrated[1].targets,
+        vec!["2001:db8::7".to_string(), "203.0.113.7".to_string()]
+    );
+    assert!(migrated.iter().all(|rule| rule.enabled));
+
+    let mut settings = valid_settings();
+    settings.dns_rewrites = rules.clone();
+    settings.dns_hosts = projected.clone();
+    assert!(validate_settings_draft(&settings).is_ok());
+    settings.dns_rewrites = vec![base_rule.clone(), base_rule.clone()];
+    assert!(validate_settings_draft(&settings).is_err());
+    settings.dns_rewrites = vec![DnsRewriteRule {
+        pattern: "example.com".into(),
+        targets: Vec::new(),
+        enabled: true,
+    }];
+    settings.dns_hosts = Vec::new();
+    assert!(validate_settings_draft(&settings).is_err());
+
+    let base = valid_settings();
+    let mut canonical = valid_settings();
+    canonical.dns_rewrites = rules.clone();
+    canonical.dns_hosts = projected.clone();
+    let mut same_canonical = valid_settings();
+    same_canonical.dns_rewrites = vec![
+        DnsRewriteRule {
+            pattern: "EXAMPLE.COM.".into(),
+            targets: vec!["203.0.113.7".into(), "2001:db8::7".into()],
+            enabled: true,
+        },
+        DnsRewriteRule {
+            pattern: "*.WILD.example.".into(),
+            targets: vec!["2001:db8::1".into(), "203.0.113.8".into()],
+            enabled: true,
+        },
+        disabled_exact.clone(),
+    ];
+    same_canonical.dns_hosts = projected.clone();
+    assert!(crate::settings_dirty_fields(&base, &canonical).contains(&"dns_rewrites"));
+    assert!(crate::settings_dirty_fields(&canonical, &same_canonical).is_empty());
+    let mut changed = canonical.clone();
+    changed.dns_rewrites[0].enabled = false;
+    changed.dns_hosts = project_dns_hosts_from_rewrites(&changed.dns_rewrites);
+    assert!(crate::settings_dirty_fields(&canonical, &changed).contains(&"dns_rewrites"));
+    assert!(crate::settings_dirty_fields(&canonical, &changed).contains(&"dns_hosts"));
+    let mut merged = valid_settings();
+    crate::copy_settings_field(&mut merged, &changed, "dns_rewrites");
+    assert_eq!(merged.dns_rewrites, changed.dns_rewrites);
+}
+
+#[test]
+fn dns_page_exposes_hosts_cache_filters_and_export() {
+    let src = crate::test_sources::pages_prefs_source();
+    let dns_start = src.find("// DNS page").unwrap();
+    let dns_end = src.find("pub(crate) fn page_appearance").unwrap();
+    let dns = &src[dns_start..dns_end];
+    for marker in [
+        "DNS 重写 / 自动 Hosts",
+        "DNS rewrites / automatic Hosts",
+        "normalize_dns_rewrite_pattern",
+        "normalize_dns_rewrite_targets",
+        "normalize_dns_rewrites",
+        "parse_dns_rewrite_targets_input",
+        "project_dns_hosts_from_rewrites",
+        "dns_rewrites_from_legacy_hosts",
+        "MAX_DNS_REWRITES",
+        "dns_rewrite_error_label",
+        "dns_rewrite_mode_label",
+        "dns_rewrite_rule_summary",
+        "dns_rewrite_targets_summary",
+        "draft.dns_rewrites = rules",
+        "draft.dns_hosts = project_dns_hosts_from_rewrites(&draft.dns_rewrites)",
+        "RewriteEdit::Toggle",
+        "RewriteEdit::RemoveRule",
+        "RewriteEdit::RemoveTarget",
+        "RewriteEdit::AddTargets",
+        "当前 DNS 策略为系统 DNS",
+        "The System DNS policy bypasses engine resolution",
+        "修改后需重启 TUN 生效",
+        "Restart TUN after changes",
+        "查看缓存",
+        "View cache",
+        "DnsAction::OpenDnsCache",
+        "fn dns_cache_dialog",
+        "dns-cache",
+        "load_dns_cache(true)",
+        "delete_dns_cache_entry",
+        "dns_cache_entry_ips",
+        "dns_cache_entry_source_primary",
+        "dns_cache_entry_source_secondary",
+        "format_dns_cache_ttl",
+        "format_dns_cache_expiry",
+        "导出记录",
+        "Export records",
+        "DnsAction::OpenDnsExport",
+        "fn dns_export_dialog",
+        "dns-export",
+        "dns_export_path_with_format",
+        "start_dns_export",
+        "filter_dns_records",
+        "DNS_RECORD_TYPE_FILTERS",
+        "DNS_OUTCOME_FILTERS",
+        "dns_record_type_filter_label",
+        "dns_outcome_filter_label",
+        "没有匹配的解析记录",
+        "No matching history",
+        "没有匹配的缓存条目",
+        "No matching cache entries",
+    ] {
+        assert!(dns.contains(marker), "DNS page is missing {marker}");
+    }
+}
+
+#[test]
 fn dns_page_shows_takeover_summary_and_test_resolution() {
     let src = crate::test_sources::pages_prefs_source();
     let dns_start = src.find("// DNS page").unwrap();
@@ -746,7 +1272,7 @@ fn dns_page_shows_takeover_summary_and_test_resolution() {
         "summary_cell(",
         "Test DNS resolution",
         "example.com",
-        "DnsAction::DnsTestResolve",
+        "DnsAction::OpenDnsTest",
         "start_dns_test_resolve",
         "dns_test_result_view(",
         "dns_effective_policy_label",
@@ -754,15 +1280,63 @@ fn dns_page_shows_takeover_summary_and_test_resolution() {
     ] {
         assert!(dns.contains(marker), "DNS page is missing {marker}");
     }
+    let page_body = dns
+        .split("pub(crate) fn page_dns(")
+        .nth(1)
+        .expect("page_dns exists");
     assert!(
-        dns.find("DNS takeover overview").unwrap()
-            < dns.find("ui.grid_cols(2).w_fill().gap(10)").unwrap(),
-        "DNS takeover summary should render before the resolution settings grid"
+        page_body.contains("self.dns_test_dialog(ui);"),
+        "DNS page should render the test resolution dialog"
     );
     assert!(
-        dns.find("Test DNS resolution").unwrap()
-            < dns.find("ui.grid_cols(2).w_fill().gap(10)").unwrap(),
-        "DNS test lookup should render before the resolution settings grid"
+        !page_body.contains("section_header(ui, tr(lang, \"测试 DNS 解析\""),
+        "The inline test resolution section should be removed from the DNS page"
+    );
+    assert!(
+        !page_body.contains("field_label(ui, tr(lang, \"域名\", \"Domain\"))"),
+        "The DNS test domain input should live in the dialog, not inline"
+    );
+    let page_header = page_body
+        .split("let Some(snapshot) = self.settings.clone()")
+        .next()
+        .expect("DNS page header");
+    assert!(
+        page_header.contains("button_group(ui, |ui| {")
+            && page_header.contains(".button(tr(lang, \"测试 DNS 解析\", \"Test DNS\"))")
+            && page_header.contains("DnsAction::OpenDnsTest"),
+        "DNS test resolution should open from a compact header action"
+    );
+    let dialog = dns
+        .split("fn dns_test_dialog(")
+        .nth(1)
+        .expect("dns_test_dialog exists")
+        .split("fn dns_cache_dialog(")
+        .next()
+        .expect("DNS test dialog body");
+    for marker in [
+        "dns-test",
+        "Test DNS resolution",
+        "example.com",
+        "mono()",
+        "clearable()",
+        "autofocus()",
+        "submitted()",
+        "loading_spinner",
+        "dns_test_result_view(",
+        "alert_error(",
+        "Test resolution",
+        "loading(loading)",
+        "disabled(loading)",
+        "Close",
+        "start_dns_test_resolve",
+        "dns_test_ui.open = false",
+    ] {
+        assert!(dialog.contains(marker), "DNS test dialog missing {marker}");
+    }
+    assert!(
+        page_body.find("DNS takeover overview").unwrap()
+            < page_body.find("ui.grid_cols(2).w_fill().gap(10)").unwrap(),
+        "DNS takeover summary should render before the resolution settings grid"
     );
     let engine_page_enter = crate::test_sources::main_source();
     let dns_page = engine_page_enter
@@ -771,6 +1345,338 @@ fn dns_page_shows_takeover_summary_and_test_resolution() {
         .and_then(|rest| rest.split("Page::Diagnostics =>").next())
         .expect("Page::Dns load arm");
     assert!(dns_page.contains("self.start_load(LoadKind::Engine);"));
+}
+
+#[test]
+fn dns_page_uses_line_tabs_and_keeps_each_group_in_its_tab() {
+    let src = crate::test_sources::pages_prefs_source();
+    let tab_helpers_start = src.find("const DNS_TABS").unwrap();
+    let tab_helpers_end = src.find("pub(super) fn dns_tab_for_save_error").unwrap();
+    let tab_helpers = &src[tab_helpers_start..tab_helpers_end];
+    for marker in [
+        "DnsTab::General",
+        "DnsTab::DomainRules",
+        "DnsTab::Rewrites",
+        "DnsTab::History",
+        "tr(lang, \"概览\", \"General\")",
+        "tr(lang, \"域名规则\", \"Domain rules\")",
+        "tr(lang, \"DNS 重写\", \"Rewrites\")",
+        "tr(lang, \"解析记录\", \"History\")",
+    ] {
+        assert!(
+            tab_helpers.contains(marker),
+            "DNS tab helpers missing {marker}"
+        );
+    }
+
+    let dns_start = src.find("pub(crate) fn page_dns").unwrap();
+    let dns_end = src.find("pub(crate) fn page_appearance").unwrap();
+    let page = &src[dns_start..dns_end];
+
+    let tabs = page
+        .find("ui.tabs(&mut active_tab, &dns_tabs).line().changed()")
+        .expect("DNS page should use the shared line tabs widget");
+    let guard = page
+        .find("let Some(snapshot) = self.settings.clone()")
+        .expect("DNS snapshot guard");
+    let header = &page[..guard];
+    assert!(header.contains("button_group(ui, |ui| {"));
+    for marker in [
+        "Save settings",
+        "Reload",
+        "Test DNS",
+        "View cache",
+        "Clear DNS cache",
+        "DnsAction::OpenDnsTest",
+        "DnsAction::OpenDnsCache",
+        "DnsAction::ClearDnsCache",
+    ] {
+        assert!(
+            header.contains(marker),
+            "DNS header actions should stay visible across tabs: {marker}"
+        );
+    }
+    assert!(
+        page.find("button_group(ui, |ui| {").unwrap() < tabs && tabs < guard,
+        "DNS tabs should render below the page header and header actions"
+    );
+    assert_eq!(
+        page.matches("ui.tabs(").count(),
+        1,
+        "DNS page should keep a single line tab bar"
+    );
+    assert!(
+        page.contains("self.dns_ui.active_tab = active_tab;"),
+        "DNS tab clicks should persist active_tab in UI state"
+    );
+    let match_start = page
+        .find("match self.dns_ui.active_tab {")
+        .expect("DNS page should render only the active tab");
+    let body = &page[match_start..];
+    let general_start = body.find("DnsTab::General => {").unwrap();
+    let domain_start = body.find("DnsTab::DomainRules => {").unwrap();
+    let rewrites_start = body.find("DnsTab::Rewrites => {").unwrap();
+    let history_start = body.find("DnsTab::History => {").unwrap();
+    assert!(general_start < domain_start && domain_start < rewrites_start);
+    assert!(rewrites_start < history_start);
+
+    let general = &body[general_start..domain_start];
+    for marker in [
+        "DNS takeover overview",
+        "Proxy DNS mode",
+        "Resolution policy",
+        "DNS egress mode",
+        "ui.grid_cols(2).w_fill().gap(10)",
+        "draft.dns_server = dns_server;",
+        "self.dns_servers_text = dns_servers_text;",
+        "self.dns_adapter_id_text = dns_adapter_id_text;",
+    ] {
+        assert!(general.contains(marker), "General tab missing {marker}");
+    }
+    for hidden in [
+        "Domain-specific DNS",
+        "DNS rewrites / automatic Hosts",
+        "DNS resolution history",
+    ] {
+        assert!(
+            !general.contains(hidden),
+            "General tab should not render {hidden}"
+        );
+    }
+
+    let domain = &body[domain_start..rewrites_start];
+    for marker in [
+        "Domain-specific DNS",
+        "normalize_dns_domain_rules",
+        "build_dns_domain_rule",
+        "draft.dns_domain_rules = domain_rules;",
+        "self.dns_domain_rule_address_family = domain_rule_family;",
+    ] {
+        assert!(domain.contains(marker), "Domain rules tab missing {marker}");
+    }
+    for hidden in [
+        "DNS takeover overview",
+        "DNS rewrites / automatic Hosts",
+        "DNS resolution history",
+    ] {
+        assert!(
+            !domain.contains(hidden),
+            "Domain rules tab should not render {hidden}"
+        );
+    }
+
+    let rewrites = &body[rewrites_start..history_start];
+    for marker in [
+        "DNS rewrites / automatic Hosts",
+        "RewriteEdit::Toggle",
+        "draft.dns_rewrites = rules;",
+        "draft.dns_hosts = project_dns_hosts_from_rewrites(&draft.dns_rewrites);",
+        "self.dns_rewrite_rule_target_inputs = rule_target_inputs;",
+    ] {
+        assert!(rewrites.contains(marker), "Rewrites tab missing {marker}");
+    }
+    for hidden in [
+        "DNS takeover overview",
+        "Domain-specific DNS",
+        "DNS resolution history",
+    ] {
+        assert!(
+            !rewrites.contains(hidden),
+            "Rewrites tab should not render {hidden}"
+        );
+    }
+    assert!(rewrites.contains("DNS 重写 / 自动 Hosts"));
+
+    let history = &body[history_start..];
+    for marker in [
+        "DNS resolution history",
+        "filter_dns_records",
+        "OpenDnsExport",
+        "self.dns_history_query = history_query;",
+        "self.dns_history_type = history_type;",
+        "self.dns_history_outcome = history_outcome;",
+    ] {
+        assert!(history.contains(marker), "History tab missing {marker}");
+    }
+    for hidden in [
+        "DNS takeover overview",
+        "Domain-specific DNS",
+        "DNS rewrites / automatic Hosts",
+        "RewriteEdit::Toggle",
+    ] {
+        assert!(
+            !history.contains(hidden),
+            "History tab should not render {hidden}"
+        );
+    }
+}
+
+#[test]
+fn dns_tabs_default_and_save_errors_switch_to_owning_tab() {
+    assert_eq!(crate::DnsTab::default(), crate::DnsTab::General);
+    assert_eq!(crate::DnsUi::default().active_tab, crate::DnsTab::General);
+
+    let mut app = crate::UiApp::new(None, None);
+    assert_eq!(app.dns_ui.active_tab, crate::DnsTab::General);
+    app.settings_draft = Some(valid_settings());
+    app.socks_port_text = "10800".into();
+    app.http_port_text = "10801".into();
+
+    app.dns_ui.active_tab = crate::DnsTab::History;
+    app.dns_domain_rule_err = Some("example.com: invalid rule".into());
+    app.dns_save();
+    assert_eq!(app.dns_ui.active_tab, crate::DnsTab::DomainRules);
+    assert!(app
+        .toasts
+        .last()
+        .is_some_and(|(text, _)| text.contains("invalid rule")));
+
+    app.toasts.clear();
+    app.dns_domain_rule_err = None;
+    app.dns_ui.active_tab = crate::DnsTab::General;
+    app.dns_rewrite_err = Some("bad.example: invalid rewrite".into());
+    app.dns_save();
+    assert_eq!(app.dns_ui.active_tab, crate::DnsTab::Rewrites);
+    assert!(app
+        .toasts
+        .last()
+        .is_some_and(|(text, _)| text.contains("invalid rewrite")));
+
+    app.toasts.clear();
+    app.dns_rewrite_err = None;
+    let mut draft = valid_settings();
+    draft.dns_domain_rules = vec![DnsDomainRule {
+        domain: "bad domain".into(),
+        server: String::new(),
+        address_family: "auto".into(),
+    }];
+    app.settings_draft = Some(draft);
+    app.dns_ui.active_tab = crate::DnsTab::General;
+    app.dns_save();
+    assert_eq!(app.dns_ui.active_tab, crate::DnsTab::DomainRules);
+    assert!(app
+        .toasts
+        .last()
+        .is_some_and(|(text, _)| text.contains("DNS domain rule")));
+
+    app.toasts.clear();
+    let mut draft = valid_settings();
+    draft.dns_rewrites = vec![DnsRewriteRule {
+        pattern: "bad pattern".into(),
+        targets: vec!["203.0.113.7".into()],
+        enabled: true,
+    }];
+    app.settings_draft = Some(draft);
+    app.dns_ui.active_tab = crate::DnsTab::DomainRules;
+    app.dns_save();
+    assert_eq!(app.dns_ui.active_tab, crate::DnsTab::Rewrites);
+    assert!(app
+        .toasts
+        .last()
+        .is_some_and(|(text, _)| text.contains("rewrite")));
+
+    app.toasts.clear();
+    let mut draft = valid_settings();
+    draft.dns_server = "not-an-ip".into();
+    app.settings_draft = Some(draft);
+    app.dns_servers_text.clear();
+    app.dns_ui.active_tab = crate::DnsTab::History;
+    app.dns_save();
+    assert_eq!(app.dns_ui.active_tab, crate::DnsTab::General);
+    assert!(app
+        .toasts
+        .last()
+        .is_some_and(|(text, _)| text.contains("DNS server")));
+}
+
+#[test]
+fn dns_active_tab_survives_snapshot_refresh_and_resets_on_backend_reset() {
+    let mut app = crate::UiApp::new(None, None);
+    assert_eq!(app.dns_ui.active_tab, crate::DnsTab::General);
+    app.dns_ui.active_tab = crate::DnsTab::History;
+    app.apply_settings_snapshot(linkpilot_ipc::SettingsSnapshot {
+        config_path: String::new(),
+        settings: valid_settings(),
+        startup_error: None,
+        startup_error_path: None,
+    });
+    assert_eq!(app.dns_ui.active_tab, crate::DnsTab::History);
+    app.dns_ui.active_tab = crate::DnsTab::Rewrites;
+    app.apply_settings_snapshot(linkpilot_ipc::SettingsSnapshot {
+        config_path: String::new(),
+        settings: valid_settings(),
+        startup_error: None,
+        startup_error_path: None,
+    });
+    assert_eq!(app.dns_ui.active_tab, crate::DnsTab::Rewrites);
+    app.sync_texts_from_draft();
+    assert_eq!(app.dns_ui.active_tab, crate::DnsTab::Rewrites);
+    app.reset_backend_state();
+    assert_eq!(app.dns_ui.active_tab, crate::DnsTab::General);
+}
+
+#[test]
+fn dns_cache_and_export_dialogs_use_wide_responsive_modal() {
+    let src = crate::test_sources::pages_prefs_source();
+    let dns_start = src.find("// DNS page").unwrap();
+    let dns_end = src.find("pub(crate) fn page_appearance").unwrap();
+    let dns = &src[dns_start..dns_end];
+    let cache = dns
+        .split("fn dns_cache_dialog(")
+        .nth(1)
+        .expect("dns_cache_dialog exists")
+        .split("fn dns_export_dialog(")
+        .next()
+        .expect("dns_cache_dialog body");
+    let export = dns
+        .split("fn dns_export_dialog(")
+        .nth(1)
+        .expect("dns_export_dialog exists")
+        .split("pub(crate) fn page_dns(")
+        .next()
+        .expect("dns_export_dialog body");
+    for (name, body) in [("cache", cache), ("export", export)] {
+        assert!(
+            body.contains("wide_dialog("),
+            "DNS {name} dialog should use the shared wide modal"
+        );
+        assert!(
+            body.contains("tr(lang, \"关闭\", \"Close\")"),
+            "DNS {name} dialog should expose the localized close label"
+        );
+        assert!(
+            body.contains("dismissed || close"),
+            "DNS {name} dialog should close on chrome dismissal or its Close action"
+        );
+        for removed in [".dialog(KEY)", "open_dialog(KEY)", "dialog_dismissed(KEY)"] {
+            assert!(
+                !body.contains(removed),
+                "DNS {name} dialog should not use the fixed-width native dialog: {removed}"
+            );
+        }
+    }
+    for marker in [
+        "dns_cache_list_max_height(window_height)",
+        "max_h(list_max_height)",
+        "DNS_CACHE_SOURCE_WIDTH",
+        "DNS_CACHE_TTL_WIDTH",
+        ".tooltip(domain.clone())",
+        ".tooltip(secondary.clone())",
+        ".tooltip(ips.clone())",
+        ".tooltip(source_secondary.clone())",
+        ".tooltip(source_primary.clone())",
+        ".tooltip(expiry.clone())",
+        "Search DNS cache by domain",
+        "Remove cache entry",
+        "delete_dns_cache_entry",
+        "close_dns_cache",
+    ] {
+        assert!(cache.contains(marker), "DNS cache dialog missing {marker}");
+    }
+    assert!(!cache.contains(".max_h(300.0)"));
+    assert!(!cache.contains(".w(150.0)"));
+    assert!(!cache.contains(".w(58.0)"));
+    assert!(export.contains("grid_cols(2)"));
 }
 
 #[test]

@@ -387,6 +387,29 @@ impl UiApp {
                     }
                 }
             }
+            OpTag::DnsCacheEntries { request } => self.dns_cache_entries_done(request, result),
+            OpTag::DnsDeleteCacheEntry { id, request } => {
+                self.dns_delete_cache_entry_done(&id, request, result)
+            }
+            OpTag::DnsExportRecords { .. } => {
+                self.dns_export_ui.pending = false;
+                match decode_reply::<String>(result) {
+                    Ok(path) => {
+                        self.dns_export_ui.open = false;
+                        self.dns_export_ui.error = None;
+                        self.ok_toast("解析记录已导出", "DNS records exported");
+                        self.push_toast(path, ToastKind::Success);
+                    }
+                    Err(error) => {
+                        self.dns_export_ui.error = Some(error.clone());
+                        let lang = self.lang;
+                        self.push_toast(
+                            tr(lang, "导出失败", "Export failed").to_string() + " · " + &error,
+                            ToastKind::Error,
+                        );
+                    }
+                }
+            }
             OpTag::DnsTestResolve { .. } => {
                 self.dns_test_ui.loading = false;
                 match decode_reply::<DNSTestResolveResult>(result) {

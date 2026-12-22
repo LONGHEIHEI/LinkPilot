@@ -169,7 +169,7 @@ impl UiApp {
                 }
                 None => {
                     if about_err.is_none() {
-                        loading_row(ui, lang);
+                        loading_row(ui, lang, self.animations_enabled());
                     }
                 }
             }

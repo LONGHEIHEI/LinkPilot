@@ -141,11 +141,62 @@ fn default_dns_mode() -> String {
     "fakeip".to_string()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+fn default_dns_address_family() -> String {
+    "auto".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct DnsDomainRule {
     pub domain: String,
     pub server: String,
+    #[serde(default = "default_dns_address_family")]
+    pub address_family: String,
+}
+
+impl Default for DnsDomainRule {
+    fn default() -> Self {
+        Self {
+            domain: String::new(),
+            server: String::new(),
+            address_family: default_dns_address_family(),
+        }
+    }
+}
+
+/// One custom local DNS host override (exact domain -> IPv4/IPv6).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct DnsHost {
+    pub domain: String,
+    pub ip: String,
+}
+
+/// One local DNS rewrite / automatic Hosts rule: an exact domain or wildcard
+/// subdomain pattern mapped to one or more IPv4/IPv6 literal targets. `enabled`
+/// defaults to true when omitted by older or hand-written payloads.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct DnsRewriteRule {
+    pub pattern: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub targets: Vec<String>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+impl Default for DnsRewriteRule {
+    fn default() -> Self {
+        Self {
+            pattern: String::new(),
+            targets: Vec::new(),
+            enabled: true,
+        }
+    }
 }
 
 /// Mirrors `services.AppSettings` (all fields the UI reads; extras ignored).
@@ -173,6 +224,10 @@ pub struct AppSettings {
     pub dns_mode: String,
     #[serde(default, deserialize_with = "null_as_default")]
     pub dns_domain_rules: Vec<DnsDomainRule>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub dns_hosts: Vec<DnsHost>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub dns_rewrites: Vec<DnsRewriteRule>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wfp_compatibility_state: Option<WfpCompatibilityState>,
     pub force_tun_connectivity_bypass: bool,
@@ -221,6 +276,8 @@ impl Default for AppSettings {
             tun_stack: String::new(),
             dns_mode: default_dns_mode(),
             dns_domain_rules: Vec::new(),
+            dns_hosts: Vec::new(),
+            dns_rewrites: Vec::new(),
             wfp_compatibility_state: None,
             force_tun_connectivity_bypass: false,
             blocked_domain_bypass: false,
@@ -401,6 +458,75 @@ pub struct TrafficRankItem {
     pub connections: i64,
 }
 
+/// Cumulative hit and traffic counters for one routing rule, rule set or
+/// default egress.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct TrafficRuleMetrics {
+    pub hits: i64,
+    pub upload_bytes: i64,
+    pub download_bytes: i64,
+    pub total_bytes: i64,
+}
+
+/// Authoritative routing attribution for one connection. `matched_by` uses
+/// the routing match tester's `rule` / `rule_set` / `default` vocabulary.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct TrafficRuleAttribution {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub matched_by: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub rule_key: String,
+    pub rule_index: i32,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub match_type: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub value: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub rule_set_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub rule_set_name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub rule_set_entry_kind: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub rule_set_entry_value: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub outbound: String,
+}
+
+/// One configured manual rule, rule set (including disabled/unavailable
+/// lists) or the default egress with cumulative session/today hit and traffic
+/// counters.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct TrafficRuleStat {
+    pub key: String,
+    pub kind: String,
+    pub rule_index: i32,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub match_type: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub value: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    pub outbound: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub rule_set_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub rule_set_name: String,
+    pub disabled: bool,
+    pub status: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub status_reason: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub session: TrafficRuleMetrics,
+    #[serde(deserialize_with = "null_as_default")]
+    pub today: TrafficRuleMetrics,
+}
+
 /// One completed connection retained in the bounded engine history with the
 /// desktop-side process/domain/rule attribution that was available.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -428,6 +554,8 @@ pub struct TrafficClosedConnection {
     pub matched_by: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub matched_rule: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule_attribution: Option<TrafficRuleAttribution>,
     pub started_at: String,
     pub ended_at: String,
     pub duration_ms: i64,
@@ -461,6 +589,8 @@ pub struct TrafficStatsSnapshot {
     pub top_outbounds: Vec<TrafficRankItem>,
     #[serde(deserialize_with = "null_as_default")]
     pub top_rules: Vec<TrafficRankItem>,
+    #[serde(deserialize_with = "null_as_default")]
+    pub rule_stats: Vec<TrafficRuleStat>,
     #[serde(deserialize_with = "null_as_default")]
     pub recent_closed: Vec<TrafficClosedConnection>,
 }
@@ -504,7 +634,7 @@ impl HandshakeResult {
 }
 
 /// One captured DNS resolution record shown in the DNS page history.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct DNSRecord {
     pub id: u64,
@@ -520,10 +650,47 @@ pub struct DNSRecord {
     pub provider: String,
     pub server: String,
     pub doh_path: String,
+    pub matched_rule: String,
+    #[serde(default = "default_dns_address_family")]
+    pub address_family: String,
+    pub rewrite_rule: String,
+    pub rewrite_mode: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub rewrite_targets: Vec<String>,
+    pub blocked: bool,
     pub cached: bool,
     pub duration_ms: f64,
     pub success: bool,
     pub error: String,
+}
+
+impl Default for DNSRecord {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            timestamp: String::new(),
+            domain: String::new(),
+            record_type: String::new(),
+            address: String::new(),
+            addresses: Vec::new(),
+            adapter: String::new(),
+            policy: String::new(),
+            transport: String::new(),
+            provider: String::new(),
+            server: String::new(),
+            doh_path: String::new(),
+            matched_rule: String::new(),
+            address_family: default_dns_address_family(),
+            rewrite_rule: String::new(),
+            rewrite_mode: String::new(),
+            rewrite_targets: Vec::new(),
+            blocked: false,
+            cached: false,
+            duration_ms: 0.0,
+            success: false,
+            error: String::new(),
+        }
+    }
 }
 
 /// `dns.records` snapshot of the engine resolver history.
@@ -544,9 +711,55 @@ pub struct DNSClearRecordsResult {
     pub cleared_records: i32,
 }
 
+/// One entry in the engine resolver cache snapshot.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct DNSCacheEntry {
+    pub id: String,
+    pub domain: String,
+    pub record_type: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub address: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub addresses: Vec<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub adapter: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub policy: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub transport: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub provider: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub server: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub doh_path: String,
+    pub expires_at: String,
+    pub ttl_seconds: i32,
+}
+
+/// `dns.cacheEntries` snapshot of the bounded resolver cache.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DNSCacheSnapshot {
+    pub phase: String,
+    pub mode: String,
+    pub sampled_at: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub entries: Vec<DNSCacheEntry>,
+    pub total: i32,
+}
+
+/// `dns.deleteCacheEntry` result.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DNSDeleteCacheEntryResult {
+    pub deleted: bool,
+}
+
 /// `dns.testResolve` result. Resolution failures are in-band with
 /// `success=false`; a stopped engine is reported through `engine_running=false`.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct DNSTestResolveResult {
     pub engine_running: bool,
@@ -565,12 +778,53 @@ pub struct DNSTestResolveResult {
     pub provider: String,
     pub server: String,
     pub doh_path: String,
+    pub matched_rule: String,
+    #[serde(default = "default_dns_address_family")]
+    pub address_family: String,
+    pub rewrite_rule: String,
+    pub rewrite_mode: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub rewrite_targets: Vec<String>,
+    pub blocked: bool,
     pub cached: bool,
     pub duration_ms: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<String>,
     pub recorded: bool,
     pub record_id: u64,
+}
+
+impl Default for DNSTestResolveResult {
+    fn default() -> Self {
+        Self {
+            engine_running: false,
+            phase: String::new(),
+            mode: String::new(),
+            success: false,
+            error: String::new(),
+            domain: String::new(),
+            record_type: String::new(),
+            address: String::new(),
+            addresses: Vec::new(),
+            policy: String::new(),
+            adapter: String::new(),
+            transport: String::new(),
+            provider: String::new(),
+            server: String::new(),
+            doh_path: String::new(),
+            matched_rule: String::new(),
+            address_family: default_dns_address_family(),
+            rewrite_rule: String::new(),
+            rewrite_mode: String::new(),
+            rewrite_targets: Vec::new(),
+            blocked: false,
+            cached: false,
+            duration_ms: 0.0,
+            expires_at: None,
+            recorded: false,
+            record_id: 0,
+        }
+    }
 }
 
 /// Phase 1 method names (additive to the Phase 0 read-only surface).
@@ -627,8 +881,11 @@ pub const PHASE1_METHODS: &[&str] = &[
     "tun.preflight",
     "tun.latest",
     "dns.clearCache",
+    "dns.cacheEntries",
+    "dns.deleteCacheEntry",
     "dns.clearRecords",
     "dns.records",
+    "dns.exportRecords",
     "dns.testResolve",
     "wfp.repair",
     "appearance.snapshot",

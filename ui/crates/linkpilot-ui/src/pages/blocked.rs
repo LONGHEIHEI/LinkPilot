@@ -200,7 +200,7 @@ impl UiApp {
         });
 
         let Some(snapshot) = self.blocked.clone() else {
-            loading_row(ui, lang);
+            loading_row(ui, lang, self.animations_enabled());
             return;
         };
         let filtered: Vec<&BlockedDomainEntry> = snapshot

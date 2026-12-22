@@ -214,7 +214,7 @@ impl UiApp {
                         });
                 }
             } else {
-                loading_row(ui, lang);
+                loading_row(ui, lang, self.animations_enabled());
             }
             ui.separator();
             ui.row()

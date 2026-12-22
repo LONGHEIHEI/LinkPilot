@@ -745,6 +745,63 @@ fn responsive_grid_and_form_helpers_cover_wide_and_narrow_widths() {
 }
 
 #[test]
+fn wide_dialogs_cap_to_window_and_dns_cache_list_grows_responsively() {
+    assert_eq!(WIDE_DIALOG_WIDTH, 820.0);
+    assert_eq!(WIDE_DIALOG_MARGIN, 24.0);
+    assert_eq!(WIDE_DIALOG_PADDING, 20.0);
+    assert_eq!(WIDE_DIALOG_GAP, 16.0);
+    assert_eq!(DNS_CACHE_LIST_MAX_HEIGHT, 500.0);
+    assert_eq!(DNS_CACHE_SOURCE_WIDTH, 170.0);
+    assert_eq!(DNS_CACHE_TTL_WIDTH, 64.0);
+    assert_eq!(wide_dialog_width(1280.0), WIDE_DIALOG_WIDTH);
+    assert_eq!(wide_dialog_width(940.0), WIDE_DIALOG_WIDTH);
+    assert_eq!(wide_dialog_width(700.0), 652.0);
+    assert_eq!(wide_dialog_width(40.0), 0.0);
+    assert_eq!(wide_dialog_max_height(820.0), 772.0);
+    assert_eq!(wide_dialog_max_height(20.0), 0.0);
+    assert_eq!(dns_cache_list_max_height(820.0), DNS_CACHE_LIST_MAX_HEIGHT);
+    assert_eq!(dns_cache_list_max_height(700.0), 422.0);
+    assert_eq!(dns_cache_list_max_height(620.0), 342.0);
+    assert_eq!(dns_cache_list_max_height(300.0), DNS_CACHE_LIST_MIN_HEIGHT);
+
+    let src = crate::test_sources::design_source();
+    let helper = src
+        .split("pub(crate) fn wide_dialog<R>(")
+        .nth(1)
+        .expect("wide_dialog exists")
+        .split("fn swatch(")
+        .next()
+        .expect("wide_dialog body");
+    for marker in [
+        "wide_dialog_width(window_width)",
+        "wide_dialog_max_height(window_height)",
+        "Place::Fill",
+        "Place::Center",
+        "take_key(Key::Escape)",
+        "children_with_response",
+        ".clicked()",
+        "IconName::Close",
+        "aria_label(close_label)",
+        "tooltip(close_label)",
+        "max_h((max_height - 2.0).max(0.0))",
+        "WIDE_DIALOG_PADDING",
+        "WIDE_DIALOG_GAP",
+        "shadow(40, 16, shadow)",
+        "t.scrim",
+        "t.surface",
+        "t.border",
+        "t.radius_lg",
+        "(result, dismissed)",
+    ] {
+        assert!(helper.contains(marker), "wide_dialog missing {marker}");
+    }
+    assert!(
+        !helper.contains(".dialog("),
+        "wide_dialog should reuse CPUI overlay primitives instead of the fixed-width dialog"
+    );
+}
+
+#[test]
 fn polished_pages_use_responsive_helpers() {
     let tools = crate::test_sources::pages_tools_source();
     assert!(tools.contains("health_tun_columns(ui.available_width())"));

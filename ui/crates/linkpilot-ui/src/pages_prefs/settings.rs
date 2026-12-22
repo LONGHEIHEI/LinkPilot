@@ -96,7 +96,7 @@ impl UiApp {
             if let Some(error) = self.settings_err.clone() {
                 alert_error(ui, lang, "设置读取失败", "Settings failed to load", &error);
             } else {
-                loading_row(ui, lang);
+                loading_row(ui, lang, self.animations_enabled());
             }
             if ui
                 .button(tr(lang, "重新读取", "Retry"))

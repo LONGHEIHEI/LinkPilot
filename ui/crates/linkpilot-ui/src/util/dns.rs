@@ -1,8 +1,11 @@
 //! Connection and DNS history formatting helpers.
 
-use linkpilot_ipc::{AdapterView, AppSettings, DNSRecord, DNSTestResolveResult};
+use linkpilot_ipc::{AdapterView, AppSettings, DNSCacheEntry, DNSRecord, DNSTestResolveResult};
 
-use super::{format_duration_seconds, format_local_time_ms, parse_rfc3339_seconds, tr, Lang};
+use super::{
+    format_duration_seconds, format_local_time_ms, format_timestamp, parse_rfc3339_seconds, tr,
+    Lang,
+};
 
 /// Connection traffic formatter mirroring the Wails Connections page:
 /// one decimal for KB/MB/GB, whole bytes below 1 KiB.
@@ -42,7 +45,7 @@ pub fn format_dns_latency(duration_ms: f64) -> String {
     }
 }
 
-/// Protocol label for the resolver path that answered a lookup.
+/// Localized label for a resolver transport or rewrite source token.
 pub fn format_dns_transport(transport: &str) -> String {
     let normalized = transport.trim().to_ascii_lowercase();
     match normalized.as_str() {
@@ -51,8 +54,71 @@ pub fn format_dns_transport(transport: &str) -> String {
         "dot" => "DoT".into(),
         "udp" => "UDP".into(),
         "tcp" => "TCP".into(),
+        "rule" => "Rule".into(),
+        "hosts" => "Hosts".into(),
         other => other.to_ascii_uppercase(),
     }
+}
+
+/// Localized label for the matched DNS rewrite mode (`exact` / `wildcard`).
+pub fn dns_rewrite_mode_label(lang: Lang, mode: &str) -> String {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "exact" => tr(lang, "精确", "Exact").to_string(),
+        "wildcard" => tr(lang, "通配子域", "Wildcard subdomains").to_string(),
+        "" => "—".into(),
+        other => other.to_string(),
+    }
+}
+
+/// Combined matched rewrite rule and mode for summaries and details.
+pub fn dns_rewrite_rule_summary(lang: Lang, rule: &str, mode: &str) -> String {
+    let rule = rule.trim();
+    if rule.is_empty() {
+        return "—".into();
+    }
+    let mode = mode.trim();
+    if mode.is_empty() {
+        rule.to_string()
+    } else {
+        format!("{rule} · {}", dns_rewrite_mode_label(lang, mode))
+    }
+}
+
+/// Joined rewrite target list for summaries and details.
+pub fn dns_rewrite_targets_summary(targets: &[String]) -> String {
+    let values: Vec<&str> = targets
+        .iter()
+        .map(|target| target.trim())
+        .filter(|target| !target.is_empty())
+        .collect();
+    if values.is_empty() {
+        "—".into()
+    } else {
+        values.join(", ")
+    }
+}
+
+/// Localized label for a per-domain DNS address-family policy.
+pub fn dns_address_family_label(lang: Lang, value: &str) -> String {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "" | "auto" => tr(lang, "自动", "Auto").to_string(),
+        "ipv4" => tr(lang, "仅 IPv4", "IPv4 only").to_string(),
+        "ipv6" => tr(lang, "仅 IPv6", "IPv6 only").to_string(),
+        "prefer_ipv4" => tr(lang, "优先 IPv4", "Prefer IPv4").to_string(),
+        "prefer_ipv6" => tr(lang, "优先 IPv6", "Prefer IPv6").to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Tooltip for the per-domain address-family selector. It spells out that
+/// strict modes work by blocking the other family while preferences only guide
+/// engine-internal connections; system/browser resolver ordering stays external.
+pub fn dns_address_family_help(lang: Lang) -> &'static str {
+    tr(
+        lang,
+        "自动：使用全局 DNS 策略。仅 IPv4 / 仅 IPv6：拦截另一地址族的查询，并在引擎内部连接中强制该地址族。优先 IPv4 / 优先 IPv6：引擎内部连接优先该地址族，不可用时回退。系统或浏览器自行选择地址族时，查询顺序无法保证，外部程序仍可能使用另一地址族。",
+        "Auto follows the global DNS policy. IPv4 only / IPv6 only block the other family's queries and force that family for engine-internal connections. Prefer IPv4 / Prefer IPv6 prefer that family for engine-internal connections and fall back when unavailable. System or browser resolvers choose address families on their own, so query order is not guaranteed and external apps may still use the other family.",
+    )
 }
 
 fn join_dns_addresses(addresses: &[String], primary: &str) -> String {
@@ -81,6 +147,17 @@ pub fn dns_record_ips(record: &DNSRecord) -> String {
 /// Resolved addresses returned by one test lookup.
 pub fn dns_test_resolved_ips(result: &DNSTestResolveResult) -> String {
     join_dns_addresses(&result.addresses, &result.address)
+}
+
+/// True when a successful lookup matched a rule (for example a DNS rewrite)
+/// that has no target in the requested address family (NODATA).
+pub fn dns_test_is_nodata(result: &DNSTestResolveResult) -> bool {
+    result.success && !result.blocked && matches!(dns_test_resolved_ips(result).trim(), "—" | "-")
+}
+
+/// True when a successful history record is a NODATA answer.
+pub fn dns_record_is_nodata(record: &DNSRecord) -> bool {
+    record.success && !record.blocked && matches!(dns_record_ips(record).trim(), "—" | "-")
 }
 
 /// Secondary detail for a test lookup source: protocol, server and DoH path.
@@ -132,11 +209,16 @@ pub fn dns_record_source_secondary(record: &DNSRecord) -> String {
 
 /// Short status label for a DNS history row.
 pub fn dns_record_status_label(lang: Lang, record: &DNSRecord) -> String {
+    if record.blocked {
+        return tr(lang, "已拦截", "Blocked").to_string();
+    }
     if !record.success {
         return tr(lang, "失败", "Failed").to_string();
     }
     if record.cached {
         tr(lang, "缓存命中", "Cache hit").to_string()
+    } else if dns_record_is_nodata(record) {
+        tr(lang, "无数据 (NODATA)", "No data (NODATA)").to_string()
     } else {
         tr(lang, "成功", "Success").to_string()
     }
@@ -194,6 +276,39 @@ pub fn format_dns_record_details(lang: Lang, record: &DNSRecord) -> String {
             dns_record_status_label(lang, record)
         ),
     ];
+    if !record.matched_rule.trim().is_empty() {
+        lines.push(format!(
+            "{}: {}",
+            tr(lang, "匹配规则", "Matched rule"),
+            record.matched_rule.trim()
+        ));
+    }
+    if !record.rewrite_rule.trim().is_empty() {
+        lines.push(format!(
+            "{}: {}",
+            tr(lang, "重写规则", "Rewrite rule"),
+            dns_rewrite_rule_summary(lang, &record.rewrite_rule, &record.rewrite_mode)
+        ));
+    }
+    if !record.rewrite_targets.is_empty() {
+        lines.push(format!(
+            "{}: {}",
+            tr(lang, "重写目标", "Rewrite targets"),
+            dns_rewrite_targets_summary(&record.rewrite_targets)
+        ));
+    }
+    lines.push(format!(
+        "{}: {}",
+        tr(lang, "地址族", "Address family"),
+        dns_address_family_label(lang, &record.address_family)
+    ));
+    if record.blocked {
+        lines.push(format!(
+            "{}: {}",
+            tr(lang, "拦截", "Blocked"),
+            tr(lang, "是", "Yes")
+        ));
+    }
     if !record.doh_path.trim().is_empty() {
         lines.push(format!("Path: {}", record.doh_path.trim()));
     }
@@ -418,6 +533,213 @@ pub fn dns_egress_mode_label(lang: Lang, mode: &str) -> String {
         "system" => tr(lang, "系统路由", "System routing").to_string(),
         "adapter" => tr(lang, "指定网卡", "Specific adapter").to_string(),
         other => other.to_string(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// DNS history filtering, cache entries and export helpers
+// ---------------------------------------------------------------------------
+
+/// Record type filter for the DNS history list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DnsRecordTypeFilter {
+    All,
+    A,
+    Aaaa,
+    Other,
+}
+
+/// Outcome filter for the DNS history list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DnsOutcomeFilter {
+    All,
+    Success,
+    Cached,
+    Failed,
+}
+
+pub const DNS_RECORD_TYPE_FILTERS: [DnsRecordTypeFilter; 4] = [
+    DnsRecordTypeFilter::All,
+    DnsRecordTypeFilter::A,
+    DnsRecordTypeFilter::Aaaa,
+    DnsRecordTypeFilter::Other,
+];
+
+pub const DNS_OUTCOME_FILTERS: [DnsOutcomeFilter; 4] = [
+    DnsOutcomeFilter::All,
+    DnsOutcomeFilter::Success,
+    DnsOutcomeFilter::Cached,
+    DnsOutcomeFilter::Failed,
+];
+
+pub fn dns_record_type_filter_label(lang: Lang, filter: DnsRecordTypeFilter) -> &'static str {
+    match filter {
+        DnsRecordTypeFilter::All => tr(lang, "全部类型", "All types"),
+        DnsRecordTypeFilter::A => "A",
+        DnsRecordTypeFilter::Aaaa => "AAAA",
+        DnsRecordTypeFilter::Other => tr(lang, "其他", "Other"),
+    }
+}
+
+pub fn dns_outcome_filter_label(lang: Lang, filter: DnsOutcomeFilter) -> &'static str {
+    match filter {
+        DnsOutcomeFilter::All => tr(lang, "全部结果", "All results"),
+        DnsOutcomeFilter::Success => tr(lang, "成功", "Success"),
+        DnsOutcomeFilter::Cached => tr(lang, "缓存命中", "Cache hit"),
+        DnsOutcomeFilter::Failed => tr(lang, "失败", "Failed"),
+    }
+}
+
+pub fn dns_record_matches_type(record_type: &str, filter: DnsRecordTypeFilter) -> bool {
+    let normalized = record_type.trim().to_ascii_uppercase();
+    match filter {
+        DnsRecordTypeFilter::All => true,
+        DnsRecordTypeFilter::A => normalized == "A",
+        DnsRecordTypeFilter::Aaaa => normalized == "AAAA",
+        DnsRecordTypeFilter::Other => normalized != "A" && normalized != "AAAA",
+    }
+}
+
+pub fn dns_record_matches_outcome(record: &DNSRecord, filter: DnsOutcomeFilter) -> bool {
+    match filter {
+        DnsOutcomeFilter::All => true,
+        DnsOutcomeFilter::Success => record.success,
+        DnsOutcomeFilter::Cached => record.success && record.cached,
+        DnsOutcomeFilter::Failed => !record.success,
+    }
+}
+
+/// Filters DNS history records by domain keyword, record type and outcome.
+/// Domain matching is case-insensitive substring matching on the domain only.
+pub fn filter_dns_records(
+    records: &[DNSRecord],
+    query: &str,
+    type_filter: DnsRecordTypeFilter,
+    outcome_filter: DnsOutcomeFilter,
+) -> Vec<DNSRecord> {
+    let needle = query.trim().to_ascii_lowercase();
+    records
+        .iter()
+        .filter(|record| {
+            (needle.is_empty() || record.domain.trim().to_ascii_lowercase().contains(&needle))
+                && dns_record_matches_type(&record.record_type, type_filter)
+                && dns_record_matches_outcome(record, outcome_filter)
+        })
+        .cloned()
+        .collect()
+}
+
+/// Resolved addresses for one cache entry, falling back to the primary field.
+pub fn dns_cache_entry_ips(entry: &DNSCacheEntry) -> String {
+    join_dns_addresses(&entry.addresses, &entry.address)
+}
+
+pub fn dns_cache_entry_source_primary(entry: &DNSCacheEntry) -> String {
+    let provider = entry.provider.trim();
+    if !provider.is_empty() {
+        return provider.to_string();
+    }
+    let server = entry.server.trim();
+    if !server.is_empty() {
+        return server.to_string();
+    }
+    "—".into()
+}
+
+pub fn dns_cache_entry_source_secondary(entry: &DNSCacheEntry) -> String {
+    let transport = format_dns_transport(&entry.transport);
+    let server = entry.server.trim();
+    match (transport.as_str(), server.is_empty()) {
+        ("—", true) => "—".into(),
+        ("—", false) => server.to_string(),
+        (protocol, true) => protocol.to_string(),
+        (protocol, false) => protocol.to_string() + " · " + server,
+    }
+}
+
+/// Remaining TTL label for a cache entry (`—` when non-positive).
+pub fn format_dns_cache_ttl(ttl_seconds: i32, lang: Lang) -> String {
+    if ttl_seconds <= 0 {
+        return "—".into();
+    }
+    match lang {
+        Lang::Zh => ttl_seconds.to_string() + " 秒",
+        Lang::En => ttl_seconds.to_string() + "s",
+    }
+}
+
+/// Local expiry clock label for a cache entry.
+pub fn format_dns_cache_expiry(expires_at: &str, lang: Lang) -> String {
+    match parse_rfc3339_seconds(expires_at) {
+        Some(seconds) if seconds > 0 => format_local_time_ms(Some(seconds * 1000), lang),
+        _ => "—".into(),
+    }
+}
+
+/// Timestamped DNS export file name, e.g. `dns-records-20261222-010203.json`.
+pub fn dns_export_filename(format: &str, unix_seconds: i64) -> String {
+    let stamp = format_timestamp(unix_seconds);
+    let digits: String = stamp.chars().filter(|ch| ch.is_ascii_digit()).collect();
+    let compact = if digits.len() >= 14 {
+        digits[..8].to_string() + "-" + &digits[8..14]
+    } else {
+        "00000000-000000".into()
+    };
+    let ext = if format.trim().eq_ignore_ascii_case("csv") {
+        "csv"
+    } else {
+        "json"
+    };
+    "dns-records-".to_string() + &compact + "." + ext
+}
+
+/// Directory containing the persisted settings file, or empty when unknown.
+pub fn dns_export_config_dir(config_path: &str) -> String {
+    let trimmed = config_path.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    std::path::Path::new(trimmed)
+        .parent()
+        .map(|path| path.to_string_lossy().to_string())
+        .unwrap_or_default()
+}
+
+/// Default export path under `config_dir/exports`, falling back to the bare
+/// timestamped file name when the config directory is unknown.
+pub fn dns_export_default_path(config_dir: &str, format: &str, unix_seconds: i64) -> String {
+    let filename = dns_export_filename(format, unix_seconds);
+    let dir = config_dir.trim();
+    if dir.is_empty() {
+        return filename;
+    }
+    let separator = if dir.contains('\\') { "\\" } else { "/" };
+    let trimmed = dir.trim_end_matches(['\\', '/']);
+    trimmed.to_string() + separator + "exports" + separator + &filename
+}
+
+/// Replaces the extension of an export path when the format changes.
+pub fn dns_export_path_with_format(path: &str, format: &str) -> String {
+    let trimmed = path.trim();
+    let ext = if format.trim().eq_ignore_ascii_case("csv") {
+        "csv"
+    } else {
+        "json"
+    };
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let target = std::path::Path::new(trimmed);
+    match target.extension().and_then(|value| value.to_str()) {
+        Some(old_extension) => {
+            let suffix = ".".to_string() + old_extension;
+            if trimmed.ends_with(&suffix) {
+                trimmed[..trimmed.len() - suffix.len()].to_string() + "." + ext
+            } else {
+                trimmed.to_string()
+            }
+        }
+        None => trimmed.to_string() + "." + ext,
     }
 }
 

@@ -72,10 +72,10 @@ impl UiApp {
         if self.page != Page::Connections || !self.connections_ui.live || !self.connected() {
             return;
         }
-        self.start_timer(
-            format!("connections-poll|{generation}"),
-            Duration::from_millis(1500),
-        );
+        let Some(delay) = self.poll_delay(CONNECTIONS_POLL_INTERVAL) else {
+            return;
+        };
+        self.start_timer(format!("connections-poll|{generation}"), delay);
     }
 
     pub(crate) fn connections_on_page_enter(&mut self) {
@@ -130,10 +130,10 @@ impl UiApp {
         if self.page != Page::Dns || !self.connected() {
             return;
         }
-        self.start_timer(
-            format!("dns-records-poll|{generation}"),
-            Duration::from_millis(1500),
-        );
+        let Some(delay) = self.poll_delay(DNS_RECORDS_POLL_INTERVAL) else {
+            return;
+        };
+        self.start_timer(format!("dns-records-poll|{generation}"), delay);
     }
 
     pub(crate) fn dns_records_on_page_enter(&mut self) {
@@ -154,6 +154,226 @@ impl UiApp {
         self.dns_records_ui.clearing = true;
         self.dns_records_ui.clear_error = None;
         self.start_op(OpTag::DnsClearRecords);
+    }
+
+    // ---- DNS cache inspection / deletion & history export ---------------
+
+    pub(crate) fn open_dns_cache(&mut self) {
+        if !self.connected() {
+            self.dns_cache_ui.open = true;
+            self.dns_cache_ui.loading = false;
+            self.dns_cache_ui.refreshing = false;
+            self.dns_cache_ui.delete_error = None;
+            if !self.dns_cache_ui.has_snapshot {
+                self.dns_cache_ui.error =
+                    tr(self.lang, "后端未连接", "Backend is not connected").to_string();
+            }
+            return;
+        }
+        self.dns_cache_ui.open = true;
+        self.dns_cache_ui.delete_error = None;
+        self.load_dns_cache(true);
+    }
+
+    pub(crate) fn close_dns_cache(&mut self) {
+        let ui = &mut self.dns_cache_ui;
+        ui.open = false;
+        ui.request = ui.request.wrapping_add(1);
+        ui.loading = false;
+        ui.refreshing = false;
+    }
+
+    pub(crate) fn load_dns_cache(&mut self, manual: bool) {
+        if !self.connected() {
+            let ui = &mut self.dns_cache_ui;
+            ui.loading = false;
+            ui.refreshing = false;
+            return;
+        }
+        let request = {
+            let ui = &mut self.dns_cache_ui;
+            ui.request = ui.request.wrapping_add(1);
+            if !ui.has_snapshot {
+                ui.loading = true;
+            }
+            if manual {
+                ui.refreshing = true;
+            }
+            ui.request
+        };
+        self.start_op(OpTag::DnsCacheEntries { request });
+    }
+
+    pub(crate) fn dns_cache_entries_done(&mut self, request: u64, result: Result<Value, IpcError>) {
+        if request != self.dns_cache_ui.request {
+            return;
+        }
+        let ui = &mut self.dns_cache_ui;
+        ui.loading = false;
+        ui.refreshing = false;
+        match decode_reply::<DNSCacheSnapshot>(result) {
+            Ok(snapshot) => {
+                ui.snapshot = snapshot;
+                ui.has_snapshot = true;
+                ui.error.clear();
+            }
+            Err(error) => {
+                ui.error = error;
+            }
+        }
+    }
+
+    pub(crate) fn delete_dns_cache_entry(&mut self, id: &str) {
+        let id = id.trim();
+        if id.is_empty() || !self.dns_cache_ui.deleting_id.is_empty() {
+            return;
+        }
+        if let Err(error) = linkpilot_ipc::validate_dns_cache_entry_id(id) {
+            self.toast_error(error);
+            return;
+        }
+        self.dns_cache_ui.deleting_id = id.to_string();
+        self.dns_cache_ui.delete_error = None;
+        let request = self.dns_cache_ui.request;
+        self.start_op(OpTag::DnsDeleteCacheEntry {
+            id: id.to_string(),
+            request,
+        });
+    }
+
+    pub(crate) fn dns_delete_cache_entry_done(
+        &mut self,
+        id: &str,
+        request: u64,
+        result: Result<Value, IpcError>,
+    ) {
+        let lang = self.lang;
+        let decoded = decode_reply::<DNSDeleteCacheEntryResult>(result);
+        let outcome: u8;
+        let mut error_text = String::new();
+        {
+            let ui = &mut self.dns_cache_ui;
+            if ui.deleting_id == id {
+                ui.deleting_id.clear();
+            }
+            match &decoded {
+                Ok(reply) if reply.deleted => {
+                    outcome = 1;
+                    ui.delete_error = None;
+                    if request == ui.request {
+                        if let Some(index) =
+                            ui.snapshot.entries.iter().position(|entry| entry.id == id)
+                        {
+                            ui.snapshot.entries.remove(index);
+                        }
+                        let remaining = ui.snapshot.entries.len() as i32;
+                        if ui.snapshot.total > remaining {
+                            ui.snapshot.total -= 1;
+                        }
+                        if ui.snapshot.total < remaining {
+                            ui.snapshot.total = remaining;
+                        }
+                    }
+                }
+                Ok(_) => {
+                    outcome = 2;
+                    ui.delete_error = Some(
+                        tr(lang, "缓存条目已不存在", "The cache entry no longer exists")
+                            .to_string(),
+                    );
+                }
+                Err(error) => {
+                    outcome = 3;
+                    error_text = error.clone();
+                    ui.delete_error = Some(error.clone());
+                }
+            }
+        }
+        if outcome == 1 {
+            self.ok_toast("已删除缓存条目", "Cache entry removed");
+        } else if outcome == 2 {
+            self.info_toast("缓存条目已不存在", "The cache entry no longer exists");
+            self.load_dns_cache(true);
+        } else {
+            let prefix = tr(lang, "删除缓存条目失败", "Failed to remove cache entry");
+            self.toast_error(prefix.to_string() + " · " + &error_text);
+        }
+    }
+
+    pub(crate) fn open_dns_export(&mut self) {
+        if self.dns_export_ui.pending {
+            return;
+        }
+        let config_dir = self
+            .settings
+            .as_ref()
+            .map(|snapshot| dns_export_config_dir(&snapshot.config_path))
+            .unwrap_or_default();
+        let format = if self.dns_export_ui.format == "csv" {
+            "csv"
+        } else {
+            "json"
+        };
+        let now_seconds = now_ms() / 1000;
+        self.dns_export_ui = DnsExportUi {
+            open: true,
+            format: format.to_string(),
+            scope: "filtered".to_string(),
+            path: dns_export_default_path(&config_dir, format, now_seconds),
+            pending: false,
+            error: None,
+        };
+    }
+
+    pub(crate) fn close_dns_export(&mut self) {
+        if self.dns_export_ui.pending {
+            return;
+        }
+        self.dns_export_ui.open = false;
+        self.dns_export_ui.error = None;
+    }
+
+    pub(crate) fn dns_export_records_for_scope(&self) -> Vec<DNSRecord> {
+        let records = &self.dns_records_ui.snapshot.records;
+        if self.dns_export_ui.scope == "all" {
+            records.clone()
+        } else {
+            filter_dns_records(
+                records,
+                &self.dns_history_query,
+                self.dns_history_type,
+                self.dns_history_outcome,
+            )
+        }
+    }
+
+    pub(crate) fn start_dns_export(&mut self) {
+        if self.dns_export_ui.pending {
+            return;
+        }
+        let path = self.dns_export_ui.path.trim().to_string();
+        let format = self.dns_export_ui.format.trim().to_ascii_lowercase();
+        let records = self.dns_export_records_for_scope();
+        let validation = linkpilot_ipc::validate_path(&path)
+            .and_then(|_| linkpilot_ipc::validate_dns_export(&format, records.len()));
+        if let Err(error) = validation {
+            self.dns_export_ui.error = Some(error.clone());
+            let lang = self.lang;
+            self.push_toast(
+                tr(lang, "导出失败", "Export failed").to_string() + " · " + &error,
+                ToastKind::Error,
+            );
+            return;
+        }
+        self.dns_export_ui.path = path.clone();
+        self.dns_export_ui.format = format.clone();
+        self.dns_export_ui.pending = true;
+        self.dns_export_ui.error = None;
+        self.start_op(OpTag::DnsExportRecords {
+            path,
+            format,
+            records,
+        });
     }
 
     /// Starts one resolver test lookup with the same client-side domain

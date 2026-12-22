@@ -29,8 +29,11 @@ var phase1Handlers = map[string]func(*Server, context.Context, json.RawMessage) 
 	"engine.connections":             (*Server).handleEngineConnections,
 	"engine.trafficStats":            (*Server).handleEngineTrafficStats,
 	"dns.clearCache":                 (*Server).handleDNSClearCache,
+	"dns.cacheEntries":               (*Server).handleDNSCacheEntries,
+	"dns.deleteCacheEntry":           (*Server).handleDNSDeleteCacheEntry,
 	"dns.records":                    (*Server).handleDNSRecords,
 	"dns.clearRecords":               (*Server).handleDNSClearRecords,
+	"dns.exportRecords":              (*Server).handleDNSExportRecords,
 	"dns.testResolve":                (*Server).handleDNSTestResolve,
 	"engine.trayStatus":              (*Server).handleEngineTrayStatus,
 	"engine.saveScheduling":          (*Server).handleEngineSaveScheduling,
@@ -390,6 +393,71 @@ func (s *Server) handleDNSClearCache(ctx context.Context, params json.RawMessage
 		return nil, s.serviceError(ctx, err, "dns"), nil
 	}
 	return result, nil, nil
+}
+
+func (s *Server) handleDNSCacheEntries(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var ignored struct{}
+	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	snapshot, err := awaitOp(ctx, s.services.Engine.DNSCacheEntries)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, contextRPCError(ctx), nil
+		}
+		return nil, s.serviceError(ctx, err, "dns"), nil
+	}
+	return snapshot, nil, nil
+}
+
+func (s *Server) handleDNSDeleteCacheEntry(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		ID string `json:"id"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	id := strings.TrimSpace(payload.ID)
+	if id == "" || len(id) > 128 || strings.ContainsRune(id, 0) {
+		return nil, rpcError(CodeInvalidParams, "invalid_params", "cache entry id is required", nil), nil
+	}
+	deleted, err := awaitOp(ctx, func() (bool, error) {
+		return s.services.Engine.DeleteDNSCacheEntry(id)
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, contextRPCError(ctx), nil
+		}
+		return nil, s.serviceError(ctx, err, "dns"), nil
+	}
+	return map[string]any{"deleted": deleted}, nil, nil
+}
+
+func (s *Server) handleDNSExportRecords(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		Path    string               `json:"path"`
+		Format  string               `json:"format"`
+		Records []services.DNSRecord `json:"records"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	path := strings.TrimSpace(payload.Path)
+	if path == "" || strings.ContainsRune(path, 0) || len(path) > 4096 {
+		return nil, rpcError(CodeInvalidParams, "invalid_params", "export path is required and must not contain NUL", nil), nil
+	}
+	format := strings.ToLower(strings.TrimSpace(payload.Format))
+	if format != "json" && format != "csv" {
+		return nil, rpcError(CodeInvalidParams, "invalid_params", "format must be json or csv", nil), nil
+	}
+	if len(payload.Records) > 300 {
+		return nil, rpcError(CodeInvalidParams, "invalid_params", "at most 300 DNS records can be exported", nil), nil
+	}
+	exported, err := s.services.Engine.ExportDNSRecords(payload.Records, format, path)
+	if err != nil {
+		return nil, s.serviceError(ctx, err, "dns"), nil
+	}
+	return map[string]any{"path": exported}, nil, nil
 }
 
 func (s *Server) handleDNSRecords(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {

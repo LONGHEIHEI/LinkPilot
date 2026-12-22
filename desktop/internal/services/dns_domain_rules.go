@@ -23,24 +23,46 @@ const (
 	defaultDNSDomainRuleTLS  = 853
 	defaultDNSDomainRuleDoH  = 443
 	defaultDNSDomainRuleDoHP = "/dns-query"
+
+	DNSAddressFamilyAuto       = "auto"
+	DNSAddressFamilyIPv4       = "ipv4"
+	DNSAddressFamilyIPv6       = "ipv6"
+	DNSAddressFamilyPreferIPv4 = "prefer_ipv4"
+	DNSAddressFamilyPreferIPv6 = "prefer_ipv6"
 )
 
-// DNSDomainRule binds a domain (or suffix) to an explicit DNS upstream. The
-// server is canonicalized when settings are saved; an empty rule list preserves
-// the existing DNS policy and pool behavior. Only https:// DoH accepts a
-// domain hostname; its address is bootstrapped at TUN startup.
+// normalizeDNSDomainAddressFamily validates the per-domain address-family
+// policy. Missing/legacy values persist as explicit "auto".
+func normalizeDNSDomainAddressFamily(value string) (string, error) {
+	switch normalized := strings.ToLower(strings.TrimSpace(value)); normalized {
+	case "", DNSAddressFamilyAuto:
+		return DNSAddressFamilyAuto, nil
+	case DNSAddressFamilyIPv4, DNSAddressFamilyIPv6, DNSAddressFamilyPreferIPv4, DNSAddressFamilyPreferIPv6:
+		return normalized, nil
+	default:
+		return "", fmt.Errorf("不支持的 DNS 地址族策略：%s", value)
+	}
+}
+
+// DNSDomainRule binds a domain (or suffix) to an explicit DNS upstream and/or
+// an address-family policy. The server may be blank only when address family is
+// not auto. The server is canonicalized when settings are saved; an empty rule
+// list preserves the existing DNS policy and pool behavior. Only https:// DoH
+// accepts a domain hostname; its address is bootstrapped at TUN startup.
 type DNSDomainRule struct {
-	Domain string `json:"domain"`
-	Server string `json:"server"`
+	Domain        string `json:"domain"`
+	Server        string `json:"server"`
+	AddressFamily string `json:"address_family"`
 }
 
 type normalizedDNSDomainRule struct {
-	Domain     string
-	Server     string
-	Base       string
-	SuffixOnly bool
-	Labels     int
-	Parsed     parsedDNSDomainRuleServer
+	Domain        string
+	Server        string
+	Base          string
+	SuffixOnly    bool
+	Labels        int
+	AddressFamily string
+	Parsed        parsedDNSDomainRuleServer
 }
 
 type parsedDNSDomainRuleServer struct {
@@ -101,7 +123,7 @@ func normalizeDNSDomainRules(rules []DNSDomainRule) ([]DNSDomainRule, error) {
 	}
 	result := make([]DNSDomainRule, 0, len(compiled))
 	for _, rule := range compiled {
-		result = append(result, DNSDomainRule{Domain: rule.Domain, Server: rule.Server})
+		result = append(result, DNSDomainRule{Domain: rule.Domain, Server: rule.Server, AddressFamily: rule.AddressFamily})
 	}
 	return result, nil
 }
@@ -117,18 +139,31 @@ func compileDNSDomainRules(rules []DNSDomainRule) ([]normalizedDNSDomainRule, er
 		if err != nil {
 			return nil, fmt.Errorf("第 %d 条域名规则无效：%w", index+1, err)
 		}
-		server, err := parseDNSDomainRuleServer(rule.Server)
+		addressFamily, err := normalizeDNSDomainAddressFamily(rule.AddressFamily)
 		if err != nil {
 			return nil, fmt.Errorf("第 %d 条域名规则（%s）无效：%w", index+1, canonicalDomain, err)
 		}
-		canonicalServer := server.canonical()
+		serverText := strings.TrimSpace(rule.Server)
+		if serverText == "" && addressFamily == DNSAddressFamilyAuto {
+			return nil, fmt.Errorf("第 %d 条域名规则（%s）无效：地址族策略为自动时必须填写 DNS 服务器", index+1, canonicalDomain)
+		}
+		var server parsedDNSDomainRuleServer
+		canonicalServer := ""
+		if serverText != "" {
+			server, err = parseDNSDomainRuleServer(serverText)
+			if err != nil {
+				return nil, fmt.Errorf("第 %d 条域名规则（%s）无效：%w", index+1, canonicalDomain, err)
+			}
+			canonicalServer = server.canonical()
+		}
 		entry := normalizedDNSDomainRule{
-			Domain:     canonicalDomain,
-			Server:     canonicalServer,
-			Base:       base,
-			SuffixOnly: suffixOnly,
-			Labels:     strings.Count(base, ".") + 1,
-			Parsed:     server,
+			Domain:        canonicalDomain,
+			Server:        canonicalServer,
+			Base:          base,
+			SuffixOnly:    suffixOnly,
+			Labels:        strings.Count(base, ".") + 1,
+			AddressFamily: addressFamily,
+			Parsed:        server,
 		}
 		if existing, found := indexByDomain[canonicalDomain]; found {
 			entry.Labels = compiled[existing].Labels
@@ -353,6 +388,8 @@ func compiledDNSDomainRulesFingerprint(rules []normalizedDNSDomainRule) string {
 		digest.Write([]byte(rule.Domain))
 		digest.Write([]byte{0})
 		digest.Write([]byte(rule.Server))
+		digest.Write([]byte{0})
+		digest.Write([]byte(rule.AddressFamily))
 		digest.Write([]byte{'\n'})
 	}
 	return hex.EncodeToString(digest.Sum(nil))
@@ -361,6 +398,7 @@ func compiledDNSDomainRulesFingerprint(rules []normalizedDNSDomainRule) string {
 type dnsDomainRouting struct {
 	Servers     []any
 	Rules       []any
+	Compiled    []normalizedDNSDomainRule
 	Exclusions  []string
 	Fingerprint string
 }
@@ -371,6 +409,7 @@ func buildDNSDomainRouting(adapter AdapterView, rules []DNSDomainRule, resolvedH
 		return dnsDomainRouting{}, err
 	}
 	routing := dnsDomainRouting{
+		Compiled:    compiled,
 		Fingerprint: compiledDNSDomainRulesFingerprint(compiled),
 	}
 	if len(compiled) == 0 {
@@ -379,6 +418,13 @@ func buildDNSDomainRouting(adapter AdapterView, rules []DNSDomainRule, resolvedH
 	tagByServer := make(map[string]string, len(compiled))
 	exclusions := make([]string, 0, len(compiled))
 	for _, rule := range compiled {
+		// Policy-only rules have no upstream server to allocate. Strict-family
+		// blocking and route-dial preference are emitted separately by the TUN
+		// config builder from the full compiled rule list so more-specific
+		// rules keep their precedence over broader strict blocks.
+		if rule.Server == "" {
+			continue
+		}
 		tag, exists := tagByServer[rule.Server]
 		if !exists {
 			connectHost := rule.Parsed.Host
@@ -423,6 +469,14 @@ func buildDNSDomainRouting(adapter AdapterView, rules []DNSDomainRule, resolvedH
 		} else {
 			entry["domain"] = []string{rule.Base}
 			entry["domain_suffix"] = []string{"." + rule.Base}
+		}
+		// Strict-family domain servers only answer the allowed query family;
+		// the disallowed family is blocked before reaching them.
+		switch rule.AddressFamily {
+		case DNSAddressFamilyIPv4:
+			entry["query_type"] = []string{"A"}
+		case DNSAddressFamilyIPv6:
+			entry["query_type"] = []string{"AAAA"}
 		}
 		routing.Rules = append(routing.Rules, entry)
 	}

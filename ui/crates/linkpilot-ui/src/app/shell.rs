@@ -329,6 +329,7 @@ impl UiApp {
 
     pub(crate) fn page_banner(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
+        let animate = self.animations_enabled();
         if let Some(error) = self.backend_error.clone() {
             design::notice(
                 ui,
@@ -372,7 +373,7 @@ impl UiApp {
         }
         if !self.connected() {
             ui.row().w_fill().gap(8).items_center().p(4).children(|ui| {
-                ui.spinner();
+                design::loading_spinner(ui, animate);
                 ui.text(tr(lang, "正在连接后端…", "Connecting to backend…"))
                     .text_sm()
                     .muted();

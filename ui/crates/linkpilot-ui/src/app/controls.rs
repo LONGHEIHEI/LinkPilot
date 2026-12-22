@@ -5,6 +5,7 @@ use super::*;
 impl App for UiApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.poll_messages();
+        self.observe_window_frame(ui.window_focused());
         let visual = self.current_appearance_visual();
         let dark = visual.effective_dark(self.dark);
         let plan = DwmPlan::new(visual.material, dark, visual.accent_rgb);
@@ -28,18 +29,24 @@ impl App for UiApp {
             effective_material.as_str(),
             wallpaper_active
         );
+        let mut theme_key = theme_key;
+        theme_key.push_str(if self.animations_enabled() {
+            "|animated"
+        } else {
+            "|static"
+        });
         if self.applied_theme_key.as_deref() != Some(theme_key.as_str()) {
             ui.set_appearance(if dark {
                 Appearance::Dark
             } else {
                 Appearance::Light
             });
-            ui.set_theme(appearance::build_theme(
-                &visual,
-                dark,
-                effective_material,
-                wallpaper_active,
-            ));
+            let mut theme =
+                appearance::build_theme(&visual, dark, effective_material, wallpaper_active);
+            if !self.animations_enabled() {
+                theme.motion = 0.0;
+            }
+            ui.set_theme(theme);
             self.applied_theme_key = Some(theme_key);
         }
         let (win_w, win_h) = ui.window_size();
@@ -144,6 +151,10 @@ impl App for UiApp {
     }
 
     fn update(&mut self, app: &mut AppControl<'_>) {
+        self.observe_window_state(
+            app.is_window_visible(Window::MAIN),
+            app.is_window_minimized(Window::MAIN),
+        );
         if !self.started {
             self.started = true;
             self.waker = Some(app.waker());
@@ -231,6 +242,7 @@ impl App for UiApp {
         if self.hide_pending {
             self.hide_pending = false;
             app.hide_window(Window::MAIN);
+            self.observe_window_state(false, false);
         }
         if app.windows().is_empty() {
             app.quit();

@@ -1,11 +1,12 @@
 //! Reusable CPUI page/group/action components and feedback surfaces.
 
-use cpui::{Align, Color, IconName, Style, Theme, Tone, Ui};
+use cpui::{Align, Color, IconName, Key, Place, Style, Theme, Tone, Ui};
 
 use crate::appearance::{build_theme, AppearanceVisual};
 use crate::dwm::WindowMaterial;
 use crate::util::{tr, Lang, Page};
 
+use super::layout::*;
 use super::theme::*;
 use super::tokens::*;
 
@@ -444,9 +445,43 @@ pub(crate) fn alert_error(
     notice_with_detail(ui, lang, Tone::Danger, Some(title), summary, error);
 }
 
-pub(crate) fn loading_row(ui: &mut Ui<'_>, lang: Lang) {
-    ui.row().w_fill().gap(8).items_center().p(4).children(|ui| {
+pub(crate) fn loading_spinner(ui: &mut Ui<'_>, animate: bool) {
+    if animate {
         ui.spinner();
+    } else {
+        let color = ui.theme().muted_foreground;
+        static_loading_spinner(ui, color);
+    }
+}
+
+/// Static progress indicator matching the spinner's size and spokes. It draws
+/// without requesting a repaint, so background windows stay idle, while still
+/// exposing a ProgressIndicator role for assistive technology.
+pub(crate) fn static_loading_spinner(ui: &mut Ui<'_>, color: Color) {
+    let size = ui.theme().font_size + 2.0;
+    ui.canvas(size, size)
+        .pointer_events_none()
+        .aria_role(cpui::accesskit::Role::ProgressIndicator)
+        .paint(|p| {
+            let center = size / 2.0;
+            for index in 0..8 {
+                let angle = index as f32 / 8.0 * std::f32::consts::TAU;
+                let (sin, cos) = angle.sin_cos();
+                let at = |radius: f32| (center + radius * cos, center + radius * sin);
+                let alpha = 1.0 - index as f32 / 8.0 * 0.85;
+                p.line(
+                    at(size * 0.22),
+                    at(size * 0.45),
+                    size * 0.1,
+                    color.alpha(alpha),
+                );
+            }
+        });
+}
+
+pub(crate) fn loading_row(ui: &mut Ui<'_>, lang: Lang, animate: bool) {
+    ui.row().w_fill().gap(8).items_center().p(4).children(|ui| {
+        loading_spinner(ui, animate);
         ui.text(tr(lang, "正在加载…", "Loading…")).text_sm().muted();
     });
 }
@@ -488,6 +523,76 @@ pub(crate) fn empty_state(ui: &mut Ui<'_>, icon: IconName, title: &str, descript
                 .text_color(t.foreground)
                 .tooltip(description.to_string());
         });
+}
+
+/// Centered wide modal panel shared by data-heavy dialogs. CPUI 0.4.0's
+/// built-in `Dialog` has a fixed 512 px width and no sizing hook, so this
+/// reuses CPUI's public overlay/scroll primitives with the same scrim, surface,
+/// border, radius and modal shadow, capped to the window minus safe margins.
+/// Returns the body result and whether the dialog chrome was dismissed by the
+/// header close button, Escape or a scrim click.
+///
+/// CPUI 0.4.0 keeps modal focus trapping and the `Role::Dialog` accessibility
+/// node on its private `modal` path, so this public-primitive fallback does not
+/// reproduce native focus containment or the dialog role.
+pub(crate) fn wide_dialog<R>(
+    ui: &mut Ui<'_>,
+    key: &'static str,
+    title: &str,
+    close_label: &str,
+    body: impl FnOnce(&mut Ui<'_>) -> R,
+) -> (R, bool) {
+    let t = ui.theme();
+    let (window_width, window_height) = ui.window_size();
+    let width = wide_dialog_width(window_width);
+    let max_height = wide_dialog_max_height(window_height);
+    let shadow = t.shadow.alpha((t.shadow.a * 2.5).min(1.0));
+    ui.key(key, |ui| {
+        let mut dismissed = ui.take_key(Key::Escape);
+        let (_, scrim) = ui
+            .overlay(Place::Fill)
+            .bg(t.scrim)
+            .children_with_response(|_| {});
+        if scrim.clicked() {
+            dismissed = true;
+        }
+        let result = ui
+            .overlay(Place::Center)
+            .w(width)
+            .bg(t.surface)
+            .border(1, t.border)
+            .rounded(t.radius_lg)
+            .shadow(40, 16, shadow)
+            .children(|ui| {
+                ui.scroll()
+                    .w_fill()
+                    .max_h((max_height - 2.0).max(0.0))
+                    .p(WIDE_DIALOG_PADDING)
+                    .gap(WIDE_DIALOG_GAP)
+                    .children(|ui| {
+                        ui.row().w_fill().items_center().gap(8).children(|ui| {
+                            ui.text(title.to_string())
+                                .text_size((t.font_size + t.font_size_heading) / 2.0)
+                                .font_semibold()
+                                .w_fill()
+                                .truncate();
+                            let close = ui
+                                .button("")
+                                .icon(IconName::Close)
+                                .icon_only()
+                                .ghost()
+                                .aria_label(close_label)
+                                .tooltip(close_label)
+                                .clicked();
+                            if close {
+                                dismissed = true;
+                            }
+                        });
+                        body(ui)
+                    })
+            });
+        (result, dismissed)
+    })
 }
 
 fn swatch(ui: &mut Ui<'_>, label: &str, color: Color, selected: bool) {

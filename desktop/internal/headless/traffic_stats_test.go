@@ -41,7 +41,8 @@ func TestPhase1TrafficStatsRPC(t *testing.T) {
 		t.Fatalf("unexpected traffic stats snapshot: %+v", snapshot)
 	}
 	if snapshot.RateHistory == nil || snapshot.TopDomains == nil || snapshot.TopProcesses == nil ||
-		snapshot.TopOutbounds == nil || snapshot.TopRules == nil || snapshot.RecentClosed == nil {
+		snapshot.TopOutbounds == nil || snapshot.TopRules == nil || snapshot.RuleStats == nil ||
+		snapshot.RecentClosed == nil {
 		t.Fatalf("traffic stats arrays must be empty arrays, not null: %+v", snapshot)
 	}
 }

@@ -24,9 +24,10 @@ func TestHeadlessSettingsDNSDomainRulesRoundTrip(t *testing.T) {
 	next := snapshot.Settings
 	next.DNSDomainRules = []services.DNSDomainRule{
 		{Domain: ".example.com", Server: "udp://9.9.9.9"},
-		{Domain: "EXAMPLE.COM.", Server: "1.1.1.1:53"},
-		{Domain: "sub.example.com", Server: "tls://223.5.5.5"},
-		{Domain: "example.com", Server: "https://1.0.0.1/dns-query"},
+		{Domain: "EXAMPLE.COM.", Server: "1.1.1.1:53", AddressFamily: "ipv4"},
+		{Domain: "sub.example.com", Server: "tls://223.5.5.5", AddressFamily: "prefer_ipv6"},
+		{Domain: "example.com", Server: "https://1.0.0.1/dns-query", AddressFamily: "prefer_ipv4"},
+		{Domain: "blank.example.com", AddressFamily: " ipv4 "},
 	}
 	var updated struct {
 		Settings services.AppSettings `json:"settings"`
@@ -35,9 +36,10 @@ func TestHeadlessSettingsDNSDomainRulesRoundTrip(t *testing.T) {
 		"settings": next, "fields": []string{"dns_domain_rules"},
 	}, 0), &updated)
 	want := []services.DNSDomainRule{
-		{Domain: "sub.example.com", Server: "tls://223.5.5.5"},
-		{Domain: "example.com", Server: "https://1.0.0.1/dns-query"},
-		{Domain: "*.example.com", Server: "9.9.9.9"},
+		{Domain: "sub.example.com", Server: "tls://223.5.5.5", AddressFamily: "prefer_ipv6"},
+		{Domain: "blank.example.com", Server: "", AddressFamily: "ipv4"},
+		{Domain: "example.com", Server: "https://1.0.0.1/dns-query", AddressFamily: "prefer_ipv4"},
+		{Domain: "*.example.com", Server: "9.9.9.9", AddressFamily: "auto"},
 	}
 	if len(updated.Settings.DNSDomainRules) != len(want) {
 		t.Fatalf("normalized dns_domain_rules = %#v, want %#v", updated.Settings.DNSDomainRules, want)
@@ -62,10 +64,13 @@ func TestHeadlessSettingsDNSDomainRulesRoundTrip(t *testing.T) {
 		t.Fatalf("snapshot dns_domain_rules = %#v", snapshot.Settings.DNSDomainRules)
 	}
 
-	// Invalid domain or hostname upstream is rejected without changing stored rules.
+	// Invalid domain, hostname upstream, address family, or blank Auto upstream
+	// is rejected without changing stored rules.
 	for _, invalid := range []services.DNSDomainRule{
 		{Domain: "bad domain.example", Server: "1.1.1.1"},
 		{Domain: "example.com", Server: "dns.google"},
+		{Domain: "example.com", Server: "1.1.1.1", AddressFamily: "prefer_v4"},
+		{Domain: "blank-auto.example.com", Server: "", AddressFamily: "auto"},
 	} {
 		bad := updated.Settings
 		bad.DNSDomainRules = []services.DNSDomainRule{invalid}

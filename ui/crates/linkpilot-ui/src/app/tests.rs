@@ -496,6 +496,7 @@ fn dns_cache_clear_handles_completion_error_and_reset() {
     app.dns_cache_busy = true;
     app.dns_domain_rule_domain = "example.com".into();
     app.dns_domain_rule_server = "1.1.1.1".into();
+    app.dns_domain_rule_address_family = "ipv6".into();
     app.dns_domain_rule_err = Some("old".into());
     app.handle_done(
         OpTag::DnsClearCache,
@@ -521,6 +522,7 @@ fn dns_cache_clear_handles_completion_error_and_reset() {
     assert!(!app.dns_cache_busy);
     assert!(app.dns_domain_rule_domain.is_empty());
     assert!(app.dns_domain_rule_server.is_empty());
+    assert_eq!(app.dns_domain_rule_address_family, "auto");
     assert!(app.dns_domain_rule_err.is_none());
 }
 
@@ -630,6 +632,8 @@ fn dns_records_reply_poll_and_clear_state() {
 fn dns_test_resolve_state_validation_and_reply() {
     let mut app = UiApp::new(None, None);
     assert_eq!(app.dns_test_ui.domain, "example.com");
+    assert!(!app.dns_test_ui.open);
+    app.dns_test_ui.open = true;
     app.dns_test_ui.domain.clear();
     app.start_dns_test_resolve();
     assert!(!app.dns_test_ui.loading);
@@ -679,6 +683,14 @@ fn dns_test_resolve_state_validation_and_reply() {
     assert_eq!(result.record_id, 4);
     assert!(app.dns_records_ui.discard_next_reply);
 
+    // Closing and reopening the dialog keeps the last input and result.
+    app.dns_test_ui.open = false;
+    assert_eq!(app.dns_test_ui.domain, "example.com");
+    assert!(app.dns_test_ui.result.is_some());
+    app.dns_test_ui.open = true;
+    assert_eq!(app.dns_test_ui.domain, "example.com");
+    assert!(app.dns_test_ui.result.is_some());
+
     app.dns_records_ui.discard_next_reply = false;
     app.dns_test_ui.loading = true;
     app.handle_done(
@@ -699,10 +711,23 @@ fn dns_test_resolve_state_validation_and_reply() {
         "dns.testResolve"
     );
 
+    // A loading test ignores duplicate submits without clearing its result.
+    app.dns_test_ui.loading = true;
+    app.dns_test_ui.domain = "duplicate.example".into();
+    app.dns_test_ui.result = Some(Default::default());
+    app.dns_test_ui.error = "previous".into();
+    app.start_dns_test_resolve();
+    assert!(app.dns_test_ui.loading);
+    assert!(app.dns_test_ui.result.is_some());
+    assert_eq!(app.dns_test_ui.error, "previous");
+    assert_eq!(app.dns_test_ui.domain, "duplicate.example");
+
+    app.dns_test_ui.open = true;
     app.dns_test_ui.domain = "other.example".into();
     app.dns_test_ui.result = Some(Default::default());
     app.dns_test_ui.error = "old".into();
     app.reset_backend_state();
+    assert!(!app.dns_test_ui.open);
     assert_eq!(app.dns_test_ui.domain, "example.com");
     assert!(app.dns_test_ui.result.is_none());
     assert!(app.dns_test_ui.error.is_empty());
@@ -1173,6 +1198,223 @@ fn overview_poll_cancels_on_leave_disconnect_reset_and_enter() {
 }
 
 #[test]
+fn dns_cache_dialog_load_delete_and_reset_state() {
+    let mut app = UiApp::new(None, None);
+    app.open_dns_cache();
+    assert!(app.dns_cache_ui.open);
+    assert!(!app.dns_cache_ui.error.is_empty());
+    app.close_dns_cache();
+    assert!(!app.dns_cache_ui.open);
+
+    app.dns_cache_ui.open = true;
+    app.dns_cache_ui.request = 1;
+    app.dns_cache_ui.loading = true;
+    app.handle_done(
+        OpTag::DnsCacheEntries { request: 1 },
+        Ok(json!({
+            "phase": "running",
+            "mode": "proxy",
+            "sampled_at": "2026-12-22T01:02:03Z",
+            "total": 2,
+            "entries": [
+                {
+                    "id": "id-1",
+                    "domain": "example.com",
+                    "record_type": "A",
+                    "address": "203.0.113.7",
+                    "addresses": ["203.0.113.7"],
+                    "policy": "auto",
+                    "transport": "doh",
+                    "provider": "AliDNS DoH",
+                    "server": "dns.alidns.com@223.5.5.5:443",
+                    "expires_at": "2026-12-22T01:03:03Z",
+                    "ttl_seconds": 60
+                },
+                {
+                    "id": "id-2",
+                    "domain": "api.example",
+                    "record_type": "AAAA",
+                    "address": "2001:db8::1",
+                    "expires_at": "2026-12-22T01:03:03Z",
+                    "ttl_seconds": 30
+                }
+            ]
+        })),
+    );
+    assert!(app.dns_cache_ui.has_snapshot);
+    assert!(!app.dns_cache_ui.loading);
+    assert_eq!(app.dns_cache_ui.snapshot.entries.len(), 2);
+    assert_eq!(app.dns_cache_ui.snapshot.total, 2);
+    assert!(app.dns_cache_ui.error.is_empty());
+
+    app.dns_cache_ui.request = 2;
+    app.handle_done(
+        OpTag::DnsCacheEntries { request: 1 },
+        Ok(json!({"phase": "running", "entries": [], "total": 0})),
+    );
+    assert_eq!(app.dns_cache_ui.snapshot.entries.len(), 2);
+
+    app.delete_dns_cache_entry("id-1");
+    assert_eq!(app.dns_cache_ui.deleting_id, "id-1");
+    app.handle_done(
+        OpTag::DnsDeleteCacheEntry {
+            id: "id-1".into(),
+            request: 2,
+        },
+        Ok(json!({"deleted": true})),
+    );
+    assert!(app.dns_cache_ui.deleting_id.is_empty());
+    assert_eq!(app.dns_cache_ui.snapshot.entries.len(), 1);
+    assert_eq!(app.dns_cache_ui.snapshot.total, 1);
+    assert!(app.dns_cache_ui.delete_error.is_none());
+    assert!(!app.toasts.is_empty());
+
+    app.handle_done(
+        OpTag::DnsDeleteCacheEntry {
+            id: "gone".into(),
+            request: 2,
+        },
+        Ok(json!({"deleted": false})),
+    );
+    assert!(app.dns_cache_ui.delete_error.is_some());
+    app.dns_cache_ui.deleting_id = "id-2".into();
+    app.handle_done(
+        OpTag::DnsDeleteCacheEntry {
+            id: "id-2".into(),
+            request: 2,
+        },
+        Err(IpcError::Protocol("boom".into())),
+    );
+    assert!(app.dns_cache_ui.deleting_id.is_empty());
+    assert!(app
+        .dns_cache_ui
+        .delete_error
+        .as_deref()
+        .is_some_and(|error| error.contains("boom")));
+
+    app.dns_cache_ui.deleting_id.clear();
+    app.delete_dns_cache_entry("   ");
+    assert!(app.dns_cache_ui.deleting_id.is_empty());
+    assert_eq!(
+        OpTag::DnsCacheEntries { request: 1 }.label(),
+        "dns.cacheEntries"
+    );
+    assert_eq!(
+        OpTag::DnsDeleteCacheEntry {
+            id: "id".into(),
+            request: 1
+        }
+        .label(),
+        "dns.deleteCacheEntry"
+    );
+
+    app.reset_backend_state();
+    assert!(!app.dns_cache_ui.open);
+    assert!(!app.dns_cache_ui.has_snapshot);
+    assert!(app.dns_cache_ui.snapshot.entries.is_empty());
+    assert!(app.dns_cache_ui.error.is_empty());
+    assert!(app.dns_cache_ui.query.is_empty());
+}
+
+#[test]
+fn dns_export_dialog_scope_validation_and_reply_state() {
+    let mut app = UiApp::new(None, None);
+    app.dns_history_type = DnsRecordTypeFilter::A;
+    app.dns_history_outcome = DnsOutcomeFilter::All;
+    app.dns_history_query = "example".into();
+    app.dns_records_ui.has_snapshot = true;
+    app.dns_records_ui.snapshot.records = vec![
+        linkpilot_ipc::DNSRecord {
+            id: 1,
+            timestamp: "2026-12-22T01:02:03Z".into(),
+            domain: "example.com".into(),
+            record_type: "A".into(),
+            address: "203.0.113.7".into(),
+            addresses: vec!["203.0.113.7".into()],
+            success: true,
+            ..Default::default()
+        },
+        linkpilot_ipc::DNSRecord {
+            id: 2,
+            timestamp: "2026-12-22T01:02:04Z".into(),
+            domain: "other.test".into(),
+            record_type: "AAAA".into(),
+            address: "2001:db8::1".into(),
+            success: true,
+            ..Default::default()
+        },
+    ];
+    app.open_dns_export();
+    assert!(app.dns_export_ui.open);
+    assert_eq!(app.dns_export_ui.format, "json");
+    assert_eq!(app.dns_export_ui.scope, "filtered");
+    assert!(app.dns_export_ui.path.starts_with("dns-records-"));
+    assert!(app.dns_export_ui.path.ends_with(".json"));
+    assert_eq!(app.dns_export_records_for_scope().len(), 1);
+    app.dns_export_ui.scope = "all".into();
+    assert_eq!(app.dns_export_records_for_scope().len(), 2);
+
+    app.dns_export_ui.path.clear();
+    app.start_dns_export();
+    assert!(!app.dns_export_ui.pending);
+    assert!(app.dns_export_ui.error.is_some());
+
+    app.dns_export_ui.path = "C:\\out\\records.csv".into();
+    app.dns_export_ui.format = "csv".into();
+    app.start_dns_export();
+    assert!(app.dns_export_ui.pending);
+    app.handle_done(
+        OpTag::DnsExportRecords {
+            path: "C:\\out\\records.csv".into(),
+            format: "csv".into(),
+            records: Vec::new(),
+        },
+        Ok(json!("C:\\out\\records.csv")),
+    );
+    assert!(!app.dns_export_ui.pending);
+    assert!(!app.dns_export_ui.open);
+    assert!(app.dns_export_ui.error.is_none());
+    assert!(!app.toasts.is_empty());
+    assert_eq!(
+        OpTag::DnsExportRecords {
+            path: "p".into(),
+            format: "json".into(),
+            records: Vec::new()
+        }
+        .label(),
+        "dns.exportRecords"
+    );
+
+    app.open_dns_export();
+    app.dns_export_ui.pending = true;
+    app.handle_done(
+        OpTag::DnsExportRecords {
+            path: "p".into(),
+            format: "json".into(),
+            records: Vec::new(),
+        },
+        Err(IpcError::Protocol("disk full".into())),
+    );
+    assert!(!app.dns_export_ui.pending);
+    assert!(app.dns_export_ui.open);
+    assert!(app
+        .dns_export_ui
+        .error
+        .as_deref()
+        .is_some_and(|error| error.contains("disk full")));
+    app.close_dns_export();
+    assert!(!app.dns_export_ui.open);
+    assert!(app.dns_export_ui.error.is_none());
+
+    app.reset_backend_state();
+    assert!(!app.dns_export_ui.open);
+    assert!(!app.dns_export_ui.pending);
+    assert!(app.dns_history_query.is_empty());
+    assert_eq!(app.dns_history_type, DnsRecordTypeFilter::All);
+    assert_eq!(app.dns_history_outcome, DnsOutcomeFilter::All);
+}
+
+#[test]
 fn overview_poll_timer_key_routes_to_poll_handler() {
     let mut app = UiApp::new(None, None);
     app.page = Page::Overview;
@@ -1185,4 +1427,196 @@ fn overview_poll_timer_key_routes_to_poll_handler() {
         "disconnected tick cancels its generation"
     );
     assert!(!app.inflight.contains(&LoadKind::Engine));
+}
+
+#[test]
+fn window_activity_scales_background_cadence_and_animation_policy() {
+    let base = Duration::from_millis(1500);
+    assert_eq!(CONNECTIONS_POLL_INTERVAL, base);
+    assert_eq!(DNS_RECORDS_POLL_INTERVAL, base);
+    assert_eq!(
+        OVERVIEW_SPEED_POLL_INTERVAL,
+        Duration::from_millis(1000),
+        "active Overview cadence stays 1 s"
+    );
+    assert_eq!(UNFOCUSED_POLL_MULTIPLIER, 4);
+
+    assert_eq!(WindowActivity::Active.poll_delay(base), Some(base));
+    assert_eq!(
+        WindowActivity::Unfocused.poll_delay(base),
+        Some(Duration::from_millis(6000))
+    );
+    assert_eq!(WindowActivity::Paused.poll_delay(base), None);
+    assert_eq!(
+        WindowActivity::Unfocused.poll_delay(OVERVIEW_SPEED_POLL_INTERVAL),
+        Some(Duration::from_millis(4000))
+    );
+
+    assert!(WindowActivity::Active.animations_enabled());
+    assert!(!WindowActivity::Unfocused.animations_enabled());
+    assert!(!WindowActivity::Paused.animations_enabled());
+    assert!(!WindowActivity::Active.defers_background_refresh());
+    assert!(WindowActivity::Unfocused.defers_background_refresh());
+    assert!(WindowActivity::Paused.defers_background_refresh());
+    assert!(!WindowActivity::Active.is_paused());
+    assert!(!WindowActivity::Unfocused.is_paused());
+    assert!(WindowActivity::Paused.is_paused());
+}
+
+#[test]
+fn window_observation_prioritizes_hidden_or_minimized() {
+    assert_eq!(
+        WindowObservation::default().activity(),
+        WindowActivity::Active
+    );
+    assert_eq!(
+        WindowObservation {
+            visible: true,
+            minimized: false,
+            focused: false,
+        }
+        .activity(),
+        WindowActivity::Unfocused
+    );
+    assert_eq!(
+        WindowObservation {
+            visible: false,
+            minimized: false,
+            focused: true,
+        }
+        .activity(),
+        WindowActivity::Paused
+    );
+    assert_eq!(
+        WindowObservation {
+            visible: true,
+            minimized: true,
+            focused: false,
+        }
+        .activity(),
+        WindowActivity::Paused
+    );
+}
+
+#[test]
+fn background_throttle_transitions_refresh_only_when_activity_returns() {
+    let mut throttle = BackgroundThrottle::default();
+    assert_eq!(throttle.activity(), WindowActivity::Active);
+
+    let unchanged = throttle.observe_focus(true);
+    assert!(!unchanged.changed());
+    assert!(!unchanged.needs_refresh());
+
+    let unfocused = throttle.observe_focus(false);
+    assert_eq!(unfocused.previous, WindowActivity::Active);
+    assert_eq!(unfocused.current, WindowActivity::Unfocused);
+    assert!(unfocused.changed());
+    assert!(
+        !unfocused.needs_refresh(),
+        "losing focus only slows polling"
+    );
+
+    let restored = throttle.observe_focus(true);
+    assert_eq!(restored.current, WindowActivity::Active);
+    assert!(restored.needs_refresh(), "regaining focus refreshes once");
+
+    let hidden = throttle.observe_window_state(false, false);
+    assert_eq!(hidden.current, WindowActivity::Paused);
+    assert!(!hidden.needs_refresh());
+
+    let unfocused_restore = throttle.observe_window_state(true, false);
+    assert_eq!(
+        unfocused_restore.current,
+        WindowActivity::Active,
+        "showing the window keeps its previously focused state"
+    );
+    assert!(unfocused_restore.needs_refresh());
+
+    let minimized = throttle.observe_window_state(true, true);
+    assert_eq!(minimized.current, WindowActivity::Paused);
+    let frame_restored = throttle.observe_frame(false);
+    assert_eq!(frame_restored.current, WindowActivity::Unfocused);
+    assert!(
+        frame_restored.needs_refresh(),
+        "leaving paused state refreshes even before focus returns"
+    );
+    let focused_again = throttle.observe_focus(true);
+    assert_eq!(focused_again.current, WindowActivity::Active);
+    assert!(
+        focused_again.needs_refresh(),
+        "regaining focus after a paused unfocused frame refreshes"
+    );
+}
+
+#[test]
+fn ui_throttle_defers_logs_and_forces_recovery_refresh() {
+    let mut app = UiApp::new(None, None);
+    app.page = Page::Overview;
+    app.last_loaded_page = Some(Page::Overview);
+
+    app.observe_window_frame(false);
+    assert_eq!(app.window_activity(), WindowActivity::Unfocused);
+    assert!(!app.animations_enabled());
+    assert_eq!(
+        app.poll_delay(CONNECTIONS_POLL_INTERVAL),
+        Some(Duration::from_millis(6000))
+    );
+
+    app.handle_event(EventNotification {
+        seq: 1,
+        topic: "logs.changed".into(),
+        emitted_at: "2026-12-22T01:02:03Z".into(),
+        data: json!({}),
+    });
+    assert!(app.logs_refresh_pending);
+    assert!(
+        !app.inflight.contains(&LoadKind::Logs),
+        "background log refresh is deferred, not dropped"
+    );
+
+    let connections_before_hide = app.connections_ui.poll_generation;
+    let dns_before_hide = app.dns_records_ui.poll_generation;
+    app.observe_window_state(false, false);
+    assert_eq!(app.window_activity(), WindowActivity::Paused);
+    assert_eq!(app.poll_delay(OVERVIEW_SPEED_POLL_INTERVAL), None);
+    assert!(app.logs_refresh_pending);
+    assert!(app.connections_ui.poll_generation > connections_before_hide);
+    assert!(app.dns_records_ui.poll_generation > dns_before_hide);
+
+    app.reset_backend_state();
+    assert_eq!(
+        app.window_activity(),
+        WindowActivity::Paused,
+        "backend reset does not discard window activity"
+    );
+    assert!(
+        !app.logs_refresh_pending,
+        "backend reset drops stale pending refreshes"
+    );
+    assert!(!app.connections_ui.stats.request_active);
+
+    app.last_loaded_page = Some(Page::Overview);
+    app.logs_refresh_pending = true;
+    let connections_before_restore = app.connections_ui.poll_generation;
+    let dns_before_restore = app.dns_records_ui.poll_generation;
+    app.observe_window_frame(true);
+    assert_eq!(app.window_activity(), WindowActivity::Active);
+    assert!(app.animations_enabled());
+    assert!(app.last_loaded_page.is_none(), "recovery reloads the page");
+    assert!(!app.overview_poll.is_scheduled());
+    assert!(app.connections_ui.poll_generation > connections_before_restore);
+    assert!(app.dns_records_ui.poll_generation > dns_before_restore);
+    assert!(
+        !app.logs_refresh_pending,
+        "pending background logs flush on recovery"
+    );
+
+    app.observe_window_state(false, false);
+    assert_eq!(app.window_activity(), WindowActivity::Paused);
+    app.observe_window_frame(false);
+    assert_eq!(
+        app.window_activity(),
+        WindowActivity::Unfocused,
+        "restored frames adopt current focus"
+    );
 }

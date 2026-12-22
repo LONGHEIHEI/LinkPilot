@@ -11,25 +11,95 @@ import (
 	"time"
 )
 
-// DomainRule binds a domain (or suffix) to an explicit DNS upstream. The
-// resolver evaluates rules most-specific first before applying the global DNS
-// policy.
+// Address-family policies attached to per-domain DNS rules. Strict policies
+// (ipv4/ipv6) block the other query family at the resolver boundary so both
+// DNS answers and engine-internal dialing stay in the selected family.
+// Preference policies return normal A/AAAA answers and only influence engine
+// internal dual-stack resolution/dial order.
+const (
+	AddressFamilyAuto       = "auto"
+	AddressFamilyIPv4       = "ipv4"
+	AddressFamilyIPv6       = "ipv6"
+	AddressFamilyPreferIPv4 = "prefer_ipv4"
+	AddressFamilyPreferIPv6 = "prefer_ipv6"
+)
+
+// NormalizeAddressFamily validates and canonicalizes a persisted address-family
+// policy. Empty/legacy values normalize to "auto".
+func NormalizeAddressFamily(value string) (string, error) {
+	switch normalized := strings.ToLower(strings.TrimSpace(value)); normalized {
+	case "", AddressFamilyAuto:
+		return AddressFamilyAuto, nil
+	case AddressFamilyIPv4, AddressFamilyIPv6, AddressFamilyPreferIPv4, AddressFamilyPreferIPv6:
+		return normalized, nil
+	default:
+		return "", fmt.Errorf("unsupported DNS address family %q", value)
+	}
+}
+
+// DomainPolicy is the effective per-domain address-family policy matched by
+// the resolver. Proxy dialing reads it through Resolver.DomainPolicy.
+type DomainPolicy struct {
+	MatchedRule   string
+	AddressFamily string
+}
+
+func (r *Resolver) DomainPolicy(value string) DomainPolicy {
+	domain, err := normalizeDomain(value)
+	if err != nil {
+		return DomainPolicy{AddressFamily: AddressFamilyAuto}
+	}
+	rule := r.matchDomainRule(domain)
+	if rule == nil {
+		return DomainPolicy{AddressFamily: AddressFamilyAuto}
+	}
+	return DomainPolicy{MatchedRule: rule.Domain, AddressFamily: rule.AddressFamily}
+}
+
+func domainRuleBlocks(family string, recordType RecordType) bool {
+	switch family {
+	case AddressFamilyIPv4:
+		return recordType == RecordAAAA
+	case AddressFamilyIPv6:
+		return recordType == RecordA
+	default:
+		return false
+	}
+}
+
+func domainRuleHistoryTransport(transport string) string {
+	switch transport {
+	case "https":
+		return "doh"
+	case "tls":
+		return "dot"
+	default:
+		return transport
+	}
+}
+
+// DomainRule binds a domain (or suffix) to an explicit DNS upstream and/or an
+// address-family policy. The server may be blank only when the rule carries a
+// non-auto address-family policy. The resolver evaluates rules most-specific
+// first before applying the global DNS policy.
 type DomainRule struct {
-	Domain string `json:"domain"`
-	Server string `json:"server"`
+	Domain        string `json:"domain"`
+	Server        string `json:"server"`
+	AddressFamily string `json:"address_family"`
 }
 
 type parsedDomainRule struct {
-	Domain     string
-	Base       string
-	SuffixOnly bool
-	Labels     int
-	Server     string
-	Transport  string
-	Host       string
-	Port       int
-	Path       string
-	Endpoint   Endpoint
+	Domain        string
+	Base          string
+	SuffixOnly    bool
+	Labels        int
+	Server        string
+	AddressFamily string
+	Transport     string
+	Host          string
+	Port          int
+	Path          string
+	Endpoint      Endpoint
 }
 
 func normalizeDomainRuleConfig(rules []DomainRule) ([]DomainRule, []parsedDomainRule, error) {
@@ -43,24 +113,39 @@ func normalizeDomainRuleConfig(rules []DomainRule) ([]DomainRule, []parsedDomain
 		if err != nil {
 			return nil, nil, fmt.Errorf("domain rule %d: %w", index+1, err)
 		}
-		server, canonicalServer, err := parseDomainRuleServer(rule.Server)
+		addressFamily, err := NormalizeAddressFamily(rule.AddressFamily)
 		if err != nil {
 			return nil, nil, fmt.Errorf("domain rule %d (%s): %w", index+1, canonicalDomain, err)
 		}
+		serverText := strings.TrimSpace(rule.Server)
+		if serverText == "" && addressFamily == AddressFamilyAuto {
+			return nil, nil, fmt.Errorf("domain rule %d (%s): DNS server is required unless address family policy is not auto", index+1, canonicalDomain)
+		}
+		var server parsedDomainRuleServer
+		canonicalServer := ""
+		if serverText != "" {
+			server, canonicalServer, err = parseDomainRuleServer(serverText)
+			if err != nil {
+				return nil, nil, fmt.Errorf("domain rule %d (%s): %w", index+1, canonicalDomain, err)
+			}
+		}
 		entry := parsedDomainRule{
-			Domain:     canonicalDomain,
-			Base:       base,
-			SuffixOnly: suffixOnly,
-			Labels:     strings.Count(base, ".") + 1,
-			Server:     canonicalServer,
-			Transport:  server.Transport,
-			Host:       server.Host,
-			Port:       server.Port,
-			Path:       server.Path,
-			Endpoint:   server.Endpoint,
+			Domain:        canonicalDomain,
+			Base:          base,
+			SuffixOnly:    suffixOnly,
+			Labels:        strings.Count(base, ".") + 1,
+			Server:        canonicalServer,
+			AddressFamily: addressFamily,
+			Transport:     server.Transport,
+			Host:          server.Host,
+			Port:          server.Port,
+			Path:          server.Path,
+			Endpoint:      server.Endpoint,
 		}
 		if existing, found := indexByDomain[canonicalDomain]; found {
 			entry.Labels = parsed[existing].Labels
+			entry.Base = parsed[existing].Base
+			entry.SuffixOnly = parsed[existing].SuffixOnly
 			parsed[existing] = entry
 			continue
 		}
@@ -78,7 +163,7 @@ func normalizeDomainRuleConfig(rules []DomainRule) ([]DomainRule, []parsedDomain
 	})
 	canonical := make([]DomainRule, 0, len(parsed))
 	for _, rule := range parsed {
-		canonical = append(canonical, DomainRule{Domain: rule.Domain, Server: rule.Server})
+		canonical = append(canonical, DomainRule{Domain: rule.Domain, Server: rule.Server, AddressFamily: rule.AddressFamily})
 	}
 	return canonical, parsed, nil
 }
@@ -317,6 +402,18 @@ func (r *Resolver) matchDomainRule(domain string) *parsedDomainRule {
 		}
 	}
 	return nil
+}
+
+func applyDomainRuleMetadata(result Result, rule *parsedDomainRule) Result {
+	if rule == nil {
+		if result.AddressFamily == "" {
+			result.AddressFamily = AddressFamilyAuto
+		}
+		return result
+	}
+	result.MatchedRule = rule.Domain
+	result.AddressFamily = rule.AddressFamily
+	return result
 }
 
 func (r *Resolver) resolveDomainRule(

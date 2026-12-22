@@ -45,6 +45,7 @@ pub(crate) fn main_source() -> String {
         include_str!("app/operations.rs"),
         include_str!("app/shell.rs"),
         include_str!("app/controls.rs"),
+        include_str!("app/throttle.rs"),
         include_str!("app/tray.rs"),
         include_str!("app/mod.rs"),
     ])

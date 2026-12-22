@@ -49,7 +49,9 @@ func TestReadDNSRecordsFlowRunningForwardsAndCaps(t *testing.T) {
 			}
 			*target.(*engineDNSRecordsResult) = engineDNSRecordsResult{Records: []DNSRecord{
 				{ID: 2, Timestamp: now, Domain: "cached.example", Address: "192.0.2.2", Addresses: []string{"192.0.2.2"},
-					Transport: "doh", Provider: "AliDNS DoH", Server: "dns.alidns.com@223.5.5.5:443", Cached: true, DurationMS: 0.5, Success: true},
+					Transport: "doh", Provider: "AliDNS DoH", Server: "dns.alidns.com@223.5.5.5:443",
+					MatchedRule: "example.com", AddressFamily: "prefer_ipv4",
+					Cached: true, DurationMS: 0.5, Success: true},
 				{ID: 1, Timestamp: now.Add(-time.Second), Domain: "legacy.example", Address: "192.0.2.1", Addresses: []string{"192.0.2.1"},
 					Transport: "udp", Provider: "223.5.5.5", Server: "223.5.5.5:53", Success: true},
 			}}
@@ -66,7 +68,8 @@ func TestReadDNSRecordsFlowRunningForwardsAndCaps(t *testing.T) {
 		t.Fatalf("snapshot = %+v", snapshot)
 	}
 	if snapshot.Records[0].Domain != "cached.example" || !snapshot.Records[0].Cached ||
-		snapshot.Records[0].Transport != "doh" || snapshot.Records[0].Provider != "AliDNS DoH" {
+		snapshot.Records[0].Transport != "doh" || snapshot.Records[0].Provider != "AliDNS DoH" ||
+		snapshot.Records[0].MatchedRule != "example.com" || snapshot.Records[0].AddressFamily != "prefer_ipv4" {
 		t.Fatalf("first record = %+v", snapshot.Records[0])
 	}
 	if snapshot.Records[1].Domain != "legacy.example" || snapshot.Records[1].Transport != "udp" {

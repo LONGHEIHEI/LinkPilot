@@ -2,11 +2,14 @@
 //! closed connections from `engine.trafficStats`.
 
 use cpui::{Align, Color, IconName, Tone, Ui};
-use linkpilot_ipc::{TrafficClosedConnection, TrafficRankItem, TrafficTotals};
+use linkpilot_ipc::{
+    Outbound, TrafficClosedConnection, TrafficRankItem, TrafficRuleAttribution, TrafficRuleMetrics,
+    TrafficRuleStat, TrafficTotals,
+};
 
 use crate::design::*;
 use crate::util::*;
-use crate::UiApp;
+use crate::{TrafficRuleScope, TrafficRuleSort, UiApp};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TrafficRankKind {
@@ -106,6 +109,272 @@ pub(crate) fn traffic_rule_label(lang: Lang, matched_by: &str, matched_rule: &st
                 format!("{} {}", other, rule)
             }
         }
+    }
+}
+
+/// Localized rule-set display label shared by rule statistics and connection
+/// attribution so both match the Rule Sets page naming.
+fn traffic_rule_set_label(lang: Lang, name: &str, id: &str) -> String {
+    let name = name.trim();
+    let display = if !name.is_empty() { name } else { id.trim() };
+    if display.is_empty() {
+        return tr(lang, "规则集", "Rule set").to_string();
+    }
+    match lang {
+        Lang::Zh => format!("规则集「{display}」"),
+        Lang::En => format!("Rule set \"{display}\""),
+    }
+}
+
+/// Metrics for the selected rule-hit scope (session or today).
+pub(crate) fn traffic_rule_metrics(
+    stat: &TrafficRuleStat,
+    scope: TrafficRuleScope,
+) -> &TrafficRuleMetrics {
+    match scope {
+        TrafficRuleScope::Session => &stat.session,
+        TrafficRuleScope::Today => &stat.today,
+    }
+}
+
+/// Total bytes for one rule metric, tolerating a missing precomputed total.
+pub(crate) fn traffic_rule_metric_total(metrics: &TrafficRuleMetrics) -> i64 {
+    metrics
+        .total_bytes
+        .max(metrics.upload_bytes.saturating_add(metrics.download_bytes))
+}
+
+/// Primary localized label for one configured manual rule, rule set or the
+/// default egress.
+pub(crate) fn traffic_rule_stat_primary(lang: Lang, stat: &TrafficRuleStat) -> String {
+    match stat.kind.trim() {
+        "manual_rule" => {
+            let index = stat.rule_index.max(0);
+            if index > 0 {
+                match lang {
+                    Lang::Zh => format!("手动规则 #{index}"),
+                    Lang::En => format!("Manual rule #{index}"),
+                }
+            } else if !stat.description.trim().is_empty() {
+                stat.description.trim().to_string()
+            } else {
+                tr(lang, "手动规则", "Manual rule").to_string()
+            }
+        }
+        "rule_set" => traffic_rule_set_label(lang, &stat.rule_set_name, &stat.rule_set_id),
+        "default" => tr(lang, "默认规则", "Default rule").to_string(),
+        _ => {
+            let description = stat.description.trim();
+            if description.is_empty() {
+                tr(lang, "规则", "Rule").to_string()
+            } else {
+                description.to_string()
+            }
+        }
+    }
+}
+
+/// Secondary line for one rule-hit row: matched value and resolved egress.
+pub(crate) fn traffic_rule_stat_detail(
+    lang: Lang,
+    stat: &TrafficRuleStat,
+    outbounds: &[Outbound],
+) -> String {
+    let outbound = routing_outbound_display(lang, &stat.outbound, outbounds);
+    match stat.kind.trim() {
+        "manual_rule" => {
+            let value = stat.value.trim();
+            if value.is_empty() {
+                outbound
+            } else {
+                let kind = routing_match_kind_label(lang, &stat.match_type);
+                format!("{kind} {value} · {outbound}")
+            }
+        }
+        _ => outbound,
+    }
+}
+
+/// Config/hit badge for a rule row: disabled and unavailable rules keep their
+/// state, while an enabled rule without hits is explicitly marked as unhit.
+pub(crate) fn traffic_rule_stat_status_label(
+    lang: Lang,
+    stat: &TrafficRuleStat,
+    scope: TrafficRuleScope,
+) -> String {
+    match stat.status.trim() {
+        "disabled" => tr(lang, "已禁用", "Disabled").to_string(),
+        "unavailable" => {
+            let reason = stat.status_reason.trim();
+            if reason.is_empty() {
+                tr(lang, "不可用", "Unavailable").to_string()
+            } else {
+                format!(
+                    "{} · {}",
+                    tr(lang, "不可用", "Unavailable"),
+                    routing_test_issue_reason_label(lang, reason)
+                )
+            }
+        }
+        _ if traffic_rule_metrics(stat, scope).hits <= 0 => {
+            tr(lang, "未命中", "No hits").to_string()
+        }
+        _ => String::new(),
+    }
+}
+
+pub(crate) fn traffic_rule_stat_status_tone(stat: &TrafficRuleStat) -> Tone {
+    match stat.status.trim() {
+        "unavailable" => Tone::Warning,
+        _ => Tone::Neutral,
+    }
+}
+
+/// Returns rule-stat indices sorted by the selected metric descending while
+/// preserving configured catalog order for ties.
+pub(crate) fn traffic_rule_stat_order(
+    stats: &[TrafficRuleStat],
+    scope: TrafficRuleScope,
+    sort: TrafficRuleSort,
+) -> Vec<usize> {
+    let mut indices: Vec<usize> = (0..stats.len()).collect();
+    indices.sort_by(|&left, &right| {
+        let left_metrics = traffic_rule_metrics(&stats[left], scope);
+        let right_metrics = traffic_rule_metrics(&stats[right], scope);
+        let left_total = traffic_rule_metric_total(left_metrics);
+        let right_total = traffic_rule_metric_total(right_metrics);
+        let by_metric = match sort {
+            TrafficRuleSort::Hits => right_metrics.hits.cmp(&left_metrics.hits),
+            TrafficRuleSort::Traffic => right_total.cmp(&left_total),
+        };
+        by_metric
+            .then_with(|| right_total.cmp(&left_total))
+            .then_with(|| right_metrics.hits.cmp(&left_metrics.hits))
+            .then_with(|| left.cmp(&right))
+    });
+    indices
+}
+
+/// Primary label for a structured connection attribution.
+pub(crate) fn traffic_attribution_label(lang: Lang, attr: &TrafficRuleAttribution) -> String {
+    match attr.matched_by.trim() {
+        "rule" => {
+            let index = attr.rule_index.max(0);
+            if index > 0 {
+                match lang {
+                    Lang::Zh => format!("手动规则 #{index}"),
+                    Lang::En => format!("Manual rule #{index}"),
+                }
+            } else if !attr.description.trim().is_empty() {
+                attr.description.trim().to_string()
+            } else {
+                tr(lang, "手动规则", "Manual rule").to_string()
+            }
+        }
+        "rule_set" => traffic_rule_set_label(lang, &attr.rule_set_name, &attr.rule_set_id),
+        "default" => tr(lang, "默认规则", "Default rule").to_string(),
+        "" => String::new(),
+        _ => {
+            let description = attr.description.trim();
+            if description.is_empty() {
+                attr.matched_by.trim().to_string()
+            } else {
+                description.to_string()
+            }
+        }
+    }
+}
+
+/// Secondary attribution line: matched rule value or rule-set hit entry plus
+/// the resolved outbound.
+pub(crate) fn traffic_attribution_detail(
+    lang: Lang,
+    attr: &TrafficRuleAttribution,
+    outbounds: &[Outbound],
+) -> String {
+    let outbound = routing_outbound_display(lang, &attr.outbound, outbounds);
+    match attr.matched_by.trim() {
+        "rule" => {
+            let value = attr.value.trim();
+            if value.is_empty() {
+                outbound
+            } else {
+                let kind = routing_match_kind_label(lang, &attr.match_type);
+                format!("{kind} {value} · {outbound}")
+            }
+        }
+        "rule_set" => {
+            let value = attr.rule_set_entry_value.trim();
+            if value.is_empty() {
+                outbound
+            } else {
+                let kind = attr.rule_set_entry_kind.trim();
+                let kind_label = if kind.is_empty() {
+                    tr(lang, "命中条目", "Entry").to_string()
+                } else {
+                    routing_test_entry_kind_label(lang, kind)
+                };
+                format!("{kind_label} {value} · {outbound}")
+            }
+        }
+        _ => outbound,
+    }
+}
+
+/// Tooltip lines for an active connection's structured attribution.
+pub(crate) fn traffic_attribution_tooltip(lang: Lang, attr: &TrafficRuleAttribution) -> String {
+    let mut lines = Vec::new();
+    let label = traffic_attribution_label(lang, attr);
+    if !label.is_empty() {
+        lines.push(label);
+    }
+    match attr.matched_by.trim() {
+        "rule" => {
+            let description = attr.description.trim();
+            let value = attr.value.trim();
+            if !value.is_empty() {
+                lines.push(format!(
+                    "{} {}",
+                    routing_match_kind_label(lang, &attr.match_type),
+                    value
+                ));
+            }
+            if !description.is_empty() && !lines.iter().any(|line| line == description) {
+                lines.push(description.to_string());
+            }
+        }
+        "rule_set" => {
+            let value = attr.rule_set_entry_value.trim();
+            if !value.is_empty() {
+                let kind = attr.rule_set_entry_kind.trim();
+                let kind_label = if kind.is_empty() {
+                    tr(lang, "命中条目", "Entry").to_string()
+                } else {
+                    routing_test_entry_kind_label(lang, kind)
+                };
+                lines.push(format!("{kind_label} {value}"));
+            }
+        }
+        _ => {}
+    }
+    lines.join("\n")
+}
+
+/// Rule label for a closed connection row: prefer structured attribution and
+/// fall back to legacy matched_by/matched_rule metadata.
+pub(crate) fn traffic_closed_rule_label(
+    lang: Lang,
+    connection: &TrafficClosedConnection,
+) -> String {
+    match connection.rule_attribution.as_ref() {
+        Some(attr) => {
+            let label = traffic_attribution_label(lang, attr);
+            if !label.is_empty() {
+                return label;
+            }
+            traffic_rule_label(lang, &connection.matched_by, &connection.matched_rule)
+        }
+        None => traffic_rule_label(lang, &connection.matched_by, &connection.matched_rule),
     }
 }
 
@@ -437,10 +706,140 @@ fn connections_rank_group(
     }
 }
 
+fn connections_rule_group(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    stats: &[TrafficRuleStat],
+    scope: TrafficRuleScope,
+    sort: TrafficRuleSort,
+    outbounds: &[Outbound],
+) {
+    let t = ui.theme();
+    let up_color = traffic_up_color(&t);
+    let down_color = traffic_down_color(&t);
+    ui.row().w_fill().items_center().gap(8).children(|ui| {
+        ui.text(tr(lang, "项目", "Item")).w_fill().text_sm().muted();
+        for label in [
+            tr(lang, "命中", "Hits"),
+            tr(lang, "上行", "Up"),
+            tr(lang, "下行", "Down"),
+            tr(lang, "合计", "Total"),
+        ] {
+            ui.text(label)
+                .w(CONNECTIONS_STATS_RANK_METRIC_WIDTH)
+                .text_sm()
+                .muted()
+                .text_align(Align::End)
+                .truncate();
+        }
+    });
+    if stats.is_empty() {
+        ui.text(tr(lang, "暂无规则", "No rules configured"))
+            .text_sm()
+            .muted();
+        return;
+    }
+    for index in traffic_rule_stat_order(stats, scope, sort) {
+        let stat = &stats[index];
+        let metrics = traffic_rule_metrics(stat, scope);
+        let total = traffic_rule_metric_total(metrics);
+        let primary = traffic_rule_stat_primary(lang, stat);
+        let detail = traffic_rule_stat_detail(lang, stat, outbounds);
+        let status_label = traffic_rule_stat_status_label(lang, stat, scope);
+        let mut tooltip_lines = vec![if detail.is_empty() {
+            primary.clone()
+        } else {
+            format!("{} · {}", primary, detail)
+        }];
+        let description = stat.description.trim();
+        if !description.is_empty() && description != primary && description != detail {
+            tooltip_lines.push(description.to_string());
+        }
+        if !status_label.is_empty() {
+            tooltip_lines.push(status_label.clone());
+        }
+        tooltip_lines.push(format!(
+            "{} {} · {} {} · {} {} · {} {}",
+            tr(lang, "命中", "Hits"),
+            metrics.hits,
+            tr(lang, "上行", "Up"),
+            format_connection_bytes(metrics.upload_bytes),
+            tr(lang, "下行", "Down"),
+            format_connection_bytes(metrics.download_bytes),
+            tr(lang, "合计", "Total"),
+            format_connection_bytes(total)
+        ));
+        let tooltip = tooltip_lines.join("\n");
+        let (_, response) = ui
+            .row()
+            .w_fill()
+            .items_center()
+            .gap(8)
+            .px(4)
+            .py(4)
+            .rounded(NOTICE_RADIUS)
+            .hover(move |style| style.bg(t.muted.alpha(0.45)))
+            .children_with_response(|ui| {
+                ui.column().w_fill().gap(1).children(|ui| {
+                    ui.row().w_fill().items_center().gap(6).children(|ui| {
+                        ui.text(primary.clone()).font_medium().truncate();
+                    });
+                    if !detail.is_empty() || !status_label.is_empty() {
+                        ui.row()
+                            .w_fill()
+                            .items_center()
+                            .gap(6)
+                            .flex_wrap()
+                            .children(|ui| {
+                                if !detail.is_empty() {
+                                    ui.text(detail.clone()).text_sm().muted().truncate();
+                                }
+                                if !status_label.is_empty() {
+                                    tag(ui, &status_label, traffic_rule_stat_status_tone(stat));
+                                }
+                            });
+                    }
+                });
+                ui.text(metrics.hits.to_string())
+                    .w(CONNECTIONS_STATS_RANK_METRIC_WIDTH)
+                    .text_sm()
+                    .font_medium()
+                    .tabular_nums(true)
+                    .text_color(t.foreground)
+                    .text_align(Align::End)
+                    .truncate();
+                ui.text(format_connection_bytes(metrics.upload_bytes))
+                    .w(CONNECTIONS_STATS_RANK_METRIC_WIDTH)
+                    .text_sm()
+                    .tabular_nums(true)
+                    .text_color(up_color)
+                    .text_align(Align::End)
+                    .truncate();
+                ui.text(format_connection_bytes(metrics.download_bytes))
+                    .w(CONNECTIONS_STATS_RANK_METRIC_WIDTH)
+                    .text_sm()
+                    .tabular_nums(true)
+                    .text_color(down_color)
+                    .text_align(Align::End)
+                    .truncate();
+                ui.text(format_connection_bytes(total))
+                    .w(CONNECTIONS_STATS_RANK_METRIC_WIDTH)
+                    .text_sm()
+                    .font_medium()
+                    .tabular_nums(true)
+                    .text_color(t.foreground)
+                    .text_align(Align::End)
+                    .truncate();
+            });
+        ui.tooltip(&response, tooltip);
+    }
+}
+
 fn connections_closed_row(
     ui: &mut Ui<'_>,
     lang: Lang,
     connection: &TrafficClosedConnection,
+    outbounds: &[Outbound],
     up_color: Color,
     down_color: Color,
 ) {
@@ -460,7 +859,7 @@ fn connections_closed_row(
         connection.outbound_detail.as_str()
     };
     let outbound = traffic_outbound_label(lang, &connection.outbound, outbound_detail);
-    let rule = traffic_rule_label(lang, &connection.matched_by, &connection.matched_rule);
+    let rule = traffic_closed_rule_label(lang, connection);
     let policy = if outbound == rule || outbound.is_empty() {
         rule.clone()
     } else {
@@ -478,6 +877,12 @@ fn connections_closed_row(
         format!("{} · {}", process, client_line)
     });
     tooltip_lines.push(policy.clone());
+    if let Some(attr) = connection.rule_attribution.as_ref() {
+        let detail = traffic_attribution_detail(lang, attr, outbounds);
+        if !detail.is_empty() && !policy.contains(&detail) {
+            tooltip_lines.push(detail);
+        }
+    }
     tooltip_lines.push(format!("{}: {}", tr(lang, "时长", "Duration"), duration));
     if full_time != "—" {
         tooltip_lines.push(format!("{}: {}", tr(lang, "时间", "Time"), full_time));
@@ -571,7 +976,7 @@ fn connections_closed_row(
 impl UiApp {
     pub(crate) fn connections_statistics_view(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
-        let (snapshot, has_snapshot, loading, load_error, current_page) = {
+        let (snapshot, has_snapshot, loading, load_error, current_page, rule_scope, rule_sort) = {
             let stats = &self.connections_ui.stats;
             (
                 stats.snapshot.clone(),
@@ -579,8 +984,11 @@ impl UiApp {
                 stats.loading,
                 !stats.error.is_empty(),
                 stats.page,
+                stats.rule_scope,
+                stats.rule_sort,
             )
         };
+        let outbounds = self.routing_ui.outbounds.clone();
         let columns = connections_stats_columns(ui.available_width());
 
         if !has_snapshot {
@@ -597,7 +1005,7 @@ impl UiApp {
                 );
             }
             if loading {
-                loading_row(ui, lang);
+                loading_row(ui, lang, self.animations_enabled());
             } else {
                 empty_state(
                     ui,
@@ -674,6 +1082,60 @@ impl UiApp {
             });
         });
 
+        let mut new_rule_scope = rule_scope;
+        let mut new_rule_sort = rule_sort;
+        group_surface(ui, |ui| {
+            let t = ui.theme();
+            ui.row()
+                .w_fill()
+                .items_center()
+                .justify_between()
+                .gap(12)
+                .flex_wrap()
+                .children(|ui| {
+                    ui.row().items_center().gap(6).children(|ui| {
+                        ui.icon(IconName::ListOrdered)
+                            .size(15)
+                            .text_color(t.muted_foreground);
+                        ui.text(tr(lang, "规则命中", "Rule hits"))
+                            .text_size(CONNECTIONS_STATS_GROUP_TITLE_SIZE)
+                            .font_semibold()
+                            .text_color(t.foreground);
+                    });
+                    ui.row().items_center().gap(8).flex_wrap().children(|ui| {
+                        ui.segmented(&mut new_rule_scope)
+                            .aria_label(tr(lang, "统计范围", "Hit scope"))
+                            .children(|group| {
+                                group.item(
+                                    TrafficRuleScope::Session,
+                                    tr(lang, "本次会话", "Session"),
+                                );
+                                group.item(TrafficRuleScope::Today, tr(lang, "今日累计", "Today"));
+                            });
+                        ui.segmented(&mut new_rule_sort)
+                            .aria_label(tr(lang, "规则命中排序", "Sort rule hits"))
+                            .children(|group| {
+                                group.item(TrafficRuleSort::Hits, tr(lang, "按命中", "Hits"));
+                                group.item(TrafficRuleSort::Traffic, tr(lang, "按流量", "Traffic"));
+                            });
+                    });
+                });
+            connections_rule_group(
+                ui,
+                lang,
+                &snapshot.rule_stats,
+                new_rule_scope,
+                new_rule_sort,
+                &outbounds,
+            );
+        });
+        if new_rule_scope != self.connections_ui.stats.rule_scope {
+            self.connections_ui.stats.rule_scope = new_rule_scope;
+        }
+        if new_rule_sort != self.connections_ui.stats.rule_sort {
+            self.connections_ui.stats.rule_sort = new_rule_sort;
+        }
+
         let rank_groups = [
             (
                 tr(lang, "域名排行", "Top domains"),
@@ -733,7 +1195,7 @@ impl UiApp {
                     .muted();
             } else {
                 for connection in &snapshot.recent_closed[bounds.start..bounds.end] {
-                    connections_closed_row(ui, lang, connection, up_color, down_color);
+                    connections_closed_row(ui, lang, connection, &outbounds, up_color, down_color);
                 }
                 if bounds.pages > 1 {
                     let mut page_bound = bounds.page;

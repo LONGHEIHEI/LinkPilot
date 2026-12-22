@@ -17,6 +17,8 @@ pub(crate) const SETTINGS_FIELDS: &[&str] = &[
     "tun_stack",
     "dns_mode",
     "dns_domain_rules",
+    "dns_rewrites",
+    "dns_hosts",
     "force_tun_connectivity_bypass",
     "blocked_domain_bypass",
     "blocked_domain_expiry",
@@ -85,6 +87,16 @@ pub(crate) fn settings_dirty_fields(old: &AppSettings, draft: &AppSettings) -> V
     {
         out.push("dns_domain_rules");
     }
+    if crate::pages_prefs::canonical_dns_rewrites_for_compare(&old.dns_rewrites)
+        != crate::pages_prefs::canonical_dns_rewrites_for_compare(&draft.dns_rewrites)
+    {
+        out.push("dns_rewrites");
+    }
+    if crate::pages_prefs::canonical_dns_hosts_for_compare(&old.dns_hosts)
+        != crate::pages_prefs::canonical_dns_hosts_for_compare(&draft.dns_hosts)
+    {
+        out.push("dns_hosts");
+    }
     if old.force_tun_connectivity_bypass != draft.force_tun_connectivity_bypass {
         out.push("force_tun_connectivity_bypass");
     }
@@ -141,6 +153,8 @@ pub(crate) fn copy_settings_field(draft: &mut AppSettings, source: &AppSettings,
         "tun_stack" => draft.tun_stack = source.tun_stack.clone(),
         "dns_mode" => draft.dns_mode = source.dns_mode.clone(),
         "dns_domain_rules" => draft.dns_domain_rules = source.dns_domain_rules.clone(),
+        "dns_rewrites" => draft.dns_rewrites = source.dns_rewrites.clone(),
+        "dns_hosts" => draft.dns_hosts = source.dns_hosts.clone(),
         "force_tun_connectivity_bypass" => {
             draft.force_tun_connectivity_bypass = source.force_tun_connectivity_bypass
         }
@@ -175,6 +189,8 @@ pub(crate) struct UiApp {
     pub(crate) page: Page,
     pub(crate) last_loaded_page: Option<Page>,
     pub(crate) overview_poll: OverviewPollState,
+    pub(crate) throttle: BackgroundThrottle,
+    pub(crate) logs_refresh_pending: bool,
     pub(crate) compact_nav: bool,
 
     pub(crate) started: bool,
@@ -226,6 +242,7 @@ pub(crate) struct UiApp {
     pub(crate) connections_ui: ConnectionsUi,
     pub(crate) dns_records_ui: DnsRecordsUi,
     pub(crate) dns_test_ui: DnsTestUi,
+    pub(crate) dns_ui: DnsUi,
     pub(crate) blocked: Option<BlockedDomainSnapshot>,
     pub(crate) blocked_err: Option<String>,
     pub(crate) blocked_filter: String,
@@ -255,7 +272,17 @@ pub(crate) struct UiApp {
     pub(crate) dns_cache_busy: bool,
     pub(crate) dns_domain_rule_domain: String,
     pub(crate) dns_domain_rule_server: String,
+    pub(crate) dns_domain_rule_address_family: String,
     pub(crate) dns_domain_rule_err: Option<String>,
+    pub(crate) dns_rewrite_pattern: String,
+    pub(crate) dns_rewrite_targets: String,
+    pub(crate) dns_rewrite_err: Option<String>,
+    pub(crate) dns_rewrite_rule_target_inputs: Vec<String>,
+    pub(crate) dns_history_query: String,
+    pub(crate) dns_history_type: DnsRecordTypeFilter,
+    pub(crate) dns_history_outcome: DnsOutcomeFilter,
+    pub(crate) dns_cache_ui: DnsCacheUi,
+    pub(crate) dns_export_ui: DnsExportUi,
     pub(crate) appearance: Option<AppearanceDocument>,
     pub(crate) appearance_err: Option<String>,
     pub(crate) appearance_base: Value,

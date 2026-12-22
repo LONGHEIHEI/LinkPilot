@@ -128,7 +128,7 @@ impl UiApp {
                 }
                 None => {
                     if self.mcp_err.is_none() {
-                        loading_row(ui, lang);
+                        loading_row(ui, lang, self.animations_enabled());
                     }
                 }
             }
@@ -241,7 +241,7 @@ impl UiApp {
                 );
             }
             if !self.mcp_pending_loaded && self.mcp_pending_err.is_none() {
-                loading_row(ui, lang);
+                loading_row(ui, lang, self.animations_enabled());
             } else if pending.is_empty() {
                 empty_state(
                     ui,

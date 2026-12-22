@@ -33,6 +33,8 @@ const (
 	MethodDNSTestResolve         = "dns.testResolve"
 	MethodDNSStatus              = "dns.status"
 	MethodDNSClearCache          = "dns.clearCache"
+	MethodDNSCacheEntries        = "dns.cacheEntries"
+	MethodDNSDeleteCacheEntry    = "dns.deleteCacheEntry"
 	MethodDNSRecords             = "dns.records"
 	MethodDNSClearRecords        = "dns.clearRecords"
 	MethodDNSDoHRelay            = "dns.dohRelay"
@@ -66,6 +68,8 @@ var capabilities = []string{
 	MethodDNSTestResolve,
 	MethodDNSStatus,
 	MethodDNSClearCache,
+	MethodDNSCacheEntries,
+	MethodDNSDeleteCacheEntry,
 	MethodDNSRecords,
 	MethodDNSClearRecords,
 	MethodDNSDoHRelay,
@@ -203,15 +207,17 @@ type EngineStartParams struct {
 }
 
 type DNSStartConfig struct {
-	Policy         string           `json:"policy"`
-	LegacyServers  []string         `json:"legacy_servers"`
-	DoHServers     []string         `json:"doh_servers,omitempty"`
-	DoTServers     []string         `json:"dot_servers,omitempty"`
-	CacheTTLMS     int              `json:"cache_ttl_ms"`
-	QueryTimeoutMS int              `json:"query_timeout_ms"`
-	Strict         bool             `json:"strict,omitempty"`
-	EgressAdapter  string           `json:"egress_adapter,omitempty"`
-	DomainRules    []dns.DomainRule `json:"domain_rules,omitempty"`
+	Policy         string            `json:"policy"`
+	LegacyServers  []string          `json:"legacy_servers"`
+	DoHServers     []string          `json:"doh_servers,omitempty"`
+	DoTServers     []string          `json:"dot_servers,omitempty"`
+	CacheTTLMS     int               `json:"cache_ttl_ms"`
+	QueryTimeoutMS int               `json:"query_timeout_ms"`
+	Strict         bool              `json:"strict,omitempty"`
+	EgressAdapter  string            `json:"egress_adapter,omitempty"`
+	DomainRules    []dns.DomainRule  `json:"domain_rules,omitempty"`
+	Hosts          []dns.HostMapping `json:"hosts,omitempty"`
+	Rewrites       []dns.RewriteRule `json:"rewrites,omitempty"`
 }
 
 func (c DNSStartConfig) ResolverConfig() dns.Config {
@@ -224,6 +230,8 @@ func (c DNSStartConfig) ResolverConfig() dns.Config {
 		QueryTimeout:  time.Duration(c.QueryTimeoutMS) * time.Millisecond,
 		Strict:        c.Strict,
 		DomainRules:   append([]dns.DomainRule(nil), c.DomainRules...),
+		Hosts:         append([]dns.HostMapping(nil), c.Hosts...),
+		Rewrites:      append([]dns.RewriteRule(nil), c.Rewrites...),
 	}
 }
 
@@ -325,23 +333,29 @@ type DNSTestResolveParams struct {
 // engine resolver. Resolution failures are reported in-band with success
 // false, and are still visible in dns.records.
 type DNSTestResolveResult struct {
-	Success    bool           `json:"success"`
-	Error      string         `json:"error,omitempty"`
-	Domain     string         `json:"domain"`
-	RecordType dns.RecordType `json:"record_type,omitempty"`
-	Address    string         `json:"address,omitempty"`
-	Addresses  []string       `json:"addresses,omitempty"`
-	Policy     string         `json:"policy,omitempty"`
-	Adapter    string         `json:"adapter,omitempty"`
-	Transport  string         `json:"transport,omitempty"`
-	Provider   string         `json:"provider,omitempty"`
-	Server     string         `json:"server,omitempty"`
-	DoHPath    string         `json:"doh_path,omitempty"`
-	Cached     bool           `json:"cached"`
-	DurationMS float64        `json:"duration_ms"`
-	ExpiresAt  *time.Time     `json:"expires_at,omitempty"`
-	Recorded   bool           `json:"recorded"`
-	RecordID   uint64         `json:"record_id,omitempty"`
+	Success        bool           `json:"success"`
+	Error          string         `json:"error,omitempty"`
+	Domain         string         `json:"domain"`
+	RecordType     dns.RecordType `json:"record_type,omitempty"`
+	Address        string         `json:"address,omitempty"`
+	Addresses      []string       `json:"addresses,omitempty"`
+	Policy         string         `json:"policy,omitempty"`
+	Adapter        string         `json:"adapter,omitempty"`
+	Transport      string         `json:"transport,omitempty"`
+	Provider       string         `json:"provider,omitempty"`
+	Server         string         `json:"server,omitempty"`
+	DoHPath        string         `json:"doh_path,omitempty"`
+	MatchedRule    string         `json:"matched_rule,omitempty"`
+	AddressFamily  string         `json:"address_family,omitempty"`
+	RewriteRule    string         `json:"rewrite_rule,omitempty"`
+	RewriteMode    string         `json:"rewrite_mode,omitempty"`
+	RewriteTargets []string       `json:"rewrite_targets,omitempty"`
+	Blocked        bool           `json:"blocked,omitempty"`
+	Cached         bool           `json:"cached"`
+	DurationMS     float64        `json:"duration_ms"`
+	ExpiresAt      *time.Time     `json:"expires_at,omitempty"`
+	Recorded       bool           `json:"recorded"`
+	RecordID       uint64         `json:"record_id,omitempty"`
 }
 
 type DNSFallbackRequiredData struct {
@@ -361,6 +375,24 @@ type DNSDoHRelayResult struct {
 
 type DNSClearCacheResult struct {
 	ClearedEntries int `json:"cleared_entries"`
+}
+
+type DNSCacheEntriesParams struct {
+	Max int `json:"max,omitempty"`
+}
+
+type DNSCacheEntriesResult struct {
+	Entries   []dns.CacheEntry `json:"entries"`
+	Total     int              `json:"total"`
+	SampledAt time.Time        `json:"sampled_at"`
+}
+
+type DNSDeleteCacheEntryParams struct {
+	ID string `json:"id"`
+}
+
+type DNSDeleteCacheEntryResult struct {
+	Deleted bool `json:"deleted"`
 }
 
 type DNSRecordsResult struct {

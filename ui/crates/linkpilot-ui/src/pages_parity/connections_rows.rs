@@ -10,6 +10,7 @@ use crate::pages::*;
 use crate::util::*;
 
 use super::connections::{connection_match_type_label, CONNECTION_CHILD_INDENT};
+use super::connections_stats::{traffic_attribution_label, traffic_attribution_tooltip};
 
 pub(super) fn connection_row(
     ui: &mut Ui<'_>,
@@ -23,6 +24,16 @@ pub(super) fn connection_row(
     let up_color = traffic_up_color(&t);
     let down_color = traffic_down_color(&t);
     let raw_identity = connection_identity_raw(connection);
+    let rule_label = connection
+        .rule_attribution
+        .as_ref()
+        .map(|attr| traffic_attribution_label(lang, attr))
+        .unwrap_or_default();
+    let rule_tooltip = connection
+        .rule_attribution
+        .as_ref()
+        .map(|attr| traffic_attribution_tooltip(lang, attr))
+        .unwrap_or_default();
     let identity = if raw_identity.is_empty() {
         tr(lang, "未识别连接", "Unidentified connection").to_string()
     } else {
@@ -72,6 +83,13 @@ pub(super) fn connection_row(
             });
             ui.column().w(170.0).gap(2).children(|ui| {
                 tag(ui, &policy, policy_tone);
+                if !rule_label.is_empty() {
+                    ui.text(rule_label.clone())
+                        .text_sm()
+                        .font_medium()
+                        .truncate()
+                        .tooltip(rule_tooltip.clone());
+                }
                 ui.text(egress.clone())
                     .text_sm()
                     .muted()

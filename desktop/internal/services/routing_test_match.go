@@ -77,6 +77,19 @@ type liveRuleSet struct {
 	entries []map[string]any
 }
 
+// preparedRoutingMatch is the immutable routing decision table built once from
+// saved settings and rule-set payloads. Traffic statistics reuse it so live
+// attribution follows exactly the same rule order, carve-outs and rule-set
+// precedence as the routing match tester without re-reading files per
+// connection.
+type preparedRoutingMatch struct {
+	defaultOutbound string
+	matchOrder      []string
+	candidates      []routingCandidate
+	liveSets        []liveRuleSet
+	issues          []RoutingTestRuleSetIssue
+}
+
 // TestMatch evaluates saved routing rules and rule-set payloads without
 // starting the engine or touching any network state.
 func (s *RoutingRuleService) TestMatch(input RoutingTestMatchInput) (RoutingTestMatchResult, error) {
@@ -86,52 +99,97 @@ func (s *RoutingRuleService) TestMatch(input RoutingTestMatchInput) (RoutingTest
 	return evaluateRoutingMatchIn(s.settings.Get(), ruleSetDirectory(), input)
 }
 
-func evaluateRoutingMatchIn(settings AppSettings, directory string, input RoutingTestMatchInput) (RoutingTestMatchResult, error) {
-	normalized, err := normalizeRoutingTestInput(input)
-	if err != nil {
-		return RoutingTestMatchResult{}, err
-	}
+func prepareRoutingMatchInputs(settings AppSettings, strict bool) ([]string, []RoutingRule, string, error) {
 	order := routingMatchOrder(settings)
 	sourceRules := settings.RoutingRules
 	if validMatchOrder(settings.RoutingMatchOrder) {
 		sourceRules = rulesWithMatchOrder(sourceRules, order)
 	}
-	rules, err := normalizeRulesStrict(sourceRules)
+	var rules []RoutingRule
+	var err error
+	if strict {
+		rules, err = normalizeRulesStrict(sourceRules)
+	} else {
+		rules, err = normalizeRules(sourceRules)
+	}
 	if err != nil {
-		return RoutingTestMatchResult{}, err
+		return nil, nil, "", err
 	}
 	defaultOutbound, err := normalizeDefaultOutbound(settings.DefaultOutbound)
 	if err != nil {
-		return RoutingTestMatchResult{}, err
+		return nil, nil, "", err
 	}
-	result := RoutingTestMatchResult{
-		DefaultOutbound:     defaultOutbound,
-		MatchOrder:          order,
-		Outbound:            defaultOutbound,
-		MatchedBy:           "default",
-		ReasonCode:          "default",
-		PortIgnored:         normalized.port != nil,
-		UnavailableRuleSets: []RoutingTestRuleSetIssue{},
-	}
+	return order, rules, defaultOutbound, nil
+}
 
+func newPreparedRoutingMatch(
+	order []string,
+	rules []RoutingRule,
+	defaultOutbound string,
+	liveSets []liveRuleSet,
+	issues []RoutingTestRuleSetIssue,
+) preparedRoutingMatch {
+	candidates := manualRoutingCandidates(rules)
+	sortCandidates(candidates)
+	if issues == nil {
+		issues = []RoutingTestRuleSetIssue{}
+	}
+	if order == nil {
+		order = []string{MatchProcess, MatchDomain, MatchIP}
+	}
+	return preparedRoutingMatch{
+		defaultOutbound: defaultOutbound,
+		matchOrder:      order,
+		candidates:      candidates,
+		liveSets:        liveSets,
+		issues:          issues,
+	}
+}
+
+func prepareRoutingMatch(settings AppSettings, directory string, strict bool) (preparedRoutingMatch, error) {
+	order, rules, defaultOutbound, err := prepareRoutingMatchInputs(settings, strict)
+	if err != nil {
+		return preparedRoutingMatch{}, err
+	}
 	liveSets, issues, err := loadRoutingTestRuleSets(directory, settings.RuleSets)
+	if err != nil {
+		return preparedRoutingMatch{}, err
+	}
+	return newPreparedRoutingMatch(order, rules, defaultOutbound, liveSets, issues), nil
+}
+
+func evaluateRoutingMatchIn(settings AppSettings, directory string, input RoutingTestMatchInput) (RoutingTestMatchResult, error) {
+	normalized, err := normalizeRoutingTestInput(input)
 	if err != nil {
 		return RoutingTestMatchResult{}, err
 	}
-	result.UnavailableRuleSets = issues
+	prepared, err := prepareRoutingMatch(settings, directory, true)
+	if err != nil {
+		return RoutingTestMatchResult{}, err
+	}
+	return prepared.match(normalized), nil
+}
 
-	candidates := manualRoutingCandidates(rules)
-	sortCandidates(candidates)
+func (p preparedRoutingMatch) match(normalized normalizedRoutingTestInput) RoutingTestMatchResult {
+	result := RoutingTestMatchResult{
+		DefaultOutbound:     p.defaultOutbound,
+		MatchOrder:          append([]string(nil), p.matchOrder...),
+		Outbound:            p.defaultOutbound,
+		MatchedBy:           "default",
+		ReasonCode:          "default",
+		PortIgnored:         normalized.port != nil,
+		UnavailableRuleSets: append([]RoutingTestRuleSetIssue{}, p.issues...),
+	}
 
-	for index, set := range liveSets {
+	for index, set := range p.liveSets {
 		entryKind, entryValue, matched := matchRuleSetEntries(set.entries, normalized)
 		if !matched {
 			continue
 		}
-		if ruleSetBlockedByHigherSet(liveSets[:index], set, normalized) {
+		if ruleSetBlockedByHigherSet(p.liveSets[:index], set, normalized) {
 			continue
 		}
-		if _, ok := manualCarveOutForRuleSet(candidates, set, normalized); ok {
+		if _, ok := manualCarveOutForRuleSet(p.candidates, set, normalized); ok {
 			continue
 		}
 		result.Matched = true
@@ -143,14 +201,14 @@ func evaluateRoutingMatchIn(settings AppSettings, directory string, input Routin
 		result.RuleSetEntryValue = entryValue
 		result.ReasonCode = "rule_set"
 		result.Reason = fmt.Sprintf("rule set %q matched %s %q", set.set.Name, entryKind, entryValue)
-		return result, nil
+		return result
 	}
 
-	for index, candidate := range candidates {
+	for index, candidate := range p.candidates {
 		if candidate.Disabled || !candidateMatchesTestInput(candidate, normalized) {
 			continue
 		}
-		if candidateBlockedByEarlier(candidates[:index], candidate, normalized) {
+		if candidateBlockedByEarlier(p.candidates[:index], candidate, normalized) {
 			continue
 		}
 		rule := candidate.rule
@@ -161,11 +219,11 @@ func evaluateRoutingMatchIn(settings AppSettings, directory string, input Routin
 		result.Rule = &rule
 		result.ReasonCode = "manual_rule"
 		result.Reason = fmt.Sprintf("manual rule #%d matched %s %q", index+1, candidate.MatchType, candidate.Value)
-		return result, nil
+		return result
 	}
 
-	result.Reason = fmt.Sprintf("no routing rule or rule set matched; using default outbound %q", defaultOutbound)
-	return result, nil
+	result.Reason = fmt.Sprintf("no routing rule or rule set matched; using default outbound %q", p.defaultOutbound)
+	return result
 }
 
 func normalizeRoutingTestInput(input RoutingTestMatchInput) (normalizedRoutingTestInput, error) {

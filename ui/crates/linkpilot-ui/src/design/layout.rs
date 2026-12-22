@@ -81,3 +81,24 @@ pub(crate) fn connections_stats_columns(available_width: f32) -> u32 {
 pub(crate) fn about_qr_text_width(content_width: f32) -> f32 {
     (content_width - ABOUT_QR_SIZE - ABOUT_QR_GAP).max(140.0)
 }
+
+/// Width of a shared wide modal at a logical window width, leaving safe
+/// margins on both sides so narrow windows never overflow.
+pub(crate) fn wide_dialog_width(window_width: f32) -> f32 {
+    WIDE_DIALOG_WIDTH.min((window_width - 2.0 * WIDE_DIALOG_MARGIN).max(0.0))
+}
+
+/// Safe panel height of a shared wide modal for a logical window height.
+pub(crate) fn wide_dialog_max_height(window_height: f32) -> f32 {
+    (window_height - 2.0 * WIDE_DIALOG_MARGIN).max(0.0)
+}
+
+/// DNS cache list viewport height at a logical window height: grows toward the
+/// shared cap on roomy windows and stays scrollable without overflowing the
+/// dialog on the compact 940×620 layout.
+pub(crate) fn dns_cache_list_max_height(window_height: f32) -> f32 {
+    DNS_CACHE_LIST_MAX_HEIGHT.min(
+        (window_height - 2.0 * WIDE_DIALOG_MARGIN - DNS_CACHE_DIALOG_CHROME_HEIGHT)
+            .max(DNS_CACHE_LIST_MIN_HEIGHT),
+    )
+}

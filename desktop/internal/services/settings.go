@@ -50,6 +50,8 @@ type AppSettings struct {
 	TUNStack            string                `json:"tun_stack"`
 	DNSMode             string                `json:"dns_mode,omitempty"`
 	DNSDomainRules      []DNSDomainRule       `json:"dns_domain_rules,omitempty"`
+	DNSRewrites         []DNSRewriteRule      `json:"dns_rewrites"`
+	DNSHosts            []DNSHost             `json:"dns_hosts,omitempty"`
 	WFPCompatibility    WFPCompatibilityState `json:"wfp_compatibility_state,omitempty"`
 	ForceTUNBypass      bool                  `json:"force_tun_connectivity_bypass"`
 	BlockedDomainBypass bool                  `json:"blocked_domain_bypass"`
@@ -92,6 +94,8 @@ func DefaultSettings() AppSettings {
 		TUNStack:            "system",
 		DNSMode:             DNSModeFakeIP,
 		DNSDomainRules:      []DNSDomainRule{},
+		DNSRewrites:         []DNSRewriteRule{},
+		DNSHosts:            []DNSHost{},
 		BlockedDomainExpiry: true,
 		CloseToTray:         false,
 		HideVirtualAdapters: true,
@@ -271,6 +275,13 @@ func (s *SettingsService) UpdateFields(values AppSettings, fields []string) (App
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	hasRewritesField := false
+	for _, field := range fields {
+		if field == "dns_rewrites" {
+			hasRewritesField = true
+			break
+		}
+	}
 	next := cloneSettings(s.settings)
 	for _, field := range fields {
 		switch field {
@@ -296,6 +307,20 @@ func (s *SettingsService) UpdateFields(values AppSettings, fields []string) (App
 			next.DNSMode = values.DNSMode
 		case "dns_domain_rules":
 			next.DNSDomainRules = append([]DNSDomainRule{}, values.DNSDomainRules...)
+		case "dns_rewrites":
+			next.DNSRewrites = cloneDNSRewriteRules(values.DNSRewrites)
+			if next.DNSRewrites == nil {
+				next.DNSRewrites = []DNSRewriteRule{}
+			}
+		case "dns_hosts":
+			if hasRewritesField {
+				break
+			}
+			translated, translateErr := updateDNSRewritesFromLegacyHosts(next.DNSRewrites, values.DNSHosts)
+			if translateErr != nil {
+				return AppSettings{}, translateErr
+			}
+			next.DNSRewrites = translated
 		case "force_tun_connectivity_bypass":
 			next.ForceTUNBypass = values.ForceTUNBypass
 		case "blocked_domain_bypass":
@@ -353,6 +378,29 @@ func (s *SettingsService) updateLocked(next AppSettings) (AppSettings, error) {
 	if err != nil {
 		return AppSettings{}, err
 	}
+	if next.DNSRewrites == nil {
+		// Older full-replacement clients omit dns_rewrites. If they also omit
+		// dns_hosts, preserve persisted rewrites; if they submit dns_hosts,
+		// apply it as a legacy exact-rule update that keeps wildcard/disabled
+		// rules intact.
+		if next.DNSHosts == nil {
+			next.DNSRewrites = cloneDNSRewriteRules(s.settings.DNSRewrites)
+		} else {
+			translated, translateErr := updateDNSRewritesFromLegacyHosts(s.settings.DNSRewrites, next.DNSHosts)
+			if translateErr != nil {
+				return AppSettings{}, translateErr
+			}
+			next.DNSRewrites = translated
+		}
+	}
+	if next.DNSRewrites == nil {
+		next.DNSRewrites = []DNSRewriteRule{}
+	}
+	next.DNSRewrites, err = normalizeDNSRewrites(next.DNSRewrites)
+	if err != nil {
+		return AppSettings{}, err
+	}
+	next.DNSHosts = projectDNSHostsFromRewrites(next.DNSRewrites)
 	if next.UpdateChannel == "" {
 		next.UpdateChannel = s.settings.UpdateChannel
 		if next.UpdateChannel == "" {
@@ -594,6 +642,24 @@ func (s *SettingsService) reload() error {
 	if err != nil {
 		return fmt.Errorf("DNS 域名规则无效：%w", err)
 	}
+	if _, hasDNSRewrites := storedFields["dns_rewrites"]; !hasDNSRewrites {
+		// Legacy settings predate canonical rewrite rules: migrate exact
+		// dns_hosts mappings into enabled exact rules without losing targets.
+		legacyHosts, legacyErr := normalizeDNSHosts(loaded.DNSHosts)
+		if legacyErr != nil {
+			return fmt.Errorf("自定义 Hosts 无效：%w", legacyErr)
+		}
+		loaded.DNSRewrites, err = migrateDNSHostsToRewrites(legacyHosts)
+		if err != nil {
+			return fmt.Errorf("自定义 Hosts 无效：%w", err)
+		}
+	} else {
+		loaded.DNSRewrites, err = normalizeDNSRewrites(loaded.DNSRewrites)
+		if err != nil {
+			return fmt.Errorf("DNS 重写规则无效：%w", err)
+		}
+	}
+	loaded.DNSHosts = projectDNSHostsFromRewrites(loaded.DNSRewrites)
 	if loaded.WFPCompatibility.Status != "failed" &&
 		loaded.WFPCompatibility.Status != "healthy" {
 		loaded.WFPCompatibility = WFPCompatibilityState{}
@@ -695,6 +761,12 @@ func validateSettings(value AppSettings) error {
 	if _, err := normalizeDNSDomainRules(value.DNSDomainRules); err != nil {
 		return err
 	}
+	if _, err := normalizeDNSRewrites(value.DNSRewrites); err != nil {
+		return err
+	}
+	if _, err := normalizeDNSHosts(value.DNSHosts); err != nil {
+		return err
+	}
 	if err := validateRuleSets(value.RuleSets); err != nil {
 		return err
 	}
@@ -771,6 +843,14 @@ func (s *SettingsService) commitLocked(next AppSettings) error {
 	if err != nil {
 		return err
 	}
+	if next.DNSRewrites == nil {
+		next.DNSRewrites = []DNSRewriteRule{}
+	}
+	next.DNSRewrites, err = normalizeDNSRewrites(next.DNSRewrites)
+	if err != nil {
+		return err
+	}
+	next.DNSHosts = projectDNSHostsFromRewrites(next.DNSRewrites)
 	next.DefaultOutbound, err = normalizeDefaultOutbound(next.DefaultOutbound)
 	if err != nil {
 		return err
@@ -842,6 +922,12 @@ func cloneSettings(value AppSettings) AppSettings {
 	result.RoutingRules = append([]RoutingRule(nil), value.RoutingRules...)
 	if value.DNSDomainRules != nil {
 		result.DNSDomainRules = append([]DNSDomainRule{}, value.DNSDomainRules...)
+	}
+	if value.DNSRewrites != nil {
+		result.DNSRewrites = cloneDNSRewriteRules(value.DNSRewrites)
+	}
+	if value.DNSHosts != nil {
+		result.DNSHosts = append([]DNSHost{}, value.DNSHosts...)
 	}
 	result.RuleSets = cloneRuleSets(value.RuleSets)
 	return result

@@ -23,26 +23,32 @@ type engineDNSTestResolveParams struct {
 // history attribution; a stopped engine returns engine_running=false instead of
 // an RPC error so the DNS page can explain the state.
 type DNSTestResolveResult struct {
-	EngineRunning bool       `json:"engine_running"`
-	Phase         string     `json:"phase"`
-	Mode          string     `json:"mode"`
-	Success       bool       `json:"success"`
-	Error         string     `json:"error,omitempty"`
-	Domain        string     `json:"domain"`
-	RecordType    string     `json:"record_type,omitempty"`
-	Address       string     `json:"address,omitempty"`
-	Addresses     []string   `json:"addresses,omitempty"`
-	Policy        string     `json:"policy,omitempty"`
-	Adapter       string     `json:"adapter,omitempty"`
-	Transport     string     `json:"transport,omitempty"`
-	Provider      string     `json:"provider,omitempty"`
-	Server        string     `json:"server,omitempty"`
-	DoHPath       string     `json:"doh_path,omitempty"`
-	Cached        bool       `json:"cached"`
-	DurationMS    float64    `json:"duration_ms"`
-	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
-	Recorded      bool       `json:"recorded"`
-	RecordID      uint64     `json:"record_id,omitempty"`
+	EngineRunning  bool       `json:"engine_running"`
+	Phase          string     `json:"phase"`
+	Mode           string     `json:"mode"`
+	Success        bool       `json:"success"`
+	Error          string     `json:"error,omitempty"`
+	Domain         string     `json:"domain"`
+	RecordType     string     `json:"record_type,omitempty"`
+	Address        string     `json:"address,omitempty"`
+	Addresses      []string   `json:"addresses,omitempty"`
+	Policy         string     `json:"policy,omitempty"`
+	Adapter        string     `json:"adapter,omitempty"`
+	Transport      string     `json:"transport,omitempty"`
+	Provider       string     `json:"provider,omitempty"`
+	Server         string     `json:"server,omitempty"`
+	DoHPath        string     `json:"doh_path,omitempty"`
+	MatchedRule    string     `json:"matched_rule,omitempty"`
+	AddressFamily  string     `json:"address_family,omitempty"`
+	RewriteRule    string     `json:"rewrite_rule,omitempty"`
+	RewriteMode    string     `json:"rewrite_mode,omitempty"`
+	RewriteTargets []string   `json:"rewrite_targets,omitempty"`
+	Blocked        bool       `json:"blocked,omitempty"`
+	Cached         bool       `json:"cached"`
+	DurationMS     float64    `json:"duration_ms"`
+	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
+	Recorded       bool       `json:"recorded"`
+	RecordID       uint64     `json:"record_id,omitempty"`
 }
 
 func readDNSTestResolveFlow(
