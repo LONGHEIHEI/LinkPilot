@@ -693,10 +693,11 @@ jobs:
             local path="$2"
             local expected="$3"
             local destination="$4"
+            local url="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${CPUI_CHANNEL}/${path}"
             for attempt in $(seq 1 12); do
-              if gh api -H "Accept: application/vnd.github.raw" \
-                   "repos/${GITHUB_REPOSITORY}/contents/${path}?ref=${CPUI_CHANNEL}" \
-                   > "${destination}" &&
+              # Fetch the public raw endpoint instead of the Contents API, which
+              # may transcode binary files such as latest.json.sig as charset=utf-8.
+              if curl --fail --silent --show-error --location --output "${destination}" "${url}" &&
                  cmp --silent "${expected}" "${destination}"; then
                 echo "${label} is byte-identical."
                 return 0
