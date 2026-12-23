@@ -60,7 +60,7 @@ Windows 数字版本和产品展示版本分别生成。例如：
 
 ## 更新渠道
 
-用户在 **设置 → 全局设置 → 更新渠道** 选择：
+用户在 **系统设置 → 常规 → 更新渠道** 选择：
 
 - **正式版**（默认）：只读取 `linkpilot-update-channel/latest.json`。
 - **预览版（Beta / RC）**：同时读取正式渠道与 `linkpilot-update-channel-preview/latest.json`，选择版本最高的有效更新。

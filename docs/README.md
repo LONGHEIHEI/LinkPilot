@@ -7,7 +7,8 @@
 
 ## 功能说明
 
-- [CPUI 仅 MCP 服务](mcp-only.md)：CPUI 与无头后端移除内置 AI 助手后保留的本机 MCP 服务、Bearer 令牌、只读模式与写入审批队列，以及旧 Wails 端不受影响的边界。
+- [CPUI 仅 MCP 服务](mcp-only.md)：CPUI 与无头后端移除内置 AI 助手后保留的本机 MCP 服务（现位于系统设置的 MCP 服务标签）、Bearer 令牌、只读模式与写入审批队列，以及旧 Wails 端不受影响的边界。
+- [CPUI DNS 功能](cpui-dns-features.md)：独立域名解析页中的代理 DNS 模式、域指定 DNS 与地址族策略、DNS 重写/自动 Hosts、缓存查看与清空、解析历史筛选/分页/导出及测试解析对话框。
 - [CPUI 诊断页最近事件与 `logs.changed` 修复](cpui-diagnostics-events.md)：`logs.entry` 结构化日志事件、`logs.changed` 合并节流与 UI 过滤/分页实现。
 - [AI 助手与外部 MCP（旧 Wails 历史说明）](AI_ASSISTANT.md)：模型接入、API 密钥的 DPAPI 加密存储、外部 MCP 数据边界；CPUI/无头后端已移除内置助手，仅保留 MCP，见 [mcp-only.md](mcp-only.md)。
 - [AI 功能开关（旧 Wails 历史说明）](AI_FEATURE_SWITCH.md)：旧 Wails 桌面端 AI 相关功能的启用与关闭；CPUI 已移除该设置开关，见 [mcp-only.md](mcp-only.md)。
@@ -19,6 +20,8 @@
 
 ## 方案与验证
 
+> 以下 Phase 1–5、布局打磨、概览页布局重设计和 parity 审计等文档是开发阶段报告或历史审计记录，保留当时的结论与截图/测试记录（包括当时的 13 页导航、独立页面与二维码等）；当前页面、侧栏菜单、设置与诊断标签、入口及行为以根目录 [README.md](../README.md) 和 [ui/README.md](../ui/README.md) 为准。
+
 - [CPUI 重构 Phase 0 报告](cpui-phase0.md)：CPUI 0.4.0 Rust UI 工程、Go 无头后端与 JSONL IPC 垂直切片、PoC 矩阵、实测结果与限制。
 - [CPUI 重构 Phase 1 报告](cpui-phase1.md)：完整 P0/P1 方法/事件、13 页 CPUI 应用、校验/队列/托盘产品化、GFM/QR、Live2D Option C 决策、测试结果与差距。
 - [CPUI 重构 Phase 2 报告](cpui-phase2.md)：原生 DWM 材质与全窗口 CPU 壁纸、后端发现、CPUI 独立安装布局/NSIS 安装器/打包脚本、更新/卸载兼容、Windows CPUI CI 与验证差距。
@@ -27,7 +30,8 @@
 - [CPUI 重构 Phase 4 报告](cpui-phase4.md)：Apple/macOS HIG 分组内嵌列表、调色板/主题与半透明胶囊侧边栏、13 页嵌套卡片/阴影清理、同会话 HEAD 基线资源对比、104 张隔离窗口截图矩阵与本地桌面未验证项。
 - [CPUI 重构 Phase 5 报告](cpui-phase5.md)：标题栏/侧边栏/页头收敛、单层分组表面与扁平通知/空态、克制危险与中性禁用状态、13 页视觉层级细节、追加紧凑横向按钮组与长文本/错误收纳（tooltip、折叠面板、详情弹出层）、第三轮精简文案/无嵌套外观预览条/健康页行内 WFP 修复、概览等宽 2×2 面板与 900 px 单列响应式断点、对比度/布局/预览回归测试、隔离资源测量对比与 104 张截图矩阵。
 - [CPUI 页面布局打磨报告](cpui-layout-polish.md)：关于页链接/二维码固定行、路由与规则集两行表单、NAT 空闲结果区收纳、AI 提供商三行表单与紧凑按钮组、外观材质 6/3 列自适应网格、健康检查 TUN 预检 3/2 列紧凑状态网格，以及 `form_row`/`button_group`/`split_row` 等复用辅助与针对性验证/截图结果。
-- [CPUI 概览页布局重设计](cpui-overview-layout.md)：全宽引擎主面板与 30 px 实时速率、快速指标 5/3/2 列自适应网格、12 列 Bento 网格（调度与网卡 7 列 + 托盘/运行环境 5 列）与 900 px 单列降级、保留控件接线与测试/构建结果、待本地桌面核验项。
+- [CPUI 概览页布局重设计](cpui-overview-layout.md)：全宽引擎主面板与 30 px 实时速率、快速指标 5/3/2 列自适应网格、12 列 Bento 网格（调度与网卡 7 列 + 托盘/运行环境 5 列）与 900 px 单列降级、保留控件接线与测试/构建结果、待本地桌面核验项（历史阶段记录；后续概览又做了卡片内边距、刷新按钮与重复流量卡片清理）。
+- [CPUI parity 审计（历史时点）](cpui-parity-audit.md)：早期三个主要操作页的 parity 审计与剩余页面清单；后续页面合并与导航调整以现行 [ui/README.md](../ui/README.md) 为准。
 - [IPv6 适配与验收](ipv6-adaptation-plan.md)：双栈、IPv6-only、DNS64/NAT64、测试证据与实机验收条件。
 - [算法与性能优化方案](algorithm-performance-plan.md)：分阶段路线、第一阶段实现与微基准结果。
 - [Steam 下载节点优选](steam-cdn-optimization.md)：双模式实现方案、开关行为和验证结果。

@@ -6,13 +6,13 @@
 
 ## 页面与导航
 
-- CPUI 仍为 13 页；原第 13 个工具页改为 **MCP 服务 / MCP server**（`Page::Mcp`，页面 key `mcp`，侧边栏简写为 `MCP 服务` / `MCP`）。
-- `LINKPILOT_UI_PAGE` 接受 `mcp`，并接受旧别名 `ai`、`assistant` 映射到 `Mcp`；旧 `ai` 路径不再打开任何聊天/提供商界面。
-- 设置页不再显示“启用 AI 功能”开关，`AppSettings` 的 CPUI 草稿字段不再包含 `ai_enabled`；常规/网络/DNS/引擎/托盘等设置保持不变。
+- CPUI 侧边栏为 8 项无分组四字菜单（应用概览、活动连接、流量统计、拦截域名、路由管理、域名解析、系统诊断、系统设置）；规则订阅页面从侧边栏隐藏但页面与深链保留。MCP 功能现位于 **系统设置 → MCP 服务 / MCP server** 标签（`SettingsTab::Mcp`，页面 key `mcp`）。
+- `LINKPILOT_UI_PAGE` 接受 `mcp`，并接受旧别名 `ai`、`assistant`（以及 `settings`）打开系统设置的 `MCP 服务` 标签；旧 `ai` 路径不再打开任何聊天/提供商界面。
+- 设置页不再显示“启用 AI 功能”开关，`AppSettings` 的 CPUI 草稿字段不再包含 `ai_enabled`；系统设置仍包含“常规 / 外观 / 关于与更新 / MCP 服务”四个标签，常规/外观/关于与更新中的设置保持不变。
 
 ## 本机 MCP 服务
 
-页面“服务”分组提供：
+“MCP 服务”标签的“服务”分组提供：
 
 - 状态（已启用/已停用）、只读徽标与说明提示。
 - 服务 URL（`http://127.0.0.1:<port>/mcp`）、访问令牌（仅在本次启用后显示，可选中复制）与连接配置复制按钮（JSON `mcpServers` 格式，含 `Authorization: Bearer <token>`，提示不要发送给模型）。
@@ -28,7 +28,7 @@ MCP 服务本身由现有 Go 服务实现，保持以下边界：
 
 ## 待审批写入队列
 
-页面“待审批写入”分组提供：
+“MCP 服务”标签的“待审批写入”分组提供：
 
 - 空态（没有待审批写入）、加载行与可展开详情的错误通知。
 - 每个待审批项一行：工具名（等宽字体）、时间（`YYYY-MM-DD HH:MM:SS`，无法解析时显示 `—`）、截断为最多 96 个字符的参数摘要（空白折叠，空参数显示 `{}`；有说明时通过 tooltip 展示），以及可展开的完整参数与说明（可选中复制）。
@@ -59,7 +59,7 @@ MCP 服务本身由现有 Go 服务实现，保持以下边界：
 - CPUI 源码扫描测试禁止旧 AI 界面与协议字符串重新进入 UI 源文件；模型/格式化辅助测试覆盖 MCP 状态解码、待审批快照解码、参数摘要截断与时间格式。
 - Go 验证：`gofmt`、`go vet ./internal/services ./internal/headless`、`go test ./internal/services ./internal/headless`。
 - Rust 验证：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked --offline -- -D warnings`、`cargo test --workspace --locked --offline`、`cargo build --workspace --release --locked --offline`。
-- 截图：MCP 服务页 1280×820 与 940×620 的浅色中文/深色英文共 4 张，以及设置页 2 张，保存于 `C:/Users/longqiuyu/AppData/Local/Temp/opencode/cpui-mcp-only/shots/`。
+- 历史阶段截图（MCP 仍为独立页面时）：1280×820 与 940×620 的浅色中文/深色英文共 4 张，以及设置页 2 张；MCP 合并进系统设置标签后的界面未在本次文档同步中重新截图。
 
 ## 相关文档
 

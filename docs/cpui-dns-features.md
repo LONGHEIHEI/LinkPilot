@@ -5,8 +5,8 @@ Settings) layered on top of the
 backend commits `45d9fac` (DNS cache clear), `ab85d2e` (Redir-Host DNS mode) and
 `e49e800` (domain-specific DNS), plus the DNS custom Hosts, cache inspection,
 history export and DNS rewrite/automatic Hosts follow-ups. The page lives at
-`Page::Dns` / `LINKPILOT_UI_PAGE=dns` in the sidebar Network & Tools group;
-Settings no longer contains DNS controls.
+`Page::Dns` / `LINKPILOT_UI_PAGE=dns` in the ungrouped sidebar (label
+`域名解析` / `DNS Resolver`); Settings no longer contains DNS controls.
 
 ## Dedicated DNS page
 
