@@ -696,15 +696,16 @@ impl UiApp {
             });
     }
 
-    /// Page-level refresh moved onto the first Overview card. Reloads every
-    /// Overview snapshot (engine, tray, adapters and traffic history) and keeps
-    /// the original visible label, icon, tooltip/ARIA and ghost button style.
+    /// Page-level refresh hosted on the first Overview card. Keeps the
+    /// original snapshot reload, icon, tooltip/ARIA "刷新 / Refresh" label and
+    /// generous 30 px icon-only ghost hit area while staying visually quiet.
     fn overview_refresh_button(&mut self, ui: &mut Ui<'_>, lang: Lang) {
         let label = tr(lang, "刷新", "Refresh");
         if ui
             .button(label)
             .ghost()
             .icon(IconName::Refresh)
+            .icon_only()
             .tooltip(label)
             .aria_label(label)
             .clicked()

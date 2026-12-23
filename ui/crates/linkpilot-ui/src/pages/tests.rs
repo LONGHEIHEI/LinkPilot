@@ -376,7 +376,14 @@ fn overview_wires_preserved_controls_and_actions() {
     // with full labels preserved on tooltip/aria.
     assert!(overview.contains("button_group(ui, |ui| {"));
     assert_eq!(overview.matches("overview_engine_button(").count(), 5);
-    assert!(!overview.contains(".icon_only()"));
+    let engine_controls = overview
+        .split("fn overview_engine_controls(")
+        .nth(1)
+        .expect("engine controls exist")
+        .split("fn overview_engine_meta(")
+        .next()
+        .expect("engine meta follows controls");
+    assert!(!engine_controls.contains(".icon_only()"));
     assert!(!overview.contains("OVERVIEW_ENGINE_BUTTON_WIDTH"));
     for (short, full) in [
         (
@@ -558,8 +565,9 @@ fn overview_removes_page_heading_and_hosts_refresh_on_first_card() {
     }
     assert!(page_body.contains("let lang = self.lang;"));
     assert!(page_body.contains("self.overview_engine_surface(ui, lang, &mode, &strategy);"));
-    // The page refresh action lives once in its helper on the first card and
-    // keeps the same label/icon/tooltip/ARIA and snapshot reload behavior.
+    // The page refresh action lives once in its helper on the first card as a
+    // quiet icon-only ghost button, keeping the accessible "刷新 / Refresh"
+    // name on the button/tooltip/ARIA and the same snapshot reload behavior.
     let refresh = overview
         .split("fn overview_refresh_button(")
         .nth(1)
@@ -572,6 +580,7 @@ fn overview_removes_page_heading_and_hosts_refresh_on_first_card() {
         ".button(label)",
         ".ghost()",
         ".icon(IconName::Refresh)",
+        ".icon_only()",
         ".tooltip(label)",
         ".aria_label(label)",
         ".clicked()",
@@ -586,6 +595,7 @@ fn overview_removes_page_heading_and_hosts_refresh_on_first_card() {
         );
     }
     assert_eq!(refresh.matches(".button(").count(), 1);
+    assert!(!refresh.contains(".text("));
     let engine_surface = overview
         .split("fn overview_engine_surface(")
         .nth(1)
