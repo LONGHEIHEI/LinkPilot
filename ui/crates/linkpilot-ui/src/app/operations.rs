@@ -11,12 +11,14 @@ impl UiApp {
 
     pub(crate) fn handle_done(&mut self, tag: OpTag, result: Result<Value, IpcError>) {
         match tag {
-            OpTag::SettingsUpdate { fields, .. } => {
+            OpTag::SettingsUpdate {
+                settings, fields, ..
+            } => {
                 match decode_reply::<SettingsSnapshot>(result) {
                     Ok(snapshot) => {
                         let dns_tun_restart = settings_fields_require_dns_tun_restart(&fields)
                             && self.engine_tun_running();
-                        self.apply_settings_snapshot(snapshot);
+                        self.apply_settings_snapshot_after_save(snapshot, &settings, &fields);
                         if dns_tun_restart {
                             let lang = self.lang;
                             self.push_toast(

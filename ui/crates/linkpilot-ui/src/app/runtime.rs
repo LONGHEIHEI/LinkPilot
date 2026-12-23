@@ -637,6 +637,29 @@ impl UiApp {
     }
 
     pub(crate) fn apply_settings_snapshot(&mut self, snapshot: SettingsSnapshot) {
+        self.merge_settings_snapshot(snapshot, None);
+    }
+
+    /// Applies the reply to a settings save while keeping edits made after
+    /// that request was submitted. The saved fields are replaced by the
+    /// backend's normalized values unless the draft changed after submission,
+    /// so canonicalized input (trimmed DNS lists, normalized rules/rewrites,
+    /// derived `dns_hosts`) does not leave the page permanently dirty or
+    /// send stale draft values on the next save.
+    pub(crate) fn apply_settings_snapshot_after_save(
+        &mut self,
+        snapshot: SettingsSnapshot,
+        submitted: &AppSettings,
+        saved_fields: &[String],
+    ) {
+        self.merge_settings_snapshot(snapshot, Some((submitted, saved_fields)));
+    }
+
+    fn merge_settings_snapshot(
+        &mut self,
+        snapshot: SettingsSnapshot,
+        completed_save: Option<(&AppSettings, &[String])>,
+    ) {
         if !self.lang_user_set {
             let language = snapshot.settings.language.to_ascii_lowercase();
             if language.starts_with("zh") {
@@ -658,32 +681,70 @@ impl UiApp {
             self.settings_draft = Some(incoming.clone());
             self.sync_texts_from_draft();
         } else if let Some(draft) = self.settings_draft.as_mut() {
+            let settled_saved_fields: Vec<&str> = match completed_save {
+                Some((submitted, fields)) => {
+                    let edited_after_submit = settings_dirty_fields(submitted, draft);
+                    fields
+                        .iter()
+                        .map(String::as_str)
+                        .filter(|field| !edited_after_submit.contains(field))
+                        .collect()
+                }
+                None => Vec::new(),
+            };
+            let should_copy =
+                |field: &str| !dirty.contains(&field) || settled_saved_fields.contains(&field);
             for field in SETTINGS_FIELDS {
-                if !dirty.iter().any(|entry| entry == field) {
+                if should_copy(field) {
                     copy_settings_field(draft, &incoming, field);
                 }
             }
             let merged = draft.clone();
-            let has = |field: &'static str| dirty.contains(&field);
-            if !has("socks_port") {
+            let submitted = completed_save.map(|(submitted, _)| submitted);
+            let socks_text_matches = submitted.is_none_or(|submitted| {
+                self.socks_port_text.trim() == submitted.socks_port.to_string()
+            });
+            let http_text_matches = submitted.is_none_or(|submitted| {
+                self.http_port_text.trim() == submitted.http_port.to_string()
+            });
+            let update_channel_text_matches = submitted.is_none_or(|submitted| {
+                self.update_channel_text.trim()
+                    == submitted.update_channel.clone().unwrap_or_default()
+            });
+            let dns_servers_text_matches = submitted.is_none_or(|submitted| {
+                self.dns_servers_text == normalize_list(&submitted.dns_servers).join(", ")
+            });
+            let doh_servers_text_matches = submitted.is_none_or(|submitted| {
+                self.doh_servers_text == normalize_list(&submitted.doh_servers).join(", ")
+            });
+            let dot_servers_text_matches = submitted.is_none_or(|submitted| {
+                self.dot_servers_text == normalize_list(&submitted.dot_servers).join(", ")
+            });
+            let dns_adapter_text_matches = submitted.is_none_or(|submitted| {
+                self.dns_adapter_id_text.trim()
+                    == submitted.dns_adapter_id.clone().unwrap_or_default()
+            });
+            // Only update text boxes that still reflect the submitted draft;
+            // otherwise an in-flight edit would be overwritten.
+            if should_copy("socks_port") && socks_text_matches {
                 self.socks_port_text = merged.socks_port.to_string();
             }
-            if !has("http_port") {
+            if should_copy("http_port") && http_text_matches {
                 self.http_port_text = merged.http_port.to_string();
             }
-            if !has("update_channel") {
+            if should_copy("update_channel") && update_channel_text_matches {
                 self.update_channel_text = merged.update_channel.clone().unwrap_or_default();
             }
-            if !has("dns_servers") {
+            if should_copy("dns_servers") && dns_servers_text_matches {
                 self.dns_servers_text = normalize_list(&merged.dns_servers).join(", ");
             }
-            if !has("doh_servers") {
+            if should_copy("doh_servers") && doh_servers_text_matches {
                 self.doh_servers_text = normalize_list(&merged.doh_servers).join(", ");
             }
-            if !has("dot_servers") {
+            if should_copy("dot_servers") && dot_servers_text_matches {
                 self.dot_servers_text = normalize_list(&merged.dot_servers).join(", ");
             }
-            if !has("dns_adapter_id") {
+            if should_copy("dns_adapter_id") && dns_adapter_text_matches {
                 self.dns_adapter_id_text = merged.dns_adapter_id.clone().unwrap_or_default();
             }
         } else {

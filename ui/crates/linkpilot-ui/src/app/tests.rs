@@ -77,6 +77,168 @@ fn hide_virtual_adapters_setting_saves_reloads_and_defaults_on() {
 }
 
 #[test]
+fn settings_save_reply_applies_normalized_values_and_keeps_later_edits() {
+    let initial = settings_with(|s| {
+        s.default_outbound = "aggregation".into();
+        s.language = "zh".into();
+        s.mode = "tun".into();
+        s.dns_policy = "auto".into();
+        s.dns_egress_mode = "auto".into();
+        s.socks_port = 10800;
+        s.http_port = 10801;
+        s.dns_server = "1.1.1.1".into();
+        s.dns_servers = Some(vec!["1.1.1.1".into()]);
+    });
+    let mut app = UiApp::new(None, None);
+    app.apply_settings_snapshot(linkpilot_ipc::SettingsSnapshot {
+        config_path: String::new(),
+        settings: initial.clone(),
+        startup_error: None,
+        startup_error_path: None,
+    });
+    let old = app.settings.as_ref().unwrap().settings.clone();
+
+    let mut draft = app.settings_draft.clone().unwrap();
+    draft.dns_server = " 223.5.5.5 ".into();
+    draft.dns_domain_rules = vec![linkpilot_ipc::DnsDomainRule {
+        domain: "Example.COM".into(),
+        server: " 1.1.1.1 ".into(),
+        address_family: "auto".into(),
+    }];
+    draft.dns_rewrites = vec![linkpilot_ipc::DnsRewriteRule {
+        pattern: "CDN.Example.COM".into(),
+        targets: vec![" 203.0.113.9 ".into()],
+        enabled: true,
+    }];
+    draft.dns_hosts = crate::pages_prefs::project_dns_hosts_from_rewrites(&draft.dns_rewrites);
+    app.settings_draft = Some(draft);
+    app.socks_port_text = " 10808 ".into();
+    app.dns_servers_text = "2001:0db8:0:0:0:0:0:1, 223.5.5.5".into();
+    app.doh_servers_text = "https://DNS.GOOGLE/dns-query".into();
+    app.sync_settings_texts_to_draft().unwrap();
+
+    let submitted = app.settings_draft.clone().unwrap();
+    let fields: Vec<String> = settings_dirty_fields(&old, &submitted)
+        .into_iter()
+        .map(String::from)
+        .collect();
+    assert!(fields.iter().any(|field| field == "socks_port"));
+    assert!(fields.iter().any(|field| field == "dns_server"));
+    assert!(fields.iter().any(|field| field == "dns_servers"));
+    assert!(fields.iter().any(|field| field == "doh_servers"));
+    assert!(fields.iter().any(|field| field == "dns_domain_rules"));
+    assert!(fields.iter().any(|field| field == "dns_rewrites"));
+
+    let mut incoming = submitted.clone();
+    incoming.socks_port = 10808;
+    incoming.dns_server = "223.5.5.5".into();
+    incoming.dns_servers = Some(vec!["2001:db8::1".into(), "223.5.5.5".into()]);
+    incoming.doh_servers = Some(vec!["https://dns.google/dns-query".into()]);
+    incoming.dns_domain_rules = vec![linkpilot_ipc::DnsDomainRule {
+        domain: "example.com".into(),
+        server: "1.1.1.1".into(),
+        address_family: "auto".into(),
+    }];
+    incoming.dns_rewrites = vec![linkpilot_ipc::DnsRewriteRule {
+        pattern: "cdn.example.com".into(),
+        targets: vec!["203.0.113.9".into()],
+        enabled: true,
+    }];
+    incoming.dns_hosts = vec![linkpilot_ipc::DnsHost {
+        domain: "cdn.example.com".into(),
+        ip: "203.0.113.9".into(),
+    }];
+
+    // An unrelated edit made while the save was in flight must survive.
+    app.settings_draft.as_mut().unwrap().close_to_tray = !submitted.close_to_tray;
+
+    app.apply_settings_snapshot_after_save(
+        linkpilot_ipc::SettingsSnapshot {
+            config_path: String::new(),
+            settings: incoming.clone(),
+            startup_error: None,
+            startup_error_path: None,
+        },
+        &submitted,
+        &fields,
+    );
+
+    let draft = app.settings_draft.as_ref().unwrap();
+    assert_eq!(draft.socks_port, 10808);
+    assert_eq!(draft.dns_server, "223.5.5.5");
+    assert_eq!(
+        draft.dns_servers,
+        Some(vec!["2001:db8::1".into(), "223.5.5.5".into()])
+    );
+    assert_eq!(
+        draft.doh_servers,
+        Some(vec!["https://dns.google/dns-query".into()])
+    );
+    assert_eq!(draft.dns_domain_rules, incoming.dns_domain_rules);
+    assert_eq!(draft.dns_rewrites, incoming.dns_rewrites);
+    assert_eq!(draft.dns_hosts, incoming.dns_hosts);
+    assert_eq!(draft.close_to_tray, !submitted.close_to_tray);
+    assert_eq!(app.socks_port_text, "10808");
+    assert_eq!(app.dns_servers_text, "2001:db8::1, 223.5.5.5");
+    assert_eq!(app.doh_servers_text, "https://dns.google/dns-query");
+    let remaining = settings_dirty_fields(&app.settings.as_ref().unwrap().settings, draft);
+    assert_eq!(remaining, vec!["close_to_tray"]);
+
+    // Once the unrelated edit is settled, the page is fully in sync.
+    app.settings_draft.as_mut().unwrap().close_to_tray = incoming.close_to_tray;
+    let snapshot = app.settings.clone().unwrap();
+    assert!(!app.settings_texts_dirty(&snapshot));
+}
+
+#[test]
+fn settings_save_reply_keeps_text_typed_during_flight() {
+    let initial = settings_with(|s| {
+        s.default_outbound = "aggregation".into();
+        s.language = "zh".into();
+        s.mode = "tun".into();
+        s.dns_policy = "auto".into();
+        s.dns_egress_mode = "auto".into();
+        s.dns_server = "1.1.1.1".into();
+        s.dns_servers = Some(vec!["1.1.1.1".into()]);
+        s.socks_port = 10800;
+        s.http_port = 10801;
+    });
+    let mut app = UiApp::new(None, None);
+    app.apply_settings_snapshot(linkpilot_ipc::SettingsSnapshot {
+        config_path: String::new(),
+        settings: initial.clone(),
+        startup_error: None,
+        startup_error_path: None,
+    });
+    let old = app.settings.as_ref().unwrap().settings.clone();
+    app.http_port_text = "10802".into();
+    app.sync_settings_texts_to_draft().unwrap();
+    let submitted = app.settings_draft.clone().unwrap();
+    let fields: Vec<String> = settings_dirty_fields(&old, &submitted)
+        .into_iter()
+        .map(String::from)
+        .collect();
+    assert!(fields.iter().any(|field| field == "http_port"));
+
+    let mut incoming = submitted.clone();
+    incoming.http_port = 10802;
+    app.http_port_text = "10999".into();
+    app.apply_settings_snapshot_after_save(
+        linkpilot_ipc::SettingsSnapshot {
+            config_path: String::new(),
+            settings: incoming,
+            startup_error: None,
+            startup_error_path: None,
+        },
+        &submitted,
+        &fields,
+    );
+    assert_eq!(app.http_port_text, "10999");
+    assert_eq!(app.settings_draft.as_ref().unwrap().http_port, 10802);
+    assert!(app.settings_texts_dirty(&app.settings.clone().unwrap()));
+}
+
+#[test]
 fn copy_settings_field_merges_non_dirty_values() {
     let source = settings_with(|s| {
         s.socks_port = 1080;
