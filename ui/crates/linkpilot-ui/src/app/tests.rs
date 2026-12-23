@@ -1114,6 +1114,126 @@ fn tray_signature_is_compact_and_tracks_phase() {
 }
 
 #[test]
+fn settings_update_warns_when_dns_fields_need_tun_restart() {
+    let snapshot = || {
+        serde_json::to_value(SettingsSnapshot {
+            config_path: String::new(),
+            settings: AppSettings::default(),
+            startup_error: None,
+            startup_error_path: None,
+        })
+        .unwrap()
+    };
+    let mut app = UiApp::new(None, None);
+    app.engine = Some(EngineSnapshot {
+        phase: "running".into(),
+        mode: "tun".into(),
+        ..EngineSnapshot::default()
+    });
+
+    for field in ["dns_mode", "dns_domain_rules", "dns_rewrites", "dns_hosts"] {
+        app.toasts.clear();
+        app.handle_done(
+            OpTag::SettingsUpdate {
+                settings: AppSettings::default(),
+                fields: vec![field.into()],
+            },
+            Ok(snapshot()),
+        );
+        let (message, kind) = app.toasts.last().expect("toast");
+        assert_eq!(*kind, ToastKind::Warning, "field {field}");
+        assert!(message.contains("重启 TUN"), "field {field}: {message}");
+    }
+
+    app.toasts.clear();
+    app.handle_done(
+        OpTag::SettingsUpdate {
+            settings: AppSettings::default(),
+            fields: vec!["socks_port".into()],
+        },
+        Ok(snapshot()),
+    );
+    assert_eq!(
+        app.toasts.last().map(|(_, kind)| *kind),
+        Some(ToastKind::Success)
+    );
+
+    app.engine = Some(EngineSnapshot {
+        phase: "running".into(),
+        mode: "proxy".into(),
+        ..EngineSnapshot::default()
+    });
+    app.toasts.clear();
+    app.handle_done(
+        OpTag::SettingsUpdate {
+            settings: AppSettings::default(),
+            fields: vec!["dns_domain_rules".into()],
+        },
+        Ok(snapshot()),
+    );
+    assert_eq!(
+        app.toasts.last().map(|(_, kind)| *kind),
+        Some(ToastKind::Success)
+    );
+
+    app.engine = Some(EngineSnapshot {
+        phase: "stopped".into(),
+        mode: "tun".into(),
+        ..EngineSnapshot::default()
+    });
+    app.toasts.clear();
+    app.handle_done(
+        OpTag::SettingsUpdate {
+            settings: AppSettings::default(),
+            fields: vec!["dns_domain_rules".into()],
+        },
+        Ok(snapshot()),
+    );
+    assert_eq!(
+        app.toasts.last().map(|(_, kind)| *kind),
+        Some(ToastKind::Success)
+    );
+}
+
+#[test]
+fn dns_tun_restart_reason_tracks_running_tun_and_dns_reasons() {
+    let mut app = UiApp::new(None, None);
+    app.engine = Some(EngineSnapshot {
+        phase: "running".into(),
+        mode: "tun".into(),
+        ..EngineSnapshot::default()
+    });
+    app.routing_ui.restart_required = true;
+    app.routing_ui.restart_reason = "dns_domain_rules_changed".into();
+    assert!(app.engine_tun_running());
+    assert_eq!(
+        app.dns_tun_restart_reason(),
+        Some("dns_domain_rules_changed")
+    );
+    for reason in ["dns_mode_changed", "dns_rewrites_changed", "enable_fakeip"] {
+        app.routing_ui.restart_reason = reason.into();
+        assert_eq!(app.dns_tun_restart_reason(), Some(reason));
+    }
+    app.routing_ui.restart_reason = "rules_changed".into();
+    assert_eq!(app.dns_tun_restart_reason(), None);
+    app.routing_ui.restart_reason = "dns_domain_rules_changed".into();
+    app.routing_ui.restart_required = false;
+    assert_eq!(app.dns_tun_restart_reason(), None);
+    app.routing_ui.restart_required = true;
+    app.engine.as_mut().unwrap().mode = "proxy".into();
+    assert!(!app.engine_tun_running());
+    assert_eq!(app.dns_tun_restart_reason(), None);
+    app.engine.as_mut().unwrap().mode = "tun".into();
+    app.engine.as_mut().unwrap().phase = "degraded".into();
+    assert_eq!(
+        app.dns_tun_restart_reason(),
+        Some("dns_domain_rules_changed")
+    );
+    app.engine = None;
+    assert!(!app.engine_tun_running());
+}
+
+#[test]
 fn engine_restart_op_clears_busy_and_reports_snapshot_or_error() {
     let mut app = UiApp::new(None, None);
     assert_eq!(OpTag::EngineRestart.label(), "engine.restart");
@@ -1151,6 +1271,8 @@ fn engine_restart_op_clears_busy_and_reports_snapshot_or_error() {
         app.engine.as_ref().map(|snapshot| snapshot.phase.as_str()),
         Some("running")
     );
+    assert_eq!(app.routing_ui.engine_phase, "running");
+    assert_eq!(app.routing_ui.engine_mode, "proxy");
     assert!(app.last_error.is_none());
     assert!(!app.toasts.is_empty());
 

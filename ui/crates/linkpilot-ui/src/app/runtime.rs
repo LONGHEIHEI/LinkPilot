@@ -386,6 +386,7 @@ impl UiApp {
                 self.start_load(LoadKind::Engine);
                 self.start_load(LoadKind::Adapters);
                 self.dns_records_on_page_enter();
+                self.rulesets_refresh_meta();
             }
             Page::Diagnostics => {
                 self.start_load(LoadKind::Diagnostics);

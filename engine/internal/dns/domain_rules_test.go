@@ -276,6 +276,192 @@ func TestDomainRuleDoHResolvesThroughConfiguredServer(t *testing.T) {
 	}
 }
 
+func TestDomainRuleDoHPathTokenMatchesExactAndWildcardWithoutFallback(t *testing.T) {
+	defaultUpstream := startMockUDPUpstream(t, "192.0.2.44")
+	const tokenPath = "/f9b0afc701ae7f6c"
+	var tokenRequests atomic.Int64
+	tokenServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		tokenRequests.Add(1)
+		if request.Method != http.MethodPost || request.URL.RequestURI() != tokenPath {
+			t.Errorf("unexpected DoH request %s %s", request.Method, request.URL.RequestURI())
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		if request.Header.Get("Content-Type") != "application/dns-message" {
+			t.Errorf("unexpected DoH content type %q", request.Header.Get("Content-Type"))
+			http.Error(w, "unexpected content type", http.StatusUnsupportedMediaType)
+			return
+		}
+		packet, err := io.ReadAll(request.Body)
+		if err != nil {
+			t.Error(err)
+			http.Error(w, "read failed", http.StatusBadRequest)
+			return
+		}
+		_, recordType := parseFamilyTestQuery(packet)
+		answerType, address := uint16(dnsTypeA), "192.0.2.77"
+		if recordType == RecordAAAA {
+			answerType, address = dnsTypeAAAA, "2001:db8::77"
+		}
+		answer, err := answerForQueryRaw(packet, answerType, address, 60)
+		if err != nil {
+			t.Error(err)
+			http.Error(w, "answer failed", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/dns-message")
+		_, _ = w.Write(answer)
+	}))
+	defer tokenServer.Close()
+	var failingRequests atomic.Int64
+	failingServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		failingRequests.Add(1)
+		if request.URL.RequestURI() != "/broken/token" {
+			t.Errorf("unexpected failing DoH path %q", request.URL.RequestURI())
+		}
+		http.Error(w, "upstream unavailable", http.StatusServiceUnavailable)
+	}))
+	defer failingServer.Close()
+
+	tokenPort := strconv.Itoa(tokenServer.Listener.Addr().(*net.TCPAddr).Port)
+	failingPort := strconv.Itoa(failingServer.Listener.Addr().(*net.TCPAddr).Port)
+	tokenRuleServer := "https://127.0.0.1:" + tokenPort + tokenPath
+	failingRuleServer := "https://127.0.0.1:" + failingPort + "/broken/token"
+	resolver, err := New(context.Background(), Config{
+		Policy:        PolicyOff,
+		Strict:        true,
+		LegacyServers: []string{"127.0.0.1"},
+		QueryTimeout:  2 * time.Second,
+		CacheTTL:      time.Minute,
+		DomainRules: []DomainRule{
+			{Domain: "linux.do", Server: tokenRuleServer},
+			{Domain: "*.wild.example", Server: tokenRuleServer},
+			{Domain: "fail.example", Server: failingRuleServer},
+		},
+	}, func(ctx context.Context, network, address string, binding Binding) (net.Conn, error) {
+		if binding.Name != loopbackBinding.Name {
+			return nil, fmt.Errorf("unexpected binding %q", binding.Name)
+		}
+		return loopbackDNSDial(ctx, network, address, binding)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalDial := resolver.dial
+	resolver.dial = func(ctx context.Context, network, address string, binding Binding) (net.Conn, error) {
+		if address == "127.0.0.1:53" {
+			return originalDial(ctx, network, defaultUpstream.addr, binding)
+		}
+		return originalDial(ctx, network, address, binding)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(tokenServer.Certificate())
+	roots.AddCert(failingServer.Certificate())
+	if len(resolver.domainRules) != 3 {
+		t.Fatalf("parsed rules = %#v, want 3", resolver.domainRules)
+	}
+	for index := range resolver.domainRules {
+		rule := &resolver.domainRules[index]
+		if rule.Transport != "doh" {
+			t.Fatalf("parsed rule transport = %q, want doh", rule.Transport)
+		}
+		transport, transportErr := resolver.doHTransport(loopbackBinding, rule.Endpoint)
+		if transportErr != nil {
+			t.Fatal(transportErr)
+		}
+		transport.TLSClientConfig.RootCAs = roots
+	}
+	wantTokenServer := "127.0.0.1@127.0.0.1:" + tokenPort
+
+	result, record, err := resolver.ResolveWithRecord(context.Background(), Query{
+		Domain: "linux.do", RecordType: RecordA, Binding: loopbackBinding,
+	})
+	if err != nil {
+		t.Fatalf("DoH path token resolution failed: %v", err)
+	}
+	if result.Address != "192.0.2.77" || result.Transport != "doh" ||
+		result.Server != wantTokenServer || result.DoHPath != tokenPath ||
+		result.MatchedRule != "linux.do" {
+		t.Fatalf("exact A result = %+v", result)
+	}
+	if !record.Success || record.Address != "192.0.2.77" || record.Transport != "doh" ||
+		record.Server != wantTokenServer || record.DoHPath != tokenPath ||
+		record.MatchedRule != "linux.do" {
+		t.Fatalf("exact A record = %+v", record)
+	}
+
+	result, record, err = resolver.ResolveWithRecord(context.Background(), Query{
+		Domain: "linux.do", RecordType: RecordAAAA, Binding: loopbackBinding,
+	})
+	if err != nil {
+		t.Fatalf("DoH path token AAAA resolution failed: %v", err)
+	}
+	if result.Address != "2001:db8::77" || result.Transport != "doh" ||
+		result.Server != wantTokenServer || result.DoHPath != tokenPath ||
+		result.MatchedRule != "linux.do" {
+		t.Fatalf("exact AAAA result = %+v", result)
+	}
+	if !record.Success || record.Address != "2001:db8::77" || record.Transport != "doh" ||
+		record.Server != wantTokenServer || record.DoHPath != tokenPath ||
+		record.MatchedRule != "linux.do" {
+		t.Fatalf("exact AAAA record = %+v", record)
+	}
+
+	result, record, err = resolver.ResolveWithRecord(context.Background(), Query{
+		Domain: "www.wild.example", RecordType: RecordA, Binding: loopbackBinding,
+	})
+	if err != nil {
+		t.Fatalf("wildcard DoH path token resolution failed: %v", err)
+	}
+	if result.Address != "192.0.2.77" || result.Transport != "doh" ||
+		result.Server != wantTokenServer || result.DoHPath != tokenPath ||
+		result.MatchedRule != "*.wild.example" {
+		t.Fatalf("wildcard A result = %+v", result)
+	}
+	if record.MatchedRule != "*.wild.example" || record.DoHPath != tokenPath || !record.Success {
+		t.Fatalf("wildcard A record = %+v", record)
+	}
+	if got := defaultUpstream.queries.Load(); got != 0 {
+		t.Fatalf("matched DoH rules touched default upstream %d times", got)
+	}
+
+	result, record, err = resolver.ResolveWithRecord(context.Background(), Query{
+		Domain: "wild.example", RecordType: RecordA, Binding: loopbackBinding,
+	})
+	if err != nil {
+		t.Fatalf("wildcard apex default resolution failed: %v", err)
+	}
+	if result.Address != "192.0.2.44" || result.MatchedRule != "" {
+		t.Fatalf("wildcard apex result = %+v", result)
+	}
+	if record.MatchedRule != "" || record.Transport != "udp" {
+		t.Fatalf("wildcard apex record = %+v", record)
+	}
+	if got := defaultUpstream.queries.Load(); got != 1 {
+		t.Fatalf("default upstream queries after wildcard apex = %d, want 1", got)
+	}
+
+	_, record, err = resolver.ResolveWithRecord(context.Background(), Query{
+		Domain: "fail.example", RecordType: RecordA, Binding: loopbackBinding,
+	})
+	if err == nil {
+		t.Fatal("failing DoH rule unexpectedly resolved")
+	}
+	if record.Success || record.MatchedRule != "fail.example" || record.Transport != "doh" ||
+		record.Server != failingRuleServer {
+		t.Fatalf("failing DoH record = %+v", record)
+	}
+	if got := failingRequests.Load(); got != 1 {
+		t.Fatalf("failing DoH requests = %d, want 1", got)
+	}
+	if got := tokenRequests.Load(); got != 3 {
+		t.Fatalf("token DoH requests = %d, want 3", got)
+	}
+	if got := defaultUpstream.queries.Load(); got != 1 {
+		t.Fatalf("failing DoH rule fell back to default upstream: queries=%d", got)
+	}
+}
+
 func TestDomainRuleDoTResolvesThroughConfiguredServer(t *testing.T) {
 	certificateServer := httptest.NewTLSServer(http.NotFoundHandler())
 	certificate := certificateServer.TLS.Certificates[0]

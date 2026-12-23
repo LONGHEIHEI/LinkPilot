@@ -1398,6 +1398,67 @@ fn dns_page_shows_takeover_summary_and_test_resolution() {
         .and_then(|rest| rest.split("Page::Diagnostics =>").next())
         .expect("Page::Dns load arm");
     assert!(dns_page.contains("self.start_load(LoadKind::Engine);"));
+    assert!(dns_page.contains("self.rulesets_refresh_meta();"));
+}
+
+#[test]
+fn dns_page_shows_pending_tun_restart_notice_and_action() {
+    let src = crate::test_sources::pages_prefs_source();
+    let dns_start = src.find("// DNS page").unwrap();
+    let dns_end = src.find("pub(crate) fn page_appearance").unwrap();
+    let dns = &src[dns_start..dns_end];
+    for marker in [
+        "DnsAction::RestartTun",
+        "dns_restart_reason_message(",
+        "dns_tun_restart_reason()",
+        "重启 TUN",
+        "Restart TUN",
+        "重启引擎以应用新的 DNS 配置",
+        "Restart the engine to apply the new DNS settings",
+        "OpTag::EngineRestart",
+    ] {
+        assert!(dns.contains(marker), "DNS page is missing {marker}");
+    }
+    let page_start = dns.find("pub(crate) fn page_dns(").unwrap();
+    let page = &dns[page_start..];
+    let guard = page
+        .find("let Some(snapshot) = self.settings.clone()")
+        .expect("DNS snapshot guard");
+    let restart_notice = page
+        .find("self.dns_tun_restart_reason()")
+        .expect("pending DNS restart notice");
+    let tab_body = page
+        .find("match self.dns_ui.active_tab {")
+        .expect("DNS active tab body");
+    assert!(
+        guard < restart_notice && restart_notice < tab_body,
+        "DNS restart notice should render across all tabs after the snapshot guard"
+    );
+    let notice_block = &page[restart_notice..tab_body];
+    assert!(notice_block.contains("notice("));
+    assert!(notice_block.contains("Tone::Warning"));
+    assert!(notice_block.contains(".tooltip("));
+    assert!(notice_block.contains(".aria_label("));
+    assert!(notice_block.contains(".loading(engine_busy == Some(EngineBusy::Restart))"));
+    assert!(notice_block.contains(".disabled(engine_busy.is_some() || !engine_connected)"));
+
+    assert!(
+        super::dns::dns_restart_reason_message(Lang::Zh, "dns_domain_rules_changed")
+            .contains("DNS 域名规则")
+    );
+    assert!(
+        super::dns::dns_restart_reason_message(Lang::En, "dns_domain_rules_changed")
+            .contains("DNS domain rules")
+    );
+    assert!(
+        super::dns::dns_restart_reason_message(Lang::Zh, "dns_mode_changed").contains("DNS 模式")
+    );
+    assert!(
+        super::dns::dns_restart_reason_message(Lang::En, "dns_rewrites_changed")
+            .contains("DNS rewrite rules")
+    );
+    assert!(super::dns::dns_restart_reason_message(Lang::Zh, "enable_fakeip").contains("域名分流"));
+    assert!(super::dns::dns_restart_reason_message(Lang::En, "unknown").contains("restart TUN"));
 }
 
 #[test]

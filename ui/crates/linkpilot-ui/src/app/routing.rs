@@ -124,6 +124,42 @@ impl UiApp {
         r.engine_mode = engine.mode.clone();
     }
 
+    /// True when the engine is actively running TUN (including degraded) and
+    /// therefore has a loaded sing-box configuration.
+    pub(crate) fn engine_tun_running(&self) -> bool {
+        let phase = self.engine_phase().trim();
+        if phase != "running" && phase != "degraded" {
+            return false;
+        }
+        let mode = self
+            .engine
+            .as_ref()
+            .map(|engine| engine.mode.trim())
+            .filter(|mode| !mode.is_empty())
+            .unwrap_or_else(|| self.routing_ui.engine_mode.trim());
+        mode.eq_ignore_ascii_case("tun")
+    }
+
+    /// Returns the backend restart reason when a running TUN has a pending
+    /// DNS configuration change that requires a restart to take effect.
+    pub(crate) fn dns_tun_restart_reason(&self) -> Option<&str> {
+        if !self.engine_tun_running() || !self.routing_ui.restart_required {
+            return None;
+        }
+        let reason = self.routing_ui.restart_reason.trim();
+        if matches!(
+            reason,
+            "dns_mode_changed"
+                | "dns_domain_rules_changed"
+                | "dns_rewrites_changed"
+                | "enable_fakeip"
+        ) {
+            Some(reason)
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn routing_other_rules(&self, exclude_id: &str) -> Vec<RoutingRule> {
         self.routing_ui
             .rules

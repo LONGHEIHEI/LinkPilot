@@ -91,6 +91,16 @@ Settings no longer contains DNS controls.
     Manifest `dns_rewrites_hash` tracks enabled canonical rules and changes
     surface `restartReason="dns_rewrites_changed"` after
     `dns_domain_rules_changed`.
+- **Pending DNS restart notice** — while TUN is running (`running`/`degraded`,
+  mode `tun`) and the backend reports `restartRequired` with a DNS reason
+  (`dns_mode_changed`, `dns_domain_rules_changed`, `dns_rewrites_changed`, or
+  `enable_fakeip`), the DNS page shows a persistent bilingual warning notice
+  above the tabs with a `Restart TUN` outline button. The button carries a
+  tooltip and accessible name, shows the restart busy spinner, and is disabled
+  while the engine is busy or disconnected. Saving DNS fields while TUN is
+  running also raises a warning toast instead of a silent success; engine
+  start/stop/restart replies sync routing phase/mode and refresh rule-set
+  metadata so the notice clears after a restart.
 - **Test DNS resolution dialog** — a compact `Test DNS` header action opens a
   modal dialog with the domain input (default `example.com`, monospace,
   clearable, autofocused, Enter submits), a loading-disabled `Test resolution`
@@ -171,8 +181,10 @@ the error toast instead of failing silently.
   content exclusion, cross-tab draft preservation and save-validation tab
   routing, active-tab snapshot persistence, records/testResolve attribution
   and blocked/NODATA display in both languages, cache result copy, cache
-  snapshot/delete state, history filters/export, and DNS cache result/error/
-  reset state handling.
+  snapshot/delete state, history filters/export, DNS cache result/error/
+  reset state handling, saving DNS fields while TUN runs warning toast,
+  pending DNS restart notice/button rendering and the `engine.restart`
+  operation, and routing phase/mode sync after engine operations.
 
 ## Not yet verified
 

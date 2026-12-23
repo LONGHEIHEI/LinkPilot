@@ -50,8 +50,9 @@
 - 纯 IP（UDP，默认 53，可带 `:port`），例如 `1.1.1.1`、`1.1.1.1:5353`、`[2606:4700:4700::1111]:53`。
 - `tcp://IP[:port]`（默认 53）。
 - `tls://IP[:port]`（DoT，默认 853）。
-- `https://IP[:port][/path]` 或 `https://域名[:port][/path]`（DoH，默认 443、默认路径 `/dns-query`）。
+- `https://IP[:port][/path][?query]` 或 `https://域名[:port][/path][?query]`（DoH，默认 443、默认路径 `/dns-query`；路径与查询参数原样保留用于请求）。
 - 仅 `https://` DoH 支持域名主机（如 `https://dns.google/dns-query`），保存时统一小写、去掉末尾点并校验标签/拒绝空标签与纯数字伪 IP；`udp://`、`tcp://`、`tls://` 与裸主机仅支持 IP 字面量，域名上游（如 `tls://dns.google`、`dns.google`）会明确报错拒绝。
+- 引擎执行 DoH 规则时以 POST + `application/dns-message` 发送 DNS 报文，连接使用字面量 IP（域名主机经引导解析，TLS 校验并保留 Host/SNI），规则命中后的请求失败直接返回错误，不会静默回退到默认上游；A/AAAA/HTTPS/SVCB/CNAME 等记录查询走同一套规则匹配与历史记录归属。
 - 拒绝未指定地址（`0.0.0.0`/`::`）、组播、链路本地、非法端口（范围外/空端口/非数字）、用户名信息、片段、DoH 非 `/` 开头路径、`tcp/tls` 路径或查询参数，以及超过 512 字符的输入；不引入新依赖。
 - 规范化：IPv6 使用裸地址存储/连接时按需加方括号；IPv4-mapped IPv6 归一化为 IPv4；UDP 省略协议前缀与默认端口，TCP/TLS/HTTPS 保留协议并省略默认端口，HTTPS 补全默认路径；DoH 域名统一小写。规范化后的服务器用于去重、manifest 指纹与 `dns-rule-N` 标签分配，解析得到的 IP 不写入规则/指纹。
 - 空白服务器（仅当 `address_family != "auto"`）不创建独立 `dns-rule-N` 上游，规则只携带地址族策略并沿用全局 DNS 上游；不会为纯策略规则分配空服务器记录。
@@ -100,6 +101,7 @@
 - 修改域名规则或重写规则后，下一次快照/规则集刷新报告 `restartRequired=true`，`restartReason` 分别为 `dns_domain_rules_changed` 或 `dns_rewrites_changed`，提示用户重启 TUN 生效。
 - 重启原因优先级：`dns_mode_changed` → `dns_domain_rules_changed` → `dns_rewrites_changed` → 外部规则/出口/优先级变更 → `enable_fakeip`；等价规则（大小写、空白、默认端口/协议写法不同）指纹一致不会误报，域名/重写规则变化也不会被错误标记为 `enable_fakeip`。
 - headless 路由变化键同时包含 `dns_mode`、`dns_domain_rules` 与 `dns_rewrites`，设置更新会触发 `settings.changed` 与 `routing.changed`（在无真实 TUN/引擎操作的前提下）。
+- CPUI 在 TUN 运行中保存 `dns_mode` / `dns_domain_rules` / `dns_rewrites` / `dns_hosts` 时不再静默成功：保存后显示双语 warning toast 并刷新规则集元数据；DNS 页在所有标签页顶部显示持久重启提示与“重启 TUN”按钮（调用 `engine.restart`，引擎忙碌或断开时禁用）。`engine.start` / `engine.stop` / `engine.restart` 成功后同步 routing phase/mode，启动/重启成功后刷新规则集元数据以清除旧的重启提示。
 
 ## 限制
 
@@ -115,7 +117,7 @@
 - 域名/地址族校验测试：`desktop/internal/services/dns_domain_rules_test.go` 覆盖默认值、旧配置/全量写入/部分更新/迁移/回滚/非法规则拒绝、域名与服务器归一化/校验、`address_family` 归一化与非法值拒绝、空白服务器仅限非 `auto`、去重覆盖 server+family、排序与指纹、DNS server/rule 生成、adapter 绑定、排除与可用性。
 - 地址族与 TUN 回环测试：`desktop/internal/services/tun_dns_family_test.go`、`tun_dns_family_config_windows_test.go` 覆盖严格拦截规则的最具体优先排除、FakeIP resolve strategy 选择、网卡能力/IPv6 可用性/NAT64 回退以及 TUN 配置生成；`engine/internal/dns/domain_family_test.go`、`engine/internal/proxy/dns_family_test.go` 覆盖宿主 Resolver 的严格拦截先于重写/Hosts/缓存/上游、成功空结果与记录归属、empty-type 回退、偏好地址族顺序/失败回退/健康跳过/取消、NAT64 与适配器能力约束。
 - DNS 重写测试：`engine/internal/dns/rewrites_test.go`、`engine/internal/proxy/dns_rewrite_test.go` 覆盖规则校验/默认启用、精确/通配优先级、多目标 A/AAAA 过滤、NODATA、不缓存与历史归属、严格地址族先于重写、`system` 绕过及旧 Hosts 合并；`desktop/internal/services/dns_rewrites_test.go`、`dns_rewrites_restart_test.go`、`dns_rewrites_tun_config_windows_test.go` 覆盖设置持久化/迁移/投影、指纹/重启优先级、TUN 重写规则生成与模式差异；`desktop/internal/headless/dns_rewrites_test.go` 覆盖 headless 往返/校验/路由变化键。
-- 重启提示测试：`desktop/internal/services/dns_domain_rules_restart_test.go` 覆盖 manifest 指纹、等价规则不误报、`dns_domain_rules_changed` 与 `enable_fakeip` 优先级、路由快照重启要求；地址族变化同样改变指纹。
+- 重启提示测试：`desktop/internal/services/dns_domain_rules_restart_test.go` 覆盖 manifest 指纹、等价规则不误报、`dns_domain_rules_changed` 与 `enable_fakeip` 优先级、路由快照重启要求；地址族变化同样改变指纹。`engine/internal/dns/domain_rules_test.go` 新增回环 HTTPS DoH 用例，覆盖带 token 路径的 POST/`Content-Type`、精确/通配域名、可区分的 A/AAAA 答案、默认上游不被命中、失败规则不回退默认以及 `MatchedRule`/`Transport`/`DoHPath` 历史字段；CPUI 定向测试覆盖保存 DNS 字段 warning toast、DNS 页持久重启提示/按钮（tooltip、aria、禁用与忙碌态）及引擎操作后的 routing 元数据同步。
 - TUN 配置矩阵：`desktop/internal/services/dns_domain_rules_tun_config_windows_test.go` 覆盖 `FakeIP`/`Redir-Host` × `auto`/`custom`/`dot`/`off`/`system`/`alidns` × 单 upstream/pool × 有/无域名规则共 48 组，逐个使用 bundled `bin/sing-box.exe check` 校验生成的 JSON，并断言 DNS servers/rules 顺序、resolve 行为、路由排除、off/system 行为与 manifest 状态；另覆盖域名 DoH 规则的引导 IP 写入、TLS `server_name` 保留、路由排除与 IPv4-only 回退配置检查。
 - 域名 DoH 引导测试：`desktop/internal/services/dns_domain_rules_bootstrap_test.go` 使用假解析回调验证仅对去重后的 `https://` 域名主机按网卡地址族（A/AAAA）查询一次、过滤不兼容地址并汇总引导失败；`dns_domain_rules_test.go` 覆盖域名格式校验、规范化/指纹、引导地址选择/地址族错误与排除生成。
 - 回环行为测试：`desktop/internal/services/dns_domain_rules_live_windows_test.go` 使用 bundled `sing-box.exe` 与本地回环 mock DNS/SOCKS/HTTP，覆盖 Redir-Host/FakeIP × 单 upstream/pool 四种场景：Redir-Host 命中返回指定 server 真实结果、未命中走默认；FakeIP 拦截查询返回 FakeIP 且不查询上游、路由 resolve 命中域名走指定 DNS、未命中走默认 DNS。仅绑定 `127.0.0.1` 临时端口，不创建 TUN、不改路由/DNS/网卡/服务。

@@ -10,7 +10,7 @@ use linkpilot_ipc::{AppSettings, DNSRecord, DnsDomainRule, DnsRewriteRule};
 use crate::design::*;
 use crate::pages::{alert_error, field_label, loading_row};
 use crate::util::*;
-use crate::{DnsTab, LoadKind, OpTag, UiApp};
+use crate::{DnsTab, EngineBusy, LoadKind, OpTag, UiApp};
 use linkpilot_ipc::DNSTestResolveResult;
 
 use super::validation::{
@@ -87,12 +87,44 @@ enum DnsAction {
     Save,
     Reload,
     Discard,
+    RestartTun,
     ClearDnsCache,
     OpenDnsCache,
     OpenDnsExport,
     OpenDnsTest,
     RefreshRecords,
     ClearRecords,
+}
+
+/// User-facing hint for a pending DNS restart reason reported by the backend.
+pub(super) fn dns_restart_reason_message(lang: Lang, reason: &str) -> &'static str {
+    match reason.trim() {
+        "dns_mode_changed" => tr(
+            lang,
+            "DNS 模式已保存，但当前 TUN 仍在使用旧模式；请重启 TUN 使新模式生效。",
+            "DNS mode saved, but TUN is still using the previous mode; restart TUN to apply it.",
+        ),
+        "dns_domain_rules_changed" => tr(
+            lang,
+            "DNS 域名规则已保存，但当前 TUN 仍在使用旧配置；请重启 TUN 使新规则生效。",
+            "DNS domain rules saved, but TUN is still using the previous configuration; restart TUN to apply them.",
+        ),
+        "dns_rewrites_changed" => tr(
+            lang,
+            "DNS 重写规则已保存，但当前 TUN 仍在使用旧配置；请重启 TUN 使新规则生效。",
+            "DNS rewrite rules saved, but TUN is still using the previous configuration; restart TUN to apply them.",
+        ),
+        "enable_fakeip" => tr(
+            lang,
+            "域名分流所需的 DNS 配置已保存；请重启 TUN 以启用。",
+            "The DNS configuration required for domain routing was saved; restart TUN to enable it.",
+        ),
+        _ => tr(
+            lang,
+            "DNS 设置已保存，请重启 TUN 使新配置生效。",
+            "DNS settings saved; restart TUN to apply them.",
+        ),
+    }
 }
 
 fn dns_test_result_view(ui: &mut Ui<'_>, lang: Lang, result: &DNSTestResolveResult) {
@@ -1051,6 +1083,40 @@ impl UiApp {
             .clone()
             .unwrap_or_else(|| snapshot.settings.clone());
         let mut actions: Vec<DnsAction> = header_actions;
+
+        let restart_reason = self.dns_tun_restart_reason().map(str::to_string);
+        if let Some(reason) = restart_reason {
+            let engine_busy = self.engine_busy;
+            let engine_connected = self.connected();
+            notice(
+                ui,
+                Tone::Warning,
+                None,
+                dns_restart_reason_message(lang, &reason),
+            );
+            let mut restart_clicked = false;
+            ui.row().w_fill().justify_end().gap(8).children(|ui| {
+                if ui
+                    .button(tr(lang, "重启 TUN", "Restart TUN"))
+                    .outline()
+                    .icon(IconName::RotateCcw)
+                    .loading(engine_busy == Some(EngineBusy::Restart))
+                    .disabled(engine_busy.is_some() || !engine_connected)
+                    .tooltip(tr(
+                        lang,
+                        "重启引擎以应用新的 DNS 配置",
+                        "Restart the engine to apply the new DNS settings",
+                    ))
+                    .aria_label(tr(lang, "重启 TUN", "Restart TUN"))
+                    .clicked()
+                {
+                    restart_clicked = true;
+                }
+            });
+            if restart_clicked {
+                actions.push(DnsAction::RestartTun);
+            }
+        }
 
         match self.dns_ui.active_tab {
             DnsTab::General => {
@@ -2307,6 +2373,11 @@ impl UiApp {
                     self.settings_draft = Some(snapshot.settings.clone());
                     self.sync_texts_from_draft();
                     self.info_toast("已放弃未保存的更改", "Unsaved changes discarded");
+                }
+                DnsAction::RestartTun => {
+                    if self.connected() {
+                        self.start_op(OpTag::EngineRestart);
+                    }
                 }
                 DnsAction::ClearDnsCache => {
                     if self.connected() {

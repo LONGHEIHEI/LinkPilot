@@ -11,11 +11,26 @@ impl UiApp {
 
     pub(crate) fn handle_done(&mut self, tag: OpTag, result: Result<Value, IpcError>) {
         match tag {
-            OpTag::SettingsUpdate { .. } => {
+            OpTag::SettingsUpdate { fields, .. } => {
                 match decode_reply::<SettingsSnapshot>(result) {
                     Ok(snapshot) => {
+                        let dns_tun_restart = settings_fields_require_dns_tun_restart(&fields)
+                            && self.engine_tun_running();
                         self.apply_settings_snapshot(snapshot);
-                        self.ok_toast("设置已保存", "Settings saved");
+                        if dns_tun_restart {
+                            let lang = self.lang;
+                            self.push_toast(
+                                tr(
+                                    lang,
+                                    "DNS 设置已保存，请重启 TUN 使新配置生效",
+                                    "DNS settings saved; restart TUN to apply them",
+                                ),
+                                ToastKind::Warning,
+                            );
+                            self.rulesets_refresh_meta();
+                        } else {
+                            self.ok_toast("设置已保存", "Settings saved");
+                        }
                     }
                     Err(error) => self.toast_error(error),
                 }
@@ -46,6 +61,7 @@ impl UiApp {
             OpTag::EngineStart { .. } => match decode_reply::<EngineSnapshot>(result) {
                 Ok(snapshot) => {
                     let phase = snapshot.phase.clone();
+                    self.apply_routing_engine(&snapshot);
                     self.engine = Some(snapshot);
                     self.engine_err = None;
                     self.engine_unavailable = false;
@@ -53,12 +69,14 @@ impl UiApp {
                     self.ok_toast("引擎启动请求已提交", "Engine start requested");
                     self.push_toast(format!("engine phase: {phase}"), ToastKind::Success);
                     self.start_load(LoadKind::Tray);
+                    self.rulesets_refresh_meta();
                 }
                 Err(error) => self.toast_error(error),
             },
             OpTag::EngineStop => match decode_reply::<EngineSnapshot>(result) {
                 Ok(snapshot) => {
                     let phase = snapshot.phase.clone();
+                    self.apply_routing_engine(&snapshot);
                     self.engine = Some(snapshot);
                     self.engine_err = None;
                     self.engine_unavailable = false;
@@ -71,12 +89,14 @@ impl UiApp {
             OpTag::EngineRestart => match decode_reply::<EngineSnapshot>(result) {
                 Ok(snapshot) => {
                     let phase = snapshot.phase.clone();
+                    self.apply_routing_engine(&snapshot);
                     self.engine = Some(snapshot);
                     self.engine_err = None;
                     self.engine_unavailable = false;
                     self.ok_toast("引擎已重启", "Engine restarted");
                     self.push_toast(format!("engine phase: {phase}"), ToastKind::Success);
                     self.start_load(LoadKind::Tray);
+                    self.rulesets_refresh_meta();
                 }
                 Err(error) => self.toast_error(error),
             },
@@ -576,4 +596,16 @@ impl UiApp {
             },
         }
     }
+}
+
+/// DNS fields baked into the sing-box TUN configuration. Saving changes to
+/// these fields while TUN is active leaves the running configuration stale
+/// until the engine restarts.
+pub(crate) fn settings_fields_require_dns_tun_restart(fields: &[String]) -> bool {
+    fields.iter().any(|field| {
+        matches!(
+            field.as_str(),
+            "dns_mode" | "dns_domain_rules" | "dns_rewrites" | "dns_hosts"
+        )
+    })
 }
