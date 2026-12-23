@@ -2237,20 +2237,6 @@ impl UiApp {
                         }
                     }
                     if total_count > 0 {
-                        let (range_start, range_end) = if filtered_count == 0 {
-                            (0, 0)
-                        } else {
-                            (page_info.start + 1, page_info.end)
-                        };
-                        let matched_label = match lang {
-                            Lang::Zh => format!(
-                                "显示 {}–{} / {} 条",
-                                range_start, range_end, filtered_count
-                            ),
-                            Lang::En => {
-                                format!("{}–{} of {}", range_start, range_end, filtered_count)
-                            }
-                        };
                         ui.row()
                             .w_fill()
                             .items_center()
@@ -2287,8 +2273,6 @@ impl UiApp {
                                             );
                                         }
                                     });
-                                ui.spacer();
-                                ui.text(matched_label).text_sm().muted().selectable();
                             });
                     }
                     if !records_has_snapshot && records_loading {

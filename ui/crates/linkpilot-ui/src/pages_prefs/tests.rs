@@ -1679,6 +1679,16 @@ fn dns_history_uses_server_pagination_and_preserves_filter_markers() {
     assert!(pager_flat.contains("page_info.end"));
     assert!(pager_flat.contains("page_info.filtered_total"));
     assert!(!dns.contains("ui.pagination(&mut page_bound, page_info.pages)"));
+    assert!(
+        !dns.contains("let matched_label"),
+        "DNS history should not duplicate the range above the list"
+    );
+    assert!(
+        !dns.contains("ui.text(matched_label)"),
+        "DNS history range should be rendered only by pager_row"
+    );
+    assert!(dns.contains("按域名筛选"));
+    assert!(dns.contains("Filter by domain"));
     let export = dns
         .split("fn dns_export_dialog(")
         .nth(1)

@@ -285,6 +285,14 @@ fn dns_record_formatting_helpers() {
         success: true,
         ..Default::default()
     };
+    let clock_ms = parse_rfc3339_seconds("2026-12-22T01:02:03Z").unwrap() * 1000;
+    let clock = format_local_clock_24(Some(clock_ms));
+    assert_eq!(clock, format_local_time_ms(Some(clock_ms), Lang::Zh));
+    assert_eq!(clock.len(), 8);
+    assert!(clock
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || byte == b':'));
+    assert_eq!(format_local_clock_24(None), "—");
     let expected_time = format_local_time_ms(
         Some(parse_rfc3339_seconds("2026-12-22T01:02:03Z").unwrap() * 1000),
         Lang::En,

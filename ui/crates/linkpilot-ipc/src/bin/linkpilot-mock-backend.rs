@@ -1163,7 +1163,7 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
             "tool": "set_rule",
             "arguments": "{\"match_type\":\"process\",\"value\":\"mock.exe\",\"outbound\":\"direct\"}",
             "description": "Add a routing rule",
-            "at": "2026-01-01T00:00:00Z"
+            "at": rfc3339_ago(unix_now_seconds(), 30)
         }])),
         "mcp.decide" => {
             if !field_ok(params, "id") {

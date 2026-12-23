@@ -140,15 +140,16 @@ impl UiApp {
         let mut refresh_clicked = false;
         page_header_with(ui, lang, Page::Connections, |ui| {
             ui.text_input(&mut new_query)
-                .placeholder(tr(
-                    lang,
-                    "搜索进程、域名、IP 或网卡",
-                    "Search process, domain, IP, or adapter",
-                ))
+                .placeholder(tr(lang, "搜索进程、域名、IP 或网卡", "Search connections"))
                 .icon(IconName::Search)
                 .clearable()
                 .w(260.0)
-                .aria_label(tr(lang, "搜索活动连接", "Search active connections"));
+                .aria_label(tr(lang, "搜索活动连接", "Search active connections"))
+                .tooltip(tr(
+                    lang,
+                    "搜索进程、域名、IP 或网卡",
+                    "Search process, domain, IP, or adapter",
+                ));
             ui.switch(&mut new_live, tr(lang, "实时刷新", "Live"));
             if ui
                 .button(tr(lang, "刷新", "Refresh"))

@@ -384,8 +384,8 @@ pub(crate) fn traffic_closed_time_range(
     let range = if started_ms.is_some() || ended_ms.is_some() {
         format!(
             "{} → {}",
-            format_local_time_ms(started_ms, lang),
-            format_local_time_ms(ended_ms, lang)
+            format_local_clock_24(started_ms),
+            format_local_clock_24(ended_ms)
         )
     } else {
         "—".to_string()

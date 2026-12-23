@@ -149,23 +149,33 @@ pub fn parse_rfc3339_seconds(value: &str) -> Option<i64> {
     Some(days * 86_400 + hour * 3600 + minute * 60 + second - offset_seconds)
 }
 
-/// Local wall-clock time for a timestamp in milliseconds since the epoch.
-/// Used for connection sample/start labels.
-pub fn format_local_time_ms(timestamp_ms: Option<i64>, lang: Lang) -> String {
+/// Local wall-clock time in 24-hour `HH:MM:SS` form, independent of locale.
+/// Used for compact closed-connection ranges so English rows keep the same
+/// width as Chinese without AM/PM suffixes.
+pub fn format_local_clock_24(timestamp_ms: Option<i64>) -> String {
     let Some(ms) = timestamp_ms else {
         return "—".into();
     };
     let (_, _, _, hour, minute, second) = local_parts(ms.div_euclid(1000));
+    format!("{hour:02}:{minute:02}:{second:02}")
+}
+
+/// Local wall-clock time for a timestamp in milliseconds since the epoch.
+/// Used for connection sample/start labels.
+pub fn format_local_time_ms(timestamp_ms: Option<i64>, lang: Lang) -> String {
     if lang == Lang::Zh {
-        format!("{hour:02}:{minute:02}:{second:02}")
-    } else {
-        let suffix = if hour < 12 { "AM" } else { "PM" };
-        let display = match hour % 12 {
-            0 => 12,
-            value => value,
-        };
-        format!("{display}:{minute:02}:{second:02} {suffix}")
+        return format_local_clock_24(timestamp_ms);
     }
+    let Some(ms) = timestamp_ms else {
+        return "—".into();
+    };
+    let (_, _, _, hour, minute, second) = local_parts(ms.div_euclid(1000));
+    let suffix = if hour < 12 { "AM" } else { "PM" };
+    let display = match hour % 12 {
+        0 => 12,
+        value => value,
+    };
+    format!("{display}:{minute:02}:{second:02} {suffix}")
 }
 
 /// Formats an RFC3339 timestamp as a short local wall-clock time for compact

@@ -490,15 +490,15 @@ impl UiApp {
         }
         if summary.limited {
             let span = format_duration_seconds(summary.span_seconds);
-            notice(
-                ui,
-                Tone::Neutral,
-                None,
-                &format!(
-                    "后端仅保留约 2 分钟（120 个 1 秒采样），无法覆盖所选时间范围；下方显示实际可用的 {span} 数据。",
-                    span = span
+            let message = match lang {
+                Lang::Zh => format!(
+                    "后端仅保留约 2 分钟（120 个 1 秒采样），无法覆盖所选时间范围；下方显示实际可用的 {span} 数据。"
                 ),
-            );
+                Lang::En => format!(
+                    "Only about 2 minutes (120 one-second samples) are kept, which cannot cover the selected range; showing the available {span} of data below."
+                ),
+            };
+            notice(ui, Tone::Neutral, None, &message);
         }
         let detail = format!(
             "{} {} · {} {}",
@@ -615,12 +615,17 @@ impl UiApp {
                     .placeholder(tr(
                         lang,
                         "搜索进程、域名、目标或出口",
-                        "Search process, domain, target, or egress",
+                        "Search process or domain",
                     ))
                     .icon(IconName::Search)
                     .clearable()
                     .w(TRAFFIC_DETAIL_SEARCH_WIDTH)
-                    .aria_label(tr(lang, "搜索流量明细", "Search traffic details"));
+                    .aria_label(tr(lang, "搜索流量明细", "Search traffic details"))
+                    .tooltip(tr(
+                        lang,
+                        "搜索进程、域名、目标或出口",
+                        "Search process, domain, target, or egress",
+                    ));
                 ui.select(&mut process, &process_options)
                     .w(TRAFFIC_DETAIL_FILTER_WIDTH)
                     .aria_label(tr(lang, "按进程筛选", "Filter by process"))

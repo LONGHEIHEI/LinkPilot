@@ -344,6 +344,9 @@ fn closed_connection_labels_handle_destinations_clients_and_timing() {
     assert_eq!(traffic_closed_client_label(&connection), "TCP · curl");
     let (duration, range, full) = traffic_closed_time_range(&connection, Lang::En);
     assert_eq!(duration, "0:10");
+    let (_, zh_range, _) = traffic_closed_time_range(&connection, Lang::Zh);
+    assert_eq!(range, zh_range);
+    assert!(!range.contains("AM") && !range.contains("PM"));
     assert!(range.contains('→'));
     assert!(full.contains('→'));
 
@@ -736,6 +739,9 @@ fn connections_rows_show_local_created_time_and_created_sort_controls() {
         .contains("for key in [ConnectionSortKey::Duration, ConnectionSortKey::Created]"));
     assert!(connections.contains("connection_sort_button(ui, lang, key, sort, 0.0)"));
     assert!(connections.contains("connection_sort_button(ui, lang, key, sort, width)"));
+    assert!(connections.contains("Search connections"));
+    assert!(connections.contains("Search process, domain, IP, or adapter"));
+    assert!(connections.contains(".w(260.0)"));
 }
 
 #[test]
@@ -761,6 +767,9 @@ fn traffic_page_source_keeps_tabs_rankings_trend_states_and_export_dialog() {
         "导出流量明细",
         "Export traffic details",
         "后端仅保留约 2 分钟（120 个 1 秒采样）",
+        "Only about 2 minutes (120 one-second samples) are kept, which cannot cover the selected range; showing the available {span} of data below.",
+        "Search process or domain",
+        "Search process, domain, target, or egress",
         "Exports up to 300 rows at once",
         "Page::Traffic",
     ] {

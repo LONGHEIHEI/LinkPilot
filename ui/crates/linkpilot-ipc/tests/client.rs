@@ -1391,6 +1391,8 @@ fn phase1_typed_helpers_round_trip_against_mock() {
     let pending = client.mcp_pending().expect("mcp.pending");
     assert_eq!(pending.pending.len(), 1);
     assert_eq!(pending.pending[0].tool, "set_rule");
+    assert_ne!(pending.pending[0].at, "2026-01-01T00:00:00Z");
+    assert!(pending.pending[0].at.ends_with('Z'));
     assert!(client.mcp_decide("pending-1", true).is_ok());
     assert!(client.mcp_disable().is_ok());
 
