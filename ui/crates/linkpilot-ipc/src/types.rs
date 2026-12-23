@@ -283,7 +283,7 @@ impl Default for AppSettings {
             blocked_domain_bypass: false,
             blocked_domain_expiry: false,
             close_to_tray: false,
-            hide_virtual_adapters: false,
+            hide_virtual_adapters: true,
             autostart: false,
             auto_start_engine: false,
             auto_connect_wifi: false,

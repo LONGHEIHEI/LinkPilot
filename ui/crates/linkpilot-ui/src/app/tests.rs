@@ -37,6 +37,46 @@ fn settings_dirty_fields_detects_changes_and_normalizes_lists() {
 }
 
 #[test]
+fn hide_virtual_adapters_setting_saves_reloads_and_defaults_on() {
+    let base = AppSettings::default();
+    assert!(base.hide_virtual_adapters);
+    let off = settings_with(|s| s.hide_virtual_adapters = false);
+    assert!(settings_dirty_fields(&base, &off).contains(&"hide_virtual_adapters"));
+    assert!(!settings_dirty_fields(&off, &off)
+        .iter()
+        .any(|field| *field == "hide_virtual_adapters"));
+
+    let mut draft = base.clone();
+    copy_settings_field(&mut draft, &off, "hide_virtual_adapters");
+    assert!(!draft.hide_virtual_adapters);
+
+    let mut app = UiApp::new(None, None);
+    assert!(app.hide_virtual_adapters_enabled());
+    app.apply_settings_snapshot(linkpilot_ipc::SettingsSnapshot {
+        config_path: String::new(),
+        settings: off.clone(),
+        startup_error: None,
+        startup_error_path: None,
+    });
+    assert!(!app.hide_virtual_adapters_enabled());
+    app.apply_settings_snapshot(linkpilot_ipc::SettingsSnapshot {
+        config_path: String::new(),
+        settings: base.clone(),
+        startup_error: None,
+        startup_error_path: None,
+    });
+    assert!(app.hide_virtual_adapters_enabled());
+
+    // Older snapshots without the field match the backend default (on), while
+    // an explicit off survives a serialization round trip.
+    let legacy: AppSettings = serde_json::from_value(json!({"language": "en"})).unwrap();
+    assert!(legacy.hide_virtual_adapters);
+    let reloaded: AppSettings =
+        serde_json::from_value(serde_json::to_value(&off).unwrap()).unwrap();
+    assert!(!reloaded.hide_virtual_adapters);
+}
+
+#[test]
 fn copy_settings_field_merges_non_dirty_values() {
     let source = settings_with(|s| {
         s.socks_port = 1080;

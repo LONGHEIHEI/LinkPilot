@@ -19,6 +19,7 @@ pub(crate) fn design_source() -> String {
 pub(crate) fn util_source() -> String {
     join(&[
         include_str!("util/mod.rs"),
+        include_str!("util/adapters.rs"),
         include_str!("util/formatting.rs"),
         include_str!("util/validation.rs"),
         include_str!("util/widgets.rs"),

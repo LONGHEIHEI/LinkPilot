@@ -51,6 +51,38 @@ fn tools_pages_keep_main_titles_without_descriptive_copy() {
 }
 
 #[test]
+fn tools_pages_hide_virtual_adapters_without_filtering_health_preflight() {
+    let src = crate::test_sources::pages_tools_source();
+    let diagnostics = src
+        .split("fn page_diagnostics(")
+        .nth(1)
+        .expect("page_diagnostics exists")
+        .split("fn page_health(")
+        .next()
+        .expect("diagnostics body");
+    assert!(diagnostics.contains("let visible = visible_adapters(&adapters, hide_virtual);"));
+    assert!(diagnostics.contains("for adapter in &visible {"));
+    let mtu = src
+        .split("fn page_mtu(")
+        .nth(1)
+        .expect("page_mtu exists")
+        .split("fn page_mcp(")
+        .next()
+        .expect("mtu body");
+    assert!(mtu.contains("self.hide_virtual_adapters_enabled()"));
+    assert!(mtu.contains("visible_adapters("));
+    let health = src
+        .split("fn page_health(")
+        .nth(1)
+        .expect("page_health exists")
+        .split("fn page_mtu(")
+        .next()
+        .expect("health body");
+    assert!(!health.contains("hide_virtual_adapters_enabled"));
+    assert!(!health.contains("visible_adapters("));
+}
+
+#[test]
 fn mcp_port_validation() {
     assert_eq!(validate_mcp_port("1024").unwrap(), 1024);
     assert_eq!(validate_mcp_port(" 17653 ").unwrap(), 17653);

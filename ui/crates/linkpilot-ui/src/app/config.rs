@@ -317,6 +317,18 @@ pub(crate) struct UiApp {
     pub(crate) events: VecDeque<EventLogEntry>,
     pub(crate) toasts: Vec<(String, ToastKind)>,
 }
+
+impl UiApp {
+    /// Whether the saved "hide virtual adapters" preference is active. Before
+    /// the first settings snapshot arrives, match the backend default (on).
+    pub(crate) fn hide_virtual_adapters_enabled(&self) -> bool {
+        self.settings
+            .as_ref()
+            .map(|snapshot| snapshot.settings.hide_virtual_adapters)
+            .unwrap_or(true)
+    }
+}
+
 pub(crate) fn appearance_form_from_base(
     base: &Value,
 ) -> (String, String, String, String, String, String) {

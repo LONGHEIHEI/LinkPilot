@@ -599,7 +599,9 @@ fn overview_quick_stats_live_in_separate_horizontal_divided_card() {
         strip_flat.contains("connections .map(|n| n.to_string()) .unwrap_or_else(|| \"—\".into())")
     );
     assert!(strip_flat.contains("blocked.map(|n| n.to_string()).unwrap_or_else(|| \"—\".into())"));
-    assert!(strip_flat.contains("format!(\"{selected}/{}\", self.adapters.len())"));
+    assert!(strip_flat
+        .contains("visible_adapters(&self.adapters, self.hide_virtual_adapters_enabled())"));
+    assert!(strip_flat.contains("format!(\"{selected}/{}\", visible.len())"));
 }
 
 #[test]
@@ -670,12 +672,14 @@ fn overview_adapter_row_uses_three_line_hierarchy_and_weight_on_right() {
         .next()
         .expect("page_blocked follows page_overview");
     let adapter_row = overview
-        .split("for (index, adapter) in self.adapters.iter_mut().enumerate()")
+        .split("for index in visible_indices.iter().copied()")
         .nth(1)
         .expect("adapter rows exist")
         .split("for (index, weight) in weight_updates")
         .next()
         .expect("weight application follows adapter rows");
+    assert!(overview.contains("visible_adapter_indices(&self.adapters, hide_virtual)"));
+    assert!(adapter_row.contains("let Some(adapter) = self.adapters.get_mut(index) else"));
     let adapter_flat = adapter_row.split_whitespace().collect::<Vec<_>>().join(" ");
     // Each adapter is its own rounded row container with a 12 px gap, 14 px
     // horizontal and 12 px vertical padding, tinted by selection state, with no

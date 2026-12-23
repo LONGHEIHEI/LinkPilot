@@ -71,6 +71,8 @@ impl UiApp {
             }
             ui.separator();
             let adapters = self.adapters.clone();
+            let hide_virtual = self.hide_virtual_adapters_enabled();
+            let visible = visible_adapters(&adapters, hide_virtual);
             if adapters.is_empty() {
                 ui.row()
                     .w_fill()
@@ -89,7 +91,16 @@ impl UiApp {
                 let mut updates: Vec<(String, bool)> = Vec::new();
                 ui.row().w_fill().gap(12).flex_wrap().children(|ui| {
                     field_label(ui, tr(lang, "探测网卡", "Probe adapters"));
-                    for adapter in &adapters {
+                    if visible.is_empty() {
+                        ui.text(tr(
+                            lang,
+                            "虚拟网卡已在设置中隐藏",
+                            "Virtual adapters are hidden in Settings",
+                        ))
+                        .text_sm()
+                        .muted();
+                    }
+                    for adapter in &visible {
                         let mut checked = self.diag_selected.contains(&adapter.id);
                         if ui
                             .checkbox(
@@ -110,7 +121,7 @@ impl UiApp {
                     }
                 }
             }
-            let selected_ids: Vec<String> = adapters
+            let selected_ids: Vec<String> = visible
                 .iter()
                 .filter(|adapter| self.diag_selected.contains(&adapter.id))
                 .map(|adapter| adapter.id.clone())

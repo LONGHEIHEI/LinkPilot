@@ -486,13 +486,30 @@ struct OverviewStatusTitle<'a> {
     wide: bool,
 }
 
-fn overview_adapter_empty(ui: &mut Ui<'_>, lang: Lang, wide: bool) {
+fn overview_adapter_empty(ui: &mut Ui<'_>, lang: Lang, wide: bool, hidden_count: usize) {
     let t = ui.theme();
-    let description = tr(
-        lang,
-        "点击“刷新网卡”重新枚举系统网络适配器。",
-        "Use Refresh adapters to enumerate system interfaces.",
-    );
+    let title = if hidden_count > 0 {
+        tr(
+            lang,
+            "当前活动网卡均已隐藏",
+            "All active adapters are hidden",
+        )
+    } else {
+        tr(lang, "没有可用网卡", "No adapters found")
+    };
+    let description = if hidden_count > 0 {
+        tr(
+            lang,
+            "请在设置中关闭“隐藏虚拟网卡”以查看和选择。",
+            "Turn off “Hide virtual adapters” in Settings to view and select adapters.",
+        )
+    } else {
+        tr(
+            lang,
+            "点击“刷新网卡”重新枚举系统网络适配器。",
+            "Use Refresh adapters to enumerate system interfaces.",
+        )
+    };
     ui.column()
         .w_fill()
         .items_center()
@@ -519,7 +536,7 @@ fn overview_adapter_empty(ui: &mut Ui<'_>, lang: Lang, wide: bool) {
                     .size(OVERVIEW_EMPTY_ICON_SIZE)
                     .text_color(t.muted_foreground);
             });
-            ui.text(tr(lang, "没有可用网卡", "No adapters found"))
+            ui.text(title)
                 .text_size(OVERVIEW_EMPTY_TITLE_SIZE)
                 .font_semibold()
                 .text_color(t.foreground)
@@ -1125,11 +1142,8 @@ impl UiApp {
             None
         };
         let blocked = self.blocked.as_ref().map(|b| b.entries.len());
-        let selected = self
-            .adapters
-            .iter()
-            .filter(|adapter| adapter.selected)
-            .count();
+        let visible = visible_adapters(&self.adapters, self.hide_virtual_adapters_enabled());
+        let selected = visible.iter().filter(|adapter| adapter.selected).count();
         let stat_items = [
             (
                 tr(lang, "会话流量", "Session bytes"),
@@ -1150,7 +1164,7 @@ impl UiApp {
             ),
             (
                 tr(lang, "已选网卡", "Selected adapters"),
-                format!("{selected}/{}", self.adapters.len()),
+                format!("{selected}/{}", visible.len()),
             ),
         ];
         // Full-width quick metrics card: four compact items in one horizontal
@@ -1187,6 +1201,10 @@ impl UiApp {
         let wide = columns >= 2;
         let adapter_slider_width = overview_adapter_slider_width(columns);
         let t = ui.theme();
+        let hide_virtual = self.hide_virtual_adapters_enabled();
+        let hidden_count = hidden_adapter_count(&self.adapters, hide_virtual);
+        let hidden_selected_count = hidden_selected_adapter_count(&self.adapters, hide_virtual);
+        let visible_indices = visible_adapter_indices(&self.adapters, hide_virtual);
         ui.container(
             Style::column()
                 .w_fill()
@@ -1236,6 +1254,36 @@ impl UiApp {
                                 "Edits stay in a local draft until saved.",
                             ),
                         );
+                        if hidden_count > 0 {
+                            let hint = match lang {
+                                Lang::Zh if hidden_selected_count > 0 => format!(
+                                    "已隐藏 {hidden_count} 张虚拟网卡 · {hidden_selected_count} 张已选"
+                                ),
+                                Lang::Zh => format!("已隐藏 {hidden_count} 张虚拟网卡"),
+                                Lang::En if hidden_selected_count > 0 => format!(
+                                    "{hidden_count} virtual hidden · {hidden_selected_count} selected"
+                                ),
+                                Lang::En => format!("{hidden_count} virtual hidden"),
+                            };
+                            let tooltip = match lang {
+                                Lang::Zh if hidden_selected_count > 0 => format!(
+                                    "已隐藏 {hidden_count} 张虚拟网卡，其中 {hidden_selected_count} 张已选中。可在设置中关闭“隐藏虚拟网卡”以显示。"
+                                ),
+                                Lang::Zh => format!(
+                                    "已隐藏 {hidden_count} 张虚拟网卡。可在设置中关闭“隐藏虚拟网卡”以显示。"
+                                ),
+                                Lang::En if hidden_selected_count > 0 => format!(
+                                    "{hidden_count} virtual adapter(s) hidden, including {hidden_selected_count} selected. Turn off “Hide virtual adapters” in Settings to show them."
+                                ),
+                                Lang::En => format!(
+                                    "{hidden_count} virtual adapter(s) hidden. Turn off “Hide virtual adapters” in Settings to show them."
+                                ),
+                            };
+                            ui.text(hint)
+                                .text_size(OVERVIEW_ADAPTER_META_SIZE)
+                                .text_color(t.muted_foreground)
+                                .tooltip(tooltip);
+                        }
                     });
                     // Take the remaining width so the control group stays right
                     // aligned both on the title line and on its own wrapped line.
@@ -1273,11 +1321,11 @@ impl UiApp {
                 });
             ui.separator();
             let weighted = selected_strategy == "weighted";
-            if self.adapters.is_empty() {
+            if self.adapters.is_empty() || visible_indices.is_empty() {
                 if let Some(error) = self.adapters_err.clone() {
                     alert_error(ui, lang, "网卡列表读取失败", "Adapter list failed", &error);
                 } else {
-                    overview_adapter_empty(ui, lang, wide);
+                    overview_adapter_empty(ui, lang, wide, hidden_count);
                 }
             } else {
                 let mut weight_updates: Vec<(usize, i32)> = Vec::new();
@@ -1290,7 +1338,10 @@ impl UiApp {
                         0.0
                     })
                     .children(|ui| {
-                        for (index, adapter) in self.adapters.iter_mut().enumerate() {
+                        for index in visible_indices.iter().copied() {
+                            let Some(adapter) = self.adapters.get_mut(index) else {
+                                continue;
+                            };
                             let selected = adapter.selected;
                             let row_bg = adapter_row_bg(&t, selected);
                             let row_border = adapter_row_border(&t, selected);

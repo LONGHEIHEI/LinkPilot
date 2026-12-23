@@ -459,6 +459,8 @@ fn app_settings_defaults_dns_mode_and_domain_rules_for_old_snapshots() {
     assert_eq!(legacy.dns_mode, "fakeip");
     assert!(legacy.dns_domain_rules.is_empty());
     assert_eq!(linkpilot_ipc::AppSettings::default().dns_mode, "fakeip");
+    assert!(linkpilot_ipc::AppSettings::default().hide_virtual_adapters);
+    assert!(legacy.hide_virtual_adapters);
     assert!(linkpilot_ipc::AppSettings::default()
         .dns_domain_rules
         .is_empty());
@@ -631,6 +633,23 @@ fn dns_test_resolve_round_trips_and_validates_domain() {
             "expected validation error for {bad:?}"
         );
     }
+    client.shutdown();
+}
+
+#[test]
+fn hide_virtual_adapters_round_trip_against_mock() {
+    let mut settings = linkpilot_ipc::AppSettings::default();
+    settings.hide_virtual_adapters = false;
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    let updated = client
+        .settings_update(&settings, &["hide_virtual_adapters"])
+        .expect("settings.update");
+    assert!(!updated.settings.hide_virtual_adapters);
+    settings.hide_virtual_adapters = true;
+    let updated = client
+        .settings_update(&settings, &["hide_virtual_adapters"])
+        .expect("settings.update");
+    assert!(updated.settings.hide_virtual_adapters);
     client.shutdown();
 }
 

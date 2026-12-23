@@ -1060,6 +1060,8 @@ impl UiApp {
                 let mut dns_adapter_id_text = self.dns_adapter_id_text.clone();
                 let mut dns_adapter_selection = dns_adapter_id_text.trim().to_string();
                 let adapters = self.adapters.clone();
+                let hide_virtual = self.hide_virtual_adapters_enabled();
+                let visible_adapters = visible_adapters(&adapters, hide_virtual);
                 let mut dns_policy = draft.dns_policy.clone();
                 if !ALLOWED_DNS_POLICIES.contains(&dns_policy.as_str()) {
                     dns_policy = "auto".into();
@@ -1076,7 +1078,8 @@ impl UiApp {
                 let policy_options = select_options(&DNS_POLICY_OPTIONS, lang);
                 let mode_options = select_options(&DNS_MODE_OPTIONS, lang);
                 let egress_options = select_options(&DNS_EGRESS_OPTIONS, lang);
-                let adapter_options = dns_adapter_options(&adapters, &dns_adapter_selection, lang);
+                let adapter_options =
+                    dns_adapter_options(&visible_adapters, &dns_adapter_selection, lang);
                 let engine_running = self
                     .engine
                     .as_ref()

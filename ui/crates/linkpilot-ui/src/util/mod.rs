@@ -216,6 +216,7 @@ pub fn decode_reply<T: DeserializeOwned>(result: Result<Value, IpcError>) -> Res
     }
 }
 
+mod adapters;
 mod dns;
 mod formatting;
 mod image;
@@ -224,6 +225,7 @@ mod time;
 mod validation;
 mod widgets;
 
+pub use adapters::*;
 pub use dns::*;
 pub use formatting::*;
 pub use image::*;

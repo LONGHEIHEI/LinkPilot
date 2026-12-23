@@ -216,10 +216,12 @@ impl UiApp {
                         }
                     }
                     if self.mtu_adapter_id.is_empty() {
-                        if let Some(first) = adapters
+                        let visible =
+                            visible_adapters(&adapters, self.hide_virtual_adapters_enabled());
+                        if let Some(first) = visible
                             .iter()
                             .find(|item| item.selected)
-                            .or_else(|| adapters.first())
+                            .or_else(|| visible.first())
                         {
                             self.mtu_adapter_id = first.id.clone();
                         }

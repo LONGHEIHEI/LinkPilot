@@ -106,9 +106,9 @@ impl UiApp {
         }
 
         // Add form.
+        let visible = visible_adapters(&self.adapters, self.hide_virtual_adapters_enabled());
         let adapter_choices: Vec<String> = {
-            let mut ids: Vec<String> = self
-                .adapters
+            let mut ids: Vec<String> = visible
                 .iter()
                 .filter(|adapter| !adapter.id.is_empty())
                 .map(|adapter| adapter.id.clone())
@@ -122,15 +122,15 @@ impl UiApp {
             }
             ids
         };
-        if self.blocked_adapter_draft.is_empty() {
-            if let Some(adapter) = self
-                .adapters
+        if self.blocked_adapter_draft.is_empty()
+            || !adapter_choices.contains(&self.blocked_adapter_draft)
+        {
+            self.blocked_adapter_draft = visible
                 .iter()
                 .find(|adapter| adapter.selected)
-                .or_else(|| self.adapters.first())
-            {
-                self.blocked_adapter_draft = adapter.id.clone();
-            }
+                .or_else(|| visible.first())
+                .map(|adapter| adapter.id.clone())
+                .unwrap_or_default();
         }
         group_surface(ui, |ui| {
             ui.heading(tr(lang, "添加拦截域名", "Add blocked domain"));

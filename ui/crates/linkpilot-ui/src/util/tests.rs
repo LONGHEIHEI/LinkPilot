@@ -7,6 +7,82 @@ use linkpilot_ipc::{
 };
 
 #[test]
+fn adapter_visibility_hides_only_virtual_adapters_when_enabled() {
+    let virtual_names = [
+        ("hyperv", "vEthernet (Default Switch)", false),
+        ("vmware", "VMware Network Adapter VMnet8", false),
+        ("virtualbox", "VirtualBox Host-Only Network", false),
+        ("wsl", "vEthernet (WSL)", true),
+        ("tap", "TAP-Windows Adapter V9", false),
+        ("tun", "TUN Adapter", false),
+        ("wintun", "Wintun Userspace Tunnel", false),
+        ("vpn", "Cisco AnyConnect VPN", false),
+        ("loopback", "Loopback Pseudo-Interface 1", false),
+        (
+            "bluetooth",
+            "Bluetooth Device (Personal Area Network)",
+            false,
+        ),
+    ];
+    let physical_names = [
+        ("ethernet", "Realtek PCIe GbE Family Controller"),
+        ("wifi", "Intel(R) Wi-Fi 6 AX201 160MHz"),
+        ("usb", "Remote NDIS based Internet Sharing Device"),
+        ("virtio", "Red Hat VirtIO Ethernet Adapter"),
+    ];
+    let mut adapters: Vec<AdapterView> = virtual_names
+        .iter()
+        .map(|(id, name, selected)| AdapterView {
+            id: (*id).into(),
+            name: (*name).into(),
+            selected: *selected,
+            is_virtual: true,
+            ..Default::default()
+        })
+        .collect();
+    adapters.extend(physical_names.iter().map(|(id, name)| AdapterView {
+        id: (*id).into(),
+        name: (*name).into(),
+        selected: *id == "ethernet",
+        is_virtual: false,
+        ..Default::default()
+    }));
+
+    assert!(!adapter_visible(&adapters[0], true));
+    assert!(adapter_visible(&adapters[0], false));
+
+    let hidden = visible_adapters(&adapters, true);
+    assert_eq!(
+        hidden
+            .iter()
+            .map(|adapter| adapter.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["ethernet", "wifi", "usb", "virtio"]
+    );
+    assert_eq!(
+        visible_adapter_indices(&adapters, true),
+        vec![10, 11, 12, 13]
+    );
+    assert_eq!(hidden_adapter_count(&adapters, true), 10);
+    assert_eq!(hidden_selected_adapter_count(&adapters, true), 1);
+
+    let shown = visible_adapters(&adapters, false);
+    assert_eq!(shown.len(), adapters.len());
+    assert_eq!(
+        visible_adapter_indices(&adapters, false).len(),
+        adapters.len()
+    );
+    assert_eq!(hidden_adapter_count(&adapters, false), 0);
+    assert_eq!(hidden_selected_adapter_count(&adapters, false), 0);
+    for id in ["ethernet", "wifi", "usb", "virtio"] {
+        assert!(
+            shown.iter().any(|adapter| adapter.id == id),
+            "physical adapter {id} must stay visible"
+        );
+    }
+}
+
+#[test]
 fn env_parsers_cover_aliases() {
     assert_eq!(parse_lang_env("EN"), (Lang::En, true));
     assert_eq!(parse_lang_env("zh-CN"), (Lang::Zh, true));

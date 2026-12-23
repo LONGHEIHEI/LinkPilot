@@ -191,6 +191,44 @@ fn settings_validator_checks_dns_egress() {
 }
 
 #[test]
+fn pages_filter_virtual_adapters_with_shared_visibility_helper() {
+    let pages = crate::test_sources::pages_source();
+    let overview = pages
+        .split("fn page_overview(")
+        .nth(1)
+        .expect("page_overview exists")
+        .split("fn page_blocked(")
+        .next()
+        .expect("overview body");
+    assert!(overview.contains("hidden_adapter_count(&self.adapters, hide_virtual)"));
+    assert!(overview.contains("hidden_selected_adapter_count(&self.adapters, hide_virtual)"));
+    assert!(overview.contains("已隐藏 {hidden_count} 张虚拟网卡"));
+    assert!(overview.contains("Turn off “Hide virtual adapters” in Settings"));
+    assert!(overview.contains("let adapters = self.adapters.clone();"));
+    let blocked = pages
+        .split("fn page_blocked(")
+        .nth(1)
+        .expect("page_blocked exists")
+        .split("fn page_connections(")
+        .next()
+        .expect("blocked body");
+    assert!(
+        blocked.contains("visible_adapters(&self.adapters, self.hide_virtual_adapters_enabled())")
+    );
+    let prefs = crate::test_sources::pages_prefs_source();
+    let dns = prefs
+        .split("// DNS page")
+        .nth(1)
+        .expect("DNS page exists")
+        .split("pub(crate) fn page_appearance")
+        .next()
+        .expect("DNS body");
+    assert!(dns.contains("visible_adapters(&adapters, hide_virtual)"));
+    assert!(dns.contains("dns_adapter_options(&visible_adapters, &dns_adapter_selection, lang)"));
+    assert!(dns.contains("&self.adapters,"));
+}
+
+#[test]
 fn dns_mode_and_adapter_options_keep_saved_values() {
     assert_eq!(
         select_options(&DNS_MODE_OPTIONS, Lang::Zh),

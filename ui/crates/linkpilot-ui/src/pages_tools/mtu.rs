@@ -34,15 +34,50 @@ impl UiApp {
             }
             return;
         }
-        let adapter_options: Vec<(String, String)> = adapters
+        let adapter_options: Vec<(String, String)> =
+            visible_adapters(&adapters, self.hide_virtual_adapters_enabled())
+                .iter()
+                .map(|adapter| {
+                    (
+                        adapter.id.clone(),
+                        format!("{} ({})", adapter.name, adapter.address),
+                    )
+                })
+                .collect();
+        let mut adapter_options = adapter_options;
+        // Keep a current hidden adapter selectable until the user switches away
+        // so an existing MTU action does not silently retarget another NIC.
+        if !adapter_options
             .iter()
-            .map(|adapter| {
-                (
+            .any(|(id, _)| id == &self.mtu_adapter_id)
+        {
+            if let Some(adapter) = adapters
+                .iter()
+                .find(|adapter| adapter.id == self.mtu_adapter_id)
+            {
+                adapter_options.push((
                     adapter.id.clone(),
                     format!("{} ({})", adapter.name, adapter.address),
-                )
-            })
-            .collect();
+                ));
+            }
+        }
+        if adapter_options.is_empty() {
+            if let Some(error) = self.adapters_err.clone() {
+                alert_error(ui, lang, "网卡列表读取失败", "Adapter list failed", &error);
+            } else {
+                empty_state(
+                    ui,
+                    IconName::Wifi,
+                    tr(lang, "没有可用网卡", "No adapters found"),
+                    tr(
+                        lang,
+                        "所有网卡已在设置中隐藏，请关闭“隐藏虚拟网卡”或刷新网卡。",
+                        "All adapters are hidden in Settings. Turn off “Hide virtual adapters” or refresh adapters.",
+                    ),
+                );
+            }
+            return;
+        }
         if !adapter_options
             .iter()
             .any(|(id, _)| id == &self.mtu_adapter_id)

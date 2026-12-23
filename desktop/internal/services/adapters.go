@@ -183,8 +183,12 @@ func isVirtualAdapter(name, description string) bool {
 		"vmware", "vmnet", "hyper-v", "hyperv", "vethernet", "virtualbox", "vbox",
 		"virtual ethernet", "virtual adapter", "virtual network", "virtual nic",
 		"wintun", "wireguard", "tailscale", "zerotier", "tap-windows", "tap-win32",
+		"tap adapter", "tap device", "tap interface", "tap0",
+		"tun adapter", "tun device", "tun interface", "tun0", "utun",
+		"openvpn", "anyconnect", "vpn",
 		"meta tunnel", "mihomo", "clash", "radmin vpn", "famatech radmin",
-		"vpn client adapter", "docker", "wsl", "loopback adapter", "虚拟",
+		"vpn client adapter", "docker", "wsl", "loopback", "bluetooth", "蓝牙",
+		"virtual miniport", "虚拟",
 		"teredo", "isatap", "6to4",
 	} {
 		if strings.Contains(value, marker) {

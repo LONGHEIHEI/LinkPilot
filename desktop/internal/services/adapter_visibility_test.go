@@ -15,8 +15,18 @@ func TestVirtualAdapterClassification(t *testing.T) {
 		{"Renamed", "Hyper-V Virtual Ethernet Adapter", true},
 		{"vEthernet (Default Switch)", "", true},
 		{"Ethernet", "VirtualBox Host-Only Ethernet Adapter", true},
+		{"vEthernet (WSL)", "Hyper-V Virtual Ethernet Adapter", true},
 		{"Work", "WireGuard Tunnel", true},
+		{"Wintun", "Wintun Userspace Tunnel", true},
+		{"TAP", "TAP Adapter V9", true},
+		{"TUN", "TUN Adapter", true},
 		{"VPN", "TAP-Windows Adapter V9", true},
+		{"Cisco", "Cisco AnyConnect Secure Mobility Client Virtual Miniport Adapter for Windows", true},
+		{"OpenVPN", "OpenVPN Data Channel Offload", true},
+		{"Corporate VPN", "Contoso VPN Client", true},
+		{"Loopback", "Microsoft KM-TEST Loopback Adapter", true},
+		{"Bluetooth", "Bluetooth Device (Personal Area Network)", true},
+		{"蓝牙网络", "Bluetooth PAN", true},
 		{"Renamed", "Meta Tunnel", true},
 		{"Mihomo", "", true},
 		{"Clash", "", true},
@@ -30,6 +40,7 @@ func TestVirtualAdapterClassification(t *testing.T) {
 		{"以太网", "Realtek PCIe GbE Family Controller", false},
 		{"WLAN", "Intel(R) Wi-Fi 6 AX201 160MHz", false},
 		{"USB Ethernet", "Remote NDIS based Internet Sharing Device", false},
+		{"VirtIO", "Red Hat VirtIO Ethernet Adapter", false},
 		{"Unknown", "", false},
 	} {
 		if got := isVirtualAdapter(tc.name, tc.description); got != tc.virtual {
@@ -58,5 +69,13 @@ func TestHideVirtualAdaptersDefaultsAndPersistence(t *testing.T) {
 	}
 	if NewSettingsService().Get().HideVirtualAdapters {
 		t.Fatal("explicit false did not persist")
+	}
+	reloaded := NewSettingsService().Get()
+	reloaded.HideVirtualAdapters = true
+	if got, err := NewSettingsService().UpdateFields(reloaded, []string{"hide_virtual_adapters"}); err != nil || !got.HideVirtualAdapters {
+		t.Fatalf("toggle on failed: %+v %v", got, err)
+	}
+	if !NewSettingsService().Get().HideVirtualAdapters {
+		t.Fatal("explicit true did not persist")
 	}
 }
