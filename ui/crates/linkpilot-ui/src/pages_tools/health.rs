@@ -1,6 +1,7 @@
 //! Health page renderer and actions.
 
 use super::*;
+use crate::design::dialog_theme;
 
 impl UiApp {
     pub(crate) fn page_health(&mut self, ui: &mut Ui<'_>) {
@@ -259,8 +260,8 @@ impl UiApp {
             if let Some(error) = self.wfp_err.clone() {
                 alert_error(ui, lang, "WFP 修复失败", "WFP repair failed", &error);
             }
-            if ui
-                .alert_dialog(
+            if ui.with_theme(dialog_theme(&ui.theme()), |ui| {
+                ui.alert_dialog(
                     "confirm-wfp-repair",
                     tr(
                         lang,
@@ -277,7 +278,7 @@ impl UiApp {
                 .cancel(tr(lang, "取消", "Cancel"))
                 .danger()
                 .confirmed()
-            {
+            }) {
                 self.wfp_err = None;
                 self.start_op(OpTag::WfpRepair);
             }

@@ -630,7 +630,7 @@ pub(crate) fn wide_dialog<R>(
     close_label: &str,
     body: impl FnOnce(&mut Ui<'_>) -> R,
 ) -> (R, bool) {
-    let t = ui.theme();
+    let t = dialog_theme(&ui.theme());
     let (window_width, window_height) = ui.window_size();
     let width = wide_dialog_width(window_width);
     let max_height = wide_dialog_max_height(window_height);
@@ -652,33 +652,35 @@ pub(crate) fn wide_dialog<R>(
             .rounded(t.radius_lg)
             .shadow(40, 16, shadow)
             .children(|ui| {
-                ui.scroll()
-                    .w_fill()
-                    .max_h((max_height - 2.0).max(0.0))
-                    .p(WIDE_DIALOG_PADDING)
-                    .gap(WIDE_DIALOG_GAP)
-                    .children(|ui| {
-                        ui.row().w_fill().items_center().gap(8).children(|ui| {
-                            ui.text(title.to_string())
-                                .text_size((t.font_size + t.font_size_heading) / 2.0)
-                                .font_semibold()
-                                .w_fill()
-                                .truncate()
-                                .selectable();
-                            let close = ui
-                                .button("")
-                                .icon(IconName::Close)
-                                .icon_only()
-                                .ghost()
-                                .aria_label(close_label)
-                                .tooltip(close_label)
-                                .clicked();
-                            if close {
-                                dismissed = true;
-                            }
-                        });
-                        body(ui)
-                    })
+                ui.with_theme(t, |ui| {
+                    ui.scroll()
+                        .w_fill()
+                        .max_h((max_height - 2.0).max(0.0))
+                        .p(WIDE_DIALOG_PADDING)
+                        .gap(WIDE_DIALOG_GAP)
+                        .children(|ui| {
+                            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                ui.text(title.to_string())
+                                    .text_size((t.font_size + t.font_size_heading) / 2.0)
+                                    .font_semibold()
+                                    .w_fill()
+                                    .truncate()
+                                    .selectable();
+                                let close = ui
+                                    .button("")
+                                    .icon(IconName::Close)
+                                    .icon_only()
+                                    .ghost()
+                                    .aria_label(close_label)
+                                    .tooltip(close_label)
+                                    .clicked();
+                                if close {
+                                    dismissed = true;
+                                }
+                            });
+                            body(ui)
+                        })
+                })
             });
         (result, dismissed)
     })

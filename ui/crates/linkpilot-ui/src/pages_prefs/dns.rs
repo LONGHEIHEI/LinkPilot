@@ -429,8 +429,8 @@ impl UiApp {
         let mut run = false;
         let mut close = false;
         ui.open_dialog(KEY);
-        let _ = ui
-            .dialog(KEY)
+        ui.with_theme(dialog_theme(&ui.theme()), |ui| {
+            ui.dialog(KEY)
             .title(tr(lang, "测试 DNS 解析", "Test DNS resolution"))
             .children(|ui| {
                 ui.text(tr(
@@ -488,6 +488,7 @@ impl UiApp {
                     }
                 });
             });
+        });
         self.dns_test_ui.domain = domain;
         if ui.dialog_dismissed(KEY) {
             self.dns_test_ui.open = false;
@@ -2337,8 +2338,8 @@ impl UiApp {
             }
         }
 
-        if ui
-            .alert_dialog(
+        if ui.with_theme(dialog_theme(&ui.theme()), |ui| {
+            ui.alert_dialog(
                 "confirm-settings-discard",
                 tr(
                     lang,
@@ -2355,7 +2356,7 @@ impl UiApp {
             .cancel(tr(lang, "取消", "Cancel"))
             .danger()
             .confirmed()
-        {
+        }) {
             actions.push(DnsAction::Discard);
         }
 

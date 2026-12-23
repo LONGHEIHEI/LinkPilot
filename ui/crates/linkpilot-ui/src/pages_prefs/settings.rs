@@ -639,8 +639,8 @@ impl UiApp {
         draft.blocked_domain_expiry = blocked_domain_expiry;
 
         // Confirmation dialogs.
-        if ui
-            .alert_dialog(
+        if ui.with_theme(dialog_theme(&ui.theme()), |ui| {
+            ui.alert_dialog(
                 "confirm-settings-discard",
                 tr(
                     lang,
@@ -657,7 +657,7 @@ impl UiApp {
             .cancel(tr(lang, "取消", "Cancel"))
             .danger()
             .confirmed()
-        {
+        }) {
             actions.push(SettingsAction::Discard);
         }
 

@@ -808,8 +808,8 @@ impl UiApp {
                 });
         });
 
-        if ui
-            .alert_dialog(
+        if ui.with_theme(dialog_theme(&ui.theme()), |ui| {
+            ui.alert_dialog(
                 "confirm-appearance-reload",
                 tr(lang, "重新读取外观设置？", "Reload appearance settings?"),
             )
@@ -822,7 +822,7 @@ impl UiApp {
             .cancel(tr(lang, "取消", "Cancel"))
             .danger()
             .confirmed()
-        {
+        }) {
             actions.push(AppearanceAction::Reload);
         }
 

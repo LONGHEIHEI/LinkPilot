@@ -256,3 +256,12 @@ pub(crate) fn disabled_button_theme(theme: &Theme) -> Theme {
     scoped.disabled_opacity = 1.0;
     scoped
 }
+
+/// Scoped theme for modal and confirmation dialogs: panels paint with an
+/// opaque surface so the page underneath never shows through, while borders,
+/// shadows, radii, the scrim and all other tokens stay unchanged.
+pub(crate) fn dialog_theme(theme: &Theme) -> Theme {
+    let mut scoped = *theme;
+    scoped.surface = theme.surface.alpha(1.0);
+    scoped
+}

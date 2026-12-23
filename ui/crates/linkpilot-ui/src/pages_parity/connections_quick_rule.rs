@@ -24,8 +24,8 @@ impl UiApp {
         let mut preview_outbound: Option<String> = None;
         let mut close = false;
         let mut save = false;
-        let _ = ui
-            .dialog(KEY)
+        ui.with_theme(dialog_theme(&ui.theme()), |ui| {
+            ui.dialog(KEY)
             .title(tr(lang, "添加分流规则", "Add routing rule"))
             .children(|ui| {
                 let outbounds = &quick.snapshot.outbounds;
@@ -182,6 +182,7 @@ impl UiApp {
                     }
                 });
             });
+        });
         let dismissed = ui.dialog_dismissed(KEY);
         if dismissed {
             if !quick.saving {

@@ -90,8 +90,8 @@ impl UiApp {
                 );
             });
         }
-        if ui
-            .alert_dialog("confirm-blocked-clear", tr(lang, "清空全部拦截域名？", "Clear all blocked domains?"))
+        if ui.with_theme(dialog_theme(&ui.theme()), |ui| {
+            ui.alert_dialog("confirm-blocked-clear", tr(lang, "清空全部拦截域名？", "Clear all blocked domains?"))
             .description(tr(
                 lang,
                 "所有网卡上的运行时拦截条目都会被移除，此操作不可撤销。",
@@ -101,7 +101,7 @@ impl UiApp {
             .cancel(tr(lang, "取消", "Cancel"))
             .danger()
             .confirmed()
-        {
+        }) {
             self.start_op(OpTag::BlockedClear);
         }
 

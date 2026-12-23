@@ -26,8 +26,8 @@ impl UiApp {
                 "{selected_count} rules will be deleted and cannot be restored from this list after saving."
             )
         };
-        if ui
-            .alert_dialog(
+        if ui.with_theme(dialog_theme(&ui.theme()), |ui| {
+            ui.alert_dialog(
                 "routing-delete",
                 tr(lang, "删除选中的规则？", "Delete selected rules?"),
             )
@@ -36,7 +36,7 @@ impl UiApp {
             .cancel(tr(lang, "取消", "Cancel"))
             .danger()
             .confirmed()
-        {
+        }) {
             self.routing_delete_selected();
         } else if delete_open && ui.dialog_dismissed("routing-delete") {
             self.routing_ui.delete_open = false;
@@ -46,8 +46,8 @@ impl UiApp {
         if reload_open {
             ui.open_dialog("routing-reload");
         }
-        if ui
-            .alert_dialog(
+        if ui.with_theme(dialog_theme(&ui.theme()), |ui| {
+            ui.alert_dialog(
                 "routing-reload",
                 tr(lang, "重新载入分流规则？", "Reload routing rules?"),
             )
@@ -60,7 +60,7 @@ impl UiApp {
             .cancel(tr(lang, "取消", "Cancel"))
             .danger()
             .confirmed()
-        {
+        }) {
             self.routing_ui.reload_open = false;
             self.load_routing(false);
         } else if reload_open && ui.dialog_dismissed("routing-reload") {
@@ -94,8 +94,8 @@ impl UiApp {
         let mut run = false;
         let mut close = false;
         ui.open_dialog(KEY);
-        let _ = ui
-            .dialog(KEY)
+        ui.with_theme(dialog_theme(&ui.theme()), |ui| {
+            ui.dialog(KEY)
             .title(tr(lang, "测试匹配", "Test Match"))
             .children(|ui| {
                 ui.text(tr(
@@ -189,6 +189,7 @@ impl UiApp {
                     }
                 });
             });
+        });
         if domain != self.routing_test_ui.domain {
             self.routing_test_ui.domain = domain;
         }
@@ -228,84 +229,85 @@ impl UiApp {
         let mut add_process: Option<String> = None;
         let mut close = false;
         ui.open_dialog(KEY);
-        let _ = ui
-            .dialog(KEY)
-            .title(tr(lang, "选择运行中进程", "Select Running Process"))
-            .children(|ui| {
-                ui.text_input(&mut search)
-                    .placeholder(tr(lang, "搜索进程名", "Search process name"))
-                    .aria_label(tr(lang, "搜索运行中进程", "Search running processes"))
-                    .icon(IconName::Search)
-                    .clearable()
-                    .w_fill();
-                if loading {
-                    ui.row().items_center().gap(8).children(|ui| {
-                        loading_spinner(ui, self.animations_enabled());
-                        ui.text(tr(lang, "正在读取进程...", "Loading processes..."))
-                            .text_sm()
-                            .muted()
-                            .selectable();
-                    });
-                } else {
-                    let needle = search.trim().to_lowercase();
-                    let filtered: Vec<&RunningProcess> = processes
-                        .iter()
-                        .filter(|process| {
-                            needle.is_empty() || process.name.to_lowercase().contains(&needle)
-                        })
-                        .collect();
-                    if filtered.is_empty() {
-                        ui.text(tr(lang, "没有匹配的进程", "No matching processes"))
-                            .text_sm()
-                            .muted()
-                            .selectable();
-                    } else {
-                        let t = ui.theme();
-                        ui.column().w_fill().gap(2).max_h(280.0).children(|ui| {
-                            for process in filtered {
-                                let selected = process.name == new_value;
-                                let bg = if selected {
-                                    t.accent.alpha(0.14)
-                                } else {
-                                    t.muted.alpha(0.0)
-                                };
-                                let (_, response) = ui
-                                    .row()
-                                    .w_fill()
-                                    .items_center()
-                                    .gap(8)
-                                    .px(8)
-                                    .py(6)
-                                    .rounded(7.0)
-                                    .bg(bg)
-                                    .hover(move |style| style.bg(t.muted.alpha(0.55)))
-                                    .children_with_response(|ui| {
-                                        ui.icon(IconName::Modules).size(14);
-                                        ui.text(process.name.clone()).font_medium();
-                                    });
-                                if response.double_clicked() {
-                                    add_process = Some(process.name.clone());
-                                } else if response.clicked() {
-                                    choose_value = Some(process.name.clone());
-                                }
-                            }
+        ui.with_theme(dialog_theme(&ui.theme()), |ui| {
+            ui.dialog(KEY)
+                .title(tr(lang, "选择运行中进程", "Select Running Process"))
+                .children(|ui| {
+                    ui.text_input(&mut search)
+                        .placeholder(tr(lang, "搜索进程名", "Search process name"))
+                        .aria_label(tr(lang, "搜索运行中进程", "Search running processes"))
+                        .icon(IconName::Search)
+                        .clearable()
+                        .w_fill();
+                    if loading {
+                        ui.row().items_center().gap(8).children(|ui| {
+                            loading_spinner(ui, self.animations_enabled());
+                            ui.text(tr(lang, "正在读取进程...", "Loading processes..."))
+                                .text_sm()
+                                .muted()
+                                .selectable();
                         });
+                    } else {
+                        let needle = search.trim().to_lowercase();
+                        let filtered: Vec<&RunningProcess> = processes
+                            .iter()
+                            .filter(|process| {
+                                needle.is_empty() || process.name.to_lowercase().contains(&needle)
+                            })
+                            .collect();
+                        if filtered.is_empty() {
+                            ui.text(tr(lang, "没有匹配的进程", "No matching processes"))
+                                .text_sm()
+                                .muted()
+                                .selectable();
+                        } else {
+                            let t = ui.theme();
+                            ui.column().w_fill().gap(2).max_h(280.0).children(|ui| {
+                                for process in filtered {
+                                    let selected = process.name == new_value;
+                                    let bg = if selected {
+                                        t.accent.alpha(0.14)
+                                    } else {
+                                        t.muted.alpha(0.0)
+                                    };
+                                    let (_, response) = ui
+                                        .row()
+                                        .w_fill()
+                                        .items_center()
+                                        .gap(8)
+                                        .px(8)
+                                        .py(6)
+                                        .rounded(7.0)
+                                        .bg(bg)
+                                        .hover(move |style| style.bg(t.muted.alpha(0.55)))
+                                        .children_with_response(|ui| {
+                                            ui.icon(IconName::Modules).size(14);
+                                            ui.text(process.name.clone()).font_medium();
+                                        });
+                                    if response.double_clicked() {
+                                        add_process = Some(process.name.clone());
+                                    } else if response.clicked() {
+                                        choose_value = Some(process.name.clone());
+                                    }
+                                }
+                            });
+                        }
                     }
-                }
-                ui.row().w_fill().justify_end().gap(8).pt(6).children(|ui| {
-                    if ui.button(tr(lang, "取消", "Cancel")).outline().clicked() {
-                        close = true;
-                    }
-                    if ui
-                        .button(tr(lang, "添加进程规则", "Add process rule"))
-                        .primary()
-                        .disabled(new_value.is_empty())
-                        .clicked()
-                    {
-                        add_process = Some(new_value.clone());
-                    }
+                    ui.row().w_fill().justify_end().gap(8).pt(6).children(|ui| {
+                        if ui.button(tr(lang, "取消", "Cancel")).outline().clicked() {
+                            close = true;
+                        }
+                        if ui
+                            .button(tr(lang, "添加进程规则", "Add process rule"))
+                            .primary()
+                            .disabled(new_value.is_empty())
+                            .clicked()
+                        {
+                            add_process = Some(new_value.clone());
+                        }
+                    });
                 });
-            });
+        });
         if search != self.routing_ui.process_search {
             self.routing_ui.process_search = search;
         }
@@ -348,8 +350,8 @@ impl UiApp {
         let outbound_options = routing_outbound_options(lang, &outbounds, Some(&batch_outbound));
         let count = parse_routing_batch_values(&batch_text, &batch_type).len();
         ui.open_dialog(KEY);
-        let _ = ui
-            .dialog(KEY)
+        ui.with_theme(dialog_theme(&ui.theme()), |ui| {
+            ui.dialog(KEY)
             .title(tr(lang, "批量添加分流规则", "Batch add routing rules"))
             .children(|ui| {
                 form_row(ui, |ui| {
@@ -588,6 +590,7 @@ impl UiApp {
                     }
                 });
             });
+        });
         self.routing_ui.batch_type = batch_type;
         self.routing_ui.batch_outbound = batch_outbound;
         self.routing_ui.batch_text = batch_text;
@@ -621,8 +624,8 @@ impl UiApp {
         let mut cancel = false;
         let mut confirm = false;
         ui.open_dialog(KEY);
-        let _ = ui
-            .dialog(KEY)
+        ui.with_theme(dialog_theme(&ui.theme()), |ui| {
+            ui.dialog(KEY)
             .title(tr(
                 lang,
                 "替换当前分流规则？",
@@ -657,6 +660,7 @@ impl UiApp {
                     }
                 });
             });
+        });
         if ui.dialog_dismissed(KEY) {
             self.routing_ui.import_preview_open = false;
             return;
@@ -697,43 +701,44 @@ impl UiApp {
         let mut cancel = false;
         let mut submit = false;
         ui.open_dialog(key);
-        let _ = ui
-            .dialog(key)
-            .title(if import {
-                tr(lang, "导入分流规则", "Import split rules")
-            } else {
-                tr(lang, "导出分流规则", "Export split rules")
-            })
-            .children(|ui| {
-                ui.text_input(&mut path)
-                    .mono()
-                    .clearable()
-                    .w_fill()
-                    .aria_label(tr(lang, "文件路径", "File path"));
-                ui.row().w_fill().justify_end().gap(8).pt(6).children(|ui| {
-                    if ui
-                        .button(tr(lang, "取消", "Cancel"))
-                        .outline()
-                        .disabled(pending)
-                        .clicked()
-                    {
-                        cancel = true;
-                    }
-                    if ui
-                        .button(if import {
-                            tr(lang, "导入", "Import")
-                        } else {
-                            tr(lang, "导出", "Export")
-                        })
-                        .primary()
-                        .loading(pending)
-                        .disabled(pending)
-                        .clicked()
-                    {
-                        submit = true;
-                    }
+        ui.with_theme(dialog_theme(&ui.theme()), |ui| {
+            ui.dialog(key)
+                .title(if import {
+                    tr(lang, "导入分流规则", "Import split rules")
+                } else {
+                    tr(lang, "导出分流规则", "Export split rules")
+                })
+                .children(|ui| {
+                    ui.text_input(&mut path)
+                        .mono()
+                        .clearable()
+                        .w_fill()
+                        .aria_label(tr(lang, "文件路径", "File path"));
+                    ui.row().w_fill().justify_end().gap(8).pt(6).children(|ui| {
+                        if ui
+                            .button(tr(lang, "取消", "Cancel"))
+                            .outline()
+                            .disabled(pending)
+                            .clicked()
+                        {
+                            cancel = true;
+                        }
+                        if ui
+                            .button(if import {
+                                tr(lang, "导入", "Import")
+                            } else {
+                                tr(lang, "导出", "Export")
+                            })
+                            .primary()
+                            .loading(pending)
+                            .disabled(pending)
+                            .clicked()
+                        {
+                            submit = true;
+                        }
+                    });
                 });
-            });
+        });
         if import {
             self.routing_ui.import_path = path.clone();
         } else {

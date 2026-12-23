@@ -1,6 +1,7 @@
 //! MTU page renderer and actions.
 
 use super::*;
+use crate::design::dialog_theme;
 
 impl UiApp {
     pub(crate) fn page_mtu(&mut self, ui: &mut Ui<'_>) {
@@ -298,8 +299,8 @@ impl UiApp {
                         ui.open_dialog("confirm-mtu-restore");
                     }
                 });
-                if ui
-                    .alert_dialog(
+                if ui.with_theme(dialog_theme(&ui.theme()), |ui| {
+                    ui.alert_dialog(
                         "confirm-mtu-apply",
                         tr(lang, "应用建议 MTU？", "Apply the recommended MTU?"),
                     )
@@ -319,14 +320,14 @@ impl UiApp {
                     .cancel(tr(lang, "取消", "Cancel"))
                     .danger()
                     .confirmed()
-                {
+                }) {
                     self.mtu_apply_msg = None;
                     self.start_op(OpTag::MtuApply {
                         adapter_id: apply_id,
                     });
                 }
-                if ui
-                    .alert_dialog(
+                if ui.with_theme(dialog_theme(&ui.theme()), |ui| {
+                    ui.alert_dialog(
                         "confirm-mtu-restore",
                         tr(
                             lang,
@@ -353,7 +354,7 @@ impl UiApp {
                     .cancel(tr(lang, "取消", "Cancel"))
                     .danger()
                     .confirmed()
-                {
+                }) {
                     self.mtu_apply_msg = None;
                     self.start_op(OpTag::MtuRestore {
                         adapter_id: restore_id,

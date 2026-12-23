@@ -381,8 +381,8 @@ impl UiApp {
                         }
                     });
             }
-            if ui
-                .alert_dialog(
+            if ui.with_theme(dialog_theme(&ui.theme()), |ui| {
+                ui.alert_dialog(
                     "confirm-updater-install",
                     tr(
                         lang,
@@ -408,7 +408,7 @@ impl UiApp {
                 .cancel(tr(lang, "取消", "Cancel"))
                 .danger()
                 .confirmed()
-            {
+            }) {
                 if let Some(path) = downloaded_path.clone() {
                     actions.push(AboutAction::LaunchInstaller(path));
                 }

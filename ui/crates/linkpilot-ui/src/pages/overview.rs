@@ -875,8 +875,8 @@ impl UiApp {
                         );
                     }
                 }
-                if ui
-                    .alert_dialog(
+                if ui.with_theme(dialog_theme(&ui.theme()), |ui| {
+                    ui.alert_dialog(
                         "confirm-engine-stop",
                         tr(lang, "停止引擎？", "Stop the engine?"),
                     )
@@ -889,7 +889,7 @@ impl UiApp {
                     .cancel(tr(lang, "取消", "Cancel"))
                     .danger()
                     .confirmed()
-                {
+                }) {
                     self.start_op(OpTag::EngineStop);
                 }
             },

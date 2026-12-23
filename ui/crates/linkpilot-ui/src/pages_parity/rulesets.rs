@@ -577,33 +577,34 @@ impl UiApp {
                 target.name
             )
         };
-        let _ = ui
-            .dialog(KEY)
-            .title(tr(lang, "删除规则集？", "Delete rule set?"))
-            .children(|ui| {
-                ui.text(body).text_sm().selectable();
-                if !delete_error.is_empty() {
-                    notice(ui, Tone::Danger, None, delete_error);
-                }
-                ui.row().w_fill().justify_end().gap(8).pt(6).children(|ui| {
-                    if ui
-                        .button(tr(lang, "取消", "Cancel"))
-                        .outline()
-                        .disabled(busy)
-                        .clicked()
-                    {
-                        cancel = true;
+        ui.with_theme(dialog_theme(&ui.theme()), |ui| {
+            ui.dialog(KEY)
+                .title(tr(lang, "删除规则集？", "Delete rule set?"))
+                .children(|ui| {
+                    ui.text(body).text_sm().selectable();
+                    if !delete_error.is_empty() {
+                        notice(ui, Tone::Danger, None, delete_error);
                     }
-                    if ui
-                        .button(tr(lang, "确认删除", "Delete subscription"))
-                        .danger()
-                        .disabled(busy)
-                        .clicked()
-                    {
-                        confirm = true;
-                    }
+                    ui.row().w_fill().justify_end().gap(8).pt(6).children(|ui| {
+                        if ui
+                            .button(tr(lang, "取消", "Cancel"))
+                            .outline()
+                            .disabled(busy)
+                            .clicked()
+                        {
+                            cancel = true;
+                        }
+                        if ui
+                            .button(tr(lang, "确认删除", "Delete subscription"))
+                            .danger()
+                            .disabled(busy)
+                            .clicked()
+                        {
+                            confirm = true;
+                        }
+                    });
                 });
-            });
+        });
         if ui.dialog_dismissed(KEY) {
             if !busy {
                 self.rulesets_ui.delete_target = None;
