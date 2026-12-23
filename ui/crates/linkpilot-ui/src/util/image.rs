@@ -1,4 +1,4 @@
-//! Base64/PNG data helpers and runtime tray icon generation.
+//! Base64/PNG data helpers and the embedded LinkPilot tray/window icon.
 
 use cpui::Bitmap;
 
@@ -82,46 +82,11 @@ pub fn decode_png_data_url(url: &str) -> Result<Bitmap, String> {
     Bitmap::from_png(&bytes).map_err(|error| format!("PNG decode failed: {error:?}"))
 }
 
-/// Runtime-generated 64x64 tray icon (blue rounded square with a white "H").
+/// Embedded 64x64 LinkPilot icon shared by the window icon and the system tray.
+///
+/// The PNG is the multi-size master (`icon-64.png`) with transparent rounded
+/// corners baked in, so no runtime drawing or scaling is required.
 pub fn tray_icon() -> Option<Bitmap> {
-    const SIZE: usize = 64;
-    let mut rgba = vec![0u8; SIZE * SIZE * 4];
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let fx = x as f32 + 0.5;
-            let fy = y as f32 + 0.5;
-            let inside = rounded_square(fx, fy, 2.0, 60.0, 14.0);
-            if !inside {
-                continue;
-            }
-            let in_h = (15.0..23.0).contains(&fx) && (14.0..50.0).contains(&fy)
-                || (41.0..49.0).contains(&fx) && (14.0..50.0).contains(&fy)
-                || (21.0..43.0).contains(&fx) && (27.0..36.0).contains(&fy);
-            let index = (y * SIZE + x) * 4;
-            if in_h {
-                rgba[index] = 0xf8;
-                rgba[index + 1] = 0xfa;
-                rgba[index + 2] = 0xfc;
-                rgba[index + 3] = 0xff;
-            } else {
-                let t = y as f32 / SIZE as f32;
-                rgba[index] = (0x25 as f32 * (1.0 - t) + 0x1d as f32 * t) as u8;
-                rgba[index + 1] = (0x63 as f32 * (1.0 - t) + 0x4e as f32 * t) as u8;
-                rgba[index + 2] = (0xeb as f32 * (1.0 - t) + 0xd8 as f32 * t) as u8;
-                rgba[index + 3] = 0xff;
-            }
-        }
-    }
-    Bitmap::from_rgba(SIZE as u32, SIZE as u32, rgba)
-}
-
-fn rounded_square(x: f32, y: f32, left: f32, right: f32, radius: f32) -> bool {
-    if x < left || x > right || y < left || y > right {
-        return false;
-    }
-    let cx = x.clamp(left + radius, right - radius);
-    let cy = y.clamp(left + radius, right - radius);
-    let dx = x - cx;
-    let dy = y - cy;
-    dx * dx + dy * dy <= radius * radius
+    const ICON_PNG: &[u8] = include_bytes!("../../assets/icon-64.png");
+    Bitmap::from_png(ICON_PNG).ok()
 }
