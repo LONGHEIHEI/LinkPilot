@@ -206,7 +206,7 @@ fn overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940() {
     assert_eq!(OVERVIEW_STATUS_LINE_HEIGHT, 32.0);
     assert_eq!(OVERVIEW_STATUS_LINE_HEIGHT_COMPACT, 28.0);
     assert_eq!(OVERVIEW_STATUS_MODE_SIZE, 15.0);
-    assert_eq!(OVERVIEW_STATUS_SUBINFO_GAP, 8.0);
+    assert_eq!(OVERVIEW_STATUS_SUBINFO_GAP, 12.0);
     assert_eq!(OVERVIEW_ENGINE_BUTTON_MIN_WIDTH, 88.0);
     assert_eq!(OVERVIEW_ENGINE_BUTTON_ICON, 16.0);
     assert_eq!(OVERVIEW_START_MODE_WIDTH, 196.0);
