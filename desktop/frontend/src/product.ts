@@ -1,6 +1,6 @@
 export const productInfo = {
   name: "LinkPilot",
-  version: "0.1.7",
+  version: "0.1.8",
   build: "Wails v3 · React · TypeScript · Windows",
   website: "https://linkpilot.com",
   repository: "https://github.com/LONGHEIHEI/LinkPilot",
