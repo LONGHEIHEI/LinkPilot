@@ -18,57 +18,28 @@ LinkPilot balances independent connections; it does not split one TCP connection
 
 The primary desktop UI is **CPUI** (Rust shell `linkpilot-ui.exe` plus the Go headless backend `linkpilot-backend.exe`). The network data plane runs in the Go Core engine `linkpilot-engine.exe`, and after a normal installation the least-privilege `LinkPilotCore` Windows service holds the network-management privileges.
 
-Website and documentation: [https://linkpilot.com](https://linkpilot.com)
-
-## Relationship with HypoMux
-
-LinkPilot was formerly known as **[HypoMux](https://github.com/Hypostasis-Cat/HypoMux/tree/main)**. The legacy repository is at [https://github.com/Hypostasis-Cat/HypoMux/tree/main](https://github.com/Hypostasis-Cat/HypoMux/tree/main).
-
-LinkPilot and HypoMux are independent programs that can coexist or be uninstalled separately:
-
-- LinkPilot manages only its own files, registry entries, services, scheduled tasks, processes, and data. It does not read, migrate, or clean up any HypoMux state.
-- When switching from an old version, manually download and run a LinkPilot installer once; old clients do not receive updates from LinkPilot's new update channels.
-- See the [rename and compatibility guide](docs/rename-linkpilot.md) for the complete naming map, isolation boundaries, and upgrade notes.
+Website and documentation: [https://linkpilot.com](https://linkpilot.com) · GitHub repository: [LONGHEIHEI/LinkPilot](https://github.com/LONGHEIHEI/LinkPilot)
 
 ## Contents
 
-- [Relationship with HypoMux](#relationship-with-hypomux)
 - [Download](#download)
-- [UI preview](#ui-preview)
 - [Core features](#core-features)
-- [Choosing a mode](#choosing-a-mode)
+  - [Choosing a mode](#choosing-a-mode)
 - [Quick start](#quick-start)
 - [Using LinkPilot with Clash and other proxy clients](#using-linkpilot-with-clash-and-other-proxy-clients)
 - [Compatibility with third-party proxies and game accelerators](#compatibility-with-third-party-proxies-and-game-accelerators)
 - [How it works](#how-it-works)
 - [Usage notes](#usage-notes)
-- [Real-world results](#real-world-results)
 - [Development and building](#development-and-building)
-- [Acknowledgments](#acknowledgments)
-- [Sponsors](#sponsors)
-- [Support the project](#support-the-project)
-- [Star History](#star-history)
 - [License](#license)
 
 ## Download
 
 > **Windows installer:** [GitHub Releases](https://github.com/LONGHEIHEI/LinkPilot/releases/latest) · [Tencent CNB Release](https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/latest)
 >
-> Download the latest `LinkPilot-Setup-<version>.exe` and its matching `.sha256` checksum. The current CPUI primary UI is built and published by [`.github/workflows/cpui-release.yml`](.github/workflows/cpui-release.yml) (`Release LinkPilot Desktop`) on `v*` tags. The legacy Wails installer `LinkPilot_Setup_<version>.exe` is not the current CPUI primary UI.
+> The current version is **v0.1.7**. Download the latest `LinkPilot-Setup-<version>.exe` and its matching `.sha256` checksum file.
 >
-> See the [Code signing policy](#sponsors) for how releases are signed and published.
-
-## UI preview
-
-> These screenshots come from earlier builds and only illustrate typical multi-adapter scenarios. Version 0.1.7 uses the new CPUI shell and page layout.
-
-<p align="center">
-  <img src="assets/ui_idle_2.5.png" alt="LinkPilot earlier-version desktop interface" width="850" style="border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.15);">
-</p>
-
-<p align="center">
-  <img src="assets/paper_dark.png" alt="LinkPilot earlier-version custom dark theme" width="850" style="border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.15);">
-</p>
+> Official installers are built and published by this repository's GitHub Actions; see [release versioning](docs/RELEASE_VERSIONING.md) for the release process and update channels.
 
 ## Core features
 
@@ -100,7 +71,7 @@ LinkPilot and HypoMux are independent programs that can coexist or be uninstalle
 
 ## Using LinkPilot with Clash and other proxy clients
 
-The CPUI build does not include the legacy Wails chain-configuration dialog, nor does it automatically generate or write Clash/Mihomo configurations. You can manually route proxy-client node traffic through LinkPilot's per-connection adapter aggregation:
+CPUI does not automatically generate or write Clash/Mihomo configurations. You can manually route proxy-client node traffic through LinkPilot's per-connection adapter aggregation:
 
 **Option 1: System Proxy mode (recommended, with Clash/Mihomo keeping nodes and rules)**
 
@@ -112,8 +83,6 @@ The CPUI build does not include the legacy Wails chain-configuration dialog, nor
 **Option 2: LinkPilot TUN mode**
 
 Two TUN adapters cannot own the default route at the same time. Turn off the proxy client's TUN and keep only its system proxy, then manually add a process routing rule in LinkPilot's Routing page that sends the proxy-core process to aggregation (for example a running Mihomo, FlClash, Xray/V2Ray, Hiddify, or NekoBox core); if a process rule already points elsewhere, adjust it yourself to avoid conflicts. sing-box cores share their process name with LinkPilot's bundled core and cannot be distinguished that way, so use the upstream SOCKS5 / detour option above instead.
-
-> The legacy Wails frontend (`ProxyChainDialog` / `proxyChain.ts` under `desktop/frontend`) once provided a generated Clash chain script. That feature exists only in the legacy Wails frontend; CPUI has no matching IPC or UI.
 
 ## Compatibility with third-party proxies and game accelerators
 
@@ -156,18 +125,6 @@ Use LinkPilot only on devices and network connections you own or are authorized 
 - **Latency**: Aggregation targets throughput, not lower latency. Use direct rules or stop aggregation for competitive games, voice chat, and video meetings.
 - **Games and anti-cheat**: LinkPilot does not read game memory, inject DLLs, or modify private game-protocol packets. Platform and anti-cheat policies vary, so users must still follow the applicable terms of service.
 - **Data and privacy**: The default profile directory is `%USERPROFILE%\.linkpilot` (override with `LINKPILOT_DATA_DIR`). No telemetry is uploaded by default. The optional MCP server listens only on the loopback interface and uses a bearer token, read-only mode, and a write approval queue; write operations never execute automatically. Diagnostics are redacted by default, but application names, adapter identifiers, rule values, and manually entered text can still contain personal information. See the [MCP-only notes](docs/mcp-only.md).
-
-## Real-world results
-
-These images are real multi-adapter, multi-connection tests captured with earlier builds. Actual results depend on each link, the download source, concurrency, storage, and CPU, and are not a performance guarantee.
-
-| IDM multi-threaded download | Steam game update |
-| --- | --- |
-| <img src="assets/screenshot_2.0_idm.png" alt="IDM multi-adapter download" width="420"> | <img src="assets/screenshot_steam.png" alt="Steam multi-adapter update" width="420"> |
-
-| WeGame game download | Task Manager throughput |
-| --- | --- |
-| <img src="assets/screenshot_2.0_wegame.png" alt="WeGame multi-adapter download" width="420"> | <img src="assets/screenshot_taskmgr.png" alt="Multi-adapter throughput in Task Manager" width="300"> |
 
 ## Development and building
 
@@ -213,67 +170,6 @@ Notes:
 - The current release is triggered by [`.github/workflows/cpui-release.yml`](.github/workflows/cpui-release.yml) on `v*` tags (`Release LinkPilot Desktop`). It uses pinned NSIS 3.11 to build `LinkPilot-Setup-<version>.exe` and `.sha256` and publishes a GitHub Release; the CNB update channel is temporarily disabled by a kill switch, the GitHub update channel requires the manifest signing key, and restoring CNB requires re-enabling the switch and configuring the corresponding secrets.
 - The legacy Wails desktop (`desktop/main.go`, `desktop/frontend/`) remains in the repository but is not the current CPUI primary UI. Building it requires Node.js, pnpm, and Wails, and `go build ./...` at the `desktop` root currently fails on the existing `go:embed` unless `desktop/frontend/dist` has been built.
 - See [`ui/README.md`](ui/README.md) for full CPUI architecture, pages, IPC, and test details.
-
-## Acknowledgments
-
-LinkPilot is built on these excellent open-source projects:
-
-| Project | Role in LinkPilot |
-| --- | --- |
-| [sing-box](https://github.com/SagerNet/sing-box) | Proxy core for TUN mode |
-| [Wintun](https://www.wintun.net/) | Windows virtual adapter driver |
-| [gVisor](https://github.com/google/gvisor) | User-space network stack used by sing-box |
-| CPUI 0.4.0 (`cpui` / `cpui-desktop` / `cpui-icons`) | Native Rust desktop UI framework |
-| [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark) | GFM Markdown rendering for release notes |
-| [qrcode](https://github.com/kennytm/qrcode-rust) | QR code generation on the About page |
-| [go-winio](https://github.com/microsoft/go-winio) | Windows named-pipe communication |
-| [NSIS](https://nsis.sourceforge.io/) | Windows installer |
-
-Thanks to everyone who has contributed code to this project. Pull requests are welcome:
-
-<a href="https://github.com/LONGHEIHEI/LinkPilot/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=LONGHEIHEI/LinkPilot" alt="LinkPilot contributors" />
-</a>
-
-## Sponsors
-
-<p>
-  <a href="https://signpath.io/"><img src="support/SignPath/SignPath.png" alt="SignPath" height="38" /></a>
-</p>
-
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-
-**Code signing policy**
-
-- **Releases**: Official installers are built from this repository by GitHub Actions. GitHub Releases is the authoritative release page; Tencent CNB Release is the official mainland China mirror when `CNB_TOKEN` is configured, and both distribute the same installer (the CNB update channel is temporarily disabled; see [release versioning](docs/RELEASE_VERSIONING.md) for restoration). The current CPUI release workflow keeps optional `LINKPILOT_CPUI_SIGN_*` signing hooks: binaries and the installer are signed only when the corresponding hooks/secrets are configured and otherwise remain unsigned; with full signing configured the publisher should show as **SignPath Foundation**. Automatic updates use the dedicated `linkpilot-cpui-update-channel` / `linkpilot-cpui-update-channel-preview` channels. When the manifest-signing key is configured, the workflow publishes the GitHub `latest.json` / `latest.json.sig` channel; clients verify the Ed25519 manifest, installer size, SHA-256, and Authenticode signature.
-- **Committer and reviewer**: [Hypostasis-Cat](https://github.com/Hypostasis-Cat). Pull requests from non-committers must be reviewed by the maintainer before merging.
-- **Approver**: [Hypostasis-Cat](https://github.com/Hypostasis-Cat). Each production signing request is manually approved in SignPath.
-- **Privacy policy**: LinkPilot does not sell personal data or upload telemetry by default. It communicates with other networked systems only when the user or operator requests the relevant feature: forwarding selected traffic, checking for updates, downloading installers, and validating connectivity. CPUI does not include a built-in AI assistant, model providers, chat, or history; the optional MCP server listens only on the local loopback interface, exposes selected data to the connected MCP client only when enabled, and requires approvals through the write queue. Diagnostics are redacted by default, but application names, adapter identifiers, rule values, and manually entered text can still contain personal information. See the [CPUI MCP-only notes](docs/mcp-only.md).
-
-## Support the project
-
-LinkPilot is developed and maintained by a student in their spare time, and its core features remain free. If it has helped you, you can support it with a donation by scanning a code below. Thank you to everyone on the [Supporter Wall](https://linkpilot.com/en/sponsor/wall/). Donations are voluntary gifts: they are not commercial customization and do not influence the project's direction.
-
-<div align="center">
-  <table>
-    <tr>
-      <td align="center" width="320">
-        <img src="support/wei.png" alt="WeChat donation QR code" width="260" />
-        <br />
-        <sub>WeChat (leave a nickname; otherwise listed as anonymous)</sub>
-      </td>
-      <td align="center" width="320">
-        <img src="support/zhi.jpg" alt="Alipay donation QR code" width="260" />
-        <br />
-        <sub>Alipay (leave a nickname; otherwise listed as anonymous)</sub>
-      </td>
-    </tr>
-  </table>
-</div>
-
-## Star History
-
-[![Star History Chart](https://api.star-history.com/svg?repos=LONGHEIHEI/LinkPilot&type=Date)](https://star-history.com/#LONGHEIHEI/LinkPilot&Date)
 
 ## License
 
