@@ -65,6 +65,7 @@ const emptySettings: CompleteAppSettings = {
   dns_policy: "auto",
   dns_egress_mode: "auto",
   dns_adapter_id: "",
+  dns_rewrites: [],
   selected_adapter_ids: [],
   adapter_weights: {},
   routing_rules: [],

@@ -9,7 +9,23 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/releaseversion"
 )
+
+// newerReleaseVersion derives a newer stable version from CurrentVersion so
+// the "newer release available" fixture tracks release bumps automatically.
+func newerReleaseVersion(t *testing.T, current string) string {
+	t.Helper()
+	version, err := releaseversion.Parse(strings.TrimPrefix(normalizeTagName(current), "v"))
+	if err != nil {
+		t.Fatalf("parse CurrentVersion %q: %v", current, err)
+	}
+	version.Patch++
+	version.Stage = ""
+	version.Sequence = 0
+	return version.String()
+}
 
 func cpuiManifest(version string, payload []byte) updateManifest {
 	digest := sha256.Sum256(payload)
@@ -136,13 +152,14 @@ func TestCPUIUpdaterChecksOnlyCPUIChannelAndSelectsCPUIAsset(t *testing.T) {
 }
 
 func TestCPUIUpdaterDiscoversCurrentAndNewerGitHubReleases(t *testing.T) {
+	newerVersion := newerReleaseVersion(t, CurrentVersion)
 	for _, tc := range []struct {
 		name      string
 		version   string
 		available bool
 	}{
 		{name: "current release discovered from GitHub", version: CurrentVersion, available: false},
-		{name: "newer release available from GitHub", version: "0.1.5", available: true},
+		{name: "newer release available from GitHub", version: newerVersion, available: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			manifest, signature := signedManifestJSON(t, cpuiManifest(tc.version, []byte("payload-"+tc.version)))

@@ -424,7 +424,9 @@ func (s *Server) handleEngineTrafficStats(ctx context.Context, params json.RawMe
 		if ctx.Err() != nil {
 			return nil, contextRPCError(ctx), nil
 		}
-		return nil, s.serviceError(ctx, err, "engine"), nil
+		return nil, rpcError(CodeEngineUnavailable, "engine_unavailable", s.redactPaths(err.Error()), map[string]any{
+			"service": "engine",
+		}), nil
 	}
 	return snapshot, nil, nil
 }
