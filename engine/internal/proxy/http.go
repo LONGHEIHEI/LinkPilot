@@ -46,9 +46,11 @@ func (s *Server) handleHTTP(reader *bufio.Reader, client net.Conn, session *conn
 		}()
 		prepareHTTPForwardRequest(message)
 	}
-	upstream, adapter, err := s.connect(session, net.JoinHostPort(request.host, strconv.Itoa(request.port)))
+	target := net.JoinHostPort(request.host, strconv.Itoa(request.port))
+	upstream, adapter, err := s.connect(session, target)
 	if err != nil {
 		writeHTTPError(client, "502 Bad Gateway")
+		s.reportConnectFailure(session.channel, target, "http_status=502", err)
 		return nil
 	}
 	upstream = s.prepareSteamCDN(session, upstream, adapter, request.host, strconv.Itoa(request.port), steamChunkPath(request.forwardHeader))

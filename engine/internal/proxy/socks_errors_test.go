@@ -33,7 +33,7 @@ func TestConnectFailureLogKeepsCauseAndLimitsBursts(t *testing.T) {
 	var messages []string
 	s.SetConnectFailureHandler(func(message string) { messages = append(messages, message) })
 	for i := 0; i < 10; i++ {
-		s.reportConnectFailure("aggregation", "192.0.2.1:443", errors.New("Ethernet: i/o timeout"), 6)
+		s.reportConnectFailure("aggregation", "192.0.2.1:443", "socks_reply=6", errors.New("Ethernet: i/o timeout"))
 	}
 	if len(messages) != 1 || !strings.Contains(messages[0], "Ethernet: i/o timeout") || !strings.Contains(messages[0], "192.0.2.1:443") {
 		t.Fatalf("unexpected diagnostic output: %v", messages)

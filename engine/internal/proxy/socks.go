@@ -65,7 +65,7 @@ func (s *Server) handleSOCKS(reader *bufio.Reader, client net.Conn, session *con
 	if err != nil {
 		reply := socksConnectFailureReply(err)
 		writeSOCKSReply(client, reply)
-		s.reportConnectFailure(session.channel, target, err, reply)
+		s.reportConnectFailure(session.channel, target, "socks_reply="+strconv.Itoa(int(reply)), err)
 		return nil
 	}
 	if !writeSOCKSReply(client, 0) {

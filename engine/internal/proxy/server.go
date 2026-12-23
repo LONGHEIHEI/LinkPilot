@@ -57,8 +57,10 @@ func (s *Server) SetConnectFailureHandler(handler func(string)) {
 }
 
 // Keep raw adapter/dial errors available to support logs without flooding the
-// event transport when many applications retry together.
-func (s *Server) reportConnectFailure(channel, target string, err error, reply byte) {
+// event transport when many applications retry together. reply describes the
+// protocol-level failure returned to the client (for example socks_reply=5 or
+// http_status=502).
+func (s *Server) reportConnectFailure(channel, target, reply string, err error) {
 	s.mu.Lock()
 	handler := s.connectFailureHandler
 	if handler == nil {
@@ -74,7 +76,7 @@ func (s *Server) reportConnectFailure(channel, target string, err error, reply b
 	s.suppressedConnectFailures = 0
 	s.lastConnectFailureLog = time.Now()
 	s.mu.Unlock()
-	handler(fmt.Sprintf("connect_failed channel=%q target=%q socks_reply=%d suppressed=%d error=%v", channel, target, reply, suppressed, err))
+	handler(fmt.Sprintf("connect_failed channel=%q target=%q %s suppressed=%d error=%v", channel, target, reply, suppressed, err))
 }
 
 func New(config Config) (*Server, error) {
