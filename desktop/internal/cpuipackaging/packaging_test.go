@@ -482,6 +482,46 @@ func TestCPUIWorkflowStaticContract(t *testing.T) {
 	}
 }
 
+func TestCPUICITieringWorkflowStaticContract(t *testing.T) {
+	workflow := readRepoFile(t, ".github/workflows/cpui.yml")
+	requireContainsAll(t, "cpui.yml CI tiering", workflow,
+		"schedule:",
+		"workflow_dispatch:",
+		"types: [opened, synchronize, reopened, labeled]",
+		"classify-ci-changes.ps1",
+		"full-ci",
+		"needs.plan.outputs.tier == 'quick'",
+		"needs.plan.outputs.tier == 'full'",
+		"needs.plan.outputs.docs_only == 'true'",
+		"needs.plan.outputs.engine == 'true'",
+		"needs.plan.outputs.desktop == 'true'",
+		"needs.plan.outputs.ui == 'true'",
+		"needs.plan.outputs.frontend == 'true'",
+		"needs.plan.outputs.packaging == 'true'",
+		"go -C desktop run ./cmd/release-version -check",
+		"cargo clippy -p $crate --all-targets --locked -- -D warnings",
+		"cargo test -p $crate --locked",
+	)
+	script := readRepoFile(t, ".github/scripts/classify-ci-changes.ps1")
+	requireContainsAll(t, "classify-ci-changes.ps1", script,
+		"[string]$ChangedFilesFile",
+		"[string]$EventName",
+		"label-full-ci",
+		"release-sensitive",
+		"docs-only",
+		"diff-unavailable",
+	)
+	build := readRepoFile(t, ".github/workflows/build.yml")
+	requireContainsAll(t, "build.yml schedule", build,
+		"schedule:",
+		"cron: '30 3 * * 1'",
+	)
+	requireContainsNone(t, "build.yml push/PR triggers", build,
+		"on:\n  push:",
+		"  pull_request:",
+	)
+}
+
 func TestCPUIReleaseWorkflowStaticContract(t *testing.T) {
 	workflow := readRepoFile(t, ".github/workflows/cpui-release.yml")
 	packageScript := "desktop/build/cpui/" + "pack" + "age.ps1"

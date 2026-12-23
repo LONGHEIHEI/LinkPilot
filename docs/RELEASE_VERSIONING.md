@@ -36,10 +36,10 @@ Windows 数字版本和产品展示版本分别生成。例如：
 
 1. 准备 `.github/release-notes/<完整标签>.md`，例如 `v2.8.0-beta.1.md`，内容不能为空；把代码和说明合入 main。CPUI 标签发布不再强制要求该文件：缺失或为空时工作流会在 runner 临时目录生成回退说明。
 2. 在 main 上运行 **Create Release Tag**，填入完整标签。工作流先验证格式和发布说明，再同步 GitHub / CNB 标签；当前未配置 `CNB_TOKEN` 时只创建/校验 GitHub 标签并跳过 CNB。
-3. 运行 **Build Desktop**，选择该标签，`signing_mode` 选择 `publish`。标签版本会在构建、测试、签名前注入所有产品版本字段，避免安装包文件名与内部版本不一致。
+3. 运行 **Build Desktop**，选择该标签，`signing_mode` 选择 `publish`。该工作流仅手动或每周定时（`none` 校验模式）触发，不再随 push / PR 运行；标签版本会在构建、测试、签名前注入所有产品版本字段，避免安装包文件名与内部版本不一致。
 4. 可用 **Release Trust Smoke Test** 指定同一标签，只读核对对应更新渠道和签名。
 
-普通 main / PR 构建会校验 `VERSION` 和生成字段是否一致。发布 Beta / RC 仍使用正式代码签名；`test` signing mode 只是签名测试，不是预发布渠道。
+常规 CI 分层见 [CI 分层说明](CI_TIERING.md)：push / PR 默认只运行受影响路径的 quick 检查；完整 CI（每周定时、手动触发、`full-ci` 标签或版本/发布/共享配置改动）与发布构建会校验 `VERSION` 和生成字段是否一致，并运行完整引擎、桌面、Rust 工作区与打包验证。发布 Beta / RC 仍使用正式代码签名；`test` signing mode 只是签名测试，不是预发布渠道。
 
 ## CPUI 标签自动打包发布
 

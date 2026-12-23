@@ -168,6 +168,7 @@ $env:LINKPILOT_DATA_DIR = "C:\path\to\fixture-or-profile-dir"
 
 - 版本元数据以 `desktop/VERSION` 为唯一来源，使用 `go -C desktop run ./cmd/release-version -version X.Y.Z -write` 同步，并用 `go -C desktop run ./cmd/release-version -check` 校验；发布流程见 [发布版本说明](docs/RELEASE_VERSIONING.md)。
 - 当前发布由 [`.github/workflows/cpui-release.yml`](.github/workflows/cpui-release.yml) 在 `v*` 标签上触发（`Release LinkPilot Desktop`），使用固定版本 NSIS 3.11 构建 `LinkPilot-Setup-<version>.exe` 与 `.sha256`，并发布 GitHub Release；配置 `CNB_TOKEN` 时同步 CNB 标签、CNB Release 与 CNB 更新渠道，配置更新清单签名密钥后发布 GitHub 与 CNB 更新渠道。
+- 常规 CI 按改动分层（[CI 分层说明](docs/CI_TIERING.md)）：push / PR 默认只运行受影响路径的 quick 检查，文档改动仅做轻量校验；每周定时、手动触发、PR `full-ci` 标签及版本/发布/共享配置改动自动升级为 full 完整验证（完整 Go 引擎与桌面、Rust 工作区、打包）。`go-engine.yml` 保留手动完整引擎校验，`build.yml` 保留手动发布与每周遗留 Wails 校验。
 - 遗留 Wails 桌面已精简为最小 Go 壳与静态占位页面（`desktop/main.go`、`desktop/frontend/index.html` 及已跟踪的 `desktop/frontend/dist/index.html`），不再是当前 CPUI 主界面；旧 React/TypeScript/Vite 前端已移除，`desktop` 根目录可直接执行 `go build ./...` / `go test ./...`，完整 Wails 安装包构建仍需 Wails v3 与 NSIS。
 - 更完整的 CPUI 架构、页面、IPC 与测试说明见 [`ui/README.md`](ui/README.md)。
 

@@ -1,10 +1,11 @@
 name: Build Desktop
 
+# Weekly legacy Wails validation and manual release/publish entrypoint.
+# Push/PR validation runs in the tiered cpui.yml workflow instead of building
+# the full Wails installer on every change.
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  schedule:
+    - cron: '30 3 * * 1'
   workflow_dispatch:
     inputs:
       signing_mode:

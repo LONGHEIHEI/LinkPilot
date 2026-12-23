@@ -1,22 +1,16 @@
 name: Build LinkPilot Desktop
 
+# Unified CI for LinkPilot: push/PR runs only checks for affected paths (quick
+# tier); schedule, manual dispatch, the full-ci PR label, and release/version
+# sensitive changes run the complete validation (full tier).
 on:
   push:
     branches: [main]
-    paths:
-      - 'ui/**'
-      - 'desktop/**'
-      - 'engine/**'
-      - 'bin/**'
-      - '.github/workflows/cpui.yml'
   pull_request:
     branches: [main]
-    paths:
-      - 'ui/**'
-      - 'desktop/**'
-      - 'engine/**'
-      - 'bin/**'
-      - '.github/workflows/cpui.yml'
+    types: [opened, synchronize, reopened, labeled]
+  schedule:
+    - cron: '0 3 * * 1'
   workflow_dispatch:
 
 concurrency:
@@ -27,8 +21,191 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: Validate, build and stage LinkPilot desktop
+  plan:
+    name: Classify CI tier
+    runs-on: windows-2025
+    outputs:
+      tier: ${{ steps.classify.outputs.tier }}
+      reason: ${{ steps.classify.outputs.reason }}
+      changed_count: ${{ steps.classify.outputs.changed_count }}
+      docs_only: ${{ steps.classify.outputs.docs_only }}
+      engine: ${{ steps.classify.outputs.engine }}
+      desktop: ${{ steps.classify.outputs.desktop }}
+      ui: ${{ steps.classify.outputs.ui }}
+      frontend: ${{ steps.classify.outputs.frontend }}
+      packaging: ${{ steps.classify.outputs.packaging }}
+      version_metadata: ${{ steps.classify.outputs.version_metadata }}
+      release_sensitive: ${{ steps.classify.outputs.release_sensitive }}
+      engine_packages: ${{ steps.classify.outputs.engine_packages }}
+      desktop_packages: ${{ steps.classify.outputs.desktop_packages }}
+      ui_crates: ${{ steps.classify.outputs.ui_crates }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Classify changed paths
+        id: classify
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./.github/scripts/classify-ci-changes.ps1 -EventName $env:EVENT_NAME -Base $env:BASE_SHA -Head $env:HEAD_SHA -Labels $env:PR_LABELS
+
+  quick:
+    name: Quick checks for affected paths
+    needs: plan
+    if: needs.plan.outputs.tier == 'quick'
+    runs-on: windows-2025
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Validate documentation-only change
+        if: needs.plan.outputs.docs_only == 'true'
+        shell: pwsh
+        env:
+          DOCS_ONLY: ${{ needs.plan.outputs.docs_only }}
+          ENGINE: ${{ needs.plan.outputs.engine }}
+          DESKTOP: ${{ needs.plan.outputs.desktop }}
+          UI: ${{ needs.plan.outputs.ui }}
+          FRONTEND: ${{ needs.plan.outputs.frontend }}
+          PACKAGING: ${{ needs.plan.outputs.packaging }}
+          VERSION_METADATA: ${{ needs.plan.outputs.version_metadata }}
+        run: |
+          if ($env:DOCS_ONLY -ne 'true') { throw "docs-only step ran for a non-docs-only plan." }
+          foreach ($name in @('ENGINE', 'DESKTOP', 'UI', 'FRONTEND', 'PACKAGING', 'VERSION_METADATA')) {
+            if ((Get-Item -Path "Env:$name").Value -eq 'true') {
+              throw "Docs-only plan unexpectedly reported $name."
+            }
+          }
+          Write-Host "Documentation-only change: quick tier validated changed paths and skipped build/test steps."
+
+      - name: Set up Go
+        if: needs.plan.outputs.engine == 'true' || needs.plan.outputs.desktop == 'true' || needs.plan.outputs.packaging == 'true'
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: |
+            engine/go.sum
+            desktop/go.sum
+
+      - name: Verify and test affected Go engine packages
+        if: needs.plan.outputs.engine == 'true'
+        working-directory: engine
+        shell: pwsh
+        env:
+          ENGINE_PACKAGES: ${{ needs.plan.outputs.engine_packages }}
+        run: |
+          $unformatted = @(gofmt -l .)
+          if ($LASTEXITCODE -ne 0) { throw "gofmt failed with exit code $LASTEXITCODE." }
+          if ($unformatted.Count -gt 0) {
+            $unformatted | ForEach-Object { Write-Error "gofmt required: $_" }
+            exit 1
+          }
+          go mod verify
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $packages = @()
+          if ($env:ENGINE_PACKAGES -and $env:ENGINE_PACKAGES.Trim().Length -gt 0) {
+            $packages = @($env:ENGINE_PACKAGES.Trim() -split '\s+')
+          }
+          if ($packages.Count -eq 0) { $packages = @('./...') }
+          go test @packages -count=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go vet @packages
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go build ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Vet, test and compile affected Go desktop packages
+        if: needs.plan.outputs.desktop == 'true'
+        shell: pwsh
+        env:
+          DESKTOP_PACKAGES: ${{ needs.plan.outputs.desktop_packages }}
+        run: |
+          $packages = @()
+          if ($env:DESKTOP_PACKAGES -and $env:DESKTOP_PACKAGES.Trim().Length -gt 0) {
+            $packages = @($env:DESKTOP_PACKAGES.Trim() -split '\s+')
+          }
+          if ($packages.Count -gt 0) {
+            go -C desktop vet @packages
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            go -C desktop test @packages -count=1 -timeout 300s
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            go -C desktop vet ./internal/... ./cmd/...
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          go -C desktop build ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run packaging and workflow static contract tests
+        if: needs.plan.outputs.packaging == 'true'
+        shell: pwsh
+        run: |
+          go -C desktop test ./internal/cpuipackaging -run '^(TestCPUINSISInstallerSafetyAndLayout|TestCPUI[A-Za-z]+StaticContract|TestWailsWorkflowPreservedForCPUIRelease)$' -count=1 -timeout 300s
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Set up Rust
+        if: needs.plan.outputs.ui == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Restore Cargo cache
+        if: needs.plan.outputs.ui == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ui/target
+          key: cargo-cpui-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ui/Cargo.lock', 'ui/Cargo.toml') }}
+
+      - name: Format, lint and test affected Rust crates
+        if: needs.plan.outputs.ui == 'true'
+        working-directory: ui
+        shell: pwsh
+        env:
+          UI_CRATES: ${{ needs.plan.outputs.ui_crates }}
+        run: |
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $crates = @()
+          if ($env:UI_CRATES -and $env:UI_CRATES.Trim().Length -gt 0) {
+            $crates = @($env:UI_CRATES.Trim() -split '\s+')
+          }
+          foreach ($crate in $crates) {
+            cargo clippy -p $crate --all-targets --locked -- -D warnings
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cargo test -p $crate --locked
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Verify desktop frontend placeholder build
+        if: needs.plan.outputs.frontend == 'true'
+        shell: pwsh
+        run: |
+          node desktop/frontend/build.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $status = @(git status --porcelain -- desktop/frontend/dist/index.html)
+          if ($status.Count -gt 0) {
+            $status | ForEach-Object { Write-Error "desktop/frontend/dist is not synchronized with index.html: $_" }
+            exit 1
+          }
+
+  full:
+    name: Full validation, build and stage LinkPilot desktop
+    needs: plan
+    if: needs.plan.outputs.tier == 'full'
     runs-on: windows-2025
 
     steps:
@@ -57,16 +234,41 @@ jobs:
             ui/target
           key: cargo-cpui-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ui/Cargo.lock', 'ui/Cargo.toml') }}
 
-      - name: Verify Go modules and formatting
+      - name: Verify engine Go modules and formatting
+        working-directory: engine
         shell: pwsh
         run: |
-          go -C engine mod verify
+          $unformatted = @(gofmt -l .)
+          if ($LASTEXITCODE -ne 0) { throw "gofmt failed with exit code $LASTEXITCODE." }
+          if ($unformatted.Count -gt 0) {
+            $unformatted | ForEach-Object { Write-Error "gofmt required: $_" }
+            exit 1
+          }
+          go mod verify
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Test, vet and build Go engine
+        working-directory: engine
+        shell: pwsh
+        run: |
+          go test ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go vet ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go run golang.org/x/vuln/cmd/govulncheck@v1.6.0 ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go build -trimpath -o "$env:RUNNER_TEMP\linkpilot-engine.exe" .\cmd\linkpilot-engine
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify desktop Go modules and formatting
+        shell: pwsh
+        run: |
           go -C desktop mod verify
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $goFiles = @(
-            Get-ChildItem -Path desktop\internal\headless, desktop\internal\services, desktop\internal\setup, desktop\internal\cpuipackaging, desktop\cmd -Recurse -Filter *.go |
+            Get-ChildItem -Path desktop -Recurse -Filter *.go |
+              Where-Object { $_.FullName -notmatch '\\frontend\\' } |
               ForEach-Object { $_.FullName }
           )
           if ($goFiles.Count -eq 0) { throw "No Go sources found for LinkPilot." }
@@ -77,12 +279,20 @@ jobs:
             exit 1
           }
 
-      - name: Vet and test Go headless LinkPilot backend and packaging
+      - name: Verify LinkPilot version metadata
         shell: pwsh
         run: |
-          go -C desktop vet ./internal/... ./cmd/...
+          go -C desktop run ./cmd/release-version -check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go -C desktop test ./internal/headless ./internal/services/... ./internal/setup/... ./internal/cpuipackaging ./cmd/linkpilot-backend ./cmd/linkpilot-setup -count=1 -timeout 300s
+
+      - name: Vet, test and build Go headless LinkPilot backend and packaging
+        shell: pwsh
+        run: |
+          go -C desktop vet . ./internal/... ./cmd/... ./build/windows/syso
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go -C desktop test ./internal/headless ./internal/services/... ./internal/setup/... ./internal/cpuipackaging ./cmd/linkpilot-backend ./cmd/linkpilot-setup ./internal/engineclient ./internal/envcompat ./internal/platform/... ./internal/releaseversion ./internal/startup ./build/windows/syso ./cmd/release-version ./cmd/update-manifest-sign . -count=1 -timeout 300s
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go -C desktop build ./...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Format, lint, test and build Rust workspace
@@ -97,6 +307,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --workspace --release --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify desktop frontend placeholder build
+        shell: pwsh
+        run: |
+          node desktop/frontend/build.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $status = @(git status --porcelain -- desktop/frontend/dist/index.html)
+          if ($status.Count -gt 0) {
+            $status | ForEach-Object { Write-Error "desktop/frontend/dist is not synchronized with index.html: $_" }
+            exit 1
+          }
 
       - name: Validate LinkPilot packaging plan (WhatIf)
         shell: pwsh
