@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "version": "0.1.6",
+  "name": "LinkPilot 0.1.6",
+  "notes": "## LinkPilot 0.1.6\n\n本次更新修复了 GitHub 更新通道并轮换了更新清单签名密钥，客户端可以正常检查并安装后续更新。\n\n### 修复与改进\n\n- 修复 GitHub 更新通道：已发布带签名的更新清单与安装包镜像，仓库公开后客户端可正常检查更新\n- 轮换更新清单签名密钥，安装包与更新清单的签名校验保持严格一致\n- 重要提示：因更新签名密钥轮换，v0.1.5 及更早版本需要先手动下载并安装一次 v0.1.6，之后即可在应用内正常自动更新\n",
+  "installer": {
+    "name": "LinkPilot-Setup-0.1.6.exe",
+    "size": 42719093,
+    "sha256": "b4c8627933408c2917ccf39dec4a14e5d62cae75a4eda8fb422c9d1f374242bd",
+    "urls": [
+      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.6/LinkPilot-Setup-0.1.6.exe"
+    ]
+  }
+}
