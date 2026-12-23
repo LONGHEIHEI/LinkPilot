@@ -1728,3 +1728,29 @@ fn ui_throttle_defers_logs_and_forces_recovery_refresh() {
         "restored frames adopt current focus"
     );
 }
+
+#[test]
+fn activation_supersedes_pending_hide_to_tray() {
+    let mut app = UiApp::new(None, None);
+    app.hide_pending = true;
+    app.last_loaded_page = Some(Page::Overview);
+
+    assert!(
+        !app.apply_activation(false),
+        "no activation keeps a pending hide-to-tray"
+    );
+    assert!(app.hide_pending);
+    assert_eq!(app.last_loaded_page, Some(Page::Overview));
+
+    assert!(app.apply_activation(true));
+    assert!(!app.hide_pending, "a new launch cancels the pending hide");
+    assert!(app.last_loaded_page.is_none());
+}
+
+#[test]
+fn close_hides_to_tray_only_when_enabled_and_tray_available() {
+    assert!(super::controls::hides_to_tray_on_close(true, true));
+    assert!(!super::controls::hides_to_tray_on_close(true, false));
+    assert!(!super::controls::hides_to_tray_on_close(false, true));
+    assert!(!super::controls::hides_to_tray_on_close(false, false));
+}

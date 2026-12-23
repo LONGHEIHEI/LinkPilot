@@ -2,6 +2,25 @@
 
 use super::*;
 
+impl UiApp {
+    /// Applies a pending single-instance activation. Returns whether the main
+    /// window should be shown and focused; an activation supersedes a pending
+    /// hide-to-tray.
+    pub(crate) fn apply_activation(&mut self, pending: bool) -> bool {
+        if !pending {
+            return false;
+        }
+        self.last_loaded_page = None;
+        self.hide_pending = false;
+        true
+    }
+}
+
+/// Whether closing the main window hides it to the tray instead of exiting.
+pub(crate) fn hides_to_tray_on_close(close_to_tray: bool, tray_available: bool) -> bool {
+    close_to_tray && tray_available
+}
+
 impl App for UiApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.poll_messages();
@@ -157,20 +176,20 @@ impl App for UiApp {
         );
         if !self.started {
             self.started = true;
-            self.waker = Some(app.waker());
             let waker = app.waker();
+            self.waker = Some(waker.clone());
+            if let Some(instance) = &self.instance {
+                instance.wake_with(waker.clone());
+            }
             self.spawn_backend(waker);
         }
-        if let Some(instance) = &self.instance {
-            let pending = instance.activations().count();
-            if pending > 0 {
-                self.last_loaded_page = None;
-            }
-            if (pending > 0 || self.hide_pending) && app.windows().contains(&Window::MAIN) {
-                self.hide_pending = false;
-                app.show_window(Window::MAIN);
-                app.focus_window(Window::MAIN);
-            }
+        let pending = self
+            .instance
+            .as_ref()
+            .is_some_and(|instance| instance.activations().count() > 0);
+        if self.apply_activation(pending) && app.windows().contains(&Window::MAIN) {
+            app.show_window(Window::MAIN);
+            app.focus_window(Window::MAIN);
         }
         if !self.tray_tried {
             self.tray_tried = true;
@@ -208,11 +227,13 @@ impl App for UiApp {
         for event in events {
             match event {
                 TrayEvent::Clicked => {
+                    self.hide_pending = false;
                     app.show_window(Window::MAIN);
                     app.focus_window(Window::MAIN);
                 }
                 TrayEvent::Menu(id) => match id.as_str() {
                     "show" => {
+                        self.hide_pending = false;
                         app.show_window(Window::MAIN);
                         app.focus_window(Window::MAIN);
                     }
@@ -258,8 +279,14 @@ impl App for UiApp {
             .as_ref()
             .map(|snapshot| snapshot.settings.close_to_tray)
             .unwrap_or(false);
-        if close_to_tray && self.tray.is_some() {
+        if hides_to_tray_on_close(close_to_tray, self.tray.is_some()) {
             self.hide_pending = true;
+            // `close_requested` runs from a frame/close event; wake `update` so
+            // the hide is carried out on this turn instead of waiting for the
+            // next backend/tray message.
+            if let Some(waker) = &self.waker {
+                waker.wake();
+            }
             return false;
         }
         true
