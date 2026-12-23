@@ -481,20 +481,23 @@ pub(crate) fn notice(ui: &mut Ui<'_>, tone: Tone, title: Option<&str>, message: 
 }
 
 /// Flat notice row with a short summary and a Details popover holding the full
-/// long text, keeping raw errors/logs off the page surface.
-pub(crate) fn notice_with_detail(
+/// long text, keeping raw errors/logs off the page surface. An optional
+/// trailing text action reuses the same row for recoverable failures.
+fn notice_with_detail_action(
     ui: &mut Ui<'_>,
     lang: Lang,
     tone: Tone,
     title: Option<&str>,
     summary: &str,
     detail: &str,
-) {
+    action: Option<(&str, bool)>,
+) -> bool {
     let t = ui.theme();
     let color = tone_color(&t, tone);
     let tint = color.alpha(if t.is_dark() { 0.12 } else { 0.075 });
     let details_label = tr(lang, "详情", "Details");
     let details_tip = tr(lang, "查看完整详情", "View full details");
+    let mut action_clicked = false;
     ui.row()
         .w_fill()
         .items_start()
@@ -532,7 +535,29 @@ pub(crate) fn notice_with_detail(
                 ui.text(details_tip).text_sm().font_semibold().selectable();
                 ui.text(detail.to_string()).text_sm().selectable();
             });
+            if let Some((label, busy)) = action {
+                action_clicked = ui
+                    .button(label)
+                    .ghost()
+                    .tooltip(label)
+                    .aria_label(label)
+                    .loading(busy)
+                    .disabled(busy)
+                    .clicked();
+            }
         });
+    action_clicked
+}
+
+pub(crate) fn notice_with_detail(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    tone: Tone,
+    title: Option<&str>,
+    summary: &str,
+    detail: &str,
+) {
+    let _ = notice_with_detail_action(ui, lang, tone, title, summary, detail, None);
 }
 
 /// Uses a plain flat notice for short text and adds a Details popover only when
@@ -552,6 +577,19 @@ pub(crate) fn notice_auto(
     }
 }
 
+fn alert_error_inner(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    title_zh: &'static str,
+    title_en: &'static str,
+    error: &str,
+    action: Option<(&str, bool)>,
+) -> bool {
+    let title = tr(lang, title_zh, title_en);
+    let summary = tr(lang, "展开详情查看原因。", "Open Details for the cause.");
+    notice_with_detail_action(ui, lang, Tone::Danger, Some(title), summary, error, action)
+}
+
 pub(crate) fn alert_error(
     ui: &mut Ui<'_>,
     lang: Lang,
@@ -559,9 +597,28 @@ pub(crate) fn alert_error(
     title_en: &'static str,
     error: &str,
 ) {
-    let title = tr(lang, title_zh, title_en);
-    let summary = tr(lang, "展开详情查看原因。", "Open Details for the cause.");
-    notice_with_detail(ui, lang, Tone::Danger, Some(title), summary, error);
+    let _ = alert_error_inner(ui, lang, title_zh, title_en, error, None);
+}
+
+/// Danger alert with a trailing text action (for example Retry); returns
+/// whether that action was clicked. The button is disabled while `action_busy`.
+pub(crate) fn alert_error_action(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    title_zh: &'static str,
+    title_en: &'static str,
+    error: &str,
+    action_label: &str,
+    action_busy: bool,
+) -> bool {
+    alert_error_inner(
+        ui,
+        lang,
+        title_zh,
+        title_en,
+        error,
+        Some((action_label, action_busy)),
+    )
 }
 
 pub(crate) fn loading_spinner(ui: &mut Ui<'_>, animate: bool) {

@@ -349,21 +349,31 @@ fn dns_observability_phase_notice(
     ))
 }
 
+/// Text shown for one protocol stat column: `None` means no resolver snapshot
+/// is available (stopped/loading) so the column renders one muted dash instead
+/// of two unlabeled success/failure dashes. Also returns the tooltip detail.
+pub(super) fn dns_protocol_stat_text(
+    lang: Lang,
+    protocol: &str,
+    stats: Option<(u64, u64)>,
+) -> (Option<(String, String)>, String) {
+    match stats {
+        Some((successes, failures)) => {
+            let success = format!("{} {}", tr(lang, "成功", "Success"), successes);
+            let failure = format!("{} {}", tr(lang, "失败", "Failed"), failures);
+            let detail = format!("{protocol} · {success} · {failure}");
+            (Some((success, failure)), detail)
+        }
+        None => (None, format!("{protocol} · —")),
+    }
+}
+
 fn dns_protocol_stat(ui: &mut Ui<'_>, lang: Lang, protocol: &str, stats: Option<(u64, u64)>) {
     let t = ui.theme();
-    let (successes, failures) = match stats {
-        Some((successes, failures)) => (Some(successes), Some(failures)),
-        None => (None, None),
-    };
-    let success_text = successes
-        .map(|value| format!("{} {}", tr(lang, "成功", "OK"), value))
-        .unwrap_or_else(|| "—".to_string());
-    let failure_text = failures
-        .map(|value| format!("{} {}", tr(lang, "失败", "Failed"), value))
-        .unwrap_or_else(|| "—".to_string());
-    let failure_tone = match (successes, failures) {
-        (_, Some(failures)) if failures > 0 => {
-            if successes.unwrap_or(0) > 0 {
+    let (texts, detail) = dns_protocol_stat_text(lang, protocol, stats);
+    let failure_tone = match stats {
+        Some((successes, failures)) if failures > 0 => {
+            if successes > 0 {
                 Tone::Warning
             } else {
                 Tone::Danger
@@ -376,7 +386,6 @@ fn dns_protocol_stat(ui: &mut Ui<'_>, lang: Lang, protocol: &str, stats: Option<
     } else {
         tone_color(&t, failure_tone)
     };
-    let detail = format!("{protocol} · {success_text} · {failure_text}");
     ui.column()
         .w_fill()
         .items_start()
@@ -393,22 +402,32 @@ fn dns_protocol_stat(ui: &mut Ui<'_>, lang: Lang, protocol: &str, stats: Option<
                 .tooltip(detail.clone())
                 .selectable();
             ui.row().w_fill().items_baseline().gap(8).children(|ui| {
-                ui.text(success_text)
-                    .text_sm()
-                    .font_semibold()
-                    .tabular_nums(true)
-                    .text_color(t.foreground)
-                    .truncate()
-                    .tooltip(detail.clone())
-                    .selectable();
-                ui.text(failure_text)
-                    .text_sm()
-                    .font_semibold()
-                    .tabular_nums(true)
-                    .text_color(failure_color)
-                    .truncate()
-                    .tooltip(detail.clone())
-                    .selectable();
+                if let Some((success_text, failure_text)) = texts {
+                    ui.text(success_text)
+                        .text_sm()
+                        .font_semibold()
+                        .tabular_nums(true)
+                        .text_color(t.foreground)
+                        .truncate()
+                        .tooltip(detail.clone())
+                        .selectable();
+                    ui.text(failure_text)
+                        .text_sm()
+                        .font_semibold()
+                        .tabular_nums(true)
+                        .text_color(failure_color)
+                        .truncate()
+                        .tooltip(detail)
+                        .selectable();
+                } else {
+                    ui.text("—")
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(t.muted_foreground)
+                        .truncate()
+                        .tooltip(detail)
+                        .selectable();
+                }
             });
         });
 }
@@ -1616,6 +1635,8 @@ impl UiApp {
                         has_error,
                         phase,
                     );
+                    let refresh_label = tr(lang, "刷新", "Refresh");
+                    let refresh_busy = status_ui.loading || status_ui.refreshing;
                     ui.row()
                         .w_fill()
                         .items_center()
@@ -1635,8 +1656,6 @@ impl UiApp {
                                 .selectable();
                             }
                             ui.spacer();
-                            let refresh_label = tr(lang, "刷新", "Refresh");
-                            let refresh_busy = status_ui.loading || status_ui.refreshing;
                             let refresh_clicked = ui
                                 .button(refresh_label)
                                 .ghost()
@@ -1652,13 +1671,18 @@ impl UiApp {
                             }
                         });
                     if has_error {
-                        alert_error(
+                        let retry_label = tr(lang, "重试", "Retry");
+                        if alert_error_action(
                             ui,
                             lang,
                             "DNS 观测读取失败",
                             "DNS observability failed to load",
                             &status_ui.error,
-                        );
+                            retry_label,
+                            refresh_busy,
+                        ) {
+                            actions.push(DnsAction::RefreshObservability);
+                        }
                     }
                     if !status_connected && !has_snapshot {
                         notice(

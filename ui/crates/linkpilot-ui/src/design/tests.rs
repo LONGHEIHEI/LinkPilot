@@ -600,6 +600,8 @@ fn compact_action_tokens_and_detail_helpers() {
         concat!("fn ", "action_row_end"),
         concat!("fn ", "info_tip"),
         concat!("fn ", "notice_with_detail"),
+        concat!("fn ", "notice_with_detail_action"),
+        concat!("fn ", "alert_error_action"),
         concat!("fn ", "notice_auto"),
     ] {
         assert!(src.contains(helper), "design.rs is missing {helper}");

@@ -2281,6 +2281,29 @@ fn dns_observability_helpers_format_counts_rates_and_states() {
         super::dns::dns_observability_state_label(Lang::En, true, false, false, "draining"),
         ("Transitioning · draining".to_string(), Tone::Warning)
     );
+
+    assert_eq!(
+        super::dns::dns_protocol_stat_text(Lang::Zh, "DoH", Some((2, 1))),
+        (
+            Some(("成功 2".to_string(), "失败 1".to_string())),
+            "DoH · 成功 2 · 失败 1".to_string()
+        )
+    );
+    assert_eq!(
+        super::dns::dns_protocol_stat_text(Lang::En, "DoT", Some((1, 0))),
+        (
+            Some(("Success 1".to_string(), "Failed 0".to_string())),
+            "DoT · Success 1 · Failed 0".to_string()
+        )
+    );
+    assert_eq!(
+        super::dns::dns_protocol_stat_text(Lang::Zh, "DoH", None),
+        (None, "DoH · —".to_string())
+    );
+    assert_eq!(
+        super::dns::dns_protocol_stat_text(Lang::En, "Legacy (UDP/TCP)", None),
+        (None, "Legacy (UDP/TCP) · —".to_string())
+    );
 }
 
 #[test]
@@ -2314,7 +2337,8 @@ fn dns_observability_section_uses_shared_surface_actions_and_states() {
         "dns_observability_phase_notice(",
         "loading_row(ui, lang, status_animations)",
         "empty_state(",
-        "alert_error(",
+        "let retry_label = tr(lang, \"重试\", \"Retry\");",
+        "if alert_error_action(",
         ".icon(IconName::Refresh)",
         ".icon_only()",
         ".tooltip(refresh_label)",
@@ -2325,6 +2349,28 @@ fn dns_observability_section_uses_shared_surface_actions_and_states() {
             "DNS observability block missing {marker}"
         );
     }
+    let helper_start = src
+        .find("fn dns_protocol_stat_text(")
+        .expect("dns_protocol_stat_text helper");
+    let helper_end = src[helper_start..]
+        .find("fn dns_protocol_stat(")
+        .map(|offset| helper_start + offset)
+        .expect("dns_protocol_stat boundary");
+    let helper_fn = &src[helper_start..helper_end];
+    for marker in [
+        "tr(lang, \"成功\", \"Success\")",
+        "tr(lang, \"失败\", \"Failed\")",
+        "\"{protocol} · —\"",
+    ] {
+        assert!(
+            helper_fn.contains(marker),
+            "DNS protocol stat text helper missing {marker}"
+        );
+    }
+    assert!(
+        !helper_fn.contains("\"OK\""),
+        "English protocol success label should match History's Success term"
+    );
     let protocol_start = src
         .find("fn dns_protocol_stat(")
         .expect("dns_protocol_stat helper");
@@ -2334,11 +2380,13 @@ fn dns_observability_section_uses_shared_surface_actions_and_states() {
         .expect("dns_test_result_view boundary");
     let protocol_fn = &src[protocol_start..protocol_end];
     for marker in [
-        "let failure_tone = match (successes, failures)",
-        "if successes.unwrap_or(0) > 0 {",
+        "let (texts, detail) = dns_protocol_stat_text(lang, protocol, stats);",
+        "let failure_tone = match stats {",
+        "Some((successes, failures)) if failures > 0 => {",
         "Tone::Warning",
         "Tone::Danger",
         "tone_color(&t, failure_tone)",
+        "ui.text(\"—\")",
     ] {
         assert!(
             protocol_fn.contains(marker),
