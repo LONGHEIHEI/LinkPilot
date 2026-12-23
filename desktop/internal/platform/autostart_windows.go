@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -16,7 +17,24 @@ const (
 	autostartRegistryKey       = `Software\Microsoft\Windows\CurrentVersion\Run`
 	startupApprovedRegistryKey = `Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`
 	autostartValueName         = "LinkPilot"
+	autostartBackendName       = "linkpilot-backend.exe"
+	autostartUIName            = "linkpilot-ui.exe"
 )
+
+// autostartExecutable resolves the executable Windows should launch at logon.
+// In the CPUI layout the backend is spawned by linkpilot-ui.exe from the same
+// directory; registering the backend itself would start a headless JSONL
+// process that exits on logon instead of showing the UI.
+func autostartExecutable(executable string) string {
+	if !strings.EqualFold(filepath.Base(executable), autostartBackendName) {
+		return executable
+	}
+	ui := filepath.Join(filepath.Dir(executable), autostartUIName)
+	if info, err := os.Stat(ui); err == nil && !info.IsDir() {
+		return ui
+	}
+	return executable
+}
 
 // autostartValueNames contains only the canonical LinkPilot value.
 var autostartValueNames = []string{autostartValueName}
@@ -51,6 +69,7 @@ func SetAutostart(enabled bool) error {
 	if err != nil {
 		return fmt.Errorf("无法定位 LinkPilot 程序：%w", err)
 	}
+	executable = autostartExecutable(executable)
 	// Re-enabling in LinkPilot is an explicit user action. Remove a stale Task
 	// Manager approval record first; otherwise a previously disabled entry can
 	// exist in Run while Windows silently refuses to launch it.
@@ -109,6 +128,7 @@ func AutostartEnabled() (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("无法定位 LinkPilot 程序：%w", err)
 	}
+	executable = autostartExecutable(executable)
 	if !autostartCommandMatches(value, executable) {
 		return false, nil
 	}

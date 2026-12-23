@@ -2,7 +2,33 @@
 
 package platform
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestAutostartExecutableResolvesCPUIUI(t *testing.T) {
+	dir := t.TempDir()
+	backend := filepath.Join(dir, "linkpilot-backend.exe")
+	ui := filepath.Join(dir, "linkpilot-ui.exe")
+	if err := os.WriteFile(backend, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := autostartExecutable(backend); got != backend {
+		t.Fatalf("missing UI fallback = %q, want %q", got, backend)
+	}
+	if err := os.WriteFile(ui, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := autostartExecutable(backend); got != ui {
+		t.Fatalf("backend autostart target = %q, want %q", got, ui)
+	}
+	legacy := filepath.Join(dir, "linkpilot.exe")
+	if got := autostartExecutable(legacy); got != legacy {
+		t.Fatalf("non-CPUI executable changed: got %q, want %q", got, legacy)
+	}
+}
 
 func TestAutostartCommandQuotesCustomInstallPath(t *testing.T) {
 	executable := `D:\My Apps\LinkPilot 测试\linkpilot.exe`
