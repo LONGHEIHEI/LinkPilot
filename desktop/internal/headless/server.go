@@ -126,6 +126,11 @@ type Server struct {
 
 	pollMu sync.Mutex
 	poll   eventPollState
+
+	now func() time.Time
+
+	logRateMu   sync.Mutex
+	logRateSeen map[string]time.Time
 }
 
 // NewServer creates a server around the given service graph.
@@ -140,6 +145,7 @@ func NewServer(services *Services, logf func(format string, args ...any)) *Serve
 		cancels:    map[string]context.CancelFunc{},
 		shutdownCh: make(chan struct{}),
 		lastKeys:   map[string]string{},
+		now:        time.Now,
 	}
 }
 
@@ -251,6 +257,7 @@ func (s *Server) SupportedEvents() []string {
 		"diagnostics.result",
 		"engine.status",
 		"logs.changed",
+		"logs.entry",
 		"routing.changed",
 		"ruleSets.changed",
 		"settings.changed",
@@ -293,6 +300,7 @@ func (s *Server) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 	pumpCtx, stopPump := context.WithCancel(ctx)
 	defer stopPump()
 	s.startEventPump(pumpCtx)
+	s.startLogEventForwarder(pumpCtx)
 
 	lines := make(chan lineResult)
 	go func() {

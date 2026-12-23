@@ -59,6 +59,18 @@ pub struct EventNotification {
     pub emitted_at: String,
 }
 
+/// Payload of a `logs.entry` event: one readable support log entry.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct LogEntryEvent {
+    pub time: String,
+    pub level: String,
+    pub source: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub event: String,
+    pub message: String,
+}
+
 /// Messages produced by the reader thread.
 #[derive(Debug, Clone)]
 pub enum BackendEvent {
@@ -940,6 +952,7 @@ pub const EVENT_TOPICS: &[&str] = &[
     "engine.status",
     "blockedDomains.changed",
     "logs.changed",
+    "logs.entry",
     "ruleSets.changed",
     "diagnostics.progress",
     "diagnostics.result",

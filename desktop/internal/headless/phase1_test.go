@@ -156,7 +156,7 @@ func TestPhase1HandshakeSettingsAppearanceAndHost(t *testing.T) {
 		}
 	}
 	for _, topic := range []string{
-		"engine.status", "blockedDomains.changed", "logs.changed", "diagnostics.progress",
+		"engine.status", "blockedDomains.changed", "logs.changed", "logs.entry", "diagnostics.progress",
 		"diagnostics.result", "updater.progress", "settings.changed", "appearance.changed",
 		"routing.changed", "ruleSets.changed",
 	} {

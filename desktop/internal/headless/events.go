@@ -16,6 +16,15 @@ import (
 const (
 	eventPollInterval  = time.Second
 	enginePollInterval = 2 * time.Second
+
+	// logs.changed is an internal refresh signal; coalesce rapid app.log writes
+	// so it cannot flood the JSONL stream while logs.entry carries the readable
+	// structured records instead.
+	logsChangedMinInterval = 3 * time.Second
+
+	logEntryDedupeWindow = 10 * time.Second
+	logEntryRateCapacity = 128
+	logEntryQueueSize    = 64
 )
 
 func hashJSON(value any) string {
@@ -116,6 +125,9 @@ type eventPollState struct {
 	enginePhase         string
 	engineMode          string
 	engineSeeded        bool
+	logsLastKey         string
+	logsPending         bool
+	logsEmittedAt       time.Time
 }
 
 // seedEventBaselines records the current state of every tracked topic without
@@ -154,7 +166,9 @@ func (s *Server) seedEventBaselines() {
 		latest := svc.Diagnostics.Latest()
 		add("diagnostics.progress", diagnosticProgressKey(latest))
 		add("diagnostics.result", diagnosticResultKey(latest))
-		add("logs.changed", statLogFile(svc.Diagnostics.LogDirectory()).key)
+		logKey := statLogFile(svc.Diagnostics.LogDirectory()).key
+		add("logs.changed", logKey)
+		poll.logsLastKey = logKey
 	}
 	if svc.Updater != nil {
 		progress := svc.Updater.Progress()
@@ -286,6 +300,134 @@ func (s *Server) consumeEngineStatus(phase, mode string) bool {
 	return true
 }
 
+func (s *Server) nowTime() time.Time {
+	if s != nil && s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+// consumeLogsChanged reports whether a stat change should emit logs.changed
+// now. The first change is immediate; rapid follow-up writes coalesce until
+// logsChangedMinInterval elapses, then one event carries the latest file state.
+func (s *Server) consumeLogsChanged(key string) bool {
+	s.pollMu.Lock()
+	defer s.pollMu.Unlock()
+	if s.poll.logsLastKey != key {
+		s.poll.logsLastKey = key
+		s.poll.logsPending = true
+	}
+	if !s.poll.logsPending {
+		return false
+	}
+	now := s.nowTime()
+	if !s.poll.logsEmittedAt.IsZero() && now.Sub(s.poll.logsEmittedAt) < logsChangedMinInterval {
+		return false
+	}
+	s.poll.logsPending = false
+	s.poll.logsEmittedAt = now
+	return true
+}
+
+// startLogEventForwarder subscribes to the support log store and forwards
+// structured entries as logs.entry events. The observer only enqueues into a
+// bounded channel so slow clients can never block log writers; the worker and
+// subscription share the Serve context lifetime.
+func (s *Server) startLogEventForwarder(ctx context.Context) {
+	if s == nil || s.services == nil || s.services.SupportLogs == nil {
+		return
+	}
+	entries := make(chan services.SupportLogRecord, logEntryQueueSize)
+	unsubscribe := s.services.SupportLogs.Subscribe(func(record services.SupportLogRecord) {
+		if !s.handshaked.Load() || !s.acceptLogEntry(record) {
+			return
+		}
+		select {
+		case entries <- record:
+		default:
+			// Bounded queue: drop under pressure instead of blocking callers.
+		}
+	})
+	go func() {
+		defer unsubscribe()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case record := <-entries:
+				s.emitLogEntry(record)
+			}
+		}
+	}()
+}
+
+// acceptLogEntry drops high-frequency telemetry samples and deduplicates
+// identical entries within a short window, keeping the rate map bounded.
+func (s *Server) acceptLogEntry(record services.SupportLogRecord) bool {
+	if dropNoisySupportLog(record) {
+		return false
+	}
+	key := record.Source + "|" + record.Event + "|" + record.Level
+	if record.Event == "" {
+		key += "|" + record.Message
+	}
+	now := s.nowTime()
+	s.logRateMu.Lock()
+	defer s.logRateMu.Unlock()
+	if s.logRateSeen == nil {
+		s.logRateSeen = map[string]time.Time{}
+	}
+	for entryKey, seen := range s.logRateSeen {
+		if now.Sub(seen) >= logEntryDedupeWindow {
+			delete(s.logRateSeen, entryKey)
+		}
+	}
+	if seen, exists := s.logRateSeen[key]; exists && now.Sub(seen) < logEntryDedupeWindow {
+		return false
+	}
+	if len(s.logRateSeen) >= logEntryRateCapacity {
+		var oldestKey string
+		var oldest time.Time
+		for entryKey, seen := range s.logRateSeen {
+			if oldestKey == "" || seen.Before(oldest) {
+				oldestKey, oldest = entryKey, seen
+			}
+		}
+		delete(s.logRateSeen, oldestKey)
+	}
+	s.logRateSeen[key] = now
+	return true
+}
+
+func dropNoisySupportLog(record services.SupportLogRecord) bool {
+	switch record.Source {
+	case "performance":
+		return record.Event == "throughput_sample"
+	case "steam_cdn":
+		return record.Event == "runtime"
+	case "tun_connectivity":
+		return record.Event == "watchdog_check" && record.Level == "info"
+	default:
+		return false
+	}
+}
+
+func (s *Server) emitLogEntry(record services.SupportLogRecord) {
+	if !s.handshaked.Load() {
+		return
+	}
+	data := map[string]any{
+		"time":    record.Time.UTC().Format(time.RFC3339Nano),
+		"level":   record.Level,
+		"source":  record.Source,
+		"message": record.Message,
+	}
+	if record.Event != "" {
+		data["event"] = record.Event
+	}
+	s.Emit("logs.entry", data)
+}
+
 func (s *Server) pollEventState() {
 	if !s.handshaked.Load() {
 		return
@@ -347,7 +489,9 @@ func (s *Server) pollEventState() {
 			}
 		}
 		logState := statLogFile(svc.Diagnostics.LogDirectory())
-		s.trackEvent("logs.changed", logState.key, func() any { return logState.payload() })
+		if s.consumeLogsChanged(logState.key) {
+			s.trackEvent("logs.changed", logState.key, func() any { return logState.payload() })
+		}
 	}
 
 	if svc.Updater != nil {

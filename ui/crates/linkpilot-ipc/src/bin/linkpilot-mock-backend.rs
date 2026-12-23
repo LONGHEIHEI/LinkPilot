@@ -956,7 +956,7 @@ fn handle(
                         "mcp.status", "mcp.enable", "mcp.disable", "mcp.pending", "mcp.decide"
                     ],
                     "events": [
-                        "engine.status", "blockedDomains.changed", "logs.changed", "ruleSets.changed",
+                        "engine.status", "blockedDomains.changed", "logs.changed", "logs.entry", "ruleSets.changed",
                         "diagnostics.progress", "diagnostics.result", "updater.progress",
                         "settings.changed", "appearance.changed", "routing.changed",
                         "test.event"

@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -43,19 +45,35 @@ type rateLimitState struct {
 	Label      string
 }
 
+// SupportLogRecord is one structured, user-visible entry derived from a
+// support log write. Observers receive only sanitized summaries, never raw
+// fields or secrets, and only after the line has been persisted.
+type SupportLogRecord struct {
+	Time    time.Time
+	Level   string
+	Source  string
+	Event   string
+	Message string
+}
+
+type SupportLogObserver func(SupportLogRecord)
+
 type SupportLogStore struct {
-	mu     sync.Mutex
-	path   string
-	active bool
-	rates  map[string]rateLimitState
-	now    func() time.Time
+	mu             sync.Mutex
+	path           string
+	active         bool
+	rates          map[string]rateLimitState
+	now            func() time.Time
+	observers      map[uint64]SupportLogObserver
+	nextObserverID uint64
 }
 
 func NewSupportLogStore() *SupportLogStore {
 	store := &SupportLogStore{
-		path:  filepath.Join(settingsDirectory(), "logs", "app.log"),
-		rates: map[string]rateLimitState{},
-		now:   time.Now,
+		path:      filepath.Join(settingsDirectory(), "logs", "app.log"),
+		rates:     map[string]rateLimitState{},
+		now:       time.Now,
+		observers: map[uint64]SupportLogObserver{},
 	}
 	time.AfterFunc(2*time.Second, func() {
 		store.mu.Lock()
@@ -70,7 +88,12 @@ func NewSupportLogStore() *SupportLogStore {
 }
 
 func newSupportLogStore(path string) *SupportLogStore {
-	store := &SupportLogStore{path: path, rates: map[string]rateLimitState{}, now: time.Now}
+	store := &SupportLogStore{
+		path:      path,
+		rates:     map[string]rateLimitState{},
+		now:       time.Now,
+		observers: map[uint64]SupportLogObserver{},
+	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	store.removeLegacyRotationsLocked()
@@ -114,6 +137,43 @@ func (s *SupportLogStore) Start(mode string, adapters []string, context map[stri
 	return true
 }
 
+// Subscribe registers an observer for structured support log records. The
+// observer is called synchronously after the store's lock is released; callers
+// must not block inside it. The returned function unregisters the observer.
+func (s *SupportLogStore) Subscribe(observer SupportLogObserver) func() {
+	if s == nil || observer == nil {
+		return func() {}
+	}
+	s.mu.Lock()
+	if s.observers == nil {
+		s.observers = map[uint64]SupportLogObserver{}
+	}
+	id := s.nextObserverID
+	s.nextObserverID++
+	s.observers[id] = observer
+	s.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.mu.Lock()
+			delete(s.observers, id)
+			s.mu.Unlock()
+		})
+	}
+}
+
+func (s *SupportLogStore) publish(record SupportLogRecord) {
+	s.mu.Lock()
+	observers := make([]SupportLogObserver, 0, len(s.observers))
+	for _, observer := range s.observers {
+		observers = append(observers, observer)
+	}
+	s.mu.Unlock()
+	for _, observer := range observers {
+		observer(record)
+	}
+}
+
 func (s *SupportLogStore) RecordEvent(category string, event string, fields map[string]any) {
 	payload := map[string]any{"category": category, "event": event}
 	for key, value := range fields {
@@ -122,7 +182,29 @@ func (s *SupportLogStore) RecordEvent(category string, event string, fields map[
 		}
 	}
 	data, _ := json.Marshal(payload)
-	s.Record("event="+string(data), true)
+	text := sanitizeLogText(strings.TrimSpace("event=" + string(data)))
+	if text == "" {
+		return
+	}
+	s.mu.Lock()
+	if !s.active {
+		s.mu.Unlock()
+		return
+	}
+	now := s.now()
+	written := s.appendLocked(now.Local().Format(time.RFC3339) + " | " + text)
+	s.mu.Unlock()
+	if !written {
+		return
+	}
+	message := summarizeSupportLogEvent(category, event, fields)
+	s.publish(SupportLogRecord{
+		Time:    now,
+		Level:   classifySupportLogLevel(category, event, message),
+		Source:  sanitizeLogText(category),
+		Event:   sanitizeLogText(event),
+		Message: message,
+	})
 }
 
 func (s *SupportLogStore) Record(message string, force bool) {
@@ -131,14 +213,27 @@ func (s *SupportLogStore) Record(message string, force bool) {
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if !s.active || (!force && !isKeySupportEvent(text)) {
+		s.mu.Unlock()
 		return
 	}
 	if !force && !s.allowRateLimitedLocked(text) {
+		s.mu.Unlock()
 		return
 	}
-	s.appendLocked(s.now().Local().Format(time.RFC3339) + " | " + text)
+	now := s.now()
+	written := s.appendLocked(now.Local().Format(time.RFC3339) + " | " + text)
+	s.mu.Unlock()
+	if !written {
+		return
+	}
+	source, detail := splitSupportLogSource(text)
+	s.publish(SupportLogRecord{
+		Time:    now,
+		Level:   classifySupportLogLevel(source, "", detail),
+		Source:  source,
+		Message: truncateSupportLogText(detail, 240),
+	})
 }
 
 func (s *SupportLogStore) Finish(reason string) {
@@ -223,17 +318,21 @@ func (s *SupportLogStore) rewriteLocked(sessions []string) {
 	}
 }
 
-func (s *SupportLogStore) appendLocked(line string) {
+func (s *SupportLogStore) appendLocked(line string) bool {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
-		return
+		return false
 	}
 	file, err := os.OpenFile(s.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
-		return
+		return false
 	}
-	_, _ = file.WriteString(strings.TrimRight(line, "\r\n") + "\n")
-	_ = file.Close()
+	_, writeErr := file.WriteString(strings.TrimRight(line, "\r\n") + "\n")
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil {
+		return false
+	}
 	s.enforceLimitLocked()
+	return true
 }
 
 func (s *SupportLogStore) enforceLimitLocked() {
@@ -351,6 +450,132 @@ func isKeySupportEvent(value string) bool {
 		}
 	}
 	return false
+}
+
+// splitSupportLogSource separates a leading "[Component]" marker from a plain
+// support log line so recent-event entries can show where the line came from.
+func splitSupportLogSource(text string) (string, string) {
+	if strings.HasPrefix(text, "[") {
+		if end := strings.IndexByte(text, ']'); end > 1 {
+			source := strings.TrimSpace(text[1:end])
+			detail := strings.TrimSpace(text[end+1:])
+			if detail == "" {
+				detail = text
+			}
+			if source != "" {
+				return sanitizeLogText(source), detail
+			}
+		}
+	}
+	return "log", text
+}
+
+func classifySupportLogLevel(source, event, message string) string {
+	value := strings.ToLower(strings.Join([]string{source, event, message}, " "))
+	for _, marker := range []string{
+		"fatal", "panic", "error", "failed", "failure", "失败", "错误", "异常", "超时",
+	} {
+		if strings.Contains(value, marker) {
+			return "error"
+		}
+	}
+	for _, marker := range []string{
+		"warn", "warning", "unverified", "skipped", "cancelled", "canceled", "fallback",
+		"deadline exceeded", "降级", "兼容", "警告", "取消", "回滚",
+	} {
+		if strings.Contains(value, marker) {
+			return "warn"
+		}
+	}
+	return "info"
+}
+
+// summarizeSupportLogEvent builds a bounded, sanitized one-line summary. Only
+// scalar fields are included so large nested payloads (route tables, checks,
+// per-adapter samples) never enter the event stream.
+func summarizeSupportLogEvent(category, event string, fields map[string]any) string {
+	label := strings.TrimSpace(category)
+	if name := strings.TrimSpace(event); name != "" {
+		if label != "" {
+			label += "." + name
+		} else {
+			label = name
+		}
+	}
+	if label == "" {
+		label = "support"
+	}
+	keys := make([]string, 0, len(fields))
+	for key, value := range fields {
+		if key == "" || strings.EqualFold(key, "category") || strings.EqualFold(key, "event") {
+			continue
+		}
+		if _, ok := supportLogScalarValue(value); !ok {
+			continue
+		}
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	details := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if len(details) >= 6 {
+			break
+		}
+		text, _ := supportLogScalarValue(fields[key])
+		text = strings.TrimSpace(text)
+		if text == "" {
+			continue
+		}
+		text = truncateSupportLogText(text, 80)
+		details = append(details, key+"="+text)
+	}
+	if len(details) > 0 {
+		label += " " + strings.Join(details, " ")
+	}
+	return truncateSupportLogText(sanitizeLogText(label), 240)
+}
+
+func supportLogScalarValue(value any) (string, bool) {
+	switch typed := value.(type) {
+	case string:
+		return typed, true
+	case bool:
+		return strconv.FormatBool(typed), true
+	case int:
+		return strconv.Itoa(typed), true
+	case int32:
+		return strconv.FormatInt(int64(typed), 10), true
+	case int64:
+		return strconv.FormatInt(typed, 10), true
+	case uint:
+		return strconv.FormatUint(uint64(typed), 10), true
+	case uint32:
+		return strconv.FormatUint(uint64(typed), 10), true
+	case uint64:
+		return strconv.FormatUint(typed, 10), true
+	case float32:
+		return strconv.FormatFloat(float64(typed), 'f', -1, 32), true
+	case float64:
+		return strconv.FormatFloat(typed, 'f', -1, 64), true
+	case time.Time:
+		return typed.Format(time.RFC3339), true
+	default:
+		return "", false
+	}
+}
+
+func truncateSupportLogText(value string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	runes := []rune(value)
+	if len(runes) <= limit {
+		return value
+	}
+	if limit == 1 {
+		return "…"
+	}
+	return string(runes[:limit-1]) + "…"
 }
 
 func parseSupportLogSession(text string) SupportLogSession {

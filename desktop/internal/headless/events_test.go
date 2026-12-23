@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/services"
 )
 
 func TestTrackEventSkipsUnchangedAndBuildsOutsideLock(t *testing.T) {
@@ -149,4 +151,111 @@ func TestEventPollStateSkipsUnchangedAndEmitsChanges(t *testing.T) {
 	if strings.Count(after, `"topic":"appearance.changed"`) != 1 || !strings.HasPrefix(after, before) {
 		t.Fatalf("expected one appearance.changed event after save, got:\n%s", after)
 	}
+}
+
+func TestLogsChangedCoalescesRapidWrites(t *testing.T) {
+	srv, _ := newTestServices(t)
+	server := NewServer(srv, nil)
+	out := &lockedBuffer{}
+	server.writerMu.Lock()
+	server.writer = out
+	server.writerMu.Unlock()
+	now := time.Date(2026, 7, 31, 10, 0, 0, 0, time.UTC)
+	server.now = func() time.Time { return now }
+	server.handshaked.Store(true)
+	server.seedEventBaselines()
+
+	server.pollEventState()
+	if out.String() != "" {
+		t.Fatalf("unchanged poll emitted events:\n%s", out.String())
+	}
+	if !srv.SupportLogs.Start("proxy", []string{"Ethernet"}, nil) {
+		t.Fatal("expected a log session")
+	}
+	server.pollEventState()
+	server.pollEventState()
+	if got := strings.Count(out.String(), `"topic":"logs.changed"`); got != 1 {
+		t.Fatalf("expected one immediate logs.changed event, got %d:\n%s", got, out.String())
+	}
+
+	srv.SupportLogs.RecordEvent("engine", "started", map[string]any{"mode": "proxy"})
+	server.pollEventState()
+	if got := strings.Count(out.String(), `"topic":"logs.changed"`); got != 1 {
+		t.Fatalf("rapid logs.changed was not coalesced, got %d:\n%s", got, out.String())
+	}
+	now = now.Add(logsChangedMinInterval)
+	server.pollEventState()
+	server.pollEventState()
+	if got := strings.Count(out.String(), `"topic":"logs.changed"`); got != 2 {
+		t.Fatalf("expected coalesced logs.changed after interval, got %d:\n%s", got, out.String())
+	}
+	if !strings.Contains(out.String(), `"modified_at"`) || !strings.Contains(out.String(), `"size"`) {
+		t.Fatalf("logs.changed lost legacy payload fields:\n%s", out.String())
+	}
+	srv.SupportLogs.Finish("test")
+}
+
+func TestAcceptLogEntryFiltersNoisyAndDuplicateRecords(t *testing.T) {
+	server := NewServer(nil, nil)
+	now := time.Date(2026, 7, 31, 10, 0, 0, 0, time.UTC)
+	server.now = func() time.Time { return now }
+	record := services.SupportLogRecord{
+		Time: now, Level: "info", Source: "engine", Event: "started", Message: "engine.started mode=proxy",
+	}
+	if !server.acceptLogEntry(record) {
+		t.Fatal("first log entry was rejected")
+	}
+	if server.acceptLogEntry(record) {
+		t.Fatal("duplicate log entry was not deduplicated")
+	}
+	noisy := []services.SupportLogRecord{
+		{Source: "performance", Event: "throughput_sample", Level: "info", Message: "sample"},
+		{Source: "steam_cdn", Event: "runtime", Level: "info", Message: "runtime"},
+		{Source: "tun_connectivity", Event: "watchdog_check", Level: "info", Message: "ok"},
+	}
+	for _, entry := range noisy {
+		if server.acceptLogEntry(entry) {
+			t.Fatalf("noisy record was accepted: %+v", entry)
+		}
+	}
+	watchdogFailure := services.SupportLogRecord{
+		Source: "tun_connectivity", Event: "watchdog_check", Level: "error", Message: "watchdog failed",
+	}
+	if !server.acceptLogEntry(watchdogFailure) {
+		t.Fatal("failed watchdog check should be reported")
+	}
+	now = now.Add(logEntryDedupeWindow)
+	if !server.acceptLogEntry(record) {
+		t.Fatal("entry should be accepted again after dedupe window")
+	}
+}
+
+func TestLogsEntryEventDeliveredWithStructuredPayload(t *testing.T) {
+	srv, _ := newTestServices(t)
+	session := startSession(t, NewServer(srv, nil))
+	session.handshake()
+	if !srv.SupportLogs.Start("proxy", []string{"Ethernet"}, nil) {
+		t.Fatal("expected a log session")
+	}
+	srv.SupportLogs.RecordEvent("engine", "start_failed", map[string]any{
+		"message": "绑定失败", "mode": "proxy", "token": "secret-value",
+	})
+	data := session.waitEvent("logs.entry", 3*time.Second)
+	var entry struct {
+		Time    string `json:"time"`
+		Level   string `json:"level"`
+		Source  string `json:"source"`
+		Event   string `json:"event"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(data, &entry); err != nil {
+		t.Fatalf("decode logs.entry: %v (%s)", err, data)
+	}
+	if entry.Time == "" || entry.Level != "error" || entry.Source != "engine" || entry.Event != "start_failed" {
+		t.Fatalf("unexpected logs.entry payload: %+v", entry)
+	}
+	if !strings.Contains(entry.Message, "engine.start_failed") || strings.Contains(entry.Message, "secret-value") {
+		t.Fatalf("unexpected logs.entry message: %q", entry.Message)
+	}
+	srv.SupportLogs.Finish("test")
 }
