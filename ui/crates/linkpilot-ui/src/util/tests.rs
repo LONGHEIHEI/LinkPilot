@@ -885,3 +885,93 @@ fn tray_icon_is_rgba_with_transparent_corners() {
     let center = (32 * 64 + 32) * 4;
     assert_eq!(rgba[center + 3], 255);
 }
+
+#[test]
+fn tray_icon_and_windows_icon_assets_match() {
+    fn le_u16(bytes: &[u8], offset: usize) -> u16 {
+        u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
+    }
+    fn le_u32(bytes: &[u8], offset: usize) -> u32 {
+        u32::from_le_bytes([
+            bytes[offset],
+            bytes[offset + 1],
+            bytes[offset + 2],
+            bytes[offset + 3],
+        ])
+    }
+
+    let repo = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let ico = std::fs::read(repo.join("desktop/build/windows/icon.ico")).expect("icon.ico");
+    assert_eq!(le_u16(&ico, 0), 0);
+    assert_eq!(le_u16(&ico, 2), 1);
+    let count = usize::from(le_u16(&ico, 4));
+    assert!(count >= 9, "icon.ico should hold the multi-size icon set");
+
+    let mut rgba_64 = None;
+    let mut png_256 = None;
+    for index in 0..count {
+        let entry = 6 + index * 16;
+        let width = if ico[entry] == 0 {
+            256
+        } else {
+            usize::from(ico[entry])
+        };
+        let height = if ico[entry + 1] == 0 {
+            256
+        } else {
+            usize::from(ico[entry + 1])
+        };
+        let bit_count = le_u16(&ico, entry + 6);
+        let size = le_u32(&ico, entry + 8) as usize;
+        let offset = le_u32(&ico, entry + 12) as usize;
+        let image = &ico[offset..offset + size];
+        if width == 64 && height == 64 && bit_count == 32 && le_u32(image, 0) == 40 {
+            let header_size = le_u32(image, 0) as usize;
+            let header_width = i32::from_le_bytes(image[4..8].try_into().unwrap());
+            let header_height = i32::from_le_bytes(image[8..12].try_into().unwrap()) / 2;
+            assert_eq!((header_width, header_height), (64, 64));
+            let pixels = &image[header_size..header_size + 64 * 64 * 4];
+            let mut rgba = vec![0_u8; 64 * 64 * 4];
+            for y in 0..64 {
+                let source_row = (63 - y) * 64 * 4;
+                for x in 0..64 {
+                    let source = source_row + x * 4;
+                    let target = (y * 64 + x) * 4;
+                    rgba[target] = pixels[source + 2];
+                    rgba[target + 1] = pixels[source + 1];
+                    rgba[target + 2] = pixels[source];
+                    rgba[target + 3] = pixels[source + 3];
+                }
+            }
+            rgba_64 = Some(rgba);
+        }
+        if width == 256
+            && height == 256
+            && image.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A])
+        {
+            png_256 = Some(image.to_vec());
+        }
+    }
+
+    let tray = tray_icon().expect("tray icon");
+    assert_eq!(tray.size(), (64, 64));
+    let rgba_64 = rgba_64.expect("64px DIB entry in icon.ico");
+    assert_eq!(tray.rgba(), rgba_64.as_slice());
+
+    let appicon = std::fs::read(repo.join("desktop/build/appicon.png")).expect("appicon.png");
+    assert_eq!(
+        png_256.as_deref().expect("256px PNG entry in icon.ico"),
+        appicon.as_slice()
+    );
+
+    for relative in [
+        "support/icon.ico",
+        "desktop/frontend/public/support/icon.ico",
+    ] {
+        let copy = std::fs::read(repo.join(relative)).expect(relative);
+        assert_eq!(
+            copy, ico,
+            "{relative} must match the master Windows icon.ico"
+        );
+    }
+}
