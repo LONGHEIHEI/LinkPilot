@@ -1008,6 +1008,109 @@ fn dns_records_reply_poll_and_clear_state() {
 }
 
 #[test]
+fn dns_status_reply_preserves_snapshot_on_error_and_resets() {
+    let mut app = UiApp::new(None, None);
+    app.page = Page::Dns;
+    app.dns_status_ui.loading = true;
+    app.dns_status_ui.request_active = true;
+    app.handle_reply(
+        LoadKind::DnsStatus,
+        1,
+        Ok(json!({
+            "phase": "running",
+            "mode": "rule",
+            "sampled_at": "2026-12-22T01:02:03Z",
+            "status": {
+                "policy": "auto",
+                "strict": true,
+                "legacy_servers": ["223.5.5.5"],
+                "doh_endpoints": [{
+                    "ip": "223.5.5.5",
+                    "host": "dns.alidns.com",
+                    "path": "/dns-query",
+                    "port": 443
+                }],
+                "dot_endpoints": [],
+                "cache_entries": 2,
+                "inflight": 1,
+                "queries": 10,
+                "cache_hits": 4,
+                "doh_successes": 3,
+                "doh_failures": 1,
+                "dot_successes": 0,
+                "dot_failures": 0,
+                "legacy_successes": 2,
+                "legacy_failures": 0,
+                "automatic_fallbacks": 1
+            }
+        })),
+    );
+    assert!(app.dns_status_ui.has_snapshot);
+    assert!(!app.dns_status_ui.loading);
+    assert!(!app.dns_status_ui.request_active);
+    assert!(app.dns_status_ui.error.is_empty());
+    let status = app.dns_status_ui.snapshot.status.as_ref().unwrap();
+    assert_eq!(status.queries, 10);
+    assert_eq!(status.doh_endpoints.len(), 1);
+
+    app.dns_status_ui.request_active = true;
+    app.dns_status_ui.refreshing = true;
+    app.handle_reply(
+        LoadKind::DnsStatus,
+        1,
+        Err(IpcError::Protocol("boom".into())),
+    );
+    assert!(app.dns_status_ui.has_snapshot);
+    assert!(app.dns_status_ui.error.contains("boom"));
+    assert!(app.dns_status_ui.error_announced);
+    assert!(!app.dns_status_ui.loading);
+    assert!(!app.dns_status_ui.refreshing);
+    assert!(!app.dns_status_ui.request_active);
+    assert_eq!(
+        app.dns_status_ui.snapshot.status.as_ref().unwrap().queries,
+        10
+    );
+    assert_eq!(
+        app.toasts
+            .iter()
+            .filter(|(message, kind)| {
+                *kind == ToastKind::Error && message.contains("DNS 观测")
+            })
+            .count(),
+        1
+    );
+
+    // A stopped snapshot has no resolver status but is still a valid sample.
+    app.handle_reply(
+        LoadKind::DnsStatus,
+        1,
+        Ok(json!({
+            "phase": "stopped",
+            "mode": "rule",
+            "sampled_at": "2026-12-22T01:02:04Z",
+            "status": null
+        })),
+    );
+    assert!(app.dns_status_ui.has_snapshot);
+    assert!(app.dns_status_ui.error.is_empty());
+    assert!(app.dns_status_ui.snapshot.status.is_none());
+    assert_eq!(app.dns_status_ui.snapshot.phase, "stopped");
+
+    // Disconnected entry marks an unsampled block idle instead of spinning.
+    let mut disconnected = UiApp::new(None, None);
+    disconnected.dns_status_on_page_enter();
+    assert!(!disconnected.dns_status_ui.loading);
+    assert!(!disconnected.dns_status_ui.request_active);
+
+    assert_eq!(LoadKind::DnsStatus.label(), "dns-status");
+    app.reset_backend_state();
+    assert!(!app.dns_status_ui.has_snapshot);
+    assert!(app.dns_status_ui.error.is_empty());
+    assert!(app.dns_status_ui.snapshot.status.is_none());
+    assert!(app.dns_status_ui.loading);
+}
+
+#[test]
 fn dns_test_resolve_state_validation_and_reply() {
     let mut app = UiApp::new(None, None);
     assert_eq!(app.dns_test_ui.domain, "example.com");

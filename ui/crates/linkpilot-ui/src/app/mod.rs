@@ -37,7 +37,7 @@ use cpui_desktop::{Acquired, SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu
 use linkpilot_ipc::{
     AdapterView, AppSettings, AppearanceDocument, AutostartStatus, BackendClient, BackendConfig,
     BackendEvent, BlockedDomainSnapshot, DNSCacheSnapshot, DNSClearRecordsResult,
-    DNSDeleteCacheEntryResult, DNSRecord, DNSRecordsQuery, DNSRecordsSnapshot,
+    DNSDeleteCacheEntryResult, DNSRecord, DNSRecordsQuery, DNSRecordsSnapshot, DNSStatusSnapshot,
     DNSTestResolveResult, EngineSnapshot, EventNotification, HandshakeResult, IpcError,
     LogEntryEvent, Outbound, RoutingRule, RoutingSnapshot, RoutingTestMatchResult,
     SettingsSnapshot, SystemAbout, TrafficClosedConnection, TrafficStatsSnapshot, WriteQueue,

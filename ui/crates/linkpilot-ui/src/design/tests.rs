@@ -154,6 +154,16 @@ fn overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940() {
         connections_stats_columns(CONNECTIONS_STATS_RANK_TWO_COLUMN_MIN_WIDTH - 0.01),
         1
     );
+    assert_eq!(dns_observability_metric_columns(wide), 5);
+    assert_eq!(dns_observability_metric_columns(narrow), 3);
+    assert_eq!(
+        dns_observability_metric_columns(DNS_OBSERVABILITY_METRIC_WIDE_MIN_WIDTH),
+        5
+    );
+    assert_eq!(
+        dns_observability_metric_columns(DNS_OBSERVABILITY_METRIC_WIDE_MIN_WIDTH - 0.01),
+        3
+    );
 
     let src = crate::test_sources::pages_source();
     let overview = src

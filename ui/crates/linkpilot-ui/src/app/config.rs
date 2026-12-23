@@ -241,6 +241,7 @@ pub(crate) struct UiApp {
     pub(crate) connections_ui: ConnectionsUi,
     pub(crate) traffic_ui: TrafficUi,
     pub(crate) dns_records_ui: DnsRecordsUi,
+    pub(crate) dns_status_ui: DnsStatusUi,
     pub(crate) dns_test_ui: DnsTestUi,
     pub(crate) dns_ui: DnsUi,
     pub(crate) settings_ui: SettingsUi,

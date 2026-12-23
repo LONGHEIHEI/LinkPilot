@@ -27,12 +27,12 @@ pub use queue::WriteQueue;
 pub use types::{
     AdapterView, AppSettings, AppearanceDocument, AutostartStatus, BackendEvent,
     BlockedDomainEntry, BlockedDomainSnapshot, DNSCacheEntry, DNSCacheSnapshot,
-    DNSClearRecordsResult, DNSDeleteCacheEntryResult, DNSRecord, DNSRecordsQuery,
-    DNSRecordsSnapshot, DNSTestResolveResult, DnsDomainRule, DnsHost, DnsRewriteRule,
-    EngineSnapshot, EventNotification, HandshakeResult, LogEntryEvent, MCPConnection,
-    MCPPendingApproval, MCPPendingSnapshot, MCPStatus, Outbound, PingResult, RoutingRule,
-    RoutingSnapshot, RoutingTestMatchResult, RoutingTestRuleSetIssue, SettingsSnapshot,
-    SystemAbout, TrafficClosedConnection, TrafficRankItem, TrafficRatePoint,
+    DNSClearRecordsResult, DNSDeleteCacheEntryResult, DNSEndpoint, DNSRecord, DNSRecordsQuery,
+    DNSRecordsSnapshot, DNSResolverStatus, DNSStatusSnapshot, DNSTestResolveResult, DnsDomainRule,
+    DnsHost, DnsRewriteRule, EngineSnapshot, EventNotification, HandshakeResult, LogEntryEvent,
+    MCPConnection, MCPPendingApproval, MCPPendingSnapshot, MCPStatus, Outbound, PingResult,
+    RoutingRule, RoutingSnapshot, RoutingTestMatchResult, RoutingTestRuleSetIssue,
+    SettingsSnapshot, SystemAbout, TrafficClosedConnection, TrafficRankItem, TrafficRatePoint,
     TrafficRuleAttribution, TrafficRuleMetrics, TrafficRuleStat, TrafficStatsSnapshot,
     TrafficTotals, CLIENT_NAME, EVENT_TOPICS, PHASE1_METHODS, PROTOCOL_VERSION,
 };

@@ -90,6 +90,7 @@ impl UiApp {
             connections_ui: ConnectionsUi::default(),
             traffic_ui: TrafficUi::default(),
             dns_records_ui: DnsRecordsUi::default(),
+            dns_status_ui: DnsStatusUi::default(),
             dns_test_ui: DnsTestUi::default(),
             dns_ui: DnsUi::default(),
             settings_ui: SettingsUi {
@@ -225,6 +226,7 @@ impl UiApp {
         self.traffic_ui = TrafficUi::default();
         self.traffic_export_ui = TrafficExportUi::default();
         self.dns_records_ui = DnsRecordsUi::default();
+        self.dns_status_ui = DnsStatusUi::default();
         self.dns_test_ui = DnsTestUi::default();
         self.dns_ui = DnsUi::default();
         self.settings_ui = SettingsUi::default();
@@ -400,6 +402,7 @@ impl UiApp {
                 self.start_load(LoadKind::Engine);
                 self.start_load(LoadKind::Adapters);
                 self.dns_records_on_page_enter();
+                self.dns_status_on_page_enter();
                 self.rulesets_refresh_meta();
             }
             Page::Diagnostics => {

@@ -377,6 +377,79 @@ fn routing_snapshot(params: &Value) -> Value {
     })
 }
 
+/// Deterministic `dns.status` fixture. `LINKPILOT_MOCK_DNS_STATUS` selects
+/// `stopped`, `empty`, or `error`; the default running snapshot stays coherent
+/// with the mock `dns.records` history (5 queries, 1 cached, 1 failure, 1
+/// cache entry, 1 automatic fallback).
+fn mock_dns_status() -> Result<Value, (i32, &'static str, &'static str)> {
+    let scenario = std::env::var("LINKPILOT_MOCK_DNS_STATUS")
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let sampled_at = format_rfc3339_utc(unix_now_seconds());
+    match scenario.as_str() {
+        "error" => Err((-32011, "service_error", "mock DNS status failure")),
+        "stopped" => Ok(json!({
+            "phase": "stopped",
+            "mode": "rule",
+            "sampled_at": sampled_at,
+            "status": Value::Null
+        })),
+        "empty" => Ok(json!({
+            "phase": "running",
+            "mode": "rule",
+            "sampled_at": sampled_at,
+            "status": {
+                "policy": "auto",
+                "strict": false,
+                "legacy_servers": [],
+                "doh_endpoints": [],
+                "dot_endpoints": [],
+                "cache_entries": 0,
+                "inflight": 0,
+                "queries": 0,
+                "cache_hits": 0,
+                "doh_successes": 0,
+                "doh_failures": 0,
+                "dot_successes": 0,
+                "dot_failures": 0,
+                "legacy_successes": 0,
+                "legacy_failures": 0,
+                "automatic_fallbacks": 0
+            }
+        })),
+        _ => Ok(json!({
+            "phase": "running",
+            "mode": "rule",
+            "sampled_at": sampled_at,
+            "status": {
+                "policy": "auto",
+                "strict": false,
+                "legacy_servers": ["223.5.5.5", "119.29.29.29"],
+                "doh_endpoints": [
+                    {"ip": "223.5.5.5", "host": "dns.alidns.com", "path": "/dns-query", "port": 443},
+                    {"ip": "223.6.6.6", "host": "dns.alidns.com", "path": "/dns-query", "port": 443},
+                    {"ip": "8.8.8.8", "host": "dns.google", "path": "/dns-query", "port": 443}
+                ],
+                "dot_endpoints": [
+                    {"ip": "223.5.5.5", "host": "dns.alidns.com", "path": "", "port": 853}
+                ],
+                "cache_entries": 1,
+                "inflight": 0,
+                "queries": 5,
+                "cache_hits": 1,
+                "doh_successes": 2,
+                "doh_failures": 1,
+                "dot_successes": 1,
+                "dot_failures": 0,
+                "legacy_successes": 1,
+                "legacy_failures": 0,
+                "automatic_fallbacks": 1
+            }
+        })),
+    }
+}
+
 fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static str, &'static str)> {
     let bad = (-32602, "invalid_params", "invalid params");
     let service = (-32011, "service_error", "mock service failure");
@@ -802,6 +875,7 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
             "persistent_pending": false,
             "tun_running": false
         })),
+        "dns.status" => mock_dns_status(),
         "dns.records" => {
             let paged = ["limit", "offset", "query", "record_type", "outcome"]
                 .iter()
@@ -1248,7 +1322,7 @@ fn handle(
                         "diagnostics.latest", "diagnostics.run", "diagnostics.cancel",
                         "diagnostics.logs", "diagnostics.exportLogs", "diagnostics.openLogDirectory",
                         "mtu.current", "mtu.detect", "mtu.cancel", "mtu.apply", "mtu.restore",
-                        "tun.preflight", "tun.latest", "dns.clearCache", "dns.cacheEntries", "dns.deleteCacheEntry", "dns.clearRecords", "dns.records", "dns.exportRecords", "dns.testResolve", "wfp.repair",
+                        "tun.preflight", "tun.latest", "dns.clearCache", "dns.cacheEntries", "dns.deleteCacheEntry", "dns.clearRecords", "dns.records", "dns.status", "dns.exportRecords", "dns.testResolve", "wfp.repair",
                         "appearance.load", "appearance.snapshot", "appearance.update",
                         "appearance.importWallpaper",
                         "updater.check", "updater.download", "updater.launchInstaller", "updater.progress",

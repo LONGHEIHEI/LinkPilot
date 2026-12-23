@@ -76,6 +76,16 @@ pub(crate) fn connections_stats_columns(available_width: f32) -> u32 {
     }
 }
 
+/// DNS observability metric grid column count: five equal tiles on a wide
+/// window, three balanced columns at the compact window width.
+pub(crate) fn dns_observability_metric_columns(available_width: f32) -> u32 {
+    if available_width >= DNS_OBSERVABILITY_METRIC_WIDE_MIN_WIDTH {
+        5
+    } else {
+        3
+    }
+}
+
 /// Width of a shared wide modal at a logical window width, leaving safe
 /// margins on both sides so narrow windows never overflow.
 pub(crate) fn wide_dialog_width(window_width: f32) -> f32 {

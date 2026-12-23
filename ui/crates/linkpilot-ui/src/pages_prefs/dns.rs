@@ -5,7 +5,9 @@
 // ---------------------------------------------------------------------------
 
 use cpui::{IconName, Tone, Ui};
-use linkpilot_ipc::{AppSettings, DNSRecord, DnsDomainRule, DnsRewriteRule};
+use linkpilot_ipc::{
+    AppSettings, DNSEndpoint, DNSRecord, DNSResolverStatus, DnsDomainRule, DnsRewriteRule,
+};
 
 use crate::design::*;
 use crate::pages::{alert_error, field_label, loading_row};
@@ -94,6 +96,8 @@ enum DnsAction {
     OpenDnsTest,
     RefreshRecords,
     ClearRecords,
+    RefreshObservability,
+    OpenDnsHistory,
 }
 
 /// User-facing hint for a pending DNS restart reason reported by the backend.
@@ -135,6 +139,278 @@ pub(super) fn dns_restart_reason_message(lang: Lang, reason: &str) -> &'static s
             "DNS settings saved; restart TUN to apply them.",
         ),
     }
+}
+
+pub(super) fn dns_cache_hit_rate_label(status: Option<&DNSResolverStatus>) -> String {
+    match status {
+        Some(status) if status.queries > 0 => {
+            let rate = status.cache_hits as f64 / status.queries as f64 * 100.0;
+            format!("{rate:.1}%")
+        }
+        _ => "—".to_string(),
+    }
+}
+
+pub(super) fn dns_endpoint_display(endpoint: &DNSEndpoint, default_port: i32) -> String {
+    let host = endpoint.host.trim();
+    let ip = endpoint.ip.trim();
+    if host.is_empty() && ip.is_empty() {
+        return "—".to_string();
+    }
+    let mut value = if host.is_empty() {
+        ip.to_string()
+    } else if ip.is_empty() {
+        host.to_string()
+    } else {
+        format!("{host}@{ip}")
+    };
+    if endpoint.port > 0 && endpoint.port != default_port {
+        value.push_str(&format!(":{}", endpoint.port));
+    }
+    let path = endpoint.path.trim();
+    if !path.is_empty() {
+        if !path.starts_with('/') {
+            value.push('/');
+        }
+        value.push_str(path);
+    }
+    value
+}
+
+fn dns_observability_count_phrase(
+    lang: Lang,
+    count: usize,
+    zh_unit: &str,
+    en_singular: &str,
+    en_plural: &str,
+) -> String {
+    match lang {
+        Lang::Zh => format!("{count} {zh_unit}"),
+        Lang::En => format!(
+            "{count} {}",
+            if count == 1 { en_singular } else { en_plural }
+        ),
+    }
+}
+
+fn dns_observability_not_configured(lang: Lang) -> (String, String) {
+    let empty = tr(lang, "未配置", "Not configured").to_string();
+    (empty.clone(), empty)
+}
+
+pub(super) fn dns_endpoints_summary(
+    lang: Lang,
+    endpoints: &[DNSEndpoint],
+    default_port: i32,
+) -> (String, String) {
+    let items: Vec<String> = endpoints
+        .iter()
+        .map(|endpoint| dns_endpoint_display(endpoint, default_port))
+        .filter(|item| item != "—")
+        .collect();
+    if items.is_empty() {
+        return dns_observability_not_configured(lang);
+    }
+    let count =
+        dns_observability_count_phrase(lang, items.len(), "个端点", "endpoint", "endpoints");
+    let value = format!("{} · {}", count, items[0]);
+    let detail = format!("{count}\n{}", items.join("\n"));
+    (value, detail)
+}
+
+pub(super) fn dns_legacy_servers_summary(lang: Lang, servers: &[String]) -> (String, String) {
+    let items: Vec<&str> = servers
+        .iter()
+        .map(|server| server.trim())
+        .filter(|server| !server.is_empty())
+        .collect();
+    if items.is_empty() {
+        return dns_observability_not_configured(lang);
+    }
+    let count = dns_observability_count_phrase(lang, items.len(), "个服务器", "server", "servers");
+    let value = format!("{} · {}", count, items[0]);
+    let detail = format!("{count}\n{}", items.join("\n"));
+    (value, detail)
+}
+
+pub(super) fn dns_observability_policy_summary(
+    lang: Lang,
+    status: Option<&DNSResolverStatus>,
+) -> String {
+    let Some(status) = status else {
+        return "—".to_string();
+    };
+    let policy = dns_effective_policy_label(lang, &status.policy);
+    let strict = if status.strict {
+        tr(lang, "严格", "Strict")
+    } else {
+        tr(lang, "非严格", "Non-strict")
+    };
+    format!("{policy} · {strict}")
+}
+
+pub(super) fn dns_observability_state_label(
+    lang: Lang,
+    has_snapshot: bool,
+    loading: bool,
+    has_error: bool,
+    phase: &str,
+) -> (String, Tone) {
+    if !has_snapshot {
+        if loading {
+            return (tr(lang, "正在读取…", "Loading…").to_string(), Tone::Neutral);
+        }
+        if has_error {
+            return (
+                tr(lang, "读取失败", "Read failed").to_string(),
+                Tone::Danger,
+            );
+        }
+        return (tr(lang, "暂无数据", "No data").to_string(), Tone::Neutral);
+    }
+    if has_error {
+        return (
+            tr(
+                lang,
+                "读取失败，显示上次数据",
+                "Read failed; showing last data",
+            )
+            .to_string(),
+            Tone::Danger,
+        );
+    }
+    match phase.trim().to_ascii_lowercase().as_str() {
+        "running" => (tr(lang, "运行中", "Running").to_string(), Tone::Success),
+        "stopped" => (tr(lang, "已停止", "Stopped").to_string(), Tone::Neutral),
+        "starting" => (tr(lang, "正在启动", "Starting").to_string(), Tone::Warning),
+        "stopping" => (tr(lang, "正在停止", "Stopping").to_string(), Tone::Warning),
+        "" => (tr(lang, "未知状态", "Unknown").to_string(), Tone::Neutral),
+        other => (
+            format!("{} · {other}", tr(lang, "正在切换", "Transitioning")),
+            Tone::Warning,
+        ),
+    }
+}
+
+fn dns_observability_phase_notice(
+    lang: Lang,
+    phase: &str,
+    has_status: bool,
+) -> Option<(Tone, &'static str, String)> {
+    let trimmed = phase.trim();
+    if trimmed.eq_ignore_ascii_case("running") {
+        if has_status {
+            return None;
+        }
+        return Some((
+            Tone::Warning,
+            tr(lang, "暂无观测数据", "No observability data"),
+            tr(
+                lang,
+                "引擎正在运行，但尚未返回 DNS 观测统计。",
+                "The engine is running but returned no resolver statistics yet.",
+            )
+            .to_string(),
+        ));
+    }
+    if trimmed.is_empty() {
+        return Some((
+            Tone::Warning,
+            tr(lang, "状态未知", "Unknown state"),
+            tr(
+                lang,
+                "未返回引擎阶段，DNS 观测统计不可用。",
+                "Engine phase was not reported; resolver statistics are unavailable.",
+            )
+            .to_string(),
+        ));
+    }
+    if trimmed.eq_ignore_ascii_case("stopped") {
+        return Some((
+            Tone::Neutral,
+            tr(lang, "引擎已停止", "Engine stopped"),
+            tr(
+                lang,
+                "启动引擎后显示 DNS 观测统计；当前不可用项以 — 表示。",
+                "Start the engine to view DNS observability statistics; unavailable values show —.",
+            )
+            .to_string(),
+        ));
+    }
+    let phase_label = match trimmed.to_ascii_lowercase().as_str() {
+        "starting" => tr(lang, "正在启动", "starting"),
+        "stopping" => tr(lang, "正在停止", "stopping"),
+        _ => trimmed,
+    };
+    Some((
+        Tone::Warning,
+        tr(lang, "引擎正在切换状态", "Engine is transitioning"),
+        format!("{}: {phase_label}", tr(lang, "当前阶段", "Current phase")),
+    ))
+}
+
+fn dns_protocol_stat(ui: &mut Ui<'_>, lang: Lang, protocol: &str, stats: Option<(u64, u64)>) {
+    let t = ui.theme();
+    let (successes, failures) = match stats {
+        Some((successes, failures)) => (Some(successes), Some(failures)),
+        None => (None, None),
+    };
+    let success_text = successes
+        .map(|value| format!("{} {}", tr(lang, "成功", "OK"), value))
+        .unwrap_or_else(|| "—".to_string());
+    let failure_text = failures
+        .map(|value| format!("{} {}", tr(lang, "失败", "Failed"), value))
+        .unwrap_or_else(|| "—".to_string());
+    let failure_tone = match (successes, failures) {
+        (_, Some(failures)) if failures > 0 => {
+            if successes.unwrap_or(0) > 0 {
+                Tone::Warning
+            } else {
+                Tone::Danger
+            }
+        }
+        _ => Tone::Neutral,
+    };
+    let failure_color = if matches!(failure_tone, Tone::Neutral) {
+        t.muted_foreground
+    } else {
+        tone_color(&t, failure_tone)
+    };
+    let detail = format!("{protocol} · {success_text} · {failure_text}");
+    ui.column()
+        .w_fill()
+        .items_start()
+        .px(OVERVIEW_METRIC_PADDING_X)
+        .py(OVERVIEW_METRIC_PADDING_Y)
+        .gap(4)
+        .children(|ui| {
+            ui.text(protocol.to_string())
+                .text_size(OVERVIEW_METRIC_LABEL_SIZE)
+                .font_medium()
+                .text_color(t.muted_foreground)
+                .line_height(OVERVIEW_METRIC_LABEL_LINE_HEIGHT)
+                .truncate()
+                .tooltip(detail.clone())
+                .selectable();
+            ui.row().w_fill().items_baseline().gap(8).children(|ui| {
+                ui.text(success_text)
+                    .text_sm()
+                    .font_semibold()
+                    .tabular_nums(true)
+                    .text_color(t.foreground)
+                    .truncate()
+                    .tooltip(detail.clone())
+                    .selectable();
+                ui.text(failure_text)
+                    .text_sm()
+                    .font_semibold()
+                    .tabular_nums(true)
+                    .text_color(failure_color)
+                    .truncate()
+                    .tooltip(detail.clone())
+                    .selectable();
+            });
+        });
 }
 
 fn dns_test_result_view(ui: &mut Ui<'_>, lang: Lang, result: &DNSTestResolveResult) {
@@ -1024,7 +1300,11 @@ impl UiApp {
             .flex_wrap()
             .children(|ui| {
                 if ui.tabs(&mut active_tab, &dns_tabs).line().changed() {
+                    let previous = self.dns_ui.active_tab;
                     self.dns_ui.active_tab = active_tab;
+                    if active_tab == DnsTab::General && previous != DnsTab::General {
+                        self.dns_status_on_page_enter();
+                    }
                 }
                 button_group(ui, |ui| {
                     if ui
@@ -1293,6 +1573,260 @@ impl UiApp {
                             &adapter_text,
                         );
                     });
+                });
+
+                section_header(ui, tr(lang, "DNS 观测", "DNS observability"));
+                let status_ui = self.dns_status_ui.clone();
+                let status_connected = self.connected();
+                let status_animations = self.animations_enabled();
+                let recent_failures: Vec<(String, String, String)> = self
+                    .dns_records_ui
+                    .snapshot
+                    .records
+                    .iter()
+                    .filter(|record| !record.success)
+                    .take(3)
+                    .map(|record| {
+                        let time = format_dns_record_time(&record.timestamp, lang);
+                        let domain = if record.domain.trim().is_empty() {
+                            "—".to_string()
+                        } else {
+                            record.domain.trim().to_string()
+                        };
+                        let error = if record.error.trim().is_empty() {
+                            tr(lang, "解析失败", "Resolution failed").to_string()
+                        } else {
+                            record.error.trim().to_string()
+                        };
+                        (time, domain, error)
+                    })
+                    .collect();
+                let records_loading =
+                    self.dns_records_ui.loading && !self.dns_records_ui.has_snapshot;
+                group_surface(ui, |ui| {
+                    let has_snapshot = status_ui.has_snapshot;
+                    let snapshot = &status_ui.snapshot;
+                    let phase = snapshot.phase.trim();
+                    let resolver = snapshot.status.as_ref();
+                    let has_error = !status_ui.error.is_empty();
+                    let (state_label, state_tone) = dns_observability_state_label(
+                        lang,
+                        has_snapshot,
+                        status_ui.loading,
+                        has_error,
+                        phase,
+                    );
+                    ui.row()
+                        .w_fill()
+                        .items_center()
+                        .gap(8)
+                        .flex_wrap()
+                        .children(|ui| {
+                            status_text(ui, state_tone, &state_label);
+                            if has_snapshot && !snapshot.sampled_at.trim().is_empty() {
+                                ui.text(format!(
+                                    "{} {}",
+                                    tr(lang, "采样时间", "Sampled"),
+                                    format_dns_record_time(&snapshot.sampled_at, lang)
+                                ))
+                                .text_sm()
+                                .muted()
+                                .tabular_nums(true)
+                                .selectable();
+                            }
+                            ui.spacer();
+                            let refresh_label = tr(lang, "刷新", "Refresh");
+                            let refresh_busy = status_ui.loading || status_ui.refreshing;
+                            let refresh_clicked = ui
+                                .button(refresh_label)
+                                .ghost()
+                                .icon(IconName::Refresh)
+                                .icon_only()
+                                .tooltip(refresh_label)
+                                .aria_label(refresh_label)
+                                .loading(refresh_busy)
+                                .disabled(refresh_busy)
+                                .clicked();
+                            if refresh_clicked {
+                                actions.push(DnsAction::RefreshObservability);
+                            }
+                        });
+                    if has_error {
+                        alert_error(
+                            ui,
+                            lang,
+                            "DNS 观测读取失败",
+                            "DNS observability failed to load",
+                            &status_ui.error,
+                        );
+                    }
+                    if !status_connected && !has_snapshot {
+                        notice(
+                            ui,
+                            Tone::Warning,
+                            None,
+                            tr(
+                                lang,
+                                "后端未连接，无法读取 DNS 观测。",
+                                "Backend is not connected; DNS observability is unavailable.",
+                            ),
+                        );
+                        return;
+                    }
+                    if status_ui.loading && !has_snapshot {
+                        loading_row(ui, lang, status_animations);
+                        return;
+                    }
+                    if !has_snapshot {
+                        empty_state(
+                            ui,
+                            IconName::Info,
+                            tr(lang, "暂无 DNS 观测数据", "No DNS observability data"),
+                            tr(
+                                lang,
+                                "连接后端并启动引擎后显示解析统计。",
+                                "Start the engine to collect resolver statistics.",
+                            ),
+                        );
+                        return;
+                    }
+                    if let Some((tone, title, message)) =
+                        dns_observability_phase_notice(lang, phase, resolver.is_some())
+                    {
+                        notice(ui, tone, Some(title), &message);
+                    }
+                    let dash = || "—".to_string();
+                    let total_queries = resolver
+                        .map(|status| status.queries.to_string())
+                        .unwrap_or_else(dash);
+                    let hit_rate = dns_cache_hit_rate_label(resolver);
+                    let cache_entries = resolver
+                        .map(|status| status.cache_entries.to_string())
+                        .unwrap_or_else(dash);
+                    let inflight = resolver
+                        .map(|status| status.inflight.to_string())
+                        .unwrap_or_else(dash);
+                    let fallbacks = resolver
+                        .map(|status| status.automatic_fallbacks.to_string())
+                        .unwrap_or_else(dash);
+                    let metric_columns = dns_observability_metric_columns(ui.available_width());
+                    ui.grid_cols(metric_columns).w_fill().gap(8).children(|ui| {
+                        stat_tile(ui, tr(lang, "总查询数", "Total queries"), total_queries);
+                        stat_tile(ui, tr(lang, "缓存命中率", "Cache hit rate"), hit_rate);
+                        stat_tile(ui, tr(lang, "缓存条目数", "Cache entries"), cache_entries);
+                        stat_tile(ui, tr(lang, "进行中查询", "In-flight"), inflight);
+                        stat_tile(
+                            ui,
+                            tr(lang, "自动回退次数", "Automatic fallbacks"),
+                            fallbacks,
+                        );
+                    });
+                    ui.grid_cols(3).w_fill().gap(8).children(|ui| {
+                        dns_protocol_stat(
+                            ui,
+                            lang,
+                            "DoH",
+                            resolver.map(|status| (status.doh_successes, status.doh_failures)),
+                        );
+                        dns_protocol_stat(
+                            ui,
+                            lang,
+                            "DoT",
+                            resolver.map(|status| (status.dot_successes, status.dot_failures)),
+                        );
+                        dns_protocol_stat(
+                            ui,
+                            lang,
+                            "Legacy (UDP/TCP)",
+                            resolver
+                                .map(|status| (status.legacy_successes, status.legacy_failures)),
+                        );
+                    });
+                    let policy_text = dns_observability_policy_summary(lang, resolver);
+                    let (doh_value, doh_detail) = resolver
+                        .map(|status| dns_endpoints_summary(lang, &status.doh_endpoints, 443))
+                        .unwrap_or_else(|| (dash(), dash()));
+                    let (dot_value, dot_detail) = resolver
+                        .map(|status| dns_endpoints_summary(lang, &status.dot_endpoints, 853))
+                        .unwrap_or_else(|| (dash(), dash()));
+                    let (legacy_value, legacy_detail) = resolver
+                        .map(|status| dns_legacy_servers_summary(lang, &status.legacy_servers))
+                        .unwrap_or_else(|| (dash(), dash()));
+                    ui.grid_cols(2).w_fill().gap(8).children(|ui| {
+                        summary_cell(
+                            ui,
+                            tr(lang, "当前策略与严格模式", "Policy & strict mode"),
+                            &policy_text,
+                            &policy_text,
+                        );
+                        summary_cell(
+                            ui,
+                            tr(lang, "DoH 上游端点", "DoH endpoints"),
+                            &doh_value,
+                            &doh_detail,
+                        );
+                        summary_cell(
+                            ui,
+                            tr(lang, "DoT 上游端点", "DoT endpoints"),
+                            &dot_value,
+                            &dot_detail,
+                        );
+                        summary_cell(
+                            ui,
+                            tr(lang, "Legacy 上游", "Legacy upstreams"),
+                            &legacy_value,
+                            &legacy_detail,
+                        );
+                    });
+                    ui.row().w_fill().items_center().gap(8).children(|ui| {
+                        ui.text(tr(lang, "最近失败", "Recent failures"))
+                            .font_semibold()
+                            .selectable();
+                        ui.spacer();
+                        if ui
+                            .button(tr(lang, "查看解析记录", "View history"))
+                            .ghost()
+                            .clicked()
+                        {
+                            actions.push(DnsAction::OpenDnsHistory);
+                        }
+                    });
+                    if records_loading {
+                        loading_row(ui, lang, status_animations);
+                    } else if recent_failures.is_empty() {
+                        ui.text(tr(lang, "暂无失败记录", "No recent failures"))
+                            .text_sm()
+                            .muted()
+                            .selectable();
+                    } else {
+                        for (time, domain, error) in recent_failures.iter() {
+                            let row_tip = format!("{time} · {domain} · {error}");
+                            let danger = ui.theme().danger;
+                            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                ui.text(time.clone())
+                                    .text_sm()
+                                    .muted()
+                                    .tabular_nums(true)
+                                    .truncate()
+                                    .tooltip(row_tip.clone())
+                                    .selectable();
+                                ui.text(domain.clone())
+                                    .text_sm()
+                                    .mono()
+                                    .w_fill()
+                                    .truncate()
+                                    .tooltip(domain.clone())
+                                    .selectable();
+                                ui.text(error.clone())
+                                    .text_sm()
+                                    .text_color(danger)
+                                    .w(DNS_OBSERVABILITY_ERROR_WIDTH)
+                                    .truncate()
+                                    .tooltip(error.clone())
+                                    .selectable();
+                            });
+                        }
+                    }
                 });
 
                 group_surface(ui, |ui| {
@@ -2455,6 +2989,10 @@ impl UiApp {
                 DnsAction::OpenDnsTest => self.dns_test_ui.open = true,
                 DnsAction::RefreshRecords => self.load_dns_records(true),
                 DnsAction::ClearRecords => self.clear_dns_records(),
+                DnsAction::RefreshObservability => self.load_dns_status(true),
+                DnsAction::OpenDnsHistory => {
+                    self.dns_ui.active_tab = DnsTab::History;
+                }
             }
         }
     }

@@ -50,6 +50,7 @@ pub(crate) fn fetch(client: &BackendClient, kind: LoadKind) -> Result<Value, Ipc
         LoadKind::Connections => client.engine_connections(),
         LoadKind::TrafficStats => enc("engine.trafficStats", client.engine_traffic_stats()),
         LoadKind::DnsRecords => enc("dns.records", client.dns_records()),
+        LoadKind::DnsStatus => enc("dns.status", client.dns_status()),
         LoadKind::Blocked => enc("blockedDomains.list", client.blocked_domains_list()),
         LoadKind::Routing => enc("routing.snapshot", client.routing_snapshot()),
         LoadKind::RuleSets => enc("ruleSets.list", client.rulesets_list()),

@@ -752,6 +752,53 @@ pub struct DNSClearRecordsResult {
     pub cleared_records: i32,
 }
 
+/// One DoH/DoT upstream endpoint reported by `dns.status`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct DNSEndpoint {
+    pub ip: String,
+    pub host: String,
+    pub path: String,
+    pub port: i32,
+}
+
+/// Engine resolver observability counters and configured upstreams. Mirrors
+/// `DNSResolverStatus` in `desktop/internal/services/dns_status.go`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DNSResolverStatus {
+    pub policy: String,
+    pub strict: bool,
+    #[serde(deserialize_with = "null_as_default")]
+    pub legacy_servers: Vec<String>,
+    #[serde(deserialize_with = "null_as_default")]
+    pub doh_endpoints: Vec<DNSEndpoint>,
+    #[serde(deserialize_with = "null_as_default")]
+    pub dot_endpoints: Vec<DNSEndpoint>,
+    pub cache_entries: i32,
+    pub inflight: i32,
+    pub queries: u64,
+    pub cache_hits: u64,
+    pub doh_successes: u64,
+    pub doh_failures: u64,
+    pub dot_successes: u64,
+    pub dot_failures: u64,
+    pub legacy_successes: u64,
+    pub legacy_failures: u64,
+    pub automatic_fallbacks: u64,
+}
+
+/// `dns.status` snapshot. `status` is `None` while the engine is stopped or
+/// transitioning; `sampled_at` is RFC3339.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DNSStatusSnapshot {
+    pub phase: String,
+    pub mode: String,
+    pub sampled_at: String,
+    pub status: Option<DNSResolverStatus>,
+}
+
 /// One entry in the engine resolver cache snapshot.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(default)]
@@ -927,6 +974,7 @@ pub const PHASE1_METHODS: &[&str] = &[
     "dns.deleteCacheEntry",
     "dns.clearRecords",
     "dns.records",
+    "dns.status",
     "dns.exportRecords",
     "dns.testResolve",
     "wfp.repair",

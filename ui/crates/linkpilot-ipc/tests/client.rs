@@ -646,6 +646,107 @@ fn dns_records_and_clear_round_trip_against_mock() {
 }
 
 #[test]
+fn dns_status_round_trips_against_mock() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    client.handshake();
+    let snapshot = client.dns_status().expect("dns.status");
+    assert_eq!(snapshot.phase, "running");
+    assert_eq!(snapshot.mode, "rule");
+    assert!(!snapshot.sampled_at.is_empty());
+    let status = snapshot.status.expect("running status present");
+    assert_eq!(status.policy, "auto");
+    assert!(!status.strict);
+    assert_eq!(
+        status.legacy_servers,
+        vec!["223.5.5.5".to_string(), "119.29.29.29".to_string()]
+    );
+    assert_eq!(status.doh_endpoints.len(), 3);
+    let first = &status.doh_endpoints[0];
+    assert_eq!(first.ip, "223.5.5.5");
+    assert_eq!(first.host, "dns.alidns.com");
+    assert_eq!(first.path, "/dns-query");
+    assert_eq!(first.port, 443);
+    assert_eq!(status.dot_endpoints.len(), 1);
+    assert_eq!(status.dot_endpoints[0].port, 853);
+    assert_eq!(status.cache_entries, 1);
+    assert_eq!(status.inflight, 0);
+    assert_eq!(status.queries, 5);
+    assert_eq!(status.cache_hits, 1);
+    assert_eq!(status.doh_successes, 2);
+    assert_eq!(status.doh_failures, 1);
+    assert_eq!(status.dot_successes, 1);
+    assert_eq!(status.dot_failures, 0);
+    assert_eq!(status.legacy_successes, 1);
+    assert_eq!(status.legacy_failures, 0);
+    assert_eq!(status.automatic_fallbacks, 1);
+    client.shutdown();
+}
+
+#[test]
+fn dns_status_scenarios_and_legacy_defaults() {
+    let (stopped_client, _events) =
+        BackendClient::spawn(mock_config().env("LINKPILOT_MOCK_DNS_STATUS", "stopped"))
+            .expect("spawn stopped mock");
+    stopped_client.handshake();
+    let stopped = stopped_client.dns_status().expect("stopped dns.status");
+    assert_eq!(stopped.phase, "stopped");
+    assert_eq!(stopped.mode, "rule");
+    assert!(stopped.status.is_none());
+    stopped_client.shutdown();
+
+    let (empty_client, _events) =
+        BackendClient::spawn(mock_config().env("LINKPILOT_MOCK_DNS_STATUS", "empty"))
+            .expect("spawn empty mock");
+    empty_client.handshake();
+    let empty = empty_client.dns_status().expect("empty dns.status");
+    assert_eq!(empty.phase, "running");
+    let empty_status = empty.status.expect("empty status present");
+    assert_eq!(empty_status.policy, "auto");
+    assert!(!empty_status.strict);
+    assert!(empty_status.legacy_servers.is_empty());
+    assert!(empty_status.doh_endpoints.is_empty());
+    assert!(empty_status.dot_endpoints.is_empty());
+    assert_eq!(empty_status.queries, 0);
+    assert_eq!(empty_status.cache_entries, 0);
+    empty_client.shutdown();
+
+    let (error_client, _events) =
+        BackendClient::spawn(mock_config().env("LINKPILOT_MOCK_DNS_STATUS", "error"))
+            .expect("spawn error mock");
+    error_client.handshake();
+    let error = error_client
+        .dns_status()
+        .expect_err("error scenario must fail");
+    assert!(matches!(error, IpcError::Rpc(_)));
+    assert_eq!(error.code(), Some(-32011));
+    assert_eq!(error.kind(), Some("service_error"));
+    error_client.shutdown();
+
+    // Older/partial payloads: missing or null lists normalize to empty, and a
+    // missing or null status stays `None`.
+    let legacy: linkpilot_ipc::DNSStatusSnapshot = serde_json::from_value(json!({
+        "phase": "running",
+        "mode": "rule",
+        "sampled_at": "2026-01-01T00:00:00Z",
+        "status": {"policy": "auto"}
+    }))
+    .expect("legacy dns.status");
+    let legacy_status = legacy.status.expect("legacy status");
+    assert!(legacy_status.legacy_servers.is_empty());
+    assert!(legacy_status.doh_endpoints.is_empty());
+    assert!(legacy_status.dot_endpoints.is_empty());
+    assert_eq!(legacy_status.queries, 0);
+    let null_status: linkpilot_ipc::DNSStatusSnapshot = serde_json::from_value(json!({
+        "phase": "stopped",
+        "mode": "rule",
+        "sampled_at": "2026-01-01T00:00:00Z",
+        "status": null
+    }))
+    .expect("null dns.status");
+    assert!(null_status.status.is_none());
+}
+
+#[test]
 fn dns_records_page_filters_paginates_and_validates_queries() {
     let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
     client.handshake();

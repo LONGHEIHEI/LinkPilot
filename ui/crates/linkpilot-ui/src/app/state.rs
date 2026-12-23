@@ -16,6 +16,7 @@ pub(crate) enum LoadKind {
     Connections,
     TrafficStats,
     DnsRecords,
+    DnsStatus,
     Blocked,
     /// Routing snapshots load lazily through `OpTag::RoutingMeta`; kept so the
     /// deferred load kind stays aligned with the other pages.
@@ -105,6 +106,7 @@ impl LoadKind {
             LoadKind::Connections => "connections",
             LoadKind::TrafficStats => "traffic-stats",
             LoadKind::DnsRecords => "dns-records",
+            LoadKind::DnsStatus => "dns-status",
             LoadKind::Blocked => "blocked",
             LoadKind::Routing => "routing",
             LoadKind::RuleSets => "rulesets",
@@ -499,6 +501,31 @@ impl Default for DnsRecordsUi {
             poll_generation: 0,
             discard_next_reply: false,
             page: 0,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct DnsStatusUi {
+    pub snapshot: DNSStatusSnapshot,
+    pub has_snapshot: bool,
+    pub loading: bool,
+    pub refreshing: bool,
+    pub error: String,
+    pub error_announced: bool,
+    pub request_active: bool,
+}
+
+impl Default for DnsStatusUi {
+    fn default() -> Self {
+        Self {
+            snapshot: DNSStatusSnapshot::default(),
+            has_snapshot: false,
+            loading: true,
+            refreshing: false,
+            error: String::new(),
+            error_announced: false,
+            request_active: false,
         }
     }
 }

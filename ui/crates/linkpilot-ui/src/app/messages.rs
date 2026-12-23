@@ -377,6 +377,42 @@ impl UiApp {
                     self.dns_records_schedule_poll();
                 }
             }
+            LoadKind::DnsStatus => {
+                let mut announce_error = None;
+                {
+                    let ui = &mut self.dns_status_ui;
+                    ui.request_active = false;
+                    ui.loading = false;
+                    ui.refreshing = false;
+                    match decode_reply::<DNSStatusSnapshot>(result) {
+                        Ok(snapshot) => {
+                            ui.snapshot = snapshot;
+                            ui.has_snapshot = true;
+                            ui.error.clear();
+                            ui.error_announced = false;
+                        }
+                        Err(error) => {
+                            ui.error = error.clone();
+                            if !ui.error_announced {
+                                ui.error_announced = true;
+                                announce_error = Some(error);
+                            }
+                        }
+                    }
+                }
+                if announce_error.is_some() {
+                    let lang = self.lang;
+                    self.push_toast(
+                        tr(
+                            lang,
+                            "无法读取 DNS 观测，请重试",
+                            "Unable to load DNS observability; try again",
+                        )
+                        .to_string(),
+                        ToastKind::Error,
+                    );
+                }
+            }
             LoadKind::Blocked => match decode_reply::<BlockedDomainSnapshot>(result) {
                 Ok(snapshot) => {
                     self.blocked = Some(snapshot);

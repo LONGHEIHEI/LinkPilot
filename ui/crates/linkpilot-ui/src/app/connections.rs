@@ -189,6 +189,33 @@ impl UiApp {
         self.dns_records_ui.poll_generation += 1;
     }
 
+    pub(crate) fn load_dns_status(&mut self, manual: bool) {
+        if !self.connected() {
+            if !self.dns_status_ui.has_snapshot {
+                self.dns_status_ui.loading = false;
+            }
+            return;
+        }
+        if self.dns_status_ui.request_active {
+            return;
+        }
+        if self.inflight.contains(&LoadKind::DnsStatus) {
+            return;
+        }
+        self.dns_status_ui.request_active = true;
+        if manual {
+            self.dns_status_ui.refreshing = true;
+        } else if !self.dns_status_ui.has_snapshot {
+            self.dns_status_ui.loading = true;
+        }
+        self.start_load(LoadKind::DnsStatus);
+    }
+
+    pub(crate) fn dns_status_on_page_enter(&mut self) {
+        self.dns_status_ui.loading = !self.dns_status_ui.has_snapshot;
+        self.load_dns_status(false);
+    }
+
     pub(crate) fn clear_dns_records(&mut self) {
         if !self.connected() || self.dns_records_ui.clearing {
             return;

@@ -187,6 +187,12 @@ impl BackendClient {
         )
     }
 
+    /// Reads the resolver observability snapshot. A stopped engine returns a
+    /// snapshot with `status = None` rather than an error.
+    pub fn dns_status(&self) -> Result<DNSStatusSnapshot, IpcError> {
+        self.phase1("dns.status", json!({}), Some(Duration::from_secs(10)))
+    }
+
     pub fn dns_clear_records(&self) -> Result<DNSClearRecordsResult, IpcError> {
         self.phase1("dns.clearRecords", json!({}), Some(Duration::from_secs(10)))
     }

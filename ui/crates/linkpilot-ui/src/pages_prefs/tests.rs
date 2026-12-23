@@ -3,7 +3,11 @@
 use super::appearance_validation::*;
 use super::*;
 use crate::util::*;
-use linkpilot_ipc::{AdapterView, AppSettings, DnsDomainRule, DnsHost, DnsRewriteRule};
+use cpui::Tone;
+use linkpilot_ipc::{
+    AdapterView, AppSettings, DNSEndpoint, DNSResolverStatus, DnsDomainRule, DnsHost,
+    DnsRewriteRule,
+};
 use serde_json::json;
 
 fn valid_settings() -> AppSettings {
@@ -2181,4 +2185,188 @@ fn prefs_pages_keep_main_titles_without_descriptive_copy() {
     ] {
         assert!(production.contains(marker), "pages_prefs.rs lost {marker}");
     }
+}
+
+#[test]
+fn dns_observability_helpers_format_counts_rates_and_states() {
+    let mut status = DNSResolverStatus {
+        policy: "auto".into(),
+        strict: true,
+        queries: 5,
+        cache_hits: 1,
+        ..Default::default()
+    };
+    assert_eq!(super::dns::dns_cache_hit_rate_label(Some(&status)), "20.0%");
+    status.queries = 0;
+    assert_eq!(super::dns::dns_cache_hit_rate_label(Some(&status)), "—");
+    assert_eq!(super::dns::dns_cache_hit_rate_label(None), "—");
+    assert_eq!(
+        super::dns::dns_observability_policy_summary(Lang::Zh, Some(&status)),
+        "自动 · 严格"
+    );
+    assert_eq!(
+        super::dns::dns_observability_policy_summary(Lang::En, Some(&status)),
+        "Auto · Strict"
+    );
+    status.strict = false;
+    assert_eq!(
+        super::dns::dns_observability_policy_summary(Lang::En, Some(&status)),
+        "Auto · Non-strict"
+    );
+    assert_eq!(
+        super::dns::dns_observability_policy_summary(Lang::Zh, None),
+        "—"
+    );
+
+    let endpoint = DNSEndpoint {
+        ip: "223.5.5.5".into(),
+        host: "dns.alidns.com".into(),
+        path: "/dns-query".into(),
+        port: 443,
+    };
+    assert_eq!(
+        super::dns::dns_endpoint_display(&endpoint, 443),
+        "dns.alidns.com@223.5.5.5/dns-query"
+    );
+    let mut custom_port = endpoint.clone();
+    custom_port.port = 8443;
+    assert_eq!(
+        super::dns::dns_endpoint_display(&custom_port, 443),
+        "dns.alidns.com@223.5.5.5:8443/dns-query"
+    );
+    let (value, detail) =
+        super::dns::dns_endpoints_summary(Lang::En, std::slice::from_ref(&endpoint), 443);
+    assert_eq!(value, "1 endpoint · dns.alidns.com@223.5.5.5/dns-query");
+    assert_eq!(detail, "1 endpoint\ndns.alidns.com@223.5.5.5/dns-query");
+    let (zh_value, zh_detail) = super::dns::dns_endpoints_summary(Lang::Zh, &[], 443);
+    assert_eq!(zh_value, "未配置");
+    assert_eq!(zh_detail, "未配置");
+    let (en_empty, _) = super::dns::dns_endpoints_summary(Lang::En, &[], 853);
+    assert_eq!(en_empty, "Not configured");
+
+    let servers = vec!["223.5.5.5".to_string(), "119.29.29.29".to_string()];
+    let (legacy_value, legacy_detail) = super::dns::dns_legacy_servers_summary(Lang::Zh, &servers);
+    assert_eq!(legacy_value, "2 个服务器 · 223.5.5.5");
+    assert_eq!(legacy_detail, "2 个服务器\n223.5.5.5\n119.29.29.29");
+    assert_eq!(
+        super::dns::dns_legacy_servers_summary(Lang::En, &[]),
+        ("Not configured".to_string(), "Not configured".to_string())
+    );
+
+    assert_eq!(
+        super::dns::dns_observability_state_label(Lang::En, false, true, false, ""),
+        ("Loading…".to_string(), Tone::Neutral)
+    );
+    assert_eq!(
+        super::dns::dns_observability_state_label(Lang::En, false, false, true, ""),
+        ("Read failed".to_string(), Tone::Danger)
+    );
+    assert_eq!(
+        super::dns::dns_observability_state_label(Lang::En, true, false, false, "running"),
+        ("Running".to_string(), Tone::Success)
+    );
+    assert_eq!(
+        super::dns::dns_observability_state_label(Lang::Zh, true, false, false, "stopped"),
+        ("已停止".to_string(), Tone::Neutral)
+    );
+    assert_eq!(
+        super::dns::dns_observability_state_label(Lang::En, true, false, true, "running"),
+        ("Read failed; showing last data".to_string(), Tone::Danger)
+    );
+    assert_eq!(
+        super::dns::dns_observability_state_label(Lang::En, true, false, false, "starting"),
+        ("Starting".to_string(), Tone::Warning)
+    );
+    assert_eq!(
+        super::dns::dns_observability_state_label(Lang::En, true, false, false, "draining"),
+        ("Transitioning · draining".to_string(), Tone::Warning)
+    );
+}
+
+#[test]
+fn dns_observability_section_uses_shared_surface_actions_and_states() {
+    let src = crate::test_sources::pages_prefs_source();
+    let dns_start = src.find("pub(crate) fn page_dns").unwrap();
+    let dns_end = src.find("pub(crate) fn page_appearance").unwrap();
+    let page = &src[dns_start..dns_end];
+    let general_start = page.find("DnsTab::General => {").unwrap();
+    let domain_start = page.find("DnsTab::DomainRules => {").unwrap();
+    let general = &page[general_start..domain_start];
+    for marker in [
+        "section_header(ui, tr(lang, \"DNS 观测\", \"DNS observability\"));",
+        "let status_ui = self.dns_status_ui.clone();",
+        "dns_observability_state_label(",
+        "dns_observability_metric_columns(ui.available_width())",
+        "stat_tile(ui, tr(lang, \"总查询数\", \"Total queries\"), total_queries);",
+        "stat_tile(ui, tr(lang, \"缓存命中率\", \"Cache hit rate\"), hit_rate);",
+        "stat_tile(ui, tr(lang, \"缓存条目数\", \"Cache entries\"), cache_entries);",
+        "stat_tile(ui, tr(lang, \"进行中查询\", \"In-flight\"), inflight);",
+        "tr(lang, \"自动回退次数\", \"Automatic fallbacks\")",
+        "dns_protocol_stat(",
+        "ui.grid_cols(3).w_fill().gap(8)",
+        "dns_observability_policy_summary",
+        "dns_endpoints_summary",
+        "dns_legacy_servers_summary",
+        "DNS_OBSERVABILITY_ERROR_WIDTH",
+        "tr(lang, \"查看解析记录\", \"View history\")",
+        "DnsAction::OpenDnsHistory",
+        "DnsAction::RefreshObservability",
+        "dns_observability_phase_notice(",
+        "loading_row(ui, lang, status_animations)",
+        "empty_state(",
+        "alert_error(",
+        ".icon(IconName::Refresh)",
+        ".icon_only()",
+        ".tooltip(refresh_label)",
+        ".aria_label(refresh_label)",
+    ] {
+        assert!(
+            general.contains(marker),
+            "DNS observability block missing {marker}"
+        );
+    }
+    let protocol_start = src
+        .find("fn dns_protocol_stat(")
+        .expect("dns_protocol_stat helper");
+    let protocol_end = src[protocol_start..]
+        .find("fn dns_test_result_view(")
+        .map(|offset| protocol_start + offset)
+        .expect("dns_test_result_view boundary");
+    let protocol_fn = &src[protocol_start..protocol_end];
+    for marker in [
+        "let failure_tone = match (successes, failures)",
+        "if successes.unwrap_or(0) > 0 {",
+        "Tone::Warning",
+        "Tone::Danger",
+        "tone_color(&t, failure_tone)",
+    ] {
+        assert!(
+            protocol_fn.contains(marker),
+            "DNS protocol stat helper missing {marker}"
+        );
+    }
+    assert!(
+        general.contains(".take(3)"),
+        "recent failures should be capped at three rows"
+    );
+    assert!(
+        general.contains("record.error.trim()"),
+        "recent failure rows should surface the resolver error"
+    );
+    let observability_start = general.find("DNS 观测").expect("DNS observability");
+    let form_start = general
+        .find("ui.grid_cols(2).w_fill().gap(10)")
+        .expect("resolution settings grid");
+    assert!(
+        observability_start < form_start,
+        "observability should render before the resolution settings form"
+    );
+    assert!(
+        page.contains("self.dns_status_on_page_enter();"),
+        "switching back to General should refresh DNS observability"
+    );
+    assert!(
+        !page.contains("LINKPILOT_MOCK_DNS_STATUS"),
+        "page code should not depend on mock fixtures"
+    );
 }
