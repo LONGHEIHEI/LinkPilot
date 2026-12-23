@@ -528,6 +528,112 @@ fn overview_wires_preserved_controls_and_actions() {
 }
 
 #[test]
+fn overview_removes_page_heading_and_hosts_refresh_on_first_card() {
+    let src = crate::test_sources::pages_source();
+    let overview = src
+        .split("fn page_overview(")
+        .nth(1)
+        .expect("page_overview exists")
+        .split("fn page_blocked(")
+        .next()
+        .expect("page_blocked follows page_overview");
+    let page_body = overview
+        .split("fn overview_refresh_button(")
+        .next()
+        .expect("refresh helper follows page_overview");
+    // The Overview page no longer renders its own title row, page icon or
+    // top-right refresh action; content starts directly with the first card.
+    for removed in [
+        "page_header_with(",
+        "page.label(",
+        "page.icon(",
+        "tr(lang, \"刷新\", \"Refresh\")",
+        "IconName::Refresh",
+        "self.start_load(LoadKind::Engine);",
+    ] {
+        assert!(
+            !page_body.contains(removed),
+            "overview page header leftover: {removed}"
+        );
+    }
+    assert!(page_body.contains("let lang = self.lang;"));
+    assert!(page_body.contains("self.overview_engine_surface(ui, lang, &mode, &strategy);"));
+    // The page refresh action lives once in its helper on the first card and
+    // keeps the same label/icon/tooltip/ARIA and snapshot reload behavior.
+    let refresh = overview
+        .split("fn overview_refresh_button(")
+        .nth(1)
+        .expect("refresh helper exists")
+        .split("fn overview_engine_surface(")
+        .next()
+        .expect("refresh helper precedes engine surface");
+    for marker in [
+        "let label = tr(lang, \"刷新\", \"Refresh\");",
+        ".button(label)",
+        ".ghost()",
+        ".icon(IconName::Refresh)",
+        ".tooltip(label)",
+        ".aria_label(label)",
+        ".clicked()",
+        "self.start_load(LoadKind::Engine);",
+        "self.start_load(LoadKind::Tray);",
+        "self.start_load(LoadKind::Adapters);",
+        "self.load_traffic_stats(false);",
+    ] {
+        assert!(
+            refresh.contains(marker),
+            "overview refresh helper missing {marker}"
+        );
+    }
+    assert_eq!(refresh.matches(".button(").count(), 1);
+    let engine_surface = overview
+        .split("fn overview_engine_surface(")
+        .nth(1)
+        .expect("engine surface exists")
+        .split("fn overview_engine_status_title(")
+        .next()
+        .expect("engine surface ends before status title");
+    assert_eq!(
+        engine_surface
+            .matches("self.overview_refresh_button(ui, lang);")
+            .count(),
+        2,
+        "wide and narrow hero layouts each host one refresh action"
+    );
+    // Wide: refresh shares the top-right row with the speed cells, before the
+    // chart. Narrow: refresh sits beside the status block above the speed band.
+    let wide_right = engine_surface
+        .split(".w(OVERVIEW_SPEED_COLUMN_WIDTH)")
+        .nth(1)
+        .expect("wide speed column exists")
+        .split("render_overview_speed_chart(")
+        .next()
+        .expect("wide chart follows refresh row");
+    let speed_cells = wide_right
+        .find("overview_speed_cells(")
+        .expect("wide speed cells");
+    let wide_refresh = wide_right
+        .find("self.overview_refresh_button(ui, lang);")
+        .expect("wide refresh");
+    assert!(wide_right.contains(".justify_end()"));
+    assert!(speed_cells < wide_refresh);
+    let narrow = engine_surface
+        .split("// Narrow layout")
+        .nth(1)
+        .expect("narrow hero branch");
+    let narrow_status = narrow
+        .find("self.overview_engine_status_title(")
+        .expect("narrow status");
+    let narrow_refresh = narrow
+        .find("self.overview_refresh_button(ui, lang);")
+        .expect("narrow refresh");
+    let narrow_band = narrow
+        .find(".justify_between()")
+        .expect("narrow speed band");
+    assert!(narrow_status < narrow_refresh && narrow_refresh < narrow_band);
+}
+
+#[test]
 fn overview_quick_stats_live_in_separate_horizontal_divided_card() {
     let src = crate::test_sources::pages_source();
     let overview = src
@@ -929,7 +1035,9 @@ fn overview_hero_uses_two_columns_when_wide_and_stacks_when_narrow() {
         .nth(1)
         .expect("narrow hero branch");
     let narrow_flat = narrow.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(narrow_flat.contains("ui.column().gap(OVERVIEW_STATUS_SUBINFO_GAP).children(|ui| {"));
+    assert!(narrow_flat.contains("ui.row().w_fill().items_start().gap(12).children(|ui| {"));
+    assert!(narrow_flat
+        .contains("ui.column() .w_fill() .gap(OVERVIEW_STATUS_SUBINFO_GAP) .children(|ui| {"));
     let narrow_status = narrow
         .find("self.overview_engine_status_title(")
         .expect("narrow status");

@@ -665,20 +665,6 @@ impl UiApp {
 
     fn page_overview(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
-        let page = self.page;
-        page_header_with(ui, lang, page, |ui| {
-            if ui
-                .button(tr(lang, "刷新", "Refresh"))
-                .ghost()
-                .icon(IconName::Refresh)
-                .clicked()
-            {
-                self.start_load(LoadKind::Engine);
-                self.start_load(LoadKind::Tray);
-                self.start_load(LoadKind::Adapters);
-                self.load_traffic_stats(false);
-            }
-        });
         let mode = self
             .engine
             .as_ref()
@@ -708,6 +694,26 @@ impl UiApp {
                 self.overview_scheduling_surface(ui, lang, &mode, &strategy);
                 self.overview_traffic_summary(ui, lang);
             });
+    }
+
+    /// Page-level refresh moved onto the first Overview card. Reloads every
+    /// Overview snapshot (engine, tray, adapters and traffic history) and keeps
+    /// the original visible label, icon, tooltip/ARIA and ghost button style.
+    fn overview_refresh_button(&mut self, ui: &mut Ui<'_>, lang: Lang) {
+        let label = tr(lang, "刷新", "Refresh");
+        if ui
+            .button(label)
+            .ghost()
+            .icon(IconName::Refresh)
+            .tooltip(label)
+            .aria_label(label)
+            .clicked()
+        {
+            self.start_load(LoadKind::Engine);
+            self.start_load(LoadKind::Tray);
+            self.start_load(LoadKind::Adapters);
+            self.load_traffic_stats(false);
+        }
     }
 
     fn overview_engine_surface(&mut self, ui: &mut Ui<'_>, lang: Lang, mode: &str, strategy: &str) {
@@ -797,13 +803,21 @@ impl UiApp {
                                 .items_end()
                                 .gap(10)
                                 .children(|ui| {
-                                    overview_speed_cells(
-                                        ui,
-                                        lang,
-                                        &speed,
-                                        24.0,
-                                        OVERVIEW_SPEED_VALUE_SIZE,
-                                    );
+                                    ui.row()
+                                        .w_fill()
+                                        .items_start()
+                                        .justify_end()
+                                        .gap(12)
+                                        .children(|ui| {
+                                            overview_speed_cells(
+                                                ui,
+                                                lang,
+                                                &speed,
+                                                24.0,
+                                                OVERVIEW_SPEED_VALUE_SIZE,
+                                            );
+                                            self.overview_refresh_button(ui, lang);
+                                        });
                                     render_overview_speed_chart(
                                         ui,
                                         lang,
@@ -816,19 +830,25 @@ impl UiApp {
                         });
                 } else {
                     // Narrow layout: stack status, speed band, controls and meta.
-                    ui.column().gap(OVERVIEW_STATUS_SUBINFO_GAP).children(|ui| {
-                        self.overview_engine_status_title(
-                            ui,
-                            OverviewStatusTitle {
-                                lang,
-                                phase: &phase,
-                                phase_tone,
-                                phase_label: &phase_label,
-                                mode,
-                                wide,
-                            },
-                        );
-                        self.overview_engine_subinfo(ui, lang);
+                    ui.row().w_fill().items_start().gap(12).children(|ui| {
+                        ui.column()
+                            .w_fill()
+                            .gap(OVERVIEW_STATUS_SUBINFO_GAP)
+                            .children(|ui| {
+                                self.overview_engine_status_title(
+                                    ui,
+                                    OverviewStatusTitle {
+                                        lang,
+                                        phase: &phase,
+                                        phase_tone,
+                                        phase_label: &phase_label,
+                                        mode,
+                                        wide,
+                                    },
+                                );
+                                self.overview_engine_subinfo(ui, lang);
+                            });
+                        self.overview_refresh_button(ui, lang);
                     });
                     ui.row()
                         .w_fill()
