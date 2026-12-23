@@ -119,21 +119,22 @@ pub fn format_duration_ms(duration_ms: i64) -> String {
     format_duration_seconds(duration_ms / 1000)
 }
 
+/// Unified byte formatter for traffic totals, connection rows and summaries:
+/// whole bytes below 1 KiB, otherwise one decimal in `KB`/`MB`/`GB`.
 pub fn format_bytes(bytes: i64) -> String {
-    if bytes <= 0 {
-        return "0 B".into();
+    let value = bytes.max(0) as f64;
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    const MIB: f64 = 1024.0 * 1024.0;
+    const KIB: f64 = 1024.0;
+    if value >= GIB {
+        format!("{:.1} GB", value / GIB)
+    } else if value >= MIB {
+        format!("{:.1} MB", value / MIB)
+    } else if value >= KIB {
+        format!("{:.1} KB", value / KIB)
+    } else {
+        format!("{:.0} B", value)
     }
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    const UNITS: [&str; 4] = ["KiB", "MiB", "GiB", "TiB"];
-    let mut value = bytes as f64 / 1024.0;
-    let mut unit = 0usize;
-    while value >= 1024.0 && unit + 1 < UNITS.len() {
-        value /= 1024.0;
-        unit += 1;
-    }
-    format!("{value:.2} {}", UNITS[unit])
 }
 
 pub fn format_bps(bps: f64) -> String {

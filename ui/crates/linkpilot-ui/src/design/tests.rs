@@ -74,9 +74,47 @@ fn grouped_surfaces_use_restrained_radii_and_compact_tokens() {
     assert_eq!(TITLE_BAR_HEIGHT, 38.0);
     assert_eq!(TITLE_BAR_BUTTON, 30.0);
     assert_eq!(CONTROL_HEIGHT, 30.0);
+    assert_eq!(FORM_CONTROL_HEIGHT, 32.0);
+    assert_eq!(ROW_RADIUS, 8.0);
+    assert_eq!(STATUS_RING_RADIUS, 9.0);
+    assert_eq!(LIST_ITEM_RADIUS, 7.0);
     assert!((28.0..=30.0).contains(&PAGE_HEADER_TITLE));
     assert!((24.0..=26.0).contains(&STAT_VALUE_SIZE));
     assert_eq!(GROUP_PADDING, 14.0);
+}
+
+#[test]
+fn shared_pager_row_owns_pagination_layout_and_range_copy() {
+    let src = crate::test_sources::design_source().replace("\r\n", "\n");
+    let pager = src
+        .split("pub(crate) fn pager_row(")
+        .nth(1)
+        .expect("pager_row exists")
+        .split("\n}\n")
+        .next()
+        .expect("pager_row body terminates");
+    let flat = pager.split_whitespace().collect::<Vec<_>>().join(" ");
+    for marker in [
+        "ui.row() .w_fill() .items_center() .gap(8) .flex_wrap() .pt(6)",
+        "ui.spacer();",
+        "ui.pagination(page, pages).siblings(2).simple();",
+        "\"显示 {start}–{end} / {total} 条 · 第 {current_page} / {total_pages} 页\"",
+        "\"{start}–{end} of {total} · Page {current_page} of {total_pages}\"",
+        ".tabular_nums(true) .muted() .selectable()",
+    ] {
+        assert!(flat.contains(marker), "pager_row missing {marker}");
+    }
+    assert_eq!(pager.matches("ui.pagination(").count(), 1);
+    assert!(pager.contains("if pages > 1 {"));
+    assert!(pager.contains("ui.spacer();"));
+    let spacer = pager.find("ui.spacer();").expect("right-aligned spacer");
+    let pager_control = pager
+        .find("ui.pagination(page, pages)")
+        .expect("pagination control");
+    assert!(
+        spacer < pager_control,
+        "range info stays left and pager pins to the right edge"
+    );
 }
 
 #[test]
@@ -282,10 +320,7 @@ fn stat_strip_tiles_fill_equally_and_divider_uses_hairline() {
     assert_eq!(tile.matches(".truncate()").count(), 2);
     assert_eq!(split_stat_value("0 B"), ("0", Some("B".to_string())));
     assert_eq!(split_stat_value("1/1"), ("1", Some("/1".to_string())));
-    assert_eq!(
-        split_stat_value("1.00 KiB"),
-        ("1.00", Some("KiB".to_string()))
-    );
+    assert_eq!(split_stat_value("1.0 KB"), ("1.0", Some("KB".to_string())));
     assert_eq!(split_stat_value("—"), ("—", None));
     assert_eq!(split_stat_value("42"), ("42", None));
     let divider = src

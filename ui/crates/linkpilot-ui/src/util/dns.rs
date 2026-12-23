@@ -5,26 +5,14 @@ use linkpilot_ipc::{
 };
 
 use super::{
-    format_duration_seconds, format_local_time_ms, format_timestamp, parse_rfc3339_seconds, tr,
-    Lang,
+    format_bytes, format_duration_seconds, format_local_time_ms, format_timestamp,
+    parse_rfc3339_seconds, tr, Lang,
 };
 
-/// Connection traffic formatter mirroring the Wails Connections page:
-/// one decimal for KB/MB/GB, whole bytes below 1 KiB.
+/// Unified connection traffic formatter: one decimal for KB/MB/GB, whole
+/// bytes below 1 KiB.
 pub fn format_connection_bytes(value: i64) -> String {
-    let value = value.max(0) as f64;
-    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
-    const MIB: f64 = 1024.0 * 1024.0;
-    const KIB: f64 = 1024.0;
-    if value >= GIB {
-        format!("{:.1} GB", value / GIB)
-    } else if value >= MIB {
-        format!("{:.1} MB", value / MIB)
-    } else if value >= KIB {
-        format!("{:.1} KB", value / KIB)
-    } else {
-        format!("{:.0} B", value)
-    }
+    format_bytes(value.max(0))
 }
 
 /// Local clock time for one captured DNS resolution record.

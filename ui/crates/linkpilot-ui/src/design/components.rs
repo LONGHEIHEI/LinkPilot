@@ -362,6 +362,47 @@ pub(crate) fn stat_strip_divider(ui: &mut Ui<'_>) {
         .self_center();
 }
 
+/// Unified paginated footer: optional range summary on the left and a compact
+/// `siblings(2).simple()` pager pinned to the right edge with a single
+/// localized format shared by every paginated list.
+pub(crate) fn pager_row(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    page: &mut usize,
+    pages: usize,
+    info: Option<(usize, usize, usize)>,
+) {
+    let current_page = (*page).saturating_add(1);
+    let total_pages = pages.max(1);
+    ui.row()
+        .w_fill()
+        .items_center()
+        .gap(8)
+        .flex_wrap()
+        .pt(6)
+        .children(|ui| {
+            if let Some((start, end, total)) = info {
+                let label = match lang {
+                    Lang::Zh => format!(
+                        "显示 {start}–{end} / {total} 条 · 第 {current_page} / {total_pages} 页"
+                    ),
+                    Lang::En => {
+                        format!("{start}–{end} of {total} · Page {current_page} of {total_pages}")
+                    }
+                };
+                ui.text(label)
+                    .text_sm()
+                    .tabular_nums(true)
+                    .muted()
+                    .selectable();
+            }
+            ui.spacer();
+            if pages > 1 {
+                ui.pagination(page, pages).siblings(2).simple();
+            }
+        });
+}
+
 /// Flat semantic metric cell: optional leading icon plus a medium label above a
 /// semibold tabular value, with one color across icon, label and value. Used by
 /// live speed strips and traffic totals; callers own the surrounding row.

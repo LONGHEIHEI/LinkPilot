@@ -381,7 +381,7 @@ fn dns_record_row(ui: &mut Ui<'_>, lang: Lang, record: &DNSRecord) {
         .gap(10)
         .px(8)
         .py(7)
-        .rounded(8.0)
+        .rounded(ROW_RADIUS)
         .hover(move |style| style.bg(t.muted.alpha(0.55)))
         .children_with_response(|ui| {
             ui.column().w(86.0).gap(1).children(|ui| {
@@ -705,7 +705,7 @@ impl UiApp {
                                     .gap(10)
                                     .px(8)
                                     .py(6)
-                                    .rounded(8.0)
+                                    .rounded(ROW_RADIUS)
                                     .hover(move |style| style.bg(t.muted.alpha(0.55)))
                                     .children(|ui| {
                                         ui.column().w_fill().gap(1).children(|ui| {
@@ -2386,32 +2386,18 @@ impl UiApp {
                             dns_record_row(ui, lang, record);
                         }
                         if total_count > 0 && filtered_count > 0 {
-                            let page_label = match lang {
-                                Lang::Zh => format!(
-                                    "第 {} / {} 页",
-                                    page_info.page + 1,
-                                    page_info.pages.max(1)
-                                ),
-                                Lang::En => format!(
-                                    "Page {} of {}",
-                                    page_info.page + 1,
-                                    page_info.pages.max(1)
-                                ),
-                            };
                             let mut page_bound = history_page;
-                            ui.row()
-                                .w_fill()
-                                .items_center()
-                                .gap(8)
-                                .flex_wrap()
-                                .pt(6)
-                                .children(|ui| {
-                                    ui.text(page_label).text_sm().muted().selectable();
-                                    ui.spacer();
-                                    if page_info.pages > 1 {
-                                        ui.pagination(&mut page_bound, page_info.pages).siblings(2);
-                                    }
-                                });
+                            pager_row(
+                                ui,
+                                lang,
+                                &mut page_bound,
+                                page_info.pages,
+                                Some((
+                                    page_info.start + 1,
+                                    page_info.end,
+                                    page_info.filtered_total,
+                                )),
+                            );
                             if page_bound != history_page {
                                 page_request = Some(page_bound);
                             }

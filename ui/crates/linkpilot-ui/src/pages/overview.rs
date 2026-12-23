@@ -220,7 +220,7 @@ fn render_overview_speed_chart(
 ) {
     let t = ui.theme();
     let detail = overview_speed_detail(lang, speed);
-    if chart.is_empty() {
+    if chart.is_empty() || chart.max_bps <= 0.0 {
         let baseline_color = t.border.alpha(0.45);
         ui.stack().w(chart_width).h(chart_height).children(|ui| {
             let response = ui
@@ -250,7 +250,6 @@ fn render_overview_speed_chart(
         });
         return;
     }
-    let accent = t.accent;
     let response = ui
         .canvas(chart_width, chart_height)
         .aria_label(tr(lang, "近期速率曲线", "Recent throughput curve"))
@@ -264,7 +263,10 @@ fn render_overview_speed_chart(
             let plot_height = (baseline_y - plot_top).max(1.0);
             let baseline_color = t.border.alpha(0.5);
             p.line((0.0, baseline_y), (width, baseline_y), 1.0, baseline_color);
-            for series in [&chart.upload, &chart.download] {
+            for (series, color) in [
+                (&chart.upload, traffic_up_color(&t)),
+                (&chart.download, traffic_down_color(&t)),
+            ] {
                 if series.is_empty() {
                     continue;
                 }
@@ -292,8 +294,8 @@ fn render_overview_speed_chart(
                 }
                 area.line_to(last.0, baseline_y).close();
                 let stops = [
-                    ColorStop::new(accent.alpha(0.20), 0.0),
-                    ColorStop::new(accent.alpha(0.0), 1.0),
+                    ColorStop::new(color.alpha(0.20), 0.0),
+                    ColorStop::new(color.alpha(0.0), 1.0),
                 ];
                 p.fill_path_gradient(
                     &area,
@@ -307,7 +309,7 @@ fn render_overview_speed_chart(
                     StrokeStyle::new(2.0)
                         .cap(LineCap::Round)
                         .join(LineJoin::Round),
-                    accent,
+                    color,
                 );
             }
         });
@@ -467,7 +469,7 @@ fn overview_status_ring(ui: &mut Ui<'_>, tone: Tone) {
         Style::default()
             .w(18)
             .h(18)
-            .rounded(9.0)
+            .rounded(STATUS_RING_RADIUS)
             .bg(halo)
             .items_center()
             .justify_center(),
@@ -1157,8 +1159,8 @@ impl UiApp {
     }
 
     fn overview_metrics_strip(&self, ui: &mut Ui<'_>, lang: Lang) {
-        let connections = if self.connections_ui.has_snapshot {
-            Some(self.connections_ui.snapshot.connections.len())
+        let stats = if self.connections_ui.stats.has_snapshot {
+            Some(&self.connections_ui.stats.snapshot)
         } else {
             None
         };
@@ -1167,16 +1169,25 @@ impl UiApp {
         let selected = visible.iter().filter(|adapter| adapter.selected).count();
         let stat_items = [
             (
-                tr(lang, "会话流量", "Session bytes"),
-                self.engine
-                    .as_ref()
-                    .map(|engine| format_bytes(engine.session_bytes))
+                tr(lang, "今日累计", "Today"),
+                stats
+                    .map(|snapshot| {
+                        format_connection_bytes(traffic_totals_total_bytes(&snapshot.today))
+                    })
                     .unwrap_or_else(|| "—".into()),
             ),
             (
-                tr(lang, "连接", "Connections"),
-                connections
-                    .map(|n| n.to_string())
+                tr(lang, "本次会话", "Session"),
+                stats
+                    .map(|snapshot| {
+                        format_connection_bytes(traffic_totals_total_bytes(&snapshot.session))
+                    })
+                    .unwrap_or_else(|| "—".into()),
+            ),
+            (
+                tr(lang, "活动连接", "Active connections"),
+                stats
+                    .map(|snapshot| snapshot.active_connections.max(0).to_string())
                     .unwrap_or_else(|| "—".into()),
             ),
             (
@@ -1188,7 +1199,7 @@ impl UiApp {
                 format!("{selected}/{}", visible.len()),
             ),
         ];
-        // Full-width quick metrics card: four compact items in one horizontal
+        // Full-width quick metrics card: five compact items in one horizontal
         // row on a quiet flat inset track, separated by subtle vertical hairlines.
         let t = ui.theme();
         ui.container(
@@ -1540,11 +1551,6 @@ impl UiApp {
         } else {
             "—".to_string()
         };
-        let active = if has_stats {
-            snapshot.active_connections.max(0).to_string()
-        } else {
-            "—".to_string()
-        };
         let mut open_traffic = false;
         let t = ui.theme();
         group_surface_with(
@@ -1583,20 +1589,6 @@ impl UiApp {
                     .gap(20)
                     .flex_wrap()
                     .children(|ui| {
-                        ui.column().gap(6).children(|ui| {
-                            ui.text(tr(lang, "当前速率", "Current speed"))
-                                .text_sm()
-                                .font_medium()
-                                .text_color(t.muted_foreground)
-                                .selectable();
-                            overview_speed_cells(
-                                ui,
-                                lang,
-                                &speed,
-                                16.0,
-                                OVERVIEW_SPEED_VALUE_SIZE_COMPACT,
-                            );
-                        });
                         ui.row().items_end().gap(20).flex_wrap().children(|ui| {
                             overview_traffic_metric(
                                 ui,
@@ -1608,12 +1600,6 @@ impl UiApp {
                                 ui,
                                 tr(lang, "今日累计", "Today"),
                                 &today,
-                                t.foreground,
-                            );
-                            overview_traffic_metric(
-                                ui,
-                                tr(lang, "活动连接", "Active connections"),
-                                &active,
                                 t.foreground,
                             );
                         });

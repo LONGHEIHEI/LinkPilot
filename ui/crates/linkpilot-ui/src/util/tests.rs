@@ -247,7 +247,14 @@ fn png_data_url_detection() {
 #[test]
 fn formatting_helpers() {
     assert_eq!(format_bytes(0), "0 B");
-    assert_eq!(format_bytes(1024), "1.00 KiB");
+    assert_eq!(format_bytes(-5), "0 B");
+    assert_eq!(format_bytes(1023), "1023 B");
+    assert_eq!(format_bytes(1024), "1.0 KB");
+    assert_eq!(format_bytes(1536), "1.5 KB");
+    assert_eq!(format_bytes(1024 * 1024), "1.0 MB");
+    assert_eq!(format_bytes(3 * 1024 * 1024 * 1024), "3.0 GB");
+    assert_eq!(format_connection_bytes(1024), format_bytes(1024));
+    assert_eq!(format_connection_bytes(-1), "0 B");
     assert_eq!(format_bps(2048.0), "2.0 KiB/s");
     assert_eq!(format_timestamp(0), "—");
     assert_eq!(format_timestamp(1_700_000_000), "2023-11-14 22:13:20Z");
@@ -287,6 +294,32 @@ fn dns_record_formatting_helpers() {
         expected_time
     );
     assert_eq!(format_dns_record_time("", Lang::En), "—");
+    let expected = format_local_time_ms(
+        Some(parse_rfc3339_seconds("2026-12-22T01:02:03Z").unwrap() * 1000),
+        Lang::En,
+    );
+    assert_eq!(
+        format_local_timestamp("2026-12-22T01:02:03Z", Lang::En),
+        expected
+    );
+    assert_eq!(
+        format_local_clock_time("2026-12-22T01:02:03Z", Lang::En),
+        expected
+    );
+    assert_eq!(format_local_timestamp("   ", Lang::En), "—");
+    assert_eq!(
+        format_local_timestamp("0001-01-01T00:00:00Z", Lang::Zh),
+        "—"
+    );
+    assert_eq!(format_local_timestamp(" custom ", Lang::Zh), "custom");
+    let offset = format_local_time_ms(
+        Some(parse_rfc3339_seconds("2026-12-22T09:02:03.500+08:00").unwrap() * 1000),
+        Lang::Zh,
+    );
+    assert_eq!(
+        format_local_timestamp("2026-12-22T09:02:03.500+08:00", Lang::Zh),
+        offset
+    );
     assert_eq!(format_dns_latency(12.5), "13 ms");
     assert_eq!(format_dns_latency(0.4), "0.4 ms");
     assert_eq!(format_dns_latency(f64::NAN), "—");

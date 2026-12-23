@@ -1,6 +1,6 @@
 //! Blocked Domains page renderer.
 
-use cpui::{IconName, TableColumn, Tone, Ui};
+use cpui::{IconName, Style, TableColumn, Tone, Ui};
 use linkpilot_ipc::BlockedDomainEntry;
 
 use super::PAGE_SIZE_BLOCKED;
@@ -139,10 +139,22 @@ impl UiApp {
                 ui.column().gap(6).children(|ui| {
                     field_label(ui, tr(lang, "网卡", "Adapter"));
                     if adapter_choices.is_empty() {
-                        ui.text(tr(lang, "无可用网卡", "No adapters"))
-                            .muted()
-                            .w(220.0)
-                            .selectable();
+                        let t = ui.theme();
+                        ui.container(
+                            Style::row()
+                                .items_center()
+                                .w(220.0)
+                                .h(FORM_CONTROL_HEIGHT)
+                                .px(10)
+                                .border(1, t.border)
+                                .rounded(t.radius),
+                        )
+                        .children(|ui| {
+                            ui.text(tr(lang, "无可用网卡", "No adapters"))
+                                .text_sm()
+                                .text_color(t.muted_foreground)
+                                .selectable();
+                        });
                     } else {
                         let options: Vec<(String, String)> = adapter_choices
                             .iter()
@@ -232,6 +244,7 @@ impl UiApp {
             return;
         }
         let pages = filtered.len().div_ceil(PAGE_SIZE_BLOCKED);
+        let filtered_count = filtered.len();
         if self.blocked_page >= pages {
             self.blocked_page = pages.saturating_sub(1);
         }
@@ -259,7 +272,9 @@ impl UiApp {
                     row.text(entry.adapter.clone()).selectable();
                     row.text(entry.domain.clone()).selectable();
                     row.text(format_remaining(entry, lang)).selectable();
-                    row.text(entry.expires_at.clone()).selectable();
+                    row.text(format_local_timestamp(&entry.expires_at, lang))
+                        .tooltip(entry.expires_at.clone())
+                        .selectable();
                     row.cell(|ui| {
                         if ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
                             ui.button(tr(lang, "移除", "Remove"))
@@ -275,11 +290,13 @@ impl UiApp {
                 self.start_op(OpTag::BlockedRemove { adapter, domain });
             }
             if pages > 1 {
-                ui.row().w_fill().justify_end().children(|ui| {
-                    ui.pagination(&mut self.blocked_page, pages)
-                        .siblings(2)
-                        .simple();
-                });
+                pager_row(
+                    ui,
+                    lang,
+                    &mut self.blocked_page,
+                    pages,
+                    Some((start + 1, start + rows.len(), filtered_count)),
+                );
             }
         });
     }

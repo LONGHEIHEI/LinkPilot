@@ -1656,10 +1656,7 @@ fn dns_history_uses_server_pagination_and_preserves_filter_markers() {
         "dns_records_page_info",
         "DNS_RECORDS_PAGE_SIZE",
         "filter_dns_records",
-        "ui.pagination(&mut page_bound, page_info.pages)",
-        ".siblings(2)",
-        "第 {} / {} 页",
-        "Page {} of {}",
+        "pager_row(",
         "dns_records_filters_changed",
         "dns_records_set_page",
         "self.dns_history_query = history_query;",
@@ -1671,6 +1668,17 @@ fn dns_history_uses_server_pagination_and_preserves_filter_markers() {
             "DNS page is missing pagination marker {marker}"
         );
     }
+    let pager_start = dns.find("pager_row(").expect("DNS pager_row call");
+    let pager_call = &dns[pager_start..];
+    let pager_call = pager_call
+        .split(';')
+        .next()
+        .expect("DNS pager_row call terminates");
+    let pager_flat = pager_call.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(pager_flat.contains("page_info.start + 1"));
+    assert!(pager_flat.contains("page_info.end"));
+    assert!(pager_flat.contains("page_info.filtered_total"));
+    assert!(!dns.contains("ui.pagination(&mut page_bound, page_info.pages)"));
     let export = dns
         .split("fn dns_export_dialog(")
         .nth(1)
@@ -1957,6 +1965,21 @@ fn settings_layout_groups_switches_without_migration_ui() {
 
     // Header actions stay in one compact button group.
     assert!(settings.contains("button_group(ui, |ui|"));
+}
+
+#[test]
+fn settings_form_uses_default_group_padding_and_compact_outbound_placeholder() {
+    let src = crate::test_sources::pages_prefs_source();
+    let settings_start = src.find("pub(crate) fn page_settings").unwrap();
+    let dns_section = src.find("// DNS page").unwrap();
+    let settings = &src[settings_start..dns_section];
+    assert!(!settings.contains("style.py(12)"));
+    assert!(settings.contains("|style| style.gap(4)"));
+    assert!(settings.contains(".placeholder(\"aggregation\")"));
+    assert!(!settings.contains(".placeholder(\"aggregation / direct / reject / nic_ethernet\")"));
+    assert!(settings.contains("默认出口支持 aggregation、direct、reject 或 nic_* 网卡出口。"));
+    assert!(settings
+        .contains("Default outbound accepts aggregation, direct, reject or a nic_* adapter id."));
 }
 
 #[test]

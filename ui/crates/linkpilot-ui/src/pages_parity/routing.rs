@@ -274,7 +274,7 @@ impl UiApp {
             }
             if ui
                 .button(tr(lang, "批量添加", "Batch add"))
-                .outline()
+                .ghost()
                 .icon(IconName::Plus)
                 .clicked()
             {
@@ -283,7 +283,7 @@ impl UiApp {
             if active_type == "process"
                 && ui
                     .button(tr(lang, "选择运行中进程", "Select Running Process"))
-                    .outline()
+                    .ghost()
                     .icon(IconName::Modules)
                     .clicked()
             {
@@ -355,7 +355,7 @@ impl UiApp {
                     } else {
                         tr(lang, "一键禁用无效规则", "Disable unavailable rules")
                     })
-                    .outline()
+                    .ghost()
                     .disabled(loading || checking)
                     .clicked()
                 {
@@ -376,7 +376,7 @@ impl UiApp {
                 }
                 if ui
                     .button(tr(lang, "导入备份", "Import backup"))
-                    .outline()
+                    .ghost()
                     .icon(IconName::Download)
                     .clicked()
                 {
@@ -384,7 +384,7 @@ impl UiApp {
                 }
                 if ui
                     .button(tr(lang, "导出 / 分享", "Export / Share"))
-                    .outline()
+                    .ghost()
                     .icon(IconName::Upload)
                     .clicked()
                 {

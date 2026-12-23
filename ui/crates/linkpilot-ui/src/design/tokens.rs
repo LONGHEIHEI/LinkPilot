@@ -96,6 +96,12 @@ pub(crate) const OVERVIEW_EMPTY_GAP: f32 = 10.0;
 pub(crate) const OVERVIEW_STRATEGY_SELECT_WIDTH: f32 = 184.0;
 pub(crate) const OVERVIEW_RATE_HISTORY_MAX: usize = 120;
 pub(crate) const NOTICE_RADIUS: f32 = 6.0;
+/// Compact list-row hover surface radius shared by connection and DNS rows.
+pub(crate) const ROW_RADIUS: f32 = 8.0;
+/// Status ring halo radius matching the 18 px status tile.
+pub(crate) const STATUS_RING_RADIUS: f32 = 9.0;
+/// Selectable list option radius inside dialogs.
+pub(crate) const LIST_ITEM_RADIUS: f32 = 7.0;
 pub(crate) const GROUP_PADDING: f32 = 14.0;
 pub(crate) const CONTROL_HEIGHT: f32 = 30.0;
 /// Unified height for controls sharing a form row (select, input, button).

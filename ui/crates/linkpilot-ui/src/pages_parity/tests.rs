@@ -68,6 +68,91 @@ fn routing_tabs_and_match_order_share_one_wrapping_row() {
 }
 
 #[test]
+fn routing_toolbar_keeps_one_primary_and_outline_danger_delete() {
+    let src = crate::test_sources::pages_parity_source();
+    let routing = src
+        .split("pub(crate) fn page_routing(")
+        .nth(1)
+        .expect("page_routing exists")
+        .split("pub(super) fn routing_dialogs(")
+        .next()
+        .expect("routing_dialogs follows page_routing");
+    let add_form = routing
+        .split("let mut add_clicked = false;")
+        .nth(1)
+        .expect("add-rule form exists")
+        .split("let mut new_filter = filter.clone();")
+        .next()
+        .expect("rule toolbar follows add-rule form");
+    let add_flat = add_form.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(
+        add_form.matches(".primary()").count(),
+        1,
+        "only Add Rule should be primary in the add-rule form"
+    );
+    assert_eq!(add_form.matches(".outline()").count(), 0);
+    assert_eq!(
+        add_form.matches(".ghost()").count(),
+        2,
+        "Batch add and Select Running Process should be tertiary ghost actions"
+    );
+    for marker in [
+        ".button(tr(lang, \"添加规则\", \"Add Rule\")) .primary() .icon(IconName::Plus)",
+        ".button(tr(lang, \"批量添加\", \"Batch add\")) .ghost() .icon(IconName::Plus)",
+        ".button(tr(lang, \"选择运行中进程\", \"Select Running Process\")) .ghost() .icon(IconName::Modules)",
+    ] {
+        assert!(add_flat.contains(marker), "add-rule form missing {marker}");
+    }
+    let toolbar = routing
+        .split("let mut new_filter = filter.clone();")
+        .nth(1)
+        .expect("rule toolbar exists")
+        .split("if new_filter != self.routing_ui.filter")
+        .next()
+        .expect("rule toolbar wiring follows toolbar");
+    let toolbar_flat = toolbar.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(toolbar.matches(".primary()").count(), 0);
+    assert_eq!(toolbar.matches(".outline()").count(), 1);
+    assert_eq!(toolbar.matches(".ghost()").count(), 3);
+    for marker in [
+        "tr(lang, \"一键禁用无效规则\", \"Disable unavailable rules\")",
+        "tr(lang, \"导入备份\", \"Import backup\")",
+        "tr(lang, \"导出 / 分享\", \"Export / Share\")",
+    ] {
+        assert!(toolbar.contains(marker), "rule toolbar missing {marker}");
+    }
+    let disable = toolbar.find("一键禁用无效规则").expect("disable button");
+    let disable_ghost = toolbar[disable..]
+        .find(".ghost()")
+        .map(|index| disable + index)
+        .expect("disable button ghost style");
+    let import = toolbar.find("导入备份").expect("import button");
+    let import_ghost = toolbar[import..]
+        .find(".ghost()")
+        .map(|index| import + index)
+        .expect("import button ghost style");
+    let export = toolbar.find("导出 / 分享").expect("export button");
+    let export_ghost = toolbar[export..]
+        .find(".ghost()")
+        .map(|index| export + index)
+        .expect("export button ghost style");
+    let delete = toolbar.find("删除选中").expect("delete button");
+    let delete_outline = toolbar[delete..]
+        .find(".outline()")
+        .map(|index| delete + index)
+        .expect("delete button outline style");
+    let trash = toolbar.find("IconName::Trash").expect("delete icon");
+    assert!(disable < disable_ghost);
+    assert!(import < import_ghost);
+    assert!(export < export_ghost);
+    assert!(delete < delete_outline && delete_outline < trash);
+    assert!(
+        !toolbar_flat.contains(".ghost() .icon(IconName::Trash)"),
+        "selection delete keeps its dangerous outline treatment"
+    );
+}
+
+#[test]
 fn routing_page_hides_rule_set_subscriptions_and_view_tabs() {
     let src = crate::test_sources::pages_parity_source();
     let routing = src

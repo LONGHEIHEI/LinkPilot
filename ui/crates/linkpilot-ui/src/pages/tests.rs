@@ -20,7 +20,6 @@ fn overview_includes_traffic_summary_and_traffic_page_dispatch() {
         "查看流量统计",
         "View traffic",
         "self.page = Page::Traffic;",
-        "overview_speed_cells(",
         "render_overview_speed_chart(",
         "traffic_totals_total_bytes(&snapshot.session)",
         "traffic_totals_total_bytes(&snapshot.today)",
@@ -29,6 +28,27 @@ fn overview_includes_traffic_summary_and_traffic_page_dispatch() {
         assert!(
             pages.contains(marker),
             "overview/traffic dispatch missing {marker}"
+        );
+    }
+    // The Traffic summary card keeps only session/today totals plus the chart;
+    // current speed and active-connection values live elsewhere.
+    let traffic = pages
+        .split("fn overview_traffic_summary(")
+        .nth(1)
+        .expect("traffic summary exists")
+        .split("fn overview_traffic_metric(")
+        .next()
+        .expect("traffic metric follows summary");
+    for removed in [
+        "当前速率",
+        "Current speed",
+        "活动连接",
+        "Active connections",
+        "overview_speed_cells(",
+    ] {
+        assert!(
+            !traffic.contains(removed),
+            "traffic summary card must not render {removed}"
         );
     }
 }
@@ -308,6 +328,25 @@ fn overview_speed_chart_keeps_recent_window_and_clamps_samples() {
 }
 
 #[test]
+fn overview_speed_chart_treats_zero_and_negative_rates_as_empty() {
+    let chart = overview_speed_chart(&[
+        TrafficRatePoint {
+            at: String::new(),
+            download_bps: 0.0,
+            upload_bps: 0.0,
+        },
+        TrafficRatePoint {
+            at: String::new(),
+            download_bps: -5.0,
+            upload_bps: -0.0,
+        },
+    ]);
+    assert_eq!(chart.max_bps, 0.0);
+    assert!(chart.download.iter().all(|(_, y)| *y == 0.0));
+    assert!(chart.upload.iter().all(|(_, y)| *y == 0.0));
+}
+
+#[test]
 fn overview_strategy_selection_prefers_valid_draft_and_falls_back() {
     assert_eq!(
         overview_strategy_selection("round-robin", None),
@@ -528,10 +567,13 @@ fn overview_wires_preserved_controls_and_actions() {
     // metrics strip only carries data values.
     assert!(!overview.contains("tr(lang, \"引擎阶段\", \"Engine phase\")"));
     assert!(!overview.contains("tr(lang, \"运行模式\", \"Run mode\")"));
-    assert!(overview.contains("tr(lang, \"会话流量\", \"Session bytes\")"));
-    assert!(overview.contains("tr(lang, \"连接\", \"Connections\")"));
+    assert!(overview.contains("tr(lang, \"今日累计\", \"Today\")"));
+    assert!(overview.contains("tr(lang, \"本次会话\", \"Session\")"));
+    assert!(overview.contains("tr(lang, \"活动连接\", \"Active connections\")"));
     assert!(overview.contains("tr(lang, \"拦截域名\", \"Blocked domains\")"));
     assert!(overview.contains("tr(lang, \"已选网卡\", \"Selected adapters\")"));
+    assert!(!overview.contains("tr(lang, \"会话流量\", \"Session bytes\")"));
+    assert!(!overview.contains("tr(lang, \"连接\", \"Connections\")"));
 }
 
 #[test]
@@ -673,24 +715,33 @@ fn overview_quick_stats_live_in_separate_horizontal_divided_card() {
     assert!(!engine_surface.contains("stat_tile("));
     assert!(!engine_surface.contains("stat_strip_divider("));
     assert!(!engine_surface.contains("stat_items"));
-    for label in [
-        "tr(lang, \"会话流量\", \"Session bytes\")",
-        "tr(lang, \"连接\", \"Connections\")",
-        "tr(lang, \"拦截域名\", \"Blocked domains\")",
-        "tr(lang, \"已选网卡\", \"Selected adapters\")",
+    for (label, expected_occurrences) in [
+        ("tr(lang, \"今日累计\", \"Today\")", 2),
+        ("tr(lang, \"本次会话\", \"Session\")", 2),
+        ("tr(lang, \"活动连接\", \"Active connections\")", 1),
+        ("tr(lang, \"拦截域名\", \"Blocked domains\")", 1),
+        ("tr(lang, \"已选网卡\", \"Selected adapters\")", 1),
     ] {
         assert!(
             !engine_surface.contains(label),
             "hero must not duplicate {label}"
         );
+        assert_eq!(
+            strip.matches(label).count(),
+            1,
+            "stats strip must show {label} once"
+        );
         assert!(strip.contains(label), "stats strip must show {label}");
         assert_eq!(
             overview.matches(label).count(),
-            1,
-            "overview should show {label} exactly once"
+            expected_occurrences,
+            "overview should show {label} the expected number of times"
         );
     }
-    // The four data items live in their own full-width flat inset track with
+    // The old strip labels must not remain anywhere on the page.
+    assert!(!overview.contains("tr(lang, \"会话流量\", \"Session bytes\")"));
+    assert!(!overview.contains("tr(lang, \"连接\", \"Connections\")"));
+    // The five data items live in their own full-width flat inset track with
     // zero outer padding, laid out in one stretched horizontal row.
     assert!(strip_flat.contains(
         "let t = ui.theme(); ui.container( Style::column() .w_fill() .p(0) .bg(metric_strip_bg(&t)) .border(1, metric_strip_stroke(&t)) .rounded(OVERVIEW_METRIC_RADIUS), ) .children(|ui| {"
@@ -724,26 +775,60 @@ fn overview_quick_stats_live_in_separate_horizontal_divided_card() {
         items_loop.matches("stat_tile(ui, label, value);").count(),
         1
     );
-    // Fixed order: session bytes, connections, blocked domains, selected
-    // adapters.
-    let session = strip.find("会话流量").expect("session bytes");
+    // Fixed order: today, session, active connections, blocked domains,
+    // selected adapters.
+    let today = strip.find("\"今日累计\", \"Today\"").expect("today");
+    let session = strip.find("\"本次会话\", \"Session\"").expect("session");
     let connections = strip
-        .find("\"连接\", \"Connections\"")
-        .expect("connections");
+        .find("\"活动连接\", \"Active connections\"")
+        .expect("active connections");
     let blocked = strip.find("拦截域名").expect("blocked domains");
     let adapters = strip.find("已选网卡").expect("selected adapters");
-    assert!(session < connections && connections < blocked && blocked < adapters);
-    // Functional values keep safe em-dash placeholders and the selected ratio.
-    assert!(strip_flat.contains(
-        "self.engine .as_ref() .map(|engine| format_bytes(engine.session_bytes)) .unwrap_or_else(|| \"—\".into())"
-    ));
     assert!(
-        strip_flat.contains("connections .map(|n| n.to_string()) .unwrap_or_else(|| \"—\".into())")
+        today < session && session < connections && connections < blocked && blocked < adapters
     );
+    // Functional values come from the traffic stats snapshot with safe
+    // em-dash placeholders and the selected ratio.
+    assert!(strip_flat.contains(
+        "let stats = if self.connections_ui.stats.has_snapshot { Some(&self.connections_ui.stats.snapshot) } else { None };"
+    ));
+    assert!(strip_flat.contains(
+        "stats .map(|snapshot| { format_connection_bytes(traffic_totals_total_bytes(&snapshot.today)) }) .unwrap_or_else(|| \"—\".into())"
+    ));
+    assert!(strip_flat.contains(
+        "stats .map(|snapshot| { format_connection_bytes(traffic_totals_total_bytes(&snapshot.session)) }) .unwrap_or_else(|| \"—\".into())"
+    ));
+    assert!(strip_flat.contains(
+        "stats .map(|snapshot| snapshot.active_connections.max(0).to_string()) .unwrap_or_else(|| \"—\".into())"
+    ));
     assert!(strip_flat.contains("blocked.map(|n| n.to_string()).unwrap_or_else(|| \"—\".into())"));
     assert!(strip_flat
         .contains("visible_adapters(&self.adapters, self.hide_virtual_adapters_enabled())"));
     assert!(strip_flat.contains("format!(\"{selected}/{}\", visible.len())"));
+}
+
+#[test]
+fn blocked_empty_adapter_placeholder_matches_form_control_metrics() {
+    let src = crate::test_sources::pages_source();
+    let empty = src
+        .split("fn page_blocked(")
+        .nth(1)
+        .expect("page_blocked exists")
+        .split("if adapter_choices.is_empty() {")
+        .nth(1)
+        .expect("empty adapter branch exists")
+        .split("} else {")
+        .next()
+        .expect("non-empty adapter branch follows");
+    let flat = empty.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains(
+            "ui.container( Style::row() .items_center() .w(220.0) .h(FORM_CONTROL_HEIGHT) .px(10) .border(1, t.border) .rounded(t.radius), )"
+        ),
+        "empty adapter placeholder should mimic the disabled input control"
+    );
+    assert!(flat.contains("ui.text(tr(lang, \"无可用网卡\", \"No adapters\")) .text_sm() .text_color(t.muted_foreground) .selectable()"));
+    assert!(!empty.contains("ui.text_input"));
 }
 
 #[test]
@@ -1202,9 +1287,9 @@ fn overview_wires_speed_cells_and_chart_into_engine_card() {
         .expect("metric cell body terminates");
     assert_eq!(metric.matches(".text_color(color)").count(), 3);
     assert!(!metric.contains("t.foreground"));
-    // Chart takes an explicit width/height and shows a 2 px accent polyline
-    // with an accent area gradient (0.20 -> 0), a baseline, or a localized
-    // placeholder with tooltip and aria instead of returning blank.
+    // Chart takes an explicit width/height; empty or all-zero history shows
+    // the localized placeholder, while live data draws up/down series in
+    // their semantic colors with 0.20 -> 0 area gradients and a baseline.
     let chart = src
         .split("fn render_overview_speed_chart(")
         .nth(1)
@@ -1215,7 +1300,7 @@ fn overview_wires_speed_cells_and_chart_into_engine_card() {
     let chart_flat = chart.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(chart.contains("chart_width: f32"));
     assert!(chart.contains("chart_height: f32"));
-    assert!(chart.contains("if chart.is_empty() {"));
+    assert!(chart.contains("if chart.is_empty() || chart.max_bps <= 0.0 {"));
     assert!(chart_flat.contains("ui.stack().w(chart_width).h(chart_height)"));
     assert!(chart.contains("tr(lang, \"暂无速率数据\", \"No speed data yet\")"));
     assert!(chart.contains("t.border.alpha(0.45)"));
@@ -1233,13 +1318,19 @@ fn overview_wires_speed_cells_and_chart_into_engine_card() {
     assert!(chart.contains("StrokeStyle::new(2.0)"));
     assert!(chart.contains("LineCap::Round"));
     assert!(chart.contains("LineJoin::Round"));
-    assert!(chart.contains("ColorStop::new(accent.alpha(0.20), 0.0)"));
-    assert!(chart.contains("ColorStop::new(accent.alpha(0.0), 1.0)"));
+    assert!(chart_flat.contains(
+        "for (series, color) in [ (&chart.upload, traffic_up_color(&t)), (&chart.download, traffic_down_color(&t)), ]"
+    ));
+    assert!(chart.contains("ColorStop::new(color.alpha(0.20), 0.0)"));
+    assert!(chart.contains("ColorStop::new(color.alpha(0.0), 1.0)"));
     assert!(chart.contains("GradientShape::Linear(180.0)"));
     assert!(chart.contains("FillRule::NonZero"));
     assert!(chart.contains("p.fill_path_gradient("));
     assert!(chart.contains("p.stroke_path("));
-    assert!(chart.contains("accent,"));
+    assert!(chart_flat.contains(
+        "p.stroke_path( &line, StrokeStyle::new(2.0) .cap(LineCap::Round) .join(LineJoin::Round), color, )"
+    ));
+    assert!(!chart.contains("accent"));
     assert_eq!(
         chart.matches("近期速率曲线").count(),
         2,

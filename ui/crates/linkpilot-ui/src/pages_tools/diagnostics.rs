@@ -1,6 +1,6 @@
 //! Diagnostics page renderer and actions.
 
-use crate::design::{tag_selectable, RECENT_EVENTS_PAGE_SIZE};
+use crate::design::{pager_row, tag_selectable, RECENT_EVENTS_PAGE_SIZE};
 
 use super::*;
 
@@ -32,16 +32,15 @@ impl UiApp {
                     };
                     status_text_tip(ui, tone, &localize_runtime_state(lang, &state), &state);
                     if let Some(snapshot) = self.diagnostics.clone() {
-                        if has_timestamp(&snapshot.started_at) {
-                            ui.text(format!(
-                                "{}: {}",
-                                tr(lang, "开始时间", "Started"),
-                                truncate_chars(&snapshot.started_at, 24)
-                            ))
-                            .text_sm()
-                            .muted()
-                            .selectable();
-                        }
+                        ui.text(format!(
+                            "{}: {}",
+                            tr(lang, "开始时间", "Started"),
+                            format_local_timestamp(&snapshot.started_at, lang)
+                        ))
+                        .text_sm()
+                        .muted()
+                        .tooltip(snapshot.started_at.clone())
+                        .selectable();
                         if !snapshot.target_ip.is_empty() {
                             ui.text(format!(
                                 "{}: {}",
@@ -62,21 +61,7 @@ impl UiApp {
             let adapters = self.adapters.clone();
             let hide_virtual = self.hide_virtual_adapters_enabled();
             let visible = visible_adapters(&adapters, hide_virtual);
-            if adapters.is_empty() {
-                ui.row()
-                    .w_fill()
-                    .gap(10)
-                    .items_center()
-                    .flex_wrap()
-                    .children(|ui| {
-                        if ui
-                            .button(tr(lang, "刷新网卡", "Refresh adapters"))
-                            .clicked()
-                        {
-                            self.start_load(LoadKind::Adapters);
-                        }
-                    });
-            } else {
+            if !adapters.is_empty() {
                 let mut updates: Vec<(String, bool)> = Vec::new();
                 ui.row().w_fill().gap(12).flex_wrap().children(|ui| {
                     field_label(ui, tr(lang, "探测网卡", "Probe adapters"));
@@ -182,6 +167,17 @@ impl UiApp {
                     .text_sm()
                     .muted()
                     .selectable();
+                    if !have_adapters {
+                        ui.spacer();
+                        if ui
+                            .button(tr(lang, "刷新网卡", "Refresh adapters"))
+                            .ghost()
+                            .icon(IconName::Refresh)
+                            .clicked()
+                        {
+                            self.start_load(LoadKind::Adapters);
+                        }
+                    }
                 });
             if let Some(snapshot) = self.diagnostics.clone() {
                 if snapshot.total > 0 {
@@ -336,16 +332,15 @@ impl UiApp {
                                 .muted()
                                 .selectable();
                             }
-                            if has_timestamp(&result.completed_at) {
-                                ui.text(format!(
-                                    "{}: {}",
-                                    tr(lang, "完成时间", "Completed"),
-                                    truncate_chars(&result.completed_at, 24)
-                                ))
-                                .text_sm()
-                                .muted()
-                                .selectable();
-                            }
+                            ui.text(format!(
+                                "{}: {}",
+                                tr(lang, "完成时间", "Completed"),
+                                format_local_timestamp(&result.completed_at, lang)
+                            ))
+                            .text_sm()
+                            .muted()
+                            .tooltip(result.completed_at.clone())
+                            .selectable();
                         });
                     if !result.note.is_empty() || !result.bound_tcp_detail.is_empty() {
                         ui.collapsible(tr(lang, "探测详情", "Probe details"))
@@ -621,36 +616,14 @@ impl UiApp {
                 {
                     render_recent_event_row(ui, lang, entry);
                 }
-                let range_label = match lang {
-                    Lang::Zh => format!(
-                        "显示 {}–{} / {} 条",
-                        bounds.start + 1,
-                        bounds.end,
-                        bounds.total
-                    ),
-                    Lang::En => {
-                        format!("{}–{} of {}", bounds.start + 1, bounds.end, bounds.total)
-                    }
-                };
-                let page_label = match lang {
-                    Lang::Zh => format!("第 {} / {} 页", bounds.page + 1, bounds.pages.max(1)),
-                    Lang::En => format!("Page {} of {}", bounds.page + 1, bounds.pages.max(1)),
-                };
                 let mut page_bound = bounds.page;
-                ui.row()
-                    .w_fill()
-                    .items_center()
-                    .gap(8)
-                    .flex_wrap()
-                    .pt(6)
-                    .children(|ui| {
-                        ui.text(range_label).text_sm().muted().selectable();
-                        ui.text(page_label).text_sm().muted().selectable();
-                        ui.spacer();
-                        if bounds.pages > 1 {
-                            ui.pagination(&mut page_bound, bounds.pages).siblings(2);
-                        }
-                    });
+                pager_row(
+                    ui,
+                    lang,
+                    &mut page_bound,
+                    bounds.pages,
+                    Some((bounds.start + 1, bounds.end, bounds.total)),
+                );
                 if page_bound != bounds.page {
                     events_page_request = Some(page_bound);
                 }

@@ -38,16 +38,15 @@ impl UiApp {
                         };
                         let tun_raw = if tun.ready { "ready" } else { "not ready" };
                         status_text_tip(ui, tone, &localize_runtime_state(lang, tun_raw), tun_raw);
-                        if has_timestamp(&tun.checked_at) {
-                            ui.text(format!(
-                                "{}: {}",
-                                tr(lang, "检查时间", "Checked"),
-                                truncate_chars(&tun.checked_at, 24)
-                            ))
-                            .text_sm()
-                            .muted()
-                            .selectable();
-                        }
+                        ui.text(format!(
+                            "{}: {}",
+                            tr(lang, "检查时间", "Checked"),
+                            format_local_timestamp(&tun.checked_at, lang)
+                        ))
+                        .text_sm()
+                        .muted()
+                        .tooltip(tun.checked_at.clone())
+                        .selectable();
                     });
                 ui.separator();
                 let columns = health_tun_columns(ui.available_width());

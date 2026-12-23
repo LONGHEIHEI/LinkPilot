@@ -754,11 +754,13 @@ impl UiApp {
                     connections_closed_row(ui, lang, connection, &outbounds, up_color, down_color);
                 }
                 if bounds.pages > 1 {
-                    ui.row().w_fill().justify_center().pt(6).children(|ui| {
-                        ui.pagination(&mut page_bound, bounds.pages)
-                            .siblings(2)
-                            .simple();
-                    });
+                    pager_row(
+                        ui,
+                        lang,
+                        &mut page_bound,
+                        bounds.pages,
+                        Some((bounds.start + 1, bounds.end, filtered_count)),
+                    );
                 }
                 page = page_bound;
             }

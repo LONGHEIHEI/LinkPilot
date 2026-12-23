@@ -64,7 +64,7 @@ pub(super) fn connection_row(
         .px(8)
         .pl(8.0 + indent)
         .py(7)
-        .rounded(8.0)
+        .rounded(ROW_RADIUS)
         .hover(move |style| style.bg(t.muted.alpha(0.55)))
         .children_with_response(|ui| {
             ui.column().w(180.0).gap(1).children(|ui| {
@@ -220,7 +220,7 @@ pub(super) fn render_process_group(
         .gap(10)
         .px(8)
         .py(7)
-        .rounded(8.0)
+        .rounded(ROW_RADIUS)
         .hover(move |style| style.bg(t.muted.alpha(0.55)))
         .children_with_response(|ui| {
             ui.row().w(180.0).items_center().gap(6).children(|ui| {

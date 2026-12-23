@@ -277,7 +277,7 @@ impl UiApp {
                                         .gap(8)
                                         .px(8)
                                         .py(6)
-                                        .rounded(7.0)
+                                        .rounded(LIST_ITEM_RADIUS)
                                         .bg(bg)
                                         .hover(move |style| style.bg(t.muted.alpha(0.55)))
                                         .children_with_response(|ui| {

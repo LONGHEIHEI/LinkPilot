@@ -593,9 +593,17 @@ impl UiApp {
                 }
                 if pages > 1 {
                     let mut page_bound = current_page;
-                    ui.row().w_fill().justify_center().pt(6).children(|ui| {
-                        ui.pagination(&mut page_bound, pages).siblings(2).simple();
-                    });
+                    pager_row(
+                        ui,
+                        lang,
+                        &mut page_bound,
+                        pages,
+                        Some((
+                            page_start + 1,
+                            page_start + page_items.len(),
+                            filtered_count,
+                        )),
+                    );
                     new_page = page_bound;
                 }
             });

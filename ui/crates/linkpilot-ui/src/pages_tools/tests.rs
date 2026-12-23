@@ -155,6 +155,38 @@ fn mcp_port_validation() {
 }
 
 #[test]
+fn diagnostics_empty_adapter_refresh_sits_in_action_row_as_ghost() {
+    let src = crate::test_sources::pages_tools_source();
+    let diagnostics = src
+        .split("fn diagnostics_view(")
+        .nth(1)
+        .expect("diagnostics_view exists")
+        .split("fn health_view(")
+        .next()
+        .expect("diagnostics body");
+    assert!(!diagnostics.contains("if adapters.is_empty() {"));
+    assert!(diagnostics.contains("if !adapters.is_empty() {"));
+    assert_eq!(
+        diagnostics
+            .matches("tr(lang, \"刷新网卡\", \"Refresh adapters\")")
+            .count(),
+        1,
+        "refresh adapters renders once in the shared action row"
+    );
+    let refresh = diagnostics
+        .split("if !have_adapters {")
+        .nth(1)
+        .expect("empty-adapter action branch")
+        .split("});")
+        .next()
+        .expect("action row closure");
+    let flat = refresh.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(flat.contains(
+        "ui.spacer(); if ui .button(tr(lang, \"刷新网卡\", \"Refresh adapters\")) .ghost() .icon(IconName::Refresh) .clicked() { self.start_load(LoadKind::Adapters); }"
+    ));
+}
+
+#[test]
 fn diagnostics_recent_events_are_paginated_and_cleared_with_page_reset() {
     let src = crate::test_sources::pages_tools_source();
     let diagnostics = src
@@ -169,7 +201,7 @@ fn diagnostics_recent_events_are_paginated_and_cleared_with_page_reset() {
         "RECENT_EVENTS_PAGE_SIZE",
         ".skip(bounds.start)",
         ".take(RECENT_EVENTS_PAGE_SIZE)",
-        "ui.pagination(&mut page_bound, bounds.pages)",
+        "pager_row(",
         "self.diagnostics_ui.events_page = 0;",
         "self.diagnostics_ui.events_page = page;",
         "event_source_label(lang, &entry.source)",
@@ -183,8 +215,12 @@ fn diagnostics_recent_events_are_paginated_and_cleared_with_page_reset() {
         );
     }
     assert!(
-        diagnostics.contains("显示 {}–{} / {} 条") && diagnostics.contains("{}–{} of {}"),
-        "recent events footer must localize range text"
+        diagnostics.contains("Some((bounds.start + 1, bounds.end, bounds.total))"),
+        "recent events footer must feed localized range bounds to pager_row"
+    );
+    assert!(
+        !diagnostics.contains("ui.pagination(&mut page_bound, bounds.pages)"),
+        "recent events pagination must route through shared pager_row"
     );
     assert!(
         !diagnostics.contains("self.events.iter() {"),

@@ -212,16 +212,15 @@ impl UiApp {
                         if result.at_limit {
                             status_text(ui, Tone::Warning, tr(lang, "达到上限", "At limit"));
                         }
-                        if !result.tested_at.is_empty() {
-                            ui.text(format!(
-                                "{}: {}",
-                                tr(lang, "测试时间", "Tested"),
-                                truncate_chars(&result.tested_at, 24)
-                            ))
-                            .text_sm()
-                            .muted()
-                            .selectable();
-                        }
+                        ui.text(format!(
+                            "{}: {}",
+                            tr(lang, "测试时间", "Tested"),
+                            format_local_timestamp(&result.tested_at, lang)
+                        ))
+                        .text_sm()
+                        .muted()
+                        .tooltip(result.tested_at.clone())
+                        .selectable();
                     });
                 kv(ui, tr(lang, "目标", "Target"), result.target.clone());
                 if result.at_limit {

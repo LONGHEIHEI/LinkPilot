@@ -294,7 +294,7 @@ impl UiApp {
         // Config file location.
         group_surface_with(
             ui,
-            |style| style.py(12).gap(4),
+            |style| style.gap(4),
             |ui| {
                 ui.row().w_fill().items_center().gap(8).children(|ui| {
                     ui.column().w_fill().min_w(0.0).gap(4).children(|ui| {
@@ -398,7 +398,7 @@ impl UiApp {
                 ui.column().gap(6).children(|ui| {
                     field_label(ui, tr(lang, "默认出口", "Default outbound"));
                     ui.text_input(&mut default_outbound)
-                        .placeholder("aggregation / direct / reject / nic_ethernet")
+                        .placeholder("aggregation")
                         .mono()
                         .clearable()
                         .tooltip(tr(

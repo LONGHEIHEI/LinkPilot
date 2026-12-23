@@ -169,8 +169,9 @@ pub fn format_local_time_ms(timestamp_ms: Option<i64>, lang: Lang) -> String {
 }
 
 /// Formats an RFC3339 timestamp as a short local wall-clock time for compact
-/// tables; raw or invalid values fall back to the trimmed original text.
-pub fn format_local_clock_time(value: &str, lang: Lang) -> String {
+/// tables; raw or invalid values fall back to the trimmed original text and
+/// empty/zero timestamps render as a dash.
+pub fn format_local_timestamp(value: &str, lang: Lang) -> String {
     let trimmed = value.trim();
     if trimmed.is_empty() || trimmed.starts_with("0001-01-01") {
         return "—".into();
@@ -179,6 +180,11 @@ pub fn format_local_clock_time(value: &str, lang: Lang) -> String {
         Some(seconds) => format_local_time_ms(Some(seconds * 1000), lang),
         None => trimmed.to_string(),
     }
+}
+
+/// Alias kept for clock-time call sites; shares the same parsing/fallback.
+pub fn format_local_clock_time(value: &str, lang: Lang) -> String {
+    format_local_timestamp(value, lang)
 }
 
 /// Local date/time label for a rule-set `updated_at` Unix timestamp.
