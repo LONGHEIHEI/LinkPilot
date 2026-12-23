@@ -726,8 +726,8 @@ fn pages_have_localized_labels() {
         assert!(!page.label(Lang::Zh).is_empty());
         assert!(!page.label(Lang::En).is_empty());
     }
-    assert_eq!(Page::Dns.label(Lang::Zh), "DNS");
-    assert_eq!(Page::Connections.label(Lang::En), "Connections");
+    assert_eq!(Page::Dns.label(Lang::Zh), "域名解析");
+    assert_eq!(Page::Connections.label(Lang::En), "Active Connections");
 }
 
 #[test]

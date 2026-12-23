@@ -119,17 +119,19 @@ impl Page {
         }
     }
 
+    /// Sidebar page label. Every Chinese label is four characters so the
+    /// sidebar reads as one consistent list without group headings.
     pub fn label(self, lang: Lang) -> &'static str {
         match self {
-            Page::Overview => tr(lang, "概览", "Overview"),
-            Page::Connections => tr(lang, "连接", "Connections"),
-            Page::Traffic => tr(lang, "流量统计", "Traffic"),
+            Page::Overview => tr(lang, "应用概览", "App Overview"),
+            Page::Connections => tr(lang, "活动连接", "Active Connections"),
+            Page::Traffic => tr(lang, "流量统计", "Traffic Stats"),
             Page::Blocked => tr(lang, "拦截域名", "Blocked Domains"),
-            Page::Routing => tr(lang, "路由", "Routing"),
-            Page::RuleSets => tr(lang, "规则集", "Rule Sets"),
-            Page::Dns => "DNS",
-            Page::Diagnostics => tr(lang, "诊断", "Diagnostics"),
-            Page::Settings => tr(lang, "设置", "Settings"),
+            Page::Routing => tr(lang, "路由管理", "Route Management"),
+            Page::RuleSets => tr(lang, "规则订阅", "Rule Subscriptions"),
+            Page::Dns => tr(lang, "域名解析", "DNS Resolver"),
+            Page::Diagnostics => tr(lang, "系统诊断", "System Diagnostics"),
+            Page::Settings => tr(lang, "系统设置", "System Settings"),
         }
     }
 

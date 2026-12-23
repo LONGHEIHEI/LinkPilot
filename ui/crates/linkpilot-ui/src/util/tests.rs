@@ -131,12 +131,33 @@ fn page_keys_round_trip() {
         1
     );
     assert_eq!(Page::parse(" Home "), Some(Page::Overview));
-    assert_eq!(Page::Settings.label(Lang::Zh), "设置");
-    assert_eq!(Page::Settings.label(Lang::En), "Settings");
-    assert_eq!(Page::Settings.nav_label(Lang::Zh), "设置");
-    assert_eq!(Page::Diagnostics.label(Lang::Zh), "诊断");
-    assert_eq!(Page::Diagnostics.label(Lang::En), "Diagnostics");
-    assert_eq!(Page::Overview.nav_label(Lang::Zh), "概览");
+    assert_eq!(Page::Settings.label(Lang::Zh), "系统设置");
+    assert_eq!(Page::Settings.label(Lang::En), "System Settings");
+    assert_eq!(Page::Settings.nav_label(Lang::Zh), "系统设置");
+    assert_eq!(Page::Diagnostics.label(Lang::Zh), "系统诊断");
+    assert_eq!(Page::Diagnostics.label(Lang::En), "System Diagnostics");
+    assert_eq!(Page::Overview.nav_label(Lang::Zh), "应用概览");
+    assert_eq!(Page::Overview.label(Lang::En), "App Overview");
+    assert_eq!(Page::Connections.label(Lang::Zh), "活动连接");
+    assert_eq!(Page::Connections.label(Lang::En), "Active Connections");
+    assert_eq!(Page::Routing.label(Lang::Zh), "路由管理");
+    assert_eq!(Page::Routing.label(Lang::En), "Route Management");
+    assert_eq!(Page::RuleSets.label(Lang::Zh), "规则订阅");
+    assert_eq!(Page::RuleSets.label(Lang::En), "Rule Subscriptions");
+    for page in Page::ALL {
+        assert_eq!(
+            page.label(Lang::Zh).chars().count(),
+            4,
+            "sidebar label for {:?} should be four Chinese characters",
+            page.key()
+        );
+        assert_eq!(page.nav_label(Lang::Zh), page.label(Lang::Zh));
+        assert_eq!(page.nav_label(Lang::En), page.label(Lang::En));
+    }
+    let mut zh_labels: Vec<&str> = Page::ALL.iter().map(|page| page.label(Lang::Zh)).collect();
+    zh_labels.sort_unstable();
+    zh_labels.dedup();
+    assert_eq!(zh_labels.len(), Page::ALL.len());
     assert_eq!(Page::parse("unknown"), None);
 }
 
@@ -145,10 +166,10 @@ fn dns_page_key_label_and_icon() {
     assert_eq!(Page::Dns.key(), "dns");
     assert_eq!(Page::parse("dns"), Some(Page::Dns));
     assert_eq!(Page::parse(" DNS "), Some(Page::Dns));
-    assert_eq!(Page::Dns.label(Lang::Zh), "DNS");
-    assert_eq!(Page::Dns.label(Lang::En), "DNS");
-    assert_eq!(Page::Dns.nav_label(Lang::Zh), "DNS");
-    assert_eq!(Page::Dns.nav_label(Lang::En), "DNS");
+    assert_eq!(Page::Dns.label(Lang::Zh), "域名解析");
+    assert_eq!(Page::Dns.label(Lang::En), "DNS Resolver");
+    assert_eq!(Page::Dns.nav_label(Lang::Zh), "域名解析");
+    assert_eq!(Page::Dns.nav_label(Lang::En), "DNS Resolver");
     assert_eq!(Page::Dns.icon(), IconName::Link);
     assert!(Page::ALL.contains(&Page::Dns));
 }
@@ -975,9 +996,9 @@ fn dns_cache_entry_formatting_helpers() {
 fn traffic_page_key_label_icon_and_aliases() {
     assert_eq!(Page::Traffic.key(), "traffic");
     assert_eq!(Page::Traffic.label(Lang::Zh), "流量统计");
-    assert_eq!(Page::Traffic.label(Lang::En), "Traffic");
+    assert_eq!(Page::Traffic.label(Lang::En), "Traffic Stats");
     assert_eq!(Page::Traffic.nav_label(Lang::Zh), "流量统计");
-    assert_eq!(Page::Traffic.nav_label(Lang::En), "Traffic");
+    assert_eq!(Page::Traffic.nav_label(Lang::En), "Traffic Stats");
     assert_eq!(Page::Traffic.icon(), IconName::History);
     for alias in [
         "traffic",

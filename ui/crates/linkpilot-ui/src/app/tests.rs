@@ -615,13 +615,13 @@ fn dns_page_is_wired_into_sidebar_and_navigation() {
         .split("fn page_banner")
         .next()
         .expect("sidebar ends");
-    assert!(sidebar.contains("Page::Dns,"));
+    assert!(sidebar.contains("for page in Page::ALL"));
     let pages = normalize_source_newlines(&crate::test_sources::pages_source());
     assert!(pages.contains("Page::Dns => self.page_dns(ui)"));
 }
 
 #[test]
-fn sidebar_restores_grouped_page_navigation() {
+fn sidebar_renders_unified_navigation_without_group_labels() {
     let main = normalize_source_newlines(&crate::test_sources::main_source());
     let sidebar = main
         .split("fn sidebar(&mut self")
@@ -630,19 +630,6 @@ fn sidebar_restores_grouped_page_navigation() {
         .split("fn page_banner")
         .next()
         .expect("sidebar ends");
-    for page in [
-        "Page::Overview,",
-        "Page::Connections,",
-        "Page::Traffic,",
-        "Page::Blocked,",
-        "Page::Routing,",
-        "Page::RuleSets,",
-        "Page::Dns,",
-        "Page::Diagnostics",
-        "Page::Settings,",
-    ] {
-        assert!(sidebar.contains(page), "sidebar lost {page}");
-    }
     assert!(
         !main.contains("Page::Appearance")
             && !main.contains("Page::About")
@@ -651,69 +638,45 @@ fn sidebar_restores_grouped_page_navigation() {
             && !main.contains("Page::Mcp"),
         "merged pages should no longer exist as standalone Page variants"
     );
-    let workspace = sidebar
-        .find("ui.sidebar_label(tr(lang, \"工作台\", \"Workspace\"))")
-        .expect("Workspace group label restored");
-    let network = sidebar
-        .find("ui.sidebar_label(tr(lang, \"网络与工具\", \"Network & Tools\"))")
-        .expect("Network & Tools group label restored");
-    let application = sidebar
-        .find("ui.sidebar_label(tr(lang, \"应用\", \"Application\"))")
-        .expect("Application group label restored");
-    assert!(workspace < network && network < application);
-    let workspace_pages = sidebar
-        .split("tr(lang, \"工作台\", \"Workspace\")")
-        .nth(1)
-        .expect("workspace group exists")
-        .split("tr(lang, \"网络与工具\", \"Network & Tools\")")
-        .next()
-        .expect("network group follows workspace");
-    for page in [
-        "Page::Overview,",
-        "Page::Connections,",
-        "Page::Traffic,",
-        "Page::Blocked,",
-        "Page::Routing,",
-        "Page::RuleSets,",
+    assert!(
+        !sidebar.contains("sidebar_label("),
+        "sidebar should not render group headings"
+    );
+    for group in [
+        "工作台",
+        "Workspace",
+        "网络与工具",
+        "Network & Tools",
+        "应用",
+        "Application",
     ] {
         assert!(
-            workspace_pages.contains(page),
-            "workspace group lost {page}"
+            !sidebar.contains(group),
+            "sidebar still references removed group label {group}"
         );
     }
-    let network_pages = sidebar
-        .split("tr(lang, \"网络与工具\", \"Network & Tools\")")
-        .nth(1)
-        .expect("network group exists")
-        .split("tr(lang, \"应用\", \"Application\")")
-        .next()
-        .expect("application group follows network");
-    for page in ["Page::Dns,", "Page::Diagnostics"] {
-        assert!(network_pages.contains(page), "network group lost {page}");
-    }
-    assert!(!network_pages.contains("Page::Health"));
-    assert!(!network_pages.contains("Page::Mtu"));
-    assert!(!network_pages.contains("Page::Mcp"));
-    let application_pages = sidebar
-        .split("tr(lang, \"应用\", \"Application\")")
-        .nth(1)
-        .expect("application group exists")
-        .split("ui.spacer()")
-        .next()
-        .expect("sidebar footer follows application group");
     assert!(
-        application_pages.contains("Page::Settings,"),
-        "application group lost Page::Settings"
+        sidebar.contains("for page in Page::ALL {"),
+        "unified sidebar should iterate every page in order"
     );
     assert!(
-        !application_pages.contains("Page::Appearance")
-            && !application_pages.contains("Page::About"),
-        "application group should only keep Settings"
+        sidebar.contains(".sidebar_item(&mut target, page, page.nav_label(lang))"),
+        "unified sidebar should reuse each page's navigation label"
+    );
+    assert!(
+        sidebar.contains(".icon(page.icon())"),
+        "unified sidebar should preserve per-page icons"
     );
     assert_eq!(
-        application_pages.matches("sidebar_item(").count(),
+        sidebar.matches("sidebar_item(").count(),
         1,
-        "application group should render a single Settings entry"
+        "expanded sidebar should render every page through the unified item loop"
+    );
+    assert!(sidebar.contains("if page == Page::Blocked {"));
+    assert!(sidebar.contains("item.badge(snapshot.entries.len());"));
+    assert!(
+        sidebar.contains(".aria_label(page.nav_label(lang))"),
+        "compact sidebar should keep accessible page labels"
     );
 }
 

@@ -1,4 +1,4 @@
-//! Custom title bar, grouped sidebar, page banner and toast overlays.
+//! Custom title bar, unified sidebar, page banner and toast overlays.
 
 use super::*;
 
@@ -230,17 +230,9 @@ impl UiApp {
                             });
                         }
                     } else {
-                        ui.sidebar_label(tr(lang, "工作台", "Workspace"));
-                        for page in [
-                            Page::Overview,
-                            Page::Connections,
-                            Page::Traffic,
-                            Page::Blocked,
-                            Page::Routing,
-                            Page::RuleSets,
-                        ] {
+                        for page in Page::ALL {
                             let item = ui
-                                .sidebar_item(&mut target, page, page.label(lang))
+                                .sidebar_item(&mut target, page, page.nav_label(lang))
                                 .icon(page.icon());
                             if page == Page::Blocked {
                                 if let Some(snapshot) = &self.blocked {
@@ -250,14 +242,6 @@ impl UiApp {
                                 }
                             }
                         }
-                        ui.sidebar_label(tr(lang, "网络与工具", "Network & Tools"));
-                        for page in [Page::Dns, Page::Diagnostics] {
-                            ui.sidebar_item(&mut target, page, page.nav_label(lang))
-                                .icon(page.icon());
-                        }
-                        ui.sidebar_label(tr(lang, "应用", "Application"));
-                        ui.sidebar_item(&mut target, Page::Settings, Page::Settings.label(lang))
-                            .icon(Page::Settings.icon());
                     }
                     ui.spacer();
                     ui.separator();
