@@ -61,7 +61,11 @@ fn main() {
     let rc_path = out_dir.join("linkpilot-icon.rc");
     let res_path = out_dir.join("linkpilot-icon.res");
     // The resource ID is 1 to match the legacy `.syso`/NSIS master icon ID.
-    let rc_source = ["1 ICON \"", &icon_path.display().to_string(), "\"\n"].concat();
+    // rc.exe expands C-style escapes inside quoted strings, so a literal
+    // Windows path containing segments such as `\a` must use doubled
+    // backslashes (or forward slashes) to remain a valid file path.
+    let rc_icon_path = icon_path.display().to_string().replace('\\', "/");
+    let rc_source = ["1 ICON \"", &rc_icon_path, "\"\n"].concat();
     fs::write(&rc_path, rc_source)
         .unwrap_or_else(|error| panic!("linkpilot-ui: write {}: {error}", rc_path.display()));
 
