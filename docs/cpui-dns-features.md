@@ -129,6 +129,24 @@ history export and DNS rewrite/automatic Hosts follow-ups. The page lives at
   16 bytes of the SHA-256 over cache-key fields as hex (16-byte IDs), expired
   entries are pruned before listing/deleting, and the snapshot default limit is
   500 (max 1000).
+- **DNS observability (`dns.status`)** — the headless backend exposes
+  `dns.status` (whitelisted in handshake) as the CPUI observability source. It
+  reuses the engine `dns.status` RPC and wraps its complete resolver status in
+  the existing snapshot style (`phase`/`mode`/`sampled_at`):
+  `{phase, mode, sampled_at, status}`. `mode` mirrors the saved engine mode and
+  `sampled_at` is RFC3339. While the engine is running, `status` preserves all
+  engine fields: `policy`, `strict`, `legacy_servers`, `doh_endpoints`,
+  `dot_endpoints`, `cache_entries`, `inflight`, `queries`, `cache_hits`,
+  `doh_successes`, `doh_failures`, `dot_successes`, `dot_failures`,
+  `legacy_successes`, `legacy_failures` and `automatic_fallbacks` (missing
+  endpoint/server lists are returned as empty arrays). Example:
+  `{"phase":"running","mode":"proxy","sampled_at":"2026-12-24T01:02:03Z","status":{"policy":"auto","strict":false,"legacy_servers":["223.5.5.5"],"doh_endpoints":[],"dot_endpoints":[],"cache_entries":7,"inflight":2,"queries":100,"cache_hits":40,"doh_successes":50,"doh_failures":5,"dot_successes":30,"dot_failures":3,"legacy_successes":8,"legacy_failures":4,"automatic_fallbacks":6}}`.
+  When the engine is stopped or transitioning, the call succeeds with
+  `{"phase":"stopped","mode":"proxy","sampled_at":"...","status":null}`
+  (engine transition phases such as `starting`/`stopping` are surfaced
+  directly). An unavailable Core follows the existing DNS RPC error contract
+  (`service_error`, path-redacted) rather than crashing. The RPC is read-only
+  and does not change proxy/TUN/DNS state.
 - **DNS history filters, pagination and export** — lookup records can be
   filtered by domain substring, record type (All/A/AAAA/Other) and
   success/cache-hit state, with a friendly no-match state. `dns.records` accepts

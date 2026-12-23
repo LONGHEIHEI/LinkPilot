@@ -33,6 +33,7 @@ var phase1Handlers = map[string]func(*Server, context.Context, json.RawMessage) 
 	"dns.cacheEntries":               (*Server).handleDNSCacheEntries,
 	"dns.deleteCacheEntry":           (*Server).handleDNSDeleteCacheEntry,
 	"dns.records":                    (*Server).handleDNSRecords,
+	"dns.status":                     (*Server).handleDNSStatus,
 	"dns.clearRecords":               (*Server).handleDNSClearRecords,
 	"dns.exportRecords":              (*Server).handleDNSExportRecords,
 	"dns.testResolve":                (*Server).handleDNSTestResolve,
@@ -479,6 +480,21 @@ func (s *Server) handleDNSCacheEntries(ctx context.Context, params json.RawMessa
 		return nil, rpcErr, nil
 	}
 	snapshot, err := awaitOp(ctx, s.services.Engine.DNSCacheEntries)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, contextRPCError(ctx), nil
+		}
+		return nil, s.serviceError(ctx, err, "dns"), nil
+	}
+	return snapshot, nil, nil
+}
+
+func (s *Server) handleDNSStatus(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var ignored struct{}
+	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	snapshot, err := awaitOp(ctx, s.services.Engine.DNSStatus)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, contextRPCError(ctx), nil

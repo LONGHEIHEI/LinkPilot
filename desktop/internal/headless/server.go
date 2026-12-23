@@ -184,6 +184,7 @@ func (s *Server) SupportedMethods() []string {
 		"dns.deleteCacheEntry",
 		"dns.exportRecords",
 		"dns.records",
+		"dns.status",
 		"dns.testResolve",
 		"engine.connections",
 		"engine.exportTrafficStats",

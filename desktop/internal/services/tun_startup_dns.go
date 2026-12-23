@@ -21,12 +21,7 @@ type tunDNSConfiguration struct {
 	DoTEndpoints  []tunDoHEndpoint `json:"dot_endpoints"`
 }
 
-type tunDoHEndpoint struct {
-	IP   string `json:"ip"`
-	Host string `json:"host"`
-	Path string `json:"path"`
-	Port int    `json:"port,omitempty"`
-}
+type tunDoHEndpoint = DNSEndpoint
 
 func configuredTUNDNS(config tunDNSConfiguration, adapter AdapterView) (dnsResolveResult, error) {
 	result := dnsResolveResult{Adapter: adapter.Name}
