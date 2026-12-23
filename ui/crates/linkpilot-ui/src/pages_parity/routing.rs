@@ -86,6 +86,7 @@ impl UiApp {
             if ui
                 .button(tr(lang, "重新载入", "Reload"))
                 .ghost()
+                .icon(IconName::Refresh)
                 .disabled(saving || loading)
                 .clicked()
             {
