@@ -6,6 +6,9 @@ pub(crate) const TITLE_BAR_BUTTON: f32 = 30.0;
 pub(crate) const SIDEBAR_WIDTH: f32 = 214.0;
 pub(crate) const SIDEBAR_COMPACT_WIDTH: f32 = 58.0;
 pub(crate) const SIDEBAR_PADDING: f32 = 8.0;
+/// Vertical height of every sidebar navigation item in both expanded and
+/// compact modes. Keeps icons, labels and badges comfortably clickable.
+pub(crate) const SIDEBAR_ITEM_HEIGHT: f32 = 44.0;
 pub(crate) const CONTENT_PADDING: f32 = 22.0;
 pub(crate) const CONTENT_GAP: f32 = 14.0;
 pub(crate) const PAGE_HEADER_TITLE: f32 = 28.0;

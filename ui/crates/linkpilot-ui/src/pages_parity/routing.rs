@@ -53,7 +53,6 @@ impl UiApp {
         let engine_mode = self.routing_ui.engine_mode.clone();
         let restart_required = self.routing_ui.restart_required;
         let restart_reason = self.routing_ui.restart_reason.clone();
-        let view_sets = self.routing_ui.view_sets;
         let mut reload_clicked = false;
         let mut save_clicked = false;
         let mut test_clicked = false;
@@ -84,45 +83,43 @@ impl UiApp {
             {
                 test_clicked = true;
             }
-            if !view_sets {
+            if ui
+                .button(tr(lang, "重新载入", "Reload"))
+                .ghost()
+                .disabled(saving || loading)
+                .clicked()
+            {
+                reload_clicked = true;
+            }
+            ui.text(status_text_value.clone())
+                .text_sm()
+                .muted()
+                .selectable();
+            let save_label = tr(lang, "保存更改", "Save changes");
+            let save_disabled = saving || !pending_save;
+            if pending_save {
                 if ui
-                    .button(tr(lang, "重新载入", "Reload"))
-                    .ghost()
-                    .disabled(saving || loading)
+                    .button(save_label)
+                    .icon(IconName::Save)
+                    .loading(saving)
+                    .primary()
+                    .disabled(save_disabled)
                     .clicked()
                 {
-                    reload_clicked = true;
+                    save_clicked = true;
                 }
-                ui.text(status_text_value.clone())
-                    .text_sm()
-                    .muted()
-                    .selectable();
-                let save_label = tr(lang, "保存更改", "Save changes");
-                let save_disabled = saving || !pending_save;
-                if pending_save {
-                    if ui
-                        .button(save_label)
-                        .icon(IconName::Save)
-                        .loading(saving)
-                        .primary()
-                        .disabled(save_disabled)
-                        .clicked()
-                    {
-                        save_clicked = true;
-                    }
-                } else {
-                    let save_clicked_disabled =
-                        ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
-                            ui.button(save_label)
-                                .icon(IconName::Save)
-                                .loading(saving)
-                                .ghost()
-                                .disabled(save_disabled)
-                                .clicked()
-                        });
-                    if save_clicked_disabled {
-                        save_clicked = true;
-                    }
+            } else {
+                let save_clicked_disabled =
+                    ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                        ui.button(save_label)
+                            .icon(IconName::Save)
+                            .loading(saving)
+                            .ghost()
+                            .disabled(save_disabled)
+                            .clicked()
+                    });
+                if save_clicked_disabled {
+                    save_clicked = true;
                 }
             }
         });
@@ -136,47 +133,29 @@ impl UiApp {
             self.routing_test_ui.open = true;
         }
 
-        let mut view = view_sets;
-        let view_tabs = vec![
-            (false, tr(lang, "手动规则", "Manual rules").to_string()),
-            (
-                true,
-                tr(lang, "规则集订阅", "Rule set subscriptions").to_string(),
-            ),
-        ];
-        let mut view_changed = false;
-        ui.row()
-            .w_fill()
-            .items_center()
-            .justify_between()
-            .gap(12)
-            .flex_wrap()
-            .children(|ui| {
-                ui.tabs(&mut view, &view_tabs).line().changed();
-                if engine_mode != "tun" {
-                    ui.row().items_center().gap(6).children(|ui| {
-                        status_text(
-                            ui,
-                            Tone::Warning,
-                            tr(lang, "仅 TUN 模式生效", "TUN mode only"),
-                        );
-                        info_tip(
-                            ui,
-                            tr(lang, "分流规则生效范围", "Routing rule scope"),
-                            tr(
-                                lang,
-                                "分流规则仅由 TUN 模式加载；当前系统代理流量不会根据这些规则切换出口或拒绝连接。",
-                                "Routing rules are loaded only in TUN mode; current system-proxy traffic is not routed or blocked by these rules.",
-                            ),
-                        );
-                    });
-                }
-            });
-        if view != view_sets {
-            self.routing_ui.view_sets = view;
-            view_changed = true;
+        if engine_mode != "tun" {
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(6)
+                .flex_wrap()
+                .children(|ui| {
+                    status_text(
+                        ui,
+                        Tone::Warning,
+                        tr(lang, "仅 TUN 模式生效", "TUN mode only"),
+                    );
+                    info_tip(
+                        ui,
+                        tr(lang, "分流规则生效范围", "Routing rule scope"),
+                        tr(
+                            lang,
+                            "分流规则仅由 TUN 模式加载；当前系统代理流量不会根据这些规则切换出口或拒绝连接。",
+                            "Routing rules are loaded only in TUN mode; current system-proxy traffic is not routed or blocked by these rules.",
+                        ),
+                    );
+                });
         }
-        let active_view = if view_changed { view } else { view_sets };
 
         if engine_mode == "tun"
             && (engine_phase == "running" || engine_phase == "degraded")
@@ -196,12 +175,6 @@ impl UiApp {
                 )
             };
             notice(ui, Tone::Warning, None, message);
-        }
-
-        if active_view {
-            self.rule_sets_panel(ui, true);
-            self.routing_test_match_dialog(ui);
-            return;
         }
 
         let rules = self.routing_ui.rules.clone();

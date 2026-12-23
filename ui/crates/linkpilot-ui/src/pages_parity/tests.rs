@@ -68,6 +68,55 @@ fn routing_tabs_and_match_order_share_one_wrapping_row() {
 }
 
 #[test]
+fn routing_page_hides_rule_set_subscriptions_and_view_tabs() {
+    let src = crate::test_sources::pages_parity_source();
+    let routing = src
+        .split("pub(crate) fn page_routing(")
+        .nth(1)
+        .expect("page_routing exists")
+        .split("pub(super) fn routing_dialogs(")
+        .next()
+        .expect("routing_dialogs follows page_routing");
+    for removed in [
+        "view_tabs",
+        "view_sets",
+        "规则集订阅",
+        "规则订阅",
+        "Rule set subscriptions",
+        "Rule Set Subscriptions",
+        "Rule Subscriptions",
+        "rule_sets_panel",
+    ] {
+        assert!(
+            !routing.contains(removed),
+            "routing page still exposes removed rule-set view marker {removed}"
+        );
+    }
+    for marker in [
+        r#"tr(lang, "重新载入", "Reload")"#,
+        r#"tr(lang, "保存更改", "Save changes")"#,
+        r#"tr(lang, "测试匹配", "Test match")"#,
+        r#"tr(lang, "仅 TUN 模式生效", "TUN mode only")"#,
+        r#"tr(lang, "分流规则生效范围", "Routing rule scope")"#,
+        "self.routing_reload();",
+        "self.routing_save_manual();",
+        "self.routing_test_ui.open = true;",
+        "ui.tabs(&mut active_type, &type_tabs).line().changed()",
+        "routing_set_match_order(&match_order)",
+        "self.routing_dialogs(ui);",
+    ] {
+        assert!(routing.contains(marker), "routing page missing {marker}");
+    }
+    assert_eq!(
+        routing.matches("ui.tabs(").count(),
+        1,
+        "only the rule-type tabs should remain on the routing page"
+    );
+    assert!(src.contains("pub(crate) fn page_rulesets("));
+    assert!(src.contains("pub(crate) fn rule_sets_panel("));
+}
+
+#[test]
 fn closed_connections_page_bounds_clamp_and_slice() {
     let empty = closed_connections_page_bounds(0, 3);
     assert_eq!(
@@ -248,10 +297,17 @@ fn routing_page_exposes_test_match_dialog_and_entry() {
     for marker in [
         "tr(lang, \"测试匹配\", \"Test match\")",
         "self.routing_test_ui.open = true;",
-        "self.routing_test_match_dialog(ui);",
     ] {
         assert!(routing.contains(marker), "routing page missing {marker}");
     }
+    let dialogs_entry = src
+        .split("pub(super) fn routing_dialogs(")
+        .nth(1)
+        .expect("routing dialogs exist")
+        .split("pub(super) fn routing_test_match_dialog(")
+        .next()
+        .expect("routing_dialogs precedes routing_test_match_dialog");
+    assert!(dialogs_entry.contains("self.routing_test_match_dialog(ui);"));
     let dialogs = src
         .split("pub(super) fn routing_test_match_dialog(")
         .nth(1)

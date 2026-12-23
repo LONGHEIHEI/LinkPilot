@@ -676,13 +676,26 @@ fn notice_is_flat_and_has_no_alert_card() {
 
 #[test]
 fn sidebar_theme_is_translucent_with_capsule_selection() {
+    assert_eq!(SIDEBAR_ITEM_HEIGHT, 44.0);
+    let design = crate::test_sources::design_source();
+    let theme_src = design
+        .split("pub(crate) fn sidebar_theme(")
+        .nth(1)
+        .expect("sidebar_theme exists")
+        .split("pub(crate) fn status_dot(")
+        .next()
+        .expect("status_dot follows sidebar_theme");
+    assert!(theme_src.contains("chrome.row_height = SIDEBAR_ITEM_HEIGHT;"));
+    assert!(theme_src.contains("chrome.radius_sm = (SIDEBAR_ITEM_HEIGHT * 0.5).round();"));
     for dark in [false, true] {
         let theme = base_theme(dark);
         let chrome = sidebar_theme(&theme);
+        assert!(SIDEBAR_ITEM_HEIGHT > theme.row_height);
         assert!(chrome.surface.a < theme.surface.a);
         assert!((0.55..=0.86).contains(&chrome.surface.a));
-        assert_eq!(chrome.radius_sm, (theme.row_height * 0.5).round());
-        assert!(chrome.radius_sm >= theme.row_height * 0.5 - 0.01);
+        assert_eq!(chrome.row_height, SIDEBAR_ITEM_HEIGHT);
+        assert_eq!(chrome.radius_sm, (SIDEBAR_ITEM_HEIGHT * 0.5).round());
+        assert!(chrome.radius_sm >= SIDEBAR_ITEM_HEIGHT * 0.5 - 0.01);
         assert!(chrome.muted.a > 0.99);
         let plain = if dark {
             Color::hex(0x2C2C2E)

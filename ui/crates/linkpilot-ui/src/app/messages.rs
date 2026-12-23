@@ -522,7 +522,7 @@ impl UiApp {
                                 "Local edits are pending. Review the latest rules before overwriting AI changes.",
                             ),
                         ), ToastKind::Warning);
-                    } else if self.routing_ui.view_sets || self.page == Page::Routing {
+                    } else if self.page == Page::Routing {
                         self.apply_routing_loaded(snapshot);
                     }
                 }

@@ -389,7 +389,6 @@ impl UiApp {
             Page::Blocked => self.start_load(LoadKind::Blocked),
             Page::Routing => {
                 self.load_routing(false);
-                self.load_rulesets();
             }
             Page::RuleSets => {
                 self.load_rulesets();

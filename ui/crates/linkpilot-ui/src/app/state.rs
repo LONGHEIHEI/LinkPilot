@@ -205,7 +205,6 @@ pub(crate) struct RoutingSaveJob {
 }
 
 pub(crate) struct RoutingUi {
-    pub view_sets: bool,
     pub match_order: String,
     pub rules: Vec<DraftRoutingRule>,
     pub outbounds: Vec<Outbound>,
@@ -271,7 +270,6 @@ pub(crate) struct RoutingUi {
 impl Default for RoutingUi {
     fn default() -> Self {
         Self {
-            view_sets: false,
             match_order: "process,domain,ip".into(),
             rules: Vec::new(),
             outbounds: Vec::new(),

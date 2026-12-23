@@ -189,7 +189,12 @@ impl UiApp {
             design::SIDEBAR_WIDTH
         };
         let mut target = self.page;
-        let chrome = design::sidebar_theme(&ui.theme());
+        let mut chrome = design::sidebar_theme(&ui.theme());
+        if self.compact_nav {
+            // Compact items are buttons, so they follow control_height rather
+            // than the sidebar item row_height.
+            chrome.control_height = design::SIDEBAR_ITEM_HEIGHT;
+        }
         ui.with_theme(chrome, |ui| {
             ui.column()
                 .w(width)
@@ -218,7 +223,6 @@ impl UiApp {
                                 let button = ui
                                     .button("")
                                     .icon(page.icon())
-                                    .icon_only()
                                     .ghost()
                                     .w_fill()
                                     .tab_stop(true)

@@ -687,6 +687,14 @@ fn sidebar_renders_unified_navigation_without_group_labels() {
         sidebar.contains(".aria_label(page.nav_label(lang))"),
         "compact sidebar should keep accessible page labels"
     );
+    assert!(
+        sidebar.contains("chrome.control_height = design::SIDEBAR_ITEM_HEIGHT;"),
+        "compact sidebar buttons should use the taller sidebar item height"
+    );
+    assert!(
+        !sidebar.contains(".icon_only()"),
+        "compact sidebar buttons must keep the full taller clickable row"
+    );
 }
 
 #[test]
@@ -715,6 +723,18 @@ fn rulesets_page_is_hidden_from_sidebar_but_still_routable() {
         .expect("sidebar ends");
     assert!(!sidebar.contains("Page::RuleSets"));
     assert!(main.contains("Page::RuleSets => {\n                self.load_rulesets();"));
+    let routing_load = main
+        .split("Page::Routing => {")
+        .nth(1)
+        .expect("Page::Routing load arm")
+        .split("Page::RuleSets => {")
+        .next()
+        .expect("Page::RuleSets load arm follows");
+    assert!(routing_load.contains("self.load_routing(false);"));
+    assert!(
+        !routing_load.contains("self.load_rulesets();"),
+        "routing page should not load the hidden rule-set subscriptions view"
+    );
     let pages = normalize_source_newlines(&crate::test_sources::pages_source());
     assert!(pages.contains("Page::RuleSets => self.page_rulesets(ui)"));
     let parity = normalize_source_newlines(&crate::test_sources::pages_parity_source());

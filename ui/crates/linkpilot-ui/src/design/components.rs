@@ -225,9 +225,9 @@ pub(crate) const CHROME_SURFACE_FACTOR: f32 = 0.78;
 
 /// Scoped theme for the translucent sidebar and unified title bar. The
 /// sidebar item style paints its hover/selected row with `muted`, so `muted`
-/// becomes an opaque accent-tinted capsule fill and `radius_sm` becomes half
-/// the row height. Both light/dark variants remain readable over wallpapers
-/// and DWM backdrops.
+/// becomes an opaque accent-tinted capsule fill, `row_height` becomes the
+/// taller sidebar item height and `radius_sm` becomes half the row height.
+/// Both light/dark variants remain readable over wallpapers and DWM backdrops.
 pub(crate) fn sidebar_theme(theme: &Theme) -> Theme {
     let dark = theme.is_dark();
     let opaque_surface = if dark {
@@ -240,7 +240,8 @@ pub(crate) fn sidebar_theme(theme: &Theme) -> Theme {
         .surface
         .alpha((theme.surface.a * CHROME_SURFACE_FACTOR).clamp(0.55, 0.86));
     chrome.muted = opaque_surface.mix(theme.accent, if dark { 0.30 } else { 0.16 });
-    chrome.radius_sm = (theme.row_height * 0.5).round();
+    chrome.row_height = SIDEBAR_ITEM_HEIGHT;
+    chrome.radius_sm = (SIDEBAR_ITEM_HEIGHT * 0.5).round();
     chrome
 }
 
