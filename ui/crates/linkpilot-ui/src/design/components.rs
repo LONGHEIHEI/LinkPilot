@@ -24,8 +24,7 @@ pub(crate) fn page_header_with(
         .gap(16)
         .flex_wrap()
         .children(|ui| {
-            ui.row().w_fill().items_center().gap(8).children(|ui| {
-                ui.icon(page.icon()).size(18).text_color(t.muted_foreground);
+            ui.row().w_fill().items_center().children(|ui| {
                 ui.text(page.label(lang))
                     .text_size(PAGE_HEADER_TITLE)
                     .font_semibold()

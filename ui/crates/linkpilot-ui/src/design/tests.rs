@@ -754,7 +754,8 @@ fn page_header_shows_only_main_title_and_actions() {
         .split("/// Quiet text badge")
         .next()
         .expect("next helper follows page header");
-    assert!(header.contains("ui.icon(page.icon())"));
+    assert!(!header.contains("ui.icon("));
+    assert!(!header.contains("page.icon()"));
     assert!(header.contains("ui.text(page.label(lang))"));
     assert!(header.contains("PAGE_HEADER_TITLE"));
     assert!(!header.contains("page_group"));
