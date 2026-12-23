@@ -1197,7 +1197,7 @@ fn phase1_typed_helpers_round_trip_against_mock() {
             .engine_start(Some("rule"))
             .expect("engine.start")
             .phase,
-        "stopped"
+        "running"
     );
     assert_eq!(client.engine_stop().expect("engine.stop").mode, "rule");
     assert_eq!(

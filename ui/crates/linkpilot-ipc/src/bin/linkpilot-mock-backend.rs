@@ -307,23 +307,58 @@ fn field_ok(params: &Value, name: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn unix_now_seconds() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Civil UTC timestamp from Unix seconds so mock fixtures stay relative to the
+/// current time in isolated previews and tests without extra dependencies.
+fn format_rfc3339_utc(unix_seconds: i64) -> String {
+    let days = unix_seconds.div_euclid(86_400);
+    let secs = unix_seconds.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    let year = year + if month <= 2 { 1 } else { 0 };
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        secs / 3600,
+        (secs % 3600) / 60,
+        secs % 60
+    )
+}
+
+fn rfc3339_ago(now: i64, seconds_ago: i64) -> String {
+    format_rfc3339_utc(now - seconds_ago.max(0))
+}
+
 fn engine_snapshot() -> Value {
+    let now = unix_now_seconds();
     json!({
-        "phase": "stopped",
+        "phase": "running",
         "mode": "rule",
         "weighted": false,
-        "core_connected": false,
+        "core_connected": true,
         "core_elevated": false,
-        "download_bps": 0.0,
-        "upload_bps": 0.0,
-        "connections": 0,
-        "session_bytes": 0,
+        "download_bps": 4096.0,
+        "upload_bps": 1024.0,
+        "connections": 1,
+        "session_bytes": 5120,
         "adapters": [],
         "rate_history": [
-            {"at": "2026-01-01T00:00:58Z", "download_bps": 2048.0, "upload_bps": 512.0},
-            {"at": "2026-01-01T00:00:59Z", "download_bps": 4096.0, "upload_bps": 1024.0}
+            {"at": rfc3339_ago(now, 2), "download_bps": 2048.0, "upload_bps": 512.0},
+            {"at": rfc3339_ago(now, 1), "download_bps": 4096.0, "upload_bps": 1024.0}
         ],
-        "sampled_at": "2026-01-01T00:00:00Z"
+        "sampled_at": format_rfc3339_utc(now)
     })
 }
 
@@ -401,133 +436,139 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
         "engine.snapshot" | "engine.start" | "engine.stop" | "engine.restart" => {
             Ok(engine_snapshot())
         }
-        "engine.connections" => Ok(json!({
-            "phase": "running",
-            "mode": "rule",
-            "sampled_at": "2026-01-01T00:00:00Z",
-            "connections": [{
-                "id": 1,
-                "process": "mock.exe",
-                "protocol": "tcp",
-                "target": "example.com:443",
-                "domain": "example.com",
-                "remote_ip": "203.0.113.7",
-                "remote_port": "443",
-                "adapter": "Ethernet",
-                "outbound": "direct",
-                "rule_attribution": {
-                    "matched_by": "rule",
-                    "rule_key": "manual:domain:example.com",
+        "engine.connections" => {
+            let now = unix_now_seconds();
+            Ok(json!({
+                "phase": "running",
+                "mode": "rule",
+                "sampled_at": format_rfc3339_utc(now),
+                "connections": [{
+                    "id": 1,
+                    "process": "mock.exe",
+                    "protocol": "tcp",
+                    "target": "example.com:443",
+                    "domain": "example.com",
+                    "remote_ip": "203.0.113.7",
+                    "remote_port": "443",
+                    "adapter": "Ethernet",
+                    "outbound": "direct",
+                    "rule_attribution": {
+                        "matched_by": "rule",
+                        "rule_key": "manual:domain:example.com",
+                        "rule_index": 1,
+                        "match_type": "domain",
+                        "value": "example.com",
+                        "description": "#1 domain example.com -> direct",
+                        "outbound": "direct"
+                    },
+                    "started_at": rfc3339_ago(now, 45),
+                    "bytes_up": 120,
+                    "bytes_down": 2048
+                }]
+            }))
+        }
+        "engine.trafficStats" => {
+            let now = unix_now_seconds();
+            Ok(json!({
+                "phase": "running",
+                "mode": "rule",
+                "sampled_at": format_rfc3339_utc(now),
+                "engine_started_at": rfc3339_ago(now, 120),
+                "rate_history": [
+                    {"at": rfc3339_ago(now, 2), "download_bps": 2048.0, "upload_bps": 512.0},
+                    {"at": rfc3339_ago(now, 1), "download_bps": 4096.0, "upload_bps": 1024.0}
+                ],
+                "session": {"download_bytes": 4096, "upload_bytes": 1024, "total_bytes": 5120},
+                "today": {"download_bytes": 8192, "upload_bytes": 2048, "total_bytes": 10240},
+                "active_connections": 1,
+                "top_domains": [{
+                    "key": "example.com",
+                    "upload_bytes": 120,
+                    "download_bytes": 2048,
+                    "total_bytes": 2168,
+                    "connections": 1
+                }],
+                "top_processes": [{
+                    "key": "mock.exe",
+                    "upload_bytes": 120,
+                    "download_bytes": 2048,
+                    "total_bytes": 2168,
+                    "connections": 1
+                }],
+                "top_outbounds": [{
+                    "key": "direct",
+                    "upload_bytes": 120,
+                    "download_bytes": 2048,
+                    "total_bytes": 2168,
+                    "connections": 1
+                }],
+                "top_rules": [{
+                    "key": "default",
+                    "upload_bytes": 120,
+                    "download_bytes": 2048,
+                    "total_bytes": 2168,
+                    "connections": 1
+                }],
+                "rule_stats": [{
+                    "key": "manual:domain:example.com",
+                    "kind": "manual_rule",
                     "rule_index": 1,
                     "match_type": "domain",
                     "value": "example.com",
                     "description": "#1 domain example.com -> direct",
-                    "outbound": "direct"
-                },
-                "started_at": "2026-01-01T00:00:00Z",
-                "bytes_up": 120,
-                "bytes_down": 2048
-            }]
-        })),
-        "engine.trafficStats" => Ok(json!({
-            "phase": "running",
-            "mode": "rule",
-            "sampled_at": "2026-01-01T00:02:00Z",
-            "engine_started_at": "2026-01-01T00:00:00Z",
-            "rate_history": [
-                {"at": "2026-01-01T00:01:58Z", "download_bps": 2048.0, "upload_bps": 512.0},
-                {"at": "2026-01-01T00:01:59Z", "download_bps": 4096.0, "upload_bps": 1024.0}
-            ],
-            "session": {"download_bytes": 4096, "upload_bytes": 1024, "total_bytes": 5120},
-            "today": {"download_bytes": 8192, "upload_bytes": 2048, "total_bytes": 10240},
-            "active_connections": 1,
-            "top_domains": [{
-                "key": "example.com",
-                "upload_bytes": 120,
-                "download_bytes": 2048,
-                "total_bytes": 2168,
-                "connections": 1
-            }],
-            "top_processes": [{
-                "key": "mock.exe",
-                "upload_bytes": 120,
-                "download_bytes": 2048,
-                "total_bytes": 2168,
-                "connections": 1
-            }],
-            "top_outbounds": [{
-                "key": "direct",
-                "upload_bytes": 120,
-                "download_bytes": 2048,
-                "total_bytes": 2168,
-                "connections": 1
-            }],
-            "top_rules": [{
-                "key": "default",
-                "upload_bytes": 120,
-                "download_bytes": 2048,
-                "total_bytes": 2168,
-                "connections": 1
-            }],
-            "rule_stats": [{
-                "key": "manual:domain:example.com",
-                "kind": "manual_rule",
-                "rule_index": 1,
-                "match_type": "domain",
-                "value": "example.com",
-                "description": "#1 domain example.com -> direct",
-                "outbound": "direct",
-                "status": "enabled",
-                "session": {"hits": 1, "upload_bytes": 120, "download_bytes": 2048, "total_bytes": 2168},
-                "today": {"hits": 1, "upload_bytes": 120, "download_bytes": 2048, "total_bytes": 2168}
-            }, {
-                "key": "rule_set:ads",
-                "kind": "rule_set",
-                "description": "Ads",
-                "outbound": "reject",
-                "rule_set_id": "ads",
-                "rule_set_name": "Ads",
-                "status": "enabled",
-                "session": {"hits": 0, "upload_bytes": 0, "download_bytes": 0, "total_bytes": 0},
-                "today": {"hits": 0, "upload_bytes": 0, "download_bytes": 0, "total_bytes": 0}
-            }, {
-                "key": "default",
-                "kind": "default",
-                "outbound": "aggregation",
-                "status": "enabled",
-                "session": {"hits": 0, "upload_bytes": 0, "download_bytes": 0, "total_bytes": 0},
-                "today": {"hits": 0, "upload_bytes": 0, "download_bytes": 0, "total_bytes": 0}
-            }],
-            "recent_closed": [{
-                "id": 2,
-                "process": "mock.exe",
-                "protocol": "socks5",
-                "client": "127.0.0.1:50000",
-                "target": "example.com:443",
-                "domain": "example.com",
-                "remote_ip": "203.0.113.7",
-                "remote_port": "443",
-                "adapter": "Ethernet",
-                "outbound": "direct",
-                "matched_by": "rule",
-                "matched_rule": "DOMAIN example.com",
-                "rule_attribution": {
+                    "outbound": "direct",
+                    "status": "enabled",
+                    "session": {"hits": 1, "upload_bytes": 120, "download_bytes": 2048, "total_bytes": 2168},
+                    "today": {"hits": 1, "upload_bytes": 120, "download_bytes": 2048, "total_bytes": 2168}
+                }, {
+                    "key": "rule_set:ads",
+                    "kind": "rule_set",
+                    "description": "Ads",
+                    "outbound": "reject",
+                    "rule_set_id": "ads",
+                    "rule_set_name": "Ads",
+                    "status": "enabled",
+                    "session": {"hits": 0, "upload_bytes": 0, "download_bytes": 0, "total_bytes": 0},
+                    "today": {"hits": 0, "upload_bytes": 0, "download_bytes": 0, "total_bytes": 0}
+                }, {
+                    "key": "default",
+                    "kind": "default",
+                    "outbound": "aggregation",
+                    "status": "enabled",
+                    "session": {"hits": 0, "upload_bytes": 0, "download_bytes": 0, "total_bytes": 0},
+                    "today": {"hits": 0, "upload_bytes": 0, "download_bytes": 0, "total_bytes": 0}
+                }],
+                "recent_closed": [{
+                    "id": 2,
+                    "process": "mock.exe",
+                    "protocol": "socks5",
+                    "client": "127.0.0.1:50000",
+                    "target": "example.com:443",
+                    "domain": "example.com",
+                    "remote_ip": "203.0.113.7",
+                    "remote_port": "443",
+                    "adapter": "Ethernet",
+                    "outbound": "direct",
                     "matched_by": "rule",
-                    "rule_key": "manual:domain:example.com",
-                    "rule_index": 1,
-                    "match_type": "domain",
-                    "value": "example.com",
-                    "description": "#1 domain example.com -> direct",
-                    "outbound": "direct"
-                },
-                "started_at": "2026-01-01T00:01:00Z",
-                "ended_at": "2026-01-01T00:01:30Z",
-                "duration_ms": 30000,
-                "bytes_up": 120,
-                "bytes_down": 2048
-            }]
-        })),
-        "engine.trayStatus" => Ok(json!({"running": false, "mode": "rule"})),
+                    "matched_rule": "DOMAIN example.com",
+                    "rule_attribution": {
+                        "matched_by": "rule",
+                        "rule_key": "manual:domain:example.com",
+                        "rule_index": 1,
+                        "match_type": "domain",
+                        "value": "example.com",
+                        "description": "#1 domain example.com -> direct",
+                        "outbound": "direct"
+                    },
+                    "started_at": rfc3339_ago(now, 60),
+                    "ended_at": rfc3339_ago(now, 30),
+                    "duration_ms": 30000,
+                    "bytes_up": 120,
+                    "bytes_down": 2048
+                }]
+            }))
+        }
+        "engine.trayStatus" => Ok(json!({"running": true, "mode": "rule"})),
         "engine.saveScheduling" => Ok(json!({"adapters": []})),
         "engine.hotspot.adapters" => Ok(json!([])),
         "engine.hotspot.status" => Ok(json!({"running": false})),
@@ -739,8 +780,19 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
         "mtu.cancel" => Ok(json!({"ok": true})),
         "tun.preflight" | "tun.latest" => Ok(json!({
             "ready": true,
-            "checked_at": "2026-01-01T00:00:00Z",
+            "checked_at": format_rfc3339_utc(unix_now_seconds()),
             "selected_adapter_ids": [],
+            "host_elevated": true,
+            "privilege_broker_available": true,
+            "engine_available": true,
+            "sing_box_available": true,
+            "wfp_ready": true,
+            "wfp_detail": "",
+            "strict_route_requested": true,
+            "effective_strict_route": true,
+            "foreign_tun": "",
+            "shared_gateway_risks": [],
+            "network_risks": [],
             "issues": []
         })),
         "wfp.repair" => Ok(json!({"ok": true, "repaired": true, "detail": "mock repaired"})),
