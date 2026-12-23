@@ -200,7 +200,7 @@ impl UiApp {
                 .children(|ui| {
                     if self.compact_nav {
                         let t = ui.theme();
-                        for page in Page::ALL {
+                        for page in Page::SIDEBAR {
                             let selected = page == self.page;
                             ui.container(
                                 Style::column()
@@ -230,7 +230,7 @@ impl UiApp {
                             });
                         }
                     } else {
-                        for page in Page::ALL {
+                        for page in Page::SIDEBAR {
                             let item = ui
                                 .sidebar_item(&mut target, page, page.nav_label(lang))
                                 .icon(page.icon());

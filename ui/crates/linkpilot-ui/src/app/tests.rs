@@ -615,7 +615,7 @@ fn dns_page_is_wired_into_sidebar_and_navigation() {
         .split("fn page_banner")
         .next()
         .expect("sidebar ends");
-    assert!(sidebar.contains("for page in Page::ALL"));
+    assert!(sidebar.contains("for page in Page::SIDEBAR"));
     let pages = normalize_source_newlines(&crate::test_sources::pages_source());
     assert!(pages.contains("Page::Dns => self.page_dns(ui)"));
 }
@@ -655,9 +655,18 @@ fn sidebar_renders_unified_navigation_without_group_labels() {
             "sidebar still references removed group label {group}"
         );
     }
+    assert_eq!(
+        sidebar.matches("for page in Page::SIDEBAR {").count(),
+        2,
+        "both expanded and compact sidebars should iterate the visible sidebar pages"
+    );
     assert!(
-        sidebar.contains("for page in Page::ALL {"),
-        "unified sidebar should iterate every page in order"
+        !sidebar.contains("Page::RuleSets"),
+        "hidden RuleSets page should not be rendered in the sidebar"
+    );
+    assert!(
+        !sidebar.contains("规则订阅") && !sidebar.contains("Rule Subscriptions"),
+        "hidden RuleSets menu labels should stay out of the sidebar"
     );
     assert!(
         sidebar.contains(".sidebar_item(&mut target, page, page.nav_label(lang))"),
@@ -678,6 +687,39 @@ fn sidebar_renders_unified_navigation_without_group_labels() {
         sidebar.contains(".aria_label(page.nav_label(lang))"),
         "compact sidebar should keep accessible page labels"
     );
+}
+
+#[test]
+fn rulesets_page_is_hidden_from_sidebar_but_still_routable() {
+    assert!(Page::ALL.contains(&Page::RuleSets));
+    assert!(!Page::SIDEBAR.contains(&Page::RuleSets));
+    assert_eq!(Page::SIDEBAR.len(), 8);
+    for alias in ["rulesets", "rules", "rule-sets", "rule_sets"] {
+        assert_eq!(
+            initial_page_and_tab(Some(alias)),
+            (
+                Page::RuleSets,
+                SettingsTab::General,
+                DiagnosticsTab::Diagnostics
+            ),
+            "legacy deep link alias {alias} should still open RuleSets"
+        );
+    }
+    let main = normalize_source_newlines(&crate::test_sources::main_source());
+    let sidebar = main
+        .split("fn sidebar(&mut self")
+        .nth(1)
+        .expect("sidebar exists")
+        .split("fn page_banner")
+        .next()
+        .expect("sidebar ends");
+    assert!(!sidebar.contains("Page::RuleSets"));
+    assert!(main.contains("Page::RuleSets => {\n                self.load_rulesets();"));
+    let pages = normalize_source_newlines(&crate::test_sources::pages_source());
+    assert!(pages.contains("Page::RuleSets => self.page_rulesets(ui)"));
+    let parity = normalize_source_newlines(&crate::test_sources::pages_parity_source());
+    assert!(parity.contains("page_header_with(ui, lang, Page::RuleSets"));
+    assert!(parity.contains("fn rule_sets_panel("));
 }
 
 #[test]

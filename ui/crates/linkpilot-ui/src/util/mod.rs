@@ -56,6 +56,9 @@ pub enum Page {
 }
 
 impl Page {
+    /// Every page, including pages hidden from the sidebar but still reachable
+    /// through legacy deep links. Used by tests that cover all pages.
+    #[cfg(test)]
     pub const ALL: [Page; 9] = [
         Page::Overview,
         Page::Connections,
@@ -63,6 +66,20 @@ impl Page {
         Page::Blocked,
         Page::Routing,
         Page::RuleSets,
+        Page::Dns,
+        Page::Diagnostics,
+        Page::Settings,
+    ];
+
+    /// Pages rendered in the expanded and compact sidebar, in display order.
+    /// RuleSets is intentionally omitted while its page and deep-link routes
+    /// remain supported.
+    pub const SIDEBAR: [Page; 8] = [
+        Page::Overview,
+        Page::Connections,
+        Page::Traffic,
+        Page::Blocked,
+        Page::Routing,
         Page::Dns,
         Page::Diagnostics,
         Page::Settings,

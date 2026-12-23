@@ -100,10 +100,33 @@ fn env_parsers_cover_aliases() {
 #[test]
 fn page_keys_round_trip() {
     assert_eq!(Page::ALL.len(), 9);
+    assert_eq!(
+        Page::SIDEBAR,
+        [
+            Page::Overview,
+            Page::Connections,
+            Page::Traffic,
+            Page::Blocked,
+            Page::Routing,
+            Page::Dns,
+            Page::Diagnostics,
+            Page::Settings,
+        ],
+        "sidebar should keep its eight visible pages in display order"
+    );
+    assert!(!Page::SIDEBAR.contains(&Page::RuleSets));
+    assert!(Page::ALL.contains(&Page::RuleSets));
     for page in Page::ALL {
         assert_eq!(Page::parse(page.key()), Some(page));
         assert!(!page.label(Lang::Zh).is_empty());
         assert!(!page.label(Lang::En).is_empty());
+    }
+    for alias in ["rulesets", "rules", "rule-sets", "rule_sets", " Rule-Sets "] {
+        assert_eq!(
+            Page::parse(alias),
+            Some(Page::RuleSets),
+            "hidden RuleSets page should keep deep-link alias {alias}"
+        );
     }
     for alias in [
         "appearance",
