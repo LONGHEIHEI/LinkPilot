@@ -1180,22 +1180,10 @@ fn routing_test_match_state_validation_and_reply() {
 }
 
 #[test]
-fn traffic_stats_reply_reset_and_view_switch_state() {
+fn traffic_stats_reply_reset_and_error_state() {
     let mut app = UiApp::new(None, None);
-    assert_eq!(app.connections_ui.view, ConnectionsView::Active);
     assert!(!app.connections_ui.stats.has_snapshot);
     assert_eq!(LoadKind::TrafficStats.label(), "traffic-stats");
-
-    app.page = Page::Connections;
-    let before = app.connections_ui.poll_generation;
-    app.connections_set_view(ConnectionsView::Statistics);
-    assert_eq!(app.connections_ui.view, ConnectionsView::Statistics);
-    assert_eq!(app.connections_ui.poll_generation, before + 1);
-    assert!(app.connections_ui.stats.loading);
-    assert!(!app.connections_ui.stats.request_active);
-    assert!(app.connections_ui.context_menu_id.is_none());
-    app.connections_set_view(ConnectionsView::Statistics);
-    assert_eq!(app.connections_ui.poll_generation, before + 1);
 
     app.connections_ui.stats.loading = true;
     app.connections_ui.stats.request_active = true;
@@ -1262,13 +1250,10 @@ fn traffic_stats_reply_reset_and_view_switch_state() {
     );
     assert_eq!(app.toasts.len(), toast_count + 1);
 
-    app.connections_ui.stats.page = 3;
     app.connections_ui.context_menu_id = Some(7);
     app.reset_backend_state();
-    assert_eq!(app.connections_ui.view, ConnectionsView::Active);
     assert!(!app.connections_ui.stats.has_snapshot);
     assert!(app.connections_ui.stats.error.is_empty());
-    assert_eq!(app.connections_ui.stats.page, 0);
     assert!(app.connections_ui.context_menu_id.is_none());
 }
 

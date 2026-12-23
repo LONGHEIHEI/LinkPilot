@@ -3,11 +3,7 @@
 use super::connections::*;
 use super::connections_stats::*;
 use crate::util::{format_duration_ms, Lang};
-use crate::{TrafficRuleScope, TrafficRuleSort};
-use linkpilot_ipc::{
-    Outbound, TrafficClosedConnection, TrafficRankItem, TrafficRuleAttribution, TrafficRuleMetrics,
-    TrafficRuleStat,
-};
+use linkpilot_ipc::{Outbound, TrafficClosedConnection, TrafficRankItem, TrafficRuleAttribution};
 
 #[test]
 fn routing_tabs_and_match_order_share_one_wrapping_row() {
@@ -480,159 +476,6 @@ fn parity_pages_keep_main_titles_without_explanatory_copy() {
 }
 
 #[test]
-fn traffic_rule_stats_labels_scope_status_and_sorting() {
-    let outbounds = vec![Outbound {
-        id: "proxy".into(),
-        label: "Proxy".into(),
-    }];
-    let manual = TrafficRuleStat {
-        key: "manual:domain:example.com".into(),
-        kind: "manual_rule".into(),
-        rule_index: 1,
-        match_type: "domain".into(),
-        value: "example.com".into(),
-        description: "#1 domain example.com -> proxy".into(),
-        outbound: "proxy".into(),
-        status: "enabled".into(),
-        session: TrafficRuleMetrics {
-            hits: 3,
-            upload_bytes: 10,
-            download_bytes: 20,
-            total_bytes: 30,
-        },
-        today: TrafficRuleMetrics {
-            hits: 1,
-            upload_bytes: 1,
-            download_bytes: 2,
-            total_bytes: 3,
-        },
-        ..Default::default()
-    };
-    assert_eq!(
-        traffic_rule_stat_primary(Lang::En, &manual),
-        "Manual rule #1"
-    );
-    assert_eq!(traffic_rule_stat_primary(Lang::Zh, &manual), "手动规则 #1");
-    assert_eq!(
-        traffic_rule_stat_detail(Lang::En, &manual, &outbounds),
-        "Domain example.com · Proxy"
-    );
-    assert_eq!(
-        traffic_rule_stat_status_label(Lang::En, &manual, TrafficRuleScope::Session),
-        ""
-    );
-    assert_eq!(
-        traffic_rule_metric_total(traffic_rule_metrics(&manual, TrafficRuleScope::Session)),
-        30
-    );
-    assert_eq!(
-        traffic_rule_metric_total(traffic_rule_metrics(&manual, TrafficRuleScope::Today)),
-        3
-    );
-
-    let set = TrafficRuleStat {
-        key: "rule_set:ads".into(),
-        kind: "rule_set".into(),
-        rule_set_id: "ads".into(),
-        rule_set_name: "Ads".into(),
-        outbound: "reject".into(),
-        status: "enabled".into(),
-        ..Default::default()
-    };
-    assert_eq!(
-        traffic_rule_stat_primary(Lang::En, &set),
-        "Rule set \"Ads\""
-    );
-    assert_eq!(traffic_rule_stat_primary(Lang::Zh, &set), "规则集「Ads」");
-    assert_eq!(
-        traffic_rule_stat_detail(Lang::En, &set, &outbounds),
-        "Reject connection"
-    );
-    assert_eq!(
-        traffic_rule_stat_status_label(Lang::En, &set, TrafficRuleScope::Session),
-        "No hits"
-    );
-    assert_eq!(
-        traffic_rule_stat_status_label(Lang::Zh, &set, TrafficRuleScope::Today),
-        "未命中"
-    );
-    assert_eq!(traffic_rule_stat_status_tone(&set), cpui::Tone::Neutral);
-
-    let disabled = TrafficRuleStat {
-        status: "disabled".into(),
-        disabled: true,
-        ..set.clone()
-    };
-    assert_eq!(
-        traffic_rule_stat_status_label(Lang::En, &disabled, TrafficRuleScope::Session),
-        "Disabled"
-    );
-    let unavailable = TrafficRuleStat {
-        status: "unavailable".into(),
-        status_reason: "not_downloaded".into(),
-        ..set.clone()
-    };
-    assert_eq!(
-        traffic_rule_stat_status_label(Lang::En, &unavailable, TrafficRuleScope::Session),
-        "Unavailable · Not downloaded"
-    );
-    assert_eq!(
-        traffic_rule_stat_status_label(Lang::Zh, &unavailable, TrafficRuleScope::Session),
-        "不可用 · 尚未下载"
-    );
-    assert_eq!(
-        traffic_rule_stat_status_tone(&unavailable),
-        cpui::Tone::Warning
-    );
-
-    let default = TrafficRuleStat {
-        key: "default".into(),
-        kind: "default".into(),
-        outbound: "aggregation".into(),
-        status: "enabled".into(),
-        session: TrafficRuleMetrics {
-            hits: 2,
-            upload_bytes: 100,
-            download_bytes: 5,
-            total_bytes: 105,
-        },
-        today: TrafficRuleMetrics {
-            hits: 5,
-            upload_bytes: 10,
-            download_bytes: 10,
-            total_bytes: 20,
-        },
-        ..Default::default()
-    };
-    assert_eq!(
-        traffic_rule_stat_primary(Lang::En, &default),
-        "Default rule"
-    );
-    assert_eq!(
-        traffic_rule_stat_detail(Lang::En, &default, &outbounds),
-        "Multi-NIC Aggregation"
-    );
-
-    let stats = vec![manual, set, default];
-    assert_eq!(
-        traffic_rule_stat_order(&stats, TrafficRuleScope::Session, TrafficRuleSort::Hits),
-        vec![0, 2, 1]
-    );
-    assert_eq!(
-        traffic_rule_stat_order(&stats, TrafficRuleScope::Session, TrafficRuleSort::Traffic),
-        vec![2, 0, 1]
-    );
-    assert_eq!(
-        traffic_rule_stat_order(&stats, TrafficRuleScope::Today, TrafficRuleSort::Hits),
-        vec![2, 0, 1]
-    );
-    assert_eq!(
-        traffic_rule_stat_order(&stats, TrafficRuleScope::Today, TrafficRuleSort::Traffic),
-        vec![2, 0, 1]
-    );
-}
-
-#[test]
 fn traffic_attribution_labels_and_fallbacks_cover_structured_connections() {
     let outbounds = vec![Outbound {
         id: "proxy".into(),
@@ -790,21 +633,60 @@ fn traffic_page_source_keeps_tabs_rankings_trend_states_and_export_dialog() {
 }
 
 #[test]
-fn connections_stats_include_rule_hit_table_and_controls() {
+fn connections_page_has_no_embedded_traffic_statistics_view() {
     let src = crate::test_sources::pages_parity_source();
+    let connections = src
+        .split("pub(crate) fn page_connections(")
+        .nth(1)
+        .expect("page_connections exists")
+        .split("fn connections_quick_rule_dialog(")
+        .next()
+        .expect("quick rule dialog follows connections page");
     for marker in [
-        "snapshot.rule_stats",
+        "view_tabs",
+        "ConnectionsView",
+        "connections_set_view",
+        "connections_statistics_view",
         "规则命中",
         "Rule hits",
-        "TrafficRuleScope::Session",
-        "TrafficRuleScope::Today",
-        "TrafficRuleSort::Hits",
-        "TrafficRuleSort::Traffic",
+        "流量统计",
+        "Statistics",
+    ] {
+        assert!(
+            !connections.contains(marker),
+            "Connections page still contains embedded statistics marker {marker}"
+        );
+    }
+    for marker in [
+        "traffic_phase_display",
+        "traffic_closed_rule_label",
+        "traffic_attribution_label",
+        "connections_closed_row(",
+        "connections_rank_group(",
+        "connections_totals_block(",
+        "closed_connections_page_bounds(",
+    ] {
+        assert!(
+            src.contains(marker),
+            "shared Traffic helpers missing {marker}"
+        );
+    }
+    for removed in [
+        "ConnectionsView",
+        "TrafficRuleScope",
+        "TrafficRuleSort",
+        "connections_statistics_view",
+        "connections_rule_group",
         "traffic_rule_stat_order",
         "traffic_rule_stat_status_label",
-        "traffic_closed_rule_label",
-        "traffic_attribution_label(lang, attr)",
+        "traffic_rule_stat_primary",
+        "traffic_rule_stat_detail",
+        "traffic_rule_metrics",
+        "traffic_rule_metric_total",
     ] {
-        assert!(src.contains(marker), "parity pages missing {marker}");
+        assert!(
+            !src.contains(removed),
+            "removed embedded Connections statistics helper still present: {removed}"
+        );
     }
 }

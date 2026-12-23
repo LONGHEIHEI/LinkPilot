@@ -7,7 +7,7 @@ use crate::design::*;
 use crate::models::*;
 use crate::pages::*;
 use crate::util::*;
-use crate::{ConnectionSort, ConnectionSortKey, ConnectionsView, UiApp};
+use crate::{ConnectionSort, ConnectionSortKey, UiApp};
 pub(crate) const CONNECTION_CHILD_INDENT: f32 = 20.0;
 
 pub(super) fn connection_match_type_label(lang: Lang, match_type: &str) -> &'static str {
@@ -94,17 +94,11 @@ fn connection_outbound_options(lang: Lang, has_adapter: bool) -> Vec<(String, St
 impl UiApp {
     pub(crate) fn page_connections(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
-        let view = self.connections_ui.view;
-        let active_view = view == ConnectionsView::Active;
         let snapshot = self.connections_ui.snapshot.clone();
         let has_snapshot = self.connections_ui.has_snapshot;
         let load_error = self.connections_ui.load_error;
         let loading = self.connections_ui.loading;
-        let refreshing = if active_view {
-            self.connections_ui.refreshing
-        } else {
-            self.connections_ui.stats.refreshing
-        };
+        let refreshing = self.connections_ui.refreshing;
         let live = self.connections_ui.live;
         let query = self.connections_ui.query.clone();
         let page = self.connections_ui.page;
@@ -145,18 +139,16 @@ impl UiApp {
         let mut new_live = live;
         let mut refresh_clicked = false;
         page_header_with(ui, lang, Page::Connections, |ui| {
-            if active_view {
-                ui.text_input(&mut new_query)
-                    .placeholder(tr(
-                        lang,
-                        "搜索进程、域名、IP 或网卡",
-                        "Search process, domain, IP, or adapter",
-                    ))
-                    .icon(IconName::Search)
-                    .clearable()
-                    .w(260.0)
-                    .aria_label(tr(lang, "搜索活动连接", "Search active connections"));
-            }
+            ui.text_input(&mut new_query)
+                .placeholder(tr(
+                    lang,
+                    "搜索进程、域名、IP 或网卡",
+                    "Search process, domain, IP, or adapter",
+                ))
+                .icon(IconName::Search)
+                .clearable()
+                .w(260.0)
+                .aria_label(tr(lang, "搜索活动连接", "Search active connections"));
             ui.switch(&mut new_live, tr(lang, "实时刷新", "Live"));
             if ui
                 .button(tr(lang, "刷新", "Refresh"))
@@ -169,18 +161,6 @@ impl UiApp {
                 refresh_clicked = true;
             }
         });
-        let mut new_view = view;
-        let view_tabs = vec![
-            (
-                ConnectionsView::Active,
-                tr(lang, "活动连接", "Active").to_string(),
-            ),
-            (
-                ConnectionsView::Statistics,
-                tr(lang, "流量统计", "Statistics").to_string(),
-            ),
-        ];
-        ui.tabs(&mut new_view, &view_tabs).line();
         if new_query != self.connections_ui.query {
             self.connections_ui.query = new_query;
             self.connections_ui.page = 0;
@@ -188,19 +168,11 @@ impl UiApp {
         if new_live != self.connections_ui.live {
             self.connections_ui.live = new_live;
             if new_live {
-                self.connections_reload_current(false);
+                self.load_connections(false);
             }
         }
         if refresh_clicked {
-            self.connections_reload_current(true);
-        }
-        if new_view != view {
-            self.connections_set_view(new_view);
-            return;
-        }
-        if !active_view {
-            self.connections_statistics_view(ui);
-            return;
+            self.load_connections(true);
         }
 
         let engine_running = snapshot.phase == "running";

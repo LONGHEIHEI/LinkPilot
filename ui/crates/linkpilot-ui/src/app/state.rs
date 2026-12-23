@@ -398,29 +398,6 @@ impl Default for RulesetsUi {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum ConnectionsView {
-    #[default]
-    Active,
-    Statistics,
-}
-
-/// Session vs today scope for the rule-hit table.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum TrafficRuleScope {
-    #[default]
-    Session,
-    Today,
-}
-
-/// Sort key for the rule-hit table (descending, ties keep catalog order).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum TrafficRuleSort {
-    #[default]
-    Hits,
-    Traffic,
-}
-
 #[derive(Default)]
 pub(crate) struct TrafficStatsUi {
     pub snapshot: TrafficStatsSnapshot,
@@ -430,13 +407,9 @@ pub(crate) struct TrafficStatsUi {
     pub request_active: bool,
     pub error: String,
     pub error_announced: bool,
-    pub page: usize,
-    pub rule_scope: TrafficRuleScope,
-    pub rule_sort: TrafficRuleSort,
 }
 
 pub(crate) struct ConnectionsUi {
-    pub view: ConnectionsView,
     pub snapshot: ConnectionListSnapshot,
     pub has_snapshot: bool,
     pub load_error: bool,
@@ -464,7 +437,6 @@ pub(crate) struct ConnectionsUi {
 impl Default for ConnectionsUi {
     fn default() -> Self {
         Self {
-            view: ConnectionsView::Active,
             snapshot: ConnectionListSnapshot {
                 phase: "stopped".into(),
                 mode: "tun".into(),

@@ -1,6 +1,6 @@
 //! First-level Traffic page lifecycle, detail filtering/sorting and stats
-//! export actions. Traffic samples still live in `connections_ui.stats` so the
-//! Connections statistics view and the Traffic page share one backend read.
+//! export actions. Traffic samples live in `connections_ui.stats` and are read
+//! through the shared traffic-stats snapshot request.
 
 use super::*;
 
