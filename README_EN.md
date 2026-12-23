@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-0.1.4-0078d4?style=flat-square" alt="Version 0.1.4">
+  <img src="https://img.shields.io/badge/Version-0.1.5-0078d4?style=flat-square" alt="Version 0.1.5">
   <img src="https://img.shields.io/badge/Core-Go-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go Core">
   <img src="https://img.shields.io/badge/UI-Rust%20%2B%20CPUI-000000?style=flat-square&logo=rust&logoColor=white" alt="Rust and CPUI">
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square&logo=windows" alt="Windows 10 and 11">
@@ -60,7 +60,7 @@ LinkPilot and HypoMux are independent programs that can coexist or be uninstalle
 
 ## UI preview
 
-> These screenshots come from earlier builds and only illustrate typical multi-adapter scenarios. Version 0.1.4 uses the new CPUI shell and page layout.
+> These screenshots come from earlier builds and only illustrate typical multi-adapter scenarios. Version 0.1.5 uses the new CPUI shell and page layout.
 
 <p align="center">
   <img src="assets/ui_idle_2.5.png" alt="LinkPilot earlier-version desktop interface" width="850" style="border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.15);">
