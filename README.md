@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-0.1.5-0078d4?style=flat-square" alt="Version 0.1.5">
+  <img src="https://img.shields.io/badge/Version-0.1.6-0078d4?style=flat-square" alt="Version 0.1.6">
   <img src="https://img.shields.io/badge/Core-Go-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go Core">
   <img src="https://img.shields.io/badge/UI-Rust%20%2B%20CPUI-000000?style=flat-square&logo=rust&logoColor=white" alt="Rust and CPUI">
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square&logo=windows" alt="Windows 10 and 11">
@@ -60,7 +60,7 @@ LinkPilot 与 HypoMux 是彼此独立的程序，可以并存，也可以分别�
 
 ## 界面预览
 
-> 以下截图来自早期版本，仅用于展示多网卡聚合场景；当前 0.1.5 使用全新的 CPUI 界面与页面布局。
+> 以下截图来自早期版本，仅用于展示多网卡聚合场景；当前 0.1.6 使用全新的 CPUI 界面与页面布局。
 
 <p align="center">
   <img src="assets/ui_idle_2.5.png" alt="LinkPilot 早期版本桌面界面" width="850" style="border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.15);">

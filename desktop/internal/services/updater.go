@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	CurrentVersion                 = "0.1.5"
+	CurrentVersion                 = "0.1.6"
 	githubRepositoryURL            = "https://github.com/LONGHEIHEI/LinkPilot"
 	releaseDownloadURL             = githubRepositoryURL + "/releases/download/"
 	githubLatestManifestURL        = "https://raw.githubusercontent.com/LONGHEIHEI/LinkPilot/linkpilot-update-channel/latest.json"
