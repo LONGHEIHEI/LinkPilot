@@ -97,6 +97,7 @@ impl UiApp {
             },
             diagnostics_ui: DiagnosticsUi {
                 active_tab: diagnostics_tab,
+                events_page: 0,
             },
             blocked: None,
             blocked_err: None,
@@ -275,6 +276,8 @@ impl UiApp {
         self.update_err = None;
         self.update_progress = None;
         self.update_downloaded_path = None;
+        self.events.clear();
+        self.diagnostics_ui.events_page = 0;
         self.last_loaded_page = None;
         self.overview_poll.cancel();
         self.logs_refresh_pending = false;

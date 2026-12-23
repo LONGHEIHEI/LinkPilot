@@ -151,7 +151,11 @@ pub struct EventLogEntry {
     pub seq: u64,
     pub topic: String,
     pub emitted_at: String,
-    pub summary: String,
+    pub source: String,
+    pub kind: String,
+    pub level: EventLevel,
+    pub message: String,
+    pub detail: String,
 }
 
 pub fn tr(lang: Lang, zh: &'static str, en: &'static str) -> &'static str {
@@ -206,6 +210,7 @@ pub fn decode_reply<T: DeserializeOwned>(result: Result<Value, IpcError>) -> Res
 
 mod adapters;
 mod dns;
+mod events;
 mod formatting;
 mod image;
 mod routing_match;
@@ -216,6 +221,7 @@ mod widgets;
 
 pub use adapters::*;
 pub use dns::*;
+pub use events::*;
 pub use formatting::*;
 pub use image::*;
 pub use routing_match::*;

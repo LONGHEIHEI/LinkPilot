@@ -19,6 +19,7 @@ type CancelFlag = Arc<(Mutex<bool>, Condvar)>;
 #[derive(Default)]
 struct State {
     handshaked: Mutex<bool>,
+    auto_events_started: Mutex<bool>,
     seq: AtomicU64,
     cancels: Mutex<HashMap<u64, CancelFlag>>,
 }
@@ -61,6 +62,234 @@ fn result(out: &Arc<Mutex<io::Stdout>>, id: Value, value: Value) {
 
 fn invalid(out: &Arc<Mutex<io::Stdout>>, id: Value, message: &str) {
     error(out, id, -32602, "invalid_params", message);
+}
+
+fn truthy_env(name: &str) -> bool {
+    matches!(
+        std::env::var(name)
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
+fn emit_event(
+    out: &Arc<Mutex<io::Stdout>>,
+    state: &Arc<State>,
+    topic: &str,
+    data: Value,
+    at: &str,
+) {
+    let seq = state.seq.fetch_add(1, Ordering::SeqCst) + 1;
+    write_json(
+        out,
+        json!({
+            "jsonrpc": "2.0",
+            "method": "event",
+            "params": {
+                "topic": topic,
+                "seq": seq,
+                "data": data,
+                "emitted_at": at
+            }
+        }),
+    );
+}
+
+/// Opt-in diagnostics event burst for isolated UI previews. Set
+/// `LINKPILOT_MOCK_AUTO_EVENTS=1` to emit mixed `logs.entry`, state-change and
+/// internal `logs.changed` notifications after the handshake completes.
+fn emit_auto_events(out: Arc<Mutex<io::Stdout>>, state: Arc<State>) {
+    let samples: [(&str, &str, &str, &str); 20] = [
+        (
+            "info",
+            "engine",
+            "started",
+            "engine.started mode=proxy effective_dns_policy=fakeip",
+        ),
+        (
+            "success",
+            "engine",
+            "ready",
+            "sing-box core ready on mixed listener 127.0.0.1:7890",
+        ),
+        (
+            "info",
+            "engine_start",
+            "adapter_selected",
+            "adapter=Ethernet source_bind=192.0.2.10",
+        ),
+        (
+            "warn",
+            "tun_preflight",
+            "admin_required",
+            "TUN preflight requires elevated privileges",
+        ),
+        (
+            "info",
+            "diagnostics",
+            "run_started",
+            "diagnostics started: dns, adapter, tun, wfp",
+        ),
+        (
+            "success",
+            "diagnostics",
+            "dns_ok",
+            "DNS resolution policy doh verified upstream=223.5.5.5",
+        ),
+        (
+            "info",
+            "adapter_diagnostic",
+            "probe_started",
+            "probing adapter Ethernet IPv4/IPv6",
+        ),
+        (
+            "warn",
+            "dns_cache",
+            "cache_miss",
+            "dns cache miss for example.com, forwarding to upstream",
+        ),
+        (
+            "error",
+            "engine",
+            "connect_failed",
+            "upstream connect timeout after 5000ms",
+        ),
+        (
+            "info",
+            "system_proxy",
+            "snapshot_read",
+            "system proxy snapshot: direct (no proxy configured)",
+        ),
+        (
+            "success",
+            "wfp_compatibility",
+            "check_ok",
+            "WFP compatibility check passed",
+        ),
+        (
+            "info",
+            "routing",
+            "rule_matched",
+            "routing rule matched: suffix example.com -> proxy",
+        ),
+        (
+            "warn",
+            "tun_connectivity",
+            "watchdog_retry",
+            "TUN connectivity probe timed out, retry 1/3",
+        ),
+        (
+            "info",
+            "engine",
+            "connections_sampled",
+            "active connections=12 bytes_down=1048576",
+        ),
+        (
+            "success",
+            "rulessets",
+            "loaded",
+            "rule sets loaded: 3 enabled, 1 disabled",
+        ),
+        (
+            "info",
+            "settings",
+            "saved",
+            "settings snapshot saved hot_applied=true",
+        ),
+        (
+            "warn",
+            "dns_compatibility",
+            "fallback_applied",
+            "upstream fallback to 8.8.8.8 for blocked DoH",
+        ),
+        (
+            "info",
+            "blockeddomains",
+            "added",
+            "blocked domain added tracker.example.net",
+        ),
+        (
+            "error",
+            "diagnostics",
+            "run_failed",
+            "adapter probe failed: timeout on Ethernet",
+        ),
+        (
+            "success",
+            "updater",
+            "checked",
+            "update check completed: up to date",
+        ),
+    ];
+    for index in 0..48usize {
+        let (level, source, event, message) = samples[index % samples.len()];
+        let at = format!("2026-12-23T18:{:02}:{:02}Z", 10 + index / 60, index % 60);
+        emit_event(
+            &out,
+            &state,
+            "logs.entry",
+            json!({
+                "time": at,
+                "level": level,
+                "source": source,
+                "event": event,
+                "message": format!("{} (#{})", message, index + 1)
+            }),
+            &at,
+        );
+        if index.is_multiple_of(4) {
+            emit_event(
+                &out,
+                &state,
+                "logs.changed",
+                json!({"exists": true, "size": 2048 + index * 64, "modified_at": at}),
+                &at,
+            );
+        }
+        if index.is_multiple_of(5) && index / 5 < 10 {
+            let (topic, data) = match index / 5 {
+                0 => ("engine.status", json!({"phase": "running", "mode": "rule"})),
+                1 => (
+                    "diagnostics.progress",
+                    json!({"state": "running", "completed": 1, "total": 4}),
+                ),
+                2 => (
+                    "diagnostics.result",
+                    json!({"state": "error", "completed": 4, "total": 4, "error": "probe timeout"}),
+                ),
+                3 => (
+                    "updater.progress",
+                    json!({"state": "downloaded", "downloaded": 1024, "total": 1024}),
+                ),
+                4 => (
+                    "test.event",
+                    json!({"state": "warning", "message": "mock notice"}),
+                ),
+                5 => ("engine.status", json!({"phase": "running", "mode": "tun"})),
+                6 => (
+                    "diagnostics.progress",
+                    json!({"state": "running", "completed": 2, "total": 4}),
+                ),
+                7 => (
+                    "diagnostics.result",
+                    json!({"state": "success", "completed": 4, "total": 4}),
+                ),
+                8 => (
+                    "updater.progress",
+                    json!({"state": "downloading", "downloaded": 512, "total": 2048}),
+                ),
+                _ => (
+                    "test.event",
+                    json!({"state": "success", "message": "mock ready"}),
+                ),
+            };
+            emit_event(&out, &state, topic, data, &at);
+        }
+        std::thread::sleep(Duration::from_millis(35));
+    }
 }
 
 fn path_ok(value: Option<&Value>) -> bool {
@@ -928,6 +1157,12 @@ fn handle(
                 return;
             }
             *state.handshaked.lock().unwrap() = true;
+            let start_auto = truthy_env("LINKPILOT_MOCK_AUTO_EVENTS") && {
+                let mut started = state.auto_events_started.lock().unwrap();
+                let was_started = *started;
+                *started = true;
+                !was_started
+            };
             result(
                 out,
                 id,
@@ -977,6 +1212,11 @@ fn handle(
                     "config_path": "/mock/settings.json"
                 }),
             );
+            if start_auto {
+                let out = Arc::clone(out);
+                let state = Arc::clone(state);
+                std::thread::spawn(move || emit_auto_events(out, state));
+            }
         }
         "system.ping" => result(
             out,

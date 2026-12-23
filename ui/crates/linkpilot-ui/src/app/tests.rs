@@ -2506,3 +2506,90 @@ fn close_hides_to_tray_only_when_enabled_and_tray_available() {
     assert!(!super::controls::hides_to_tray_on_close(false, true));
     assert!(!super::controls::hides_to_tray_on_close(false, false));
 }
+
+#[test]
+fn recent_events_filter_logs_changed_and_map_logs_entry() {
+    let mut app = UiApp::new(None, None);
+    app.observe_window_state(false, false);
+
+    app.handle_event(EventNotification {
+        seq: 1,
+        topic: "logs.changed".into(),
+        emitted_at: "2026-12-23T10:00:00+08:00".into(),
+        data: json!({"exists": true, "size": 1024}),
+    });
+    assert!(
+        app.events.is_empty(),
+        "logs.changed must not add a recent-event row"
+    );
+    assert!(
+        app.logs_refresh_pending,
+        "logs.changed still schedules a support-log refresh"
+    );
+
+    app.handle_event(EventNotification {
+        seq: 2,
+        topic: "logs.entry".into(),
+        emitted_at: "2026-12-23T10:00:01+08:00".into(),
+        data: json!({
+            "time": "2026-12-23T10:00:01+08:00",
+            "level": "success",
+            "source": "tun_dns",
+            "event": "upstream_selected",
+            "message": "upstream=223.5.5.5"
+        }),
+    });
+    let newest = app.events.front().unwrap();
+    assert_eq!(newest.topic, "logs.entry");
+    assert_eq!(newest.seq, 2);
+    assert_eq!(newest.source, "tun_dns");
+    assert_eq!(newest.kind, "upstream_selected");
+    assert_eq!(newest.level, EventLevel::Success);
+    assert_eq!(newest.message, "upstream=223.5.5.5");
+
+    app.handle_event(EventNotification {
+        seq: 3,
+        topic: "updater.progress".into(),
+        emitted_at: "2026-12-23T10:00:02+08:00".into(),
+        data: json!({"state": "downloaded", "downloaded": 1024, "total": 1024}),
+    });
+    assert_eq!(app.events.len(), 2);
+    assert_eq!(app.events.front().unwrap().source, "updater");
+    assert_eq!(app.events.front().unwrap().kind, "progress");
+
+    let mut next_seq = 4;
+    for _ in 0..120 {
+        app.handle_event(EventNotification {
+            seq: next_seq,
+            topic: "logs.entry".into(),
+            emitted_at: "2026-12-23T10:00:03+08:00".into(),
+            data: json!({
+                "time": "2026-12-23T10:00:03+08:00",
+                "level": "info",
+                "source": "adapter_diagnostic",
+                "event": "result",
+                "message": "adapter=Ethernet"
+            }),
+        });
+        next_seq += 1;
+    }
+    assert_eq!(app.events.len(), MAX_RECENT_EVENTS);
+    assert_eq!(app.events.front().unwrap().seq, 123);
+}
+
+#[test]
+fn reset_backend_state_clears_recent_events_and_page() {
+    let mut app = UiApp::new(None, None);
+    app.handle_event(EventNotification {
+        seq: 1,
+        topic: "engine.status".into(),
+        emitted_at: "2026-12-23T10:00:00+08:00".into(),
+        data: json!({"phase": "running", "mode": "tun"}),
+    });
+    app.diagnostics_ui.events_page = 3;
+    assert_eq!(app.events.len(), 1);
+
+    app.reset_backend_state();
+    assert!(app.events.is_empty());
+    assert_eq!(app.diagnostics_ui.events_page, 0);
+}

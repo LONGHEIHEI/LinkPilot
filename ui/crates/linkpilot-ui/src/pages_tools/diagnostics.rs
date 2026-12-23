@@ -1,5 +1,7 @@
 //! Diagnostics page renderer and actions.
 
+use crate::design::{tag_selectable, RECENT_EVENTS_PAGE_SIZE};
+
 use super::*;
 
 impl UiApp {
@@ -569,10 +571,11 @@ impl UiApp {
             }
         });
 
+        let mut events_page_request: Option<usize> = None;
         group_surface(ui, |ui| {
             ui.row().w_fill().items_center().gap(8).children(|ui| {
                 ui.heading(tr(lang, "最近事件", "Recent events"));
-                ui.text(format!("{} / 100", self.events.len()))
+                ui.text(format!("{} / {}", self.events.len(), MAX_RECENT_EVENTS))
                     .text_sm()
                     .tabular_nums(true)
                     .muted()
@@ -592,6 +595,7 @@ impl UiApp {
                 };
                 if cleared {
                     self.events.clear();
+                    self.diagnostics_ui.events_page = 0;
                 }
             });
             if self.events.is_empty() {
@@ -604,37 +608,109 @@ impl UiApp {
                 .muted()
                 .selectable();
             } else {
-                for entry in self.events.iter() {
-                    ui.row().w_fill().gap(8).items_start().children(|ui| {
-                        ui.text(format!("#{}", entry.seq))
-                            .text_sm()
-                            .mono()
-                            .muted()
-                            .selectable();
-                        ui.column().gap(1).w_fill().children(|ui| {
-                            ui.row().gap(8).items_center().children(|ui| {
-                                ui.text(entry.topic.clone())
-                                    .mono()
-                                    .text_sm()
-                                    .font_semibold()
-                                    .selectable();
-                                ui.text(truncate_chars(&entry.emitted_at, 24))
-                                    .text_sm()
-                                    .muted()
-                                    .selectable();
-                            });
-                            if !entry.summary.is_empty() {
-                                ui.text(truncate_chars(&entry.summary, 160))
-                                    .text_sm()
-                                    .muted()
-                                    .mono()
-                                    .tooltip(entry.summary.clone())
-                                    .selectable();
-                            }
-                        });
+                let bounds = page_bounds(
+                    self.events.len(),
+                    self.diagnostics_ui.events_page,
+                    RECENT_EVENTS_PAGE_SIZE,
+                );
+                for entry in self
+                    .events
+                    .iter()
+                    .skip(bounds.start)
+                    .take(RECENT_EVENTS_PAGE_SIZE)
+                {
+                    render_recent_event_row(ui, lang, entry);
+                }
+                let range_label = match lang {
+                    Lang::Zh => format!(
+                        "显示 {}–{} / {} 条",
+                        bounds.start + 1,
+                        bounds.end,
+                        bounds.total
+                    ),
+                    Lang::En => {
+                        format!("{}–{} of {}", bounds.start + 1, bounds.end, bounds.total)
+                    }
+                };
+                let page_label = match lang {
+                    Lang::Zh => format!("第 {} / {} 页", bounds.page + 1, bounds.pages.max(1)),
+                    Lang::En => format!("Page {} of {}", bounds.page + 1, bounds.pages.max(1)),
+                };
+                let mut page_bound = bounds.page;
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .gap(8)
+                    .flex_wrap()
+                    .pt(6)
+                    .children(|ui| {
+                        ui.text(range_label).text_sm().muted().selectable();
+                        ui.text(page_label).text_sm().muted().selectable();
+                        ui.spacer();
+                        if bounds.pages > 1 {
+                            ui.pagination(&mut page_bound, bounds.pages).siblings(2);
+                        }
                     });
+                if page_bound != bounds.page {
+                    events_page_request = Some(page_bound);
                 }
             }
         });
+        if let Some(page) = events_page_request {
+            self.diagnostics_ui.events_page = page;
+        }
     }
+}
+
+fn event_level_tone(level: EventLevel) -> Tone {
+    match level {
+        EventLevel::Info => Tone::Neutral,
+        EventLevel::Success => Tone::Success,
+        EventLevel::Warning => Tone::Warning,
+        EventLevel::Error => Tone::Danger,
+    }
+}
+
+fn render_recent_event_row(ui: &mut Ui<'_>, lang: Lang, entry: &EventLogEntry) {
+    let detail = event_entry_tooltip(lang, entry);
+    let aria_label = event_entry_aria_label(lang, entry);
+    ui.row().w_fill().gap(8).items_start().children(|ui| {
+        ui.text(format!("#{}", entry.seq))
+            .text_sm()
+            .mono()
+            .muted()
+            .selectable();
+        ui.column().gap(2).w_fill().children(|ui| {
+            ui.row()
+                .w_fill()
+                .gap(8)
+                .items_center()
+                .flex_wrap()
+                .children(|ui| {
+                    tag_selectable(ui, entry.level.label(lang), event_level_tone(entry.level));
+                    ui.text(event_source_label(lang, &entry.source))
+                        .text_sm()
+                        .font_semibold()
+                        .selectable();
+                    ui.text(entry.kind.clone())
+                        .mono()
+                        .text_sm()
+                        .muted()
+                        .selectable();
+                    ui.text(event_display_time(&entry.emitted_at, lang))
+                        .text_sm()
+                        .muted()
+                        .selectable();
+                });
+            if !entry.message.is_empty() {
+                ui.text(truncate_chars(&entry.message, 180))
+                    .text_sm()
+                    .muted()
+                    .tooltip(detail.clone())
+                    .aria_label(aria_label)
+                    .aria_description(detail)
+                    .selectable();
+            }
+        });
+    });
 }

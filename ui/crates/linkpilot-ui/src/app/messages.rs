@@ -469,13 +469,23 @@ impl UiApp {
     }
 
     pub(crate) fn handle_event(&mut self, event: EventNotification) {
-        self.events.push_front(EventLogEntry {
-            seq: event.seq,
-            topic: event.topic.clone(),
-            emitted_at: event.emitted_at.clone(),
-            summary: summarize_json(&event.data, 200),
-        });
-        while self.events.len() > 100 {
+        // `logs.changed` is an internal refresh signal for the support-log
+        // viewer, not a user-facing diagnostic event. Refresh without adding
+        // a row so it cannot crowd out meaningful events.
+        if event.topic == "logs.changed" {
+            self.request_logs_refresh();
+            return;
+        }
+        if event.topic == "logs.entry" {
+            let entry = serde_json::from_value::<LogEntryEvent>(event.data.clone())
+                .ok()
+                .map(|entry| log_entry_event_entry(event.seq, &event.emitted_at, &entry))
+                .unwrap_or_else(|| notification_event_entry(&event));
+            self.events.push_front(entry);
+        } else {
+            self.events.push_front(notification_event_entry(&event));
+        }
+        while self.events.len() > MAX_RECENT_EVENTS {
             self.events.pop_back();
         }
         let data = event.data.clone();
@@ -536,7 +546,6 @@ impl UiApp {
                     self.diagnostics_err = None;
                 }
             }
-            "logs.changed" => self.request_logs_refresh(),
             "updater.progress" => {
                 if let Ok(progress) = serde_json::from_value::<UpdateProgress>(data) {
                     self.update_progress = Some(progress);

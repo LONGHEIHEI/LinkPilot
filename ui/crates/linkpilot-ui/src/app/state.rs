@@ -669,6 +669,7 @@ impl DiagnosticsTab {
 #[derive(Default)]
 pub(crate) struct DiagnosticsUi {
     pub active_tab: DiagnosticsTab,
+    pub events_page: usize,
 }
 
 static NEXT_UI_ID: AtomicU64 = AtomicU64::new(1);

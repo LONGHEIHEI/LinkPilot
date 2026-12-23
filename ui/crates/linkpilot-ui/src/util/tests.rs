@@ -4,9 +4,11 @@ use super::*;
 use crate::design::DNS_RECORDS_PAGE_SIZE;
 use linkpilot_ipc::{
     AdapterView, AppSettings, BlockedDomainEntry, DNSCacheEntry, DNSRecord, DNSRecordsSnapshot,
-    DNSTestResolveResult, DnsDomainRule, Outbound, RoutingRule, RoutingTestMatchResult,
-    RoutingTestRuleSetIssue, TrafficClosedConnection, TrafficRatePoint, TrafficTotals,
+    DNSTestResolveResult, DnsDomainRule, EventNotification, LogEntryEvent, Outbound, RoutingRule,
+    RoutingTestMatchResult, RoutingTestRuleSetIssue, TrafficClosedConnection, TrafficRatePoint,
+    TrafficTotals,
 };
+use serde_json::json;
 
 #[test]
 fn adapter_visibility_hides_only_virtual_adapters_when_enabled() {
@@ -1423,4 +1425,111 @@ fn tray_icon_and_windows_icon_assets_match() {
             "{relative} must match the master Windows icon.ico"
         );
     }
+}
+
+#[test]
+fn page_bounds_clamps_pages_and_reports_ranges() {
+    let empty = page_bounds(0, 3, 20);
+    assert_eq!(empty.total, 0);
+    assert_eq!(empty.pages, 0);
+    assert_eq!(empty.page, 0);
+    assert_eq!((empty.start, empty.end), (0, 0));
+
+    let first = page_bounds(45, 0, 20);
+    assert_eq!((first.pages, first.page), (3, 0));
+    assert_eq!((first.start, first.end), (0, 20));
+
+    let last = page_bounds(45, 2, 20);
+    assert_eq!((last.pages, last.page), (3, 2));
+    assert_eq!((last.start, last.end), (40, 45));
+
+    let clamped = page_bounds(45, 99, 20);
+    assert_eq!(clamped.page, 2, "out-of-range pages clamp to the last page");
+    assert_eq!((clamped.start, clamped.end), (40, 45));
+
+    let exact = page_bounds(20, 1, 20);
+    assert_eq!(exact.page, 0);
+    assert_eq!((exact.start, exact.end), (0, 20));
+
+    let zero_size = page_bounds(3, 1, 0);
+    assert_eq!(zero_size.pages, 3, "page size is clamped to at least one");
+    assert_eq!((zero_size.start, zero_size.end), (1, 2));
+}
+
+#[test]
+fn log_entry_event_entry_maps_structured_fields() {
+    let entry = log_entry_event_entry(
+        42,
+        "2026-12-23T10:03:04+08:00",
+        &LogEntryEvent {
+            time: "2026-12-23T10:03:04+08:00".into(),
+            level: "warn".into(),
+            source: "system_proxy".into(),
+            event: "startup_recovery_notice".into(),
+            message: "检测到残留代理设置，已恢复为系统直连".into(),
+        },
+    );
+    assert_eq!(entry.seq, 42);
+    assert_eq!(entry.topic, "logs.entry");
+    assert_eq!(entry.emitted_at, "2026-12-23T10:03:04+08:00");
+    assert_eq!(entry.source, "system_proxy");
+    assert_eq!(entry.kind, "startup_recovery_notice");
+    assert_eq!(entry.level, EventLevel::Warning);
+    assert_eq!(entry.message, "检测到残留代理设置，已恢复为系统直连");
+    assert!(entry.detail.is_empty());
+    assert_eq!(event_source_label(Lang::Zh, "system_proxy"), "系统代理");
+    assert_eq!(event_source_label(Lang::En, "system_proxy"), "System proxy");
+    assert_eq!(event_source_label(Lang::Zh, "logs"), "日志");
+    assert_eq!(event_source_label(Lang::En, "support_log"), "Support log");
+
+    let fallback = log_entry_event_entry(
+        43,
+        "2026-12-23T10:03:05+08:00",
+        &LogEntryEvent {
+            level: "error".into(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(fallback.source, "log");
+    assert_eq!(fallback.kind, "log");
+    assert_eq!(fallback.message, "log");
+    assert_eq!(fallback.emitted_at, "2026-12-23T10:03:05+08:00");
+    assert_eq!(fallback.level, EventLevel::Error);
+}
+
+#[test]
+fn notification_event_entry_extracts_message_and_level() {
+    let failed = notification_event_entry(&EventNotification {
+        seq: 7,
+        topic: "diagnostics.result".into(),
+        emitted_at: "2026-12-23T10:03:04+08:00".into(),
+        data: json!({
+            "state": "error",
+            "completed": 1,
+            "total": 2,
+            "error": "probe timeout"
+        }),
+    });
+    assert_eq!(failed.source, "diagnostics");
+    assert_eq!(failed.kind, "result");
+    assert_eq!(failed.level, EventLevel::Error);
+    assert!(failed.message.contains("1/2"));
+    assert!(failed.message.contains("probe timeout"));
+    assert!(failed.detail.contains("probe timeout"));
+
+    let tooltip = event_entry_tooltip(Lang::Zh, &failed);
+    assert!(tooltip.contains("事件: diagnostics.result"));
+    assert!(tooltip.contains("来源: 诊断 · result · 错误"));
+    assert!(tooltip.contains("详情:"));
+    let aria = event_entry_aria_label(Lang::En, &failed);
+    assert!(aria.starts_with("Event #7 · Error · Diagnostics · "));
+
+    let engine = notification_event_entry(&EventNotification {
+        seq: 8,
+        topic: "engine.status".into(),
+        emitted_at: "2026-12-23T10:03:05+08:00".into(),
+        data: json!({"phase": "running", "mode": "tun"}),
+    });
+    assert_eq!(engine.level, EventLevel::Success);
+    assert_eq!(engine.message, "running · tun");
 }

@@ -153,3 +153,47 @@ fn mcp_port_validation() {
     assert!(validate_mcp_port("abc").is_err());
     assert!(validate_mcp_port("").is_err());
 }
+
+#[test]
+fn diagnostics_recent_events_are_paginated_and_cleared_with_page_reset() {
+    let src = crate::test_sources::pages_tools_source();
+    let diagnostics = src
+        .split("fn diagnostics_view(")
+        .nth(1)
+        .expect("diagnostics_view exists")
+        .split("fn health_view(")
+        .next()
+        .expect("diagnostics body");
+    for marker in [
+        "page_bounds(",
+        "RECENT_EVENTS_PAGE_SIZE",
+        ".skip(bounds.start)",
+        ".take(RECENT_EVENTS_PAGE_SIZE)",
+        "ui.pagination(&mut page_bound, bounds.pages)",
+        "self.diagnostics_ui.events_page = 0;",
+        "self.diagnostics_ui.events_page = page;",
+        "event_source_label(lang, &entry.source)",
+        "event_entry_tooltip(lang, entry)",
+        "event_entry_aria_label(lang, entry)",
+        "event_display_time(&entry.emitted_at, lang)",
+    ] {
+        assert!(
+            diagnostics.contains(marker),
+            "recent events renderer missing {marker}"
+        );
+    }
+    assert!(
+        diagnostics.contains("显示 {}–{} / {} 条") && diagnostics.contains("{}–{} of {}"),
+        "recent events footer must localize range text"
+    );
+    assert!(
+        !diagnostics.contains("self.events.iter() {"),
+        "recent events must not render every retained row at once"
+    );
+    assert!(
+        !diagnostics.contains("self.events.iter().skip(bounds.start)"),
+        "recent events slicing must be bounded by the page size"
+    );
+    let page_size = crate::design::RECENT_EVENTS_PAGE_SIZE;
+    assert!(page_size > 0 && page_size <= 25);
+}

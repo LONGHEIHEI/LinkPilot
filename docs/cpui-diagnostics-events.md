@@ -49,8 +49,11 @@
 
 `logs.changed` 继续保留，握手事件列表、`EVENT_TOPICS` 与 mock backend 同步新增 `logs.entry`。
 
-## UI 适配建议
+## UI 实现
 
-- 最近事件列表忽略 `logs.changed`（仅保留其日志页刷新语义，不加入展示列表）。
-- 将 `logs.entry` 解析为带时间、级别、来源、事件名和摘要的“最近事件/日志条目”，与其它有意义的业务事件（`settings.changed`、`routing.changed`、`diagnostics.result` 等）共同展示与分页。
-- `LogEntryEvent` 类型已在 `linkpilot-ipc` 提供。
+- `app/messages.rs` 在事件入口过滤 `logs.changed`：只调用 `request_logs_refresh()` 刷新支持日志，不写入最近事件列表，因此高频日志写入不会挤占或淹没有意义的事件。
+- `logs.entry` 通过 `linkpilot-ipc::LogEntryEvent` 解码为 `EventLogEntry`（`time`/`level`/`source`/`event`/`message`），缺失字段回退到 `log`/事件名/`emitted_at`；其它有意义主题（`engine.status`、`diagnostics.progress`/`result`、`updater.progress`、`settings.changed`、`routing.changed` 等）由 `notification_event_entry` 归一化，保留级别推断、摘要与完整详情。
+- 最近事件列表仍以 100 条为上限（`MAX_RECENT_EVENTS`），按每页 20 条（`RECENT_EVENTS_PAGE_SIZE`）分页，复用共享 `page_bounds` 与 `ui.pagination`；只渲染当前页，不一次渲染全部保留行。页脚显示范围/总数与页码，新事件到达时保持当前页不跳页，清空列表与后端重置都会把页码归零。
+- 每行保留级别标签、来源本地化名称、事件名、本地时间、可选中消息、tooltip 与无障碍名称；中英文文案齐全，沿用单层分组表面，不新增嵌套卡片。
+- mock backend 支持 `LINKPILOT_MOCK_AUTO_EVENTS=1` 在握手后发送混合 `logs.entry`、业务事件与内部 `logs.changed` 的隔离预览事件流。
+- 回归测试覆盖 `page_bounds`、`logs.entry` 映射与回退、通知级别/摘要/tooltip/aria、`logs.changed` 过滤且仍触发日志刷新、100 条上限、后端重置清空事件与页码，以及诊断页分页渲染源码守卫。
