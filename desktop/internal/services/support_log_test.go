@@ -86,6 +86,44 @@ func TestSupportLogAggregatesRepeatedEvents(t *testing.T) {
 	}
 }
 
+func TestSupportLogRateLimitsCoreConnectFailures(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+	store := newSupportLogStore(path)
+	now := time.Date(2026, 7, 31, 10, 0, 0, 0, time.Local)
+	store.now = func() time.Time { return now }
+	var published int
+	unsubscribe := store.Subscribe(func(SupportLogRecord) { published++ })
+	defer unsubscribe()
+	if !store.Start("proxy", []string{"Ethernet"}, nil) {
+		t.Fatal("expected a new log session")
+	}
+	store.Record(`[Core/proxy] connect_failed target="10.0.0.2:443" http_status=502`, false)
+	store.Record(`[Core/proxy] connect_failed target="10.0.0.2:443" http_status=502`, false)
+	store.Record(`[Core/proxy] connect_failed target="10.0.0.2:443" socks_reply=5`, false)
+	now = now.Add(11 * time.Second)
+	store.Record(`[Core/proxy] connect_failed target="10.0.0.2:443" socks_reply=5`, false)
+	store.Record(`[Core/proxy] connect_failed target="10.0.0.2:443" socks_reply=5`, false)
+	store.Finish("test")
+
+	data, err := store.Raw()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if got := strings.Count(text, "[Core/proxy] connect_failed"); got != 2 {
+		t.Fatalf("expected one retained connect_failed line per 10s window, got %d: %s", got, text)
+	}
+	if got := strings.Count(text, "[日志聚合] 出站连通失败在 10 秒窗口内重复"); got != 2 {
+		t.Fatalf("expected two aggregation summaries, got %d: %s", got, text)
+	}
+	if !strings.Contains(text, "重复 2 次") || !strings.Contains(text, "重复 1 次") {
+		t.Fatalf("unexpected aggregation counts: %s", text)
+	}
+	if published != 2 {
+		t.Fatalf("expected only retained entries to be published, got %d", published)
+	}
+}
+
 func TestSupportLogPublishesStructuredRecords(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "logs", "app.log")
 	store := newSupportLogStore(path)

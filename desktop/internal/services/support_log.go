@@ -417,7 +417,7 @@ func supportRateKey(text string) (string, string) {
 	switch {
 	case strings.Contains(lower, "[socket-bind] ready"):
 		return "socket-bind-ready", "socket-bind ready"
-	case strings.Contains(text, "[连通失败]"):
+	case strings.Contains(text, "[连通失败]") || strings.Contains(lower, "connect_failed"):
 		return "connect-failure", "出站连通失败"
 	case strings.HasPrefix(lower, "[sing-box:stderr]") && strings.Contains(lower, "open connection"):
 		return "sing-box-open", "sing-box 出站连接错误"
