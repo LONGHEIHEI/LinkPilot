@@ -205,7 +205,6 @@ pub(crate) struct UiApp {
     pub(crate) backend_closed: Option<String>,
     pub(crate) connect_ms: Option<u64>,
     pub(crate) inflight: HashSet<LoadKind>,
-    pub(crate) last_error: Option<String>,
     pub(crate) mutating: usize,
     pub(crate) engine_busy: Option<EngineBusy>,
     pub(crate) queue: WriteQueue,

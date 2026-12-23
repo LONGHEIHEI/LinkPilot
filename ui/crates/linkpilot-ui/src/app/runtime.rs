@@ -53,7 +53,6 @@ impl UiApp {
             backend_closed: None,
             connect_ms: None,
             inflight: HashSet::new(),
-            last_error: None,
             mutating: 0,
             engine_busy: None,
             queue: WriteQueue::new(),
@@ -186,9 +185,7 @@ impl UiApp {
     }
 
     pub(crate) fn toast_error(&mut self, message: impl Into<String>) {
-        let text = message.into();
-        self.last_error = Some(text.clone());
-        self.push_toast(text, ToastKind::Error);
+        self.push_toast(message, ToastKind::Error);
     }
 
     pub(crate) fn reset_backend_state(&mut self) {
@@ -199,7 +196,6 @@ impl UiApp {
         self.backend_closed = None;
         self.connect_ms = None;
         self.inflight.clear();
-        self.last_error = None;
         self.mutating = 0;
         self.engine_busy = None;
         self.queue.clear();

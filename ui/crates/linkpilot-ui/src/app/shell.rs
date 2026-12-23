@@ -386,14 +386,6 @@ impl UiApp {
                 &error,
             );
         }
-        if let Some(error) = self.last_error.clone() {
-            design::notice(
-                ui,
-                Tone::Warning,
-                Some(tr(lang, "最近一次错误", "Last error")),
-                &error,
-            );
-        }
     }
 
     pub(crate) fn render_toasts(&mut self, ui: &mut Ui<'_>) {

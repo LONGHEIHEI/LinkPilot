@@ -46,7 +46,6 @@ impl UiApp {
                         ));
                     }
                     self.backend_closed = Some(text.clone());
-                    self.last_error = Some(text.clone());
                     self.queue.clear();
                     self.mutating = 0;
                     self.engine_busy = None;

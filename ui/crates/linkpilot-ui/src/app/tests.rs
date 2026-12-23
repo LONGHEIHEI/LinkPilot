@@ -800,9 +800,9 @@ fn dns_cache_clear_handles_completion_error_and_reset() {
     app.handle_done(OpTag::DnsClearCache, Err(IpcError::Protocol("boom".into())));
     assert!(!app.dns_cache_busy);
     assert!(app
-        .last_error
-        .as_deref()
-        .is_some_and(|error| error.contains("boom")));
+        .toasts
+        .iter()
+        .any(|(message, kind)| *kind == ToastKind::Error && message.contains("boom")));
 
     app.reset_backend_state();
     assert!(!app.dns_cache_busy);
@@ -1469,7 +1469,7 @@ fn engine_restart_op_clears_busy_and_reports_snapshot_or_error() {
     );
     assert_eq!(app.routing_ui.engine_phase, "running");
     assert_eq!(app.routing_ui.engine_mode, "proxy");
-    assert!(app.last_error.is_none());
+    assert!(!app.toasts.iter().any(|(_, kind)| *kind == ToastKind::Error));
     assert!(!app.toasts.is_empty());
 
     app.engine_busy = Some(EngineBusy::Restart);
@@ -1482,9 +1482,9 @@ fn engine_restart_op_clears_busy_and_reports_snapshot_or_error() {
     assert_eq!(app.engine_busy, None);
     assert_eq!(app.mutating, 0);
     assert!(app
-        .last_error
-        .as_deref()
-        .is_some_and(|error| error.contains("restart failed")));
+        .toasts
+        .iter()
+        .any(|(message, kind)| *kind == ToastKind::Error && message.contains("restart failed")));
 
     app.engine_busy = Some(EngineBusy::Restart);
     app.reset_backend_state();
