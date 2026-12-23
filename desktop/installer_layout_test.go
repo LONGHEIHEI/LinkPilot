@@ -379,6 +379,7 @@ func TestCreateReleaseTagSynchronizesCNBIdempotently(t *testing.T) {
 	workflow := string(data)
 	for _, required := range []string{
 		`CNB_TOKEN: ${{ secrets.CNB_TOKEN }}`,
+		`CNB_TOKEN is not configured; skipping CNB tag synchronization and publishing only the GitHub tag.`,
 		`username=cnb`,
 		`git credential approve`,
 		`git remote add cnb https://cnb.cool/LONGHEIHEI/LinkPilot`,

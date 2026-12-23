@@ -18,6 +18,12 @@ env:
   # NSIS compiler used for local verification.
   NSIS_VERSION: '3.11'
   NSIS_SHA256: 'C7D27F780DDB6CFFB4730138CD1591E841F4B7EDB155856901CDF5F214394FA1'
+  # Temporary CNB update-channel kill switch. Keep 'false' while CNB secrets
+  # or mirror publishing are unavailable: GitHub Release publishing always
+  # runs, and the signed GitHub update channel publishes as soon as the
+  # manifest signing key secret is configured. Set to 'true' only after
+  # CNB_TOKEN and the CNB mirror are restored and verified.
+  CNB_UPDATE_CHANNEL_ENABLED: 'false'
 
 jobs:
   build:
@@ -197,15 +203,20 @@ jobs:
         id: capabilities
         shell: bash
         env:
+          CNB_ENABLED: ${{ env.CNB_UPDATE_CHANNEL_ENABLED }}
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
           UPDATE_MANIFEST_ED25519_PRIVATE_KEY: ${{ secrets.LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.HYPOMUX_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.UPDATE_MANIFEST_ED25519_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          if [[ -n "${CNB_TOKEN:-}" ]]; then
+          if [[ "${CNB_ENABLED:-false}" == "true" && -n "${CNB_TOKEN:-}" ]]; then
             echo "cnb=true" >> "${GITHUB_OUTPUT}"
           else
             echo "cnb=false" >> "${GITHUB_OUTPUT}"
-            echo "CNB_TOKEN is not configured; skipping CNB Release and update-channel publishing."
+            if [[ "${CNB_ENABLED:-false}" != "true" ]]; then
+              echo "CNB update channel is temporarily disabled by CNB_UPDATE_CHANNEL_ENABLED; skipping CNB Release and update-channel publishing."
+            else
+              echo "CNB_TOKEN is not configured; skipping CNB Release and update-channel publishing."
+            fi
           fi
           if [[ -n "${UPDATE_MANIFEST_ED25519_PRIVATE_KEY:-}" ]]; then
             echo "manifest_signing=true" >> "${GITHUB_OUTPUT}"
@@ -213,7 +224,7 @@ jobs:
             echo "manifest_signing=false" >> "${GITHUB_OUTPUT}"
             echo "Update manifest signing key is not configured; skipping manifest signing and update-channel publishing."
           fi
-          if [[ -z "${CNB_TOKEN:-}" || -z "${UPDATE_MANIFEST_ED25519_PRIVATE_KEY:-}" ]]; then
+          if [[ "${CNB_ENABLED:-false}" != "true" || -z "${CNB_TOKEN:-}" || -z "${UPDATE_MANIFEST_ED25519_PRIVATE_KEY:-}" ]]; then
             echo "Optional CNB/update-channel publishing is disabled; GitHub Release publishing will still run with GITHUB_TOKEN."
           fi
 
@@ -306,14 +317,20 @@ jobs:
           installer_size="$(stat -c%s "${installer_path}")"
           installer_sha256="$(sha256sum "${installer_path}" | awk '{print $1}')"
           release_notes_path="${{ steps.release_notes.outputs.path }}"
+          github_url="https://github.com/LONGHEIHEI/LinkPilot/releases/download/${RELEASE_TAG}/${INSTALLER_NAME}"
+          cnb_url="https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/${RELEASE_TAG}/${INSTALLER_NAME}"
+          if [[ "${CNB_UPDATE_CHANNEL_ENABLED:-false}" == "true" ]]; then
+            manifest_urls="$(jq -c -n --arg cnb_url "${cnb_url}" --arg github_url "${github_url}" '[ $cnb_url, $github_url ]')"
+          else
+            manifest_urls="$(jq -c -n --arg github_url "${github_url}" '[ $github_url ]')"
+          fi
           jq -n \
             --rawfile notes "${release_notes_path}" \
             --arg version "${VERSION}" \
             --arg name "LinkPilot ${VERSION}" \
             --arg installer_name "${INSTALLER_NAME}" \
             --arg installer_sha256 "${installer_sha256}" \
-            --arg github_url "https://github.com/LONGHEIHEI/LinkPilot/releases/download/${RELEASE_TAG}/${INSTALLER_NAME}" \
-            --arg cnb_url "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/${RELEASE_TAG}/${INSTALLER_NAME}" \
+            --argjson urls "${manifest_urls}" \
             --argjson installer_size "${installer_size}" \
             '{
               schema_version: 1,
@@ -324,7 +341,7 @@ jobs:
                 name: $installer_name,
                 size: $installer_size,
                 sha256: $installer_sha256,
-                urls: [$cnb_url, $github_url]
+                urls: $urls
               }
             }' > artifacts/latest.json
           jq empty artifacts/latest.json
@@ -332,7 +349,7 @@ jobs:
           cmp --silent "${release_notes_path}" artifacts/manifest-notes.md
 
       - name: Sign LinkPilot update manifest
-        if: steps.capabilities.outputs.cnb == 'true' && steps.capabilities.outputs.manifest_signing == 'true'
+        if: steps.capabilities.outputs.manifest_signing == 'true'
         shell: bash
         env:
           UPDATE_MANIFEST_ED25519_PRIVATE_KEY: ${{ secrets.LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.HYPOMUX_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.UPDATE_MANIFEST_ED25519_PRIVATE_KEY }}
@@ -574,29 +591,35 @@ jobs:
           sha256sum "artifacts/${INSTALLER_NAME}" "artifacts/verify-cnb/${INSTALLER_NAME}"
 
       - name: Publish LinkPilot update channel to GitHub and CNB
-        if: steps.capabilities.outputs.cnb == 'true' && steps.capabilities.outputs.manifest_signing == 'true'
+        if: steps.capabilities.outputs.manifest_signing == 'true'
         shell: bash
         env:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
           CPUI_CHANNEL: ${{ steps.version.outputs.cpui_channel }}
+          CNB_ENABLED: ${{ steps.capabilities.outputs.cnb }}
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
         run: |
           set -euo pipefail
           channel_ref="refs/heads/${CPUI_CHANNEL}"
-          credential_file="$(mktemp)"
+          credential_file=""
           cleanup() {
             git config --local --unset-all credential.helper >/dev/null 2>&1 || true
-            rm -f "${credential_file}"
+            if [[ -n "${credential_file}" ]]; then
+              rm -f "${credential_file}"
+            fi
           }
           trap cleanup EXIT
-          chmod 600 "${credential_file}"
-          git config --local credential.helper "store --file=${credential_file}"
-          printf 'protocol=https\nhost=cnb.cool\nusername=cnb\npassword=%s\n\n' "${CNB_TOKEN}" |
-            git credential approve
-          if git remote get-url cnb >/dev/null 2>&1; then
-            git remote set-url cnb https://cnb.cool/LONGHEIHEI/LinkPilot
-          else
-            git remote add cnb https://cnb.cool/LONGHEIHEI/LinkPilot
+          if [[ "${CNB_ENABLED}" == "true" ]]; then
+            credential_file="$(mktemp)"
+            chmod 600 "${credential_file}"
+            git config --local credential.helper "store --file=${credential_file}"
+            printf 'protocol=https\nhost=cnb.cool\nusername=cnb\npassword=%s\n\n' "${CNB_TOKEN}" |
+              git credential approve
+            if git remote get-url cnb >/dev/null 2>&1; then
+              git remote set-url cnb https://cnb.cool/LONGHEIHEI/LinkPilot
+            else
+              git remote add cnb https://cnb.cool/LONGHEIHEI/LinkPilot
+            fi
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -618,22 +641,31 @@ jobs:
               git commit-tree "${channel_tree}")"
           fi
           git push origin "${channel_commit}:${channel_ref}"
-          git push cnb "${channel_commit}:${channel_ref}"
           github_channel="$(git ls-remote origin "${channel_ref}" | awk 'NR == 1 {print $1}')"
-          cnb_channel="$(git ls-remote cnb "${channel_ref}" | awk 'NR == 1 {print $1}')"
-          if [[ "${github_channel}" != "${channel_commit}" || "${cnb_channel}" != "${channel_commit}" ]]; then
-            echo "LinkPilot update channel synchronization failed: expected=${channel_commit} GitHub=${github_channel:-missing} CNB=${cnb_channel:-missing}."
-            exit 1
+          if [[ "${CNB_ENABLED}" == "true" ]]; then
+            git push cnb "${channel_commit}:${channel_ref}"
+            cnb_channel="$(git ls-remote cnb "${channel_ref}" | awk 'NR == 1 {print $1}')"
+            if [[ "${github_channel}" != "${channel_commit}" || "${cnb_channel}" != "${channel_commit}" ]]; then
+              echo "LinkPilot update channel synchronization failed: expected=${channel_commit} GitHub=${github_channel:-missing} CNB=${cnb_channel:-missing}."
+              exit 1
+            fi
+            echo "LinkPilot update channel ${CPUI_CHANNEL} synchronized at ${channel_commit}."
+          else
+            if [[ "${github_channel}" != "${channel_commit}" ]]; then
+              echo "LinkPilot GitHub update channel verification failed: expected=${channel_commit} GitHub=${github_channel:-missing}."
+              exit 1
+            fi
+            echo "LinkPilot update channel ${CPUI_CHANNEL} published to GitHub at ${channel_commit}; CNB mirror is disabled."
           fi
-          echo "LinkPilot update channel ${CPUI_CHANNEL} synchronized at ${channel_commit}."
 
       - name: Verify both raw LinkPilot update channels and Ed25519 signature
-        if: steps.capabilities.outputs.cnb == 'true' && steps.capabilities.outputs.manifest_signing == 'true'
+        if: steps.capabilities.outputs.manifest_signing == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CPUI_CHANNEL: ${{ steps.version.outputs.cpui_channel }}
           VERSION: ${{ steps.version.outputs.version }}
+          CNB_ENABLED: ${{ steps.capabilities.outputs.cnb }}
         run: |
           set -euo pipefail
           mkdir -p channel-verify
@@ -677,12 +709,6 @@ jobs:
             "latest.json" artifacts/latest.json channel-verify/github-latest.json
           fetch_github_exact "GitHub LinkPilot latest.json.sig" \
             "latest.json.sig" artifacts/latest.json.sig channel-verify/github-latest.json.sig
-          fetch_exact "CNB LinkPilot latest.json" \
-            "https://cnb.cool/LONGHEIHEI/LinkPilot/-/git/raw/${CPUI_CHANNEL}/latest.json" \
-            artifacts/latest.json channel-verify/cnb-latest.json
-          fetch_exact "CNB LinkPilot latest.json.sig" \
-            "https://cnb.cool/LONGHEIHEI/LinkPilot/-/git/raw/${CPUI_CHANNEL}/latest.json.sig" \
-            artifacts/latest.json.sig channel-verify/cnb-latest.json.sig
           jq -e --arg version "${VERSION}" --arg name "LinkPilot-Setup-${VERSION}.exe" \
             '.schema_version == 1 and .version == $version and .installer.name == $name' \
             channel-verify/github-latest.json >/dev/null
@@ -692,8 +718,18 @@ jobs:
             -input ../channel-verify/github-latest.json \
             -output ../channel-verify/github-latest.json.sig \
             -verify-public-key "${public_key}"
-          go -C desktop run ./cmd/update-manifest-sign \
-            -verify-only \
-            -input ../channel-verify/cnb-latest.json \
-            -output ../channel-verify/cnb-latest.json.sig \
-            -verify-public-key "${public_key}"
+          if [[ "${CNB_ENABLED}" == "true" ]]; then
+            fetch_exact "CNB LinkPilot latest.json" \
+              "https://cnb.cool/LONGHEIHEI/LinkPilot/-/git/raw/${CPUI_CHANNEL}/latest.json" \
+              artifacts/latest.json channel-verify/cnb-latest.json
+            fetch_exact "CNB LinkPilot latest.json.sig" \
+              "https://cnb.cool/LONGHEIHEI/LinkPilot/-/git/raw/${CPUI_CHANNEL}/latest.json.sig" \
+              artifacts/latest.json.sig channel-verify/cnb-latest.json.sig
+            go -C desktop run ./cmd/update-manifest-sign \
+              -verify-only \
+              -input ../channel-verify/cnb-latest.json \
+              -output ../channel-verify/cnb-latest.json.sig \
+              -verify-public-key "${public_key}"
+          else
+            echo "CNB update channel verification skipped because CNB_UPDATE_CHANNEL_ENABLED is not true."
+          fi

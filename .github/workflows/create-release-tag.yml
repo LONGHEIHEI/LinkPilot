@@ -44,21 +44,30 @@ jobs:
           set -euo pipefail
 
           expected_commit="$(git rev-parse HEAD^{commit})"
-          credential_file="$(mktemp)"
+          cnb_enabled=false
+          credential_file=""
           cleanup() {
             git config --local --unset-all credential.helper >/dev/null 2>&1 || true
-            rm -f "${credential_file}"
+            if [[ -n "${credential_file}" ]]; then
+              rm -f "${credential_file}"
+            fi
           }
           trap cleanup EXIT
-          chmod 600 "${credential_file}"
-          git config --local credential.helper "store --file=${credential_file}"
-          printf 'protocol=https\nhost=cnb.cool\nusername=cnb\npassword=%s\n\n' "${CNB_TOKEN}" |
-            git credential approve
+          if [[ -n "${CNB_TOKEN:-}" ]]; then
+            cnb_enabled=true
+            credential_file="$(mktemp)"
+            chmod 600 "${credential_file}"
+            git config --local credential.helper "store --file=${credential_file}"
+            printf 'protocol=https\nhost=cnb.cool\nusername=cnb\npassword=%s\n\n' "${CNB_TOKEN}" |
+              git credential approve
 
-          if git remote get-url cnb >/dev/null 2>&1; then
-            git remote set-url cnb https://cnb.cool/LONGHEIHEI/LinkPilot
+            if git remote get-url cnb >/dev/null 2>&1; then
+              git remote set-url cnb https://cnb.cool/LONGHEIHEI/LinkPilot
+            else
+              git remote add cnb https://cnb.cool/LONGHEIHEI/LinkPilot
+            fi
           else
-            git remote add cnb https://cnb.cool/LONGHEIHEI/LinkPilot
+            echo "CNB_TOKEN is not configured; skipping CNB tag synchronization and publishing only the GitHub tag."
           fi
 
           resolve_remote_tag_commit() {
@@ -105,21 +114,30 @@ jobs:
             exit 1
           fi
 
-          cnb_commit="$(resolve_remote_tag_commit cnb)"
-          if [[ -z "${cnb_commit}" ]]; then
-            git push cnb "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+          if [[ "${cnb_enabled}" == "true" ]]; then
             cnb_commit="$(resolve_remote_tag_commit cnb)"
-          elif [[ "${cnb_commit}" != "${expected_commit}" ]]; then
-            echo "CNB tag ${RELEASE_TAG} points to ${cnb_commit}, expected ${expected_commit}; refusing to move it."
-            exit 1
-          fi
+            if [[ -z "${cnb_commit}" ]]; then
+              git push cnb "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+              cnb_commit="$(resolve_remote_tag_commit cnb)"
+            elif [[ "${cnb_commit}" != "${expected_commit}" ]]; then
+              echo "CNB tag ${RELEASE_TAG} points to ${cnb_commit}, expected ${expected_commit}; refusing to move it."
+              exit 1
+            fi
 
-          github_commit="$(resolve_remote_tag_commit origin)"
-          cnb_commit="$(resolve_remote_tag_commit cnb)"
-          if [[ "${github_commit}" != "${expected_commit}" ||
-                "${cnb_commit}" != "${expected_commit}" ||
-                "${github_commit}" != "${cnb_commit}" ]]; then
-            echo "Release tag verification failed: expected=${expected_commit} GitHub=${github_commit:-missing} CNB=${cnb_commit:-missing}."
-            exit 1
+            github_commit="$(resolve_remote_tag_commit origin)"
+            cnb_commit="$(resolve_remote_tag_commit cnb)"
+            if [[ "${github_commit}" != "${expected_commit}" ||
+                  "${cnb_commit}" != "${expected_commit}" ||
+                  "${github_commit}" != "${cnb_commit}" ]]; then
+              echo "Release tag verification failed: expected=${expected_commit} GitHub=${github_commit:-missing} CNB=${cnb_commit:-missing}."
+              exit 1
+            fi
+            echo "Release tag ${RELEASE_TAG} is synchronized at ${expected_commit}."
+          else
+            github_commit="$(resolve_remote_tag_commit origin)"
+            if [[ "${github_commit}" != "${expected_commit}" ]]; then
+              echo "GitHub tag verification failed: expected=${expected_commit} GitHub=${github_commit:-missing}."
+              exit 1
+            fi
+            echo "Release tag ${RELEASE_TAG} is published on GitHub at ${expected_commit}; CNB synchronization skipped."
           fi
-          echo "Release tag ${RELEASE_TAG} is synchronized at ${expected_commit}."

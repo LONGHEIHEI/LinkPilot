@@ -51,6 +51,14 @@ const (
 	wailsInstallerNameDisplay      = "LinkPilot_Setup_<version>.exe"
 	defaultInstallerPatternLiteral = `(?i)^LinkPilot_Setup_[A-Za-z0-9][A-Za-z0-9._+\-]*\.exe$`
 	cpuiInstallerPatternLiteral    = `(?i)^LinkPilot-Setup-[A-Za-z0-9][A-Za-z0-9._+\-]*\.exe$`
+
+	// cnbUpdateChannelEnabled is a temporary kill switch for the CNB update
+	// channel. While false, clients only request GitHub update manifests,
+	// reject CNB metadata/installer URLs, and ignore CNB mirrors listed in a
+	// manifest (failing closed when no GitHub mirror remains). Set to true to
+	// re-enable CNB only after CNB_TOKEN/secrets and mirror publishing are
+	// restored and verified.
+	cnbUpdateChannelEnabled = false
 )
 
 var (
@@ -358,6 +366,9 @@ func releaseFromManifestForEdition(manifest updateManifest, edition Edition) (Re
 	urls := make([]string, 0, len(manifest.Installer.URLs))
 	seen := make(map[string]struct{}, len(manifest.Installer.URLs))
 	for _, mirrorURL := range manifest.Installer.URLs {
+		if !cnbUpdateChannelEnabled && strings.HasPrefix(mirrorURL, cnbDownloadURL) {
+			continue
+		}
 		if err := validateInstallerMirrorURLForEdition(mirrorURL, tagName, manifest.Installer.Name, edition); err != nil {
 			return ReleaseInfo{}, fmt.Errorf("manifest 包含无效镜像：%w", err)
 		}
@@ -366,6 +377,9 @@ func releaseFromManifestForEdition(manifest updateManifest, edition Edition) (Re
 		}
 		seen[mirrorURL] = struct{}{}
 		urls = append(urls, mirrorURL)
+	}
+	if len(urls) == 0 {
+		return ReleaseInfo{}, errors.New("manifest 缺少可用的 GitHub 官方下载镜像")
 	}
 	urls = preferCNBMirror(urls)
 	pageURL := githubRepositoryURL + "/releases/tag/" + tagName
@@ -629,11 +643,20 @@ func (w *updateProgressWriter) Write(data []byte) (int, error) {
 
 func manifestURLsForEdition(edition Edition, channel string) []string {
 	edition = normalizeEdition(edition)
-	stable := []string{cnbLatestManifestURL, githubLatestManifestURL}
-	preview := []string{cnbPreviewManifestURL, githubPreviewManifestURL}
+	stable := []string{githubLatestManifestURL}
+	preview := []string{githubPreviewManifestURL}
 	if edition == EditionCPUI {
-		stable = []string{cnbCPUILatestManifestURL, githubCPUILatestManifestURL}
-		preview = []string{cnbCPUIPreviewManifestURL, githubCPUIPreviewManifestURL}
+		stable = []string{githubCPUILatestManifestURL}
+		preview = []string{githubCPUIPreviewManifestURL}
+	}
+	if cnbUpdateChannelEnabled {
+		if edition == EditionCPUI {
+			stable = append([]string{cnbCPUILatestManifestURL}, stable...)
+			preview = append([]string{cnbCPUIPreviewManifestURL}, preview...)
+		} else {
+			stable = append([]string{cnbLatestManifestURL}, stable...)
+			preview = append([]string{cnbPreviewManifestURL}, preview...)
+		}
 	}
 	if channel != "preview" {
 		return stable
@@ -687,10 +710,10 @@ func validateInstallerMirrorURLForEdition(value string, tagName string, installe
 	}
 	githubURL := releaseDownloadURL + canonicalTag + "/" + installerName
 	cnbURL := cnbDownloadURL + canonicalTag + "/" + installerName
-	if value != githubURL && value != cnbURL {
-		return errors.New("安装包地址必须与官方版本和文件名完全匹配")
+	if value == githubURL || (cnbUpdateChannelEnabled && value == cnbURL) {
+		return nil
 	}
-	return nil
+	return errors.New("安装包地址必须与官方版本和文件名完全匹配")
 }
 
 func validateReleaseInfo(release ReleaseInfo) error {
@@ -800,10 +823,11 @@ func officialInstallerMirrorsForEdition(tagName string, installerName string, ed
 	if !strings.HasPrefix(installerName, prefix) {
 		return nil
 	}
-	return []string{
-		cnbDownloadURL + tagName + "/" + installerName,
-		releaseDownloadURL + tagName + "/" + installerName,
+	mirrors := []string{}
+	if cnbUpdateChannelEnabled {
+		mirrors = append(mirrors, cnbDownloadURL+tagName+"/"+installerName)
 	}
+	return append(mirrors, releaseDownloadURL+tagName+"/"+installerName)
 }
 
 func officialInstallerMirrors(tagName string, installerName string) []string {
@@ -811,6 +835,9 @@ func officialInstallerMirrors(tagName string, installerName string) []string {
 }
 
 func preferCNBMirror(values []string) []string {
+	if !cnbUpdateChannelEnabled {
+		return values
+	}
 	result := make([]string, 0, len(values))
 	for _, value := range values {
 		if strings.HasPrefix(value, cnbDownloadURL) {

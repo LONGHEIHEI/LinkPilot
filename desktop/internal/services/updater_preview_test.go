@@ -123,7 +123,7 @@ func TestPreviewManifestRetainsURLAndSignatureValidation(t *testing.T) {
 	if _, err := releaseFromManifest(manifest); err == nil {
 		t.Fatal("mismatched preview URL accepted")
 	}
-	for _, endpoint := range []string{githubPreviewManifestURL, cnbPreviewManifestURL} {
+	for _, endpoint := range []string{githubPreviewManifestURL} {
 		for _, suffix := range []string{"", ".sig"} {
 			if err := validateUpdateMetadataURL(endpoint + suffix); err != nil {
 				t.Fatal(err)
@@ -131,6 +131,11 @@ func TestPreviewManifestRetainsURLAndSignatureValidation(t *testing.T) {
 		}
 		if validateUpdateMetadataURL(endpoint+"?other=true") == nil {
 			t.Fatal("noncanonical preview URL accepted")
+		}
+	}
+	for _, suffix := range []string{"", ".sig"} {
+		if validateUpdateMetadataURL(cnbPreviewManifestURL+suffix) == nil {
+			t.Fatalf("disabled CNB preview URL accepted: %s", cnbPreviewManifestURL+suffix)
 		}
 	}
 }

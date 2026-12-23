@@ -103,6 +103,7 @@ func TestUpdaterAcceptsOnlyExactOfficialInstallerURLs(t *testing.T) {
 		"https://github.com/LONGHEIHEI/LinkPilot/releases/download/v2.5.8/HypoMux_Setup_2.5.8.exe",
 		"https://github.com/Hypostasis-Cat/HypoMux/releases/download/v2.5.8/" + installerName,
 		"https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/download/v2.5.8/" + installerName,
+		cnbDownloadURL + "v2.5.8/" + installerName,
 		"https://github.com/LONGHEIHEI/LinkPilot/releases/download/v2.5.8/../v2.5.8/" + installerName,
 		"https://github.com/LONGHEIHEI/LinkPilot/releases/download/v2.5.9/" + installerName,
 		"https://github.com/another/repository/releases/download/v2.5.8/" + installerName,
@@ -124,17 +125,22 @@ func TestUpdaterAcceptsOnlyExactOfficialInstallerURLs(t *testing.T) {
 }
 
 func TestUpdaterAcceptsOnlyExactSignedUpdateChannelURLs(t *testing.T) {
+	if cnbUpdateChannelEnabled {
+		t.Fatal("CNB update channel is expected to be temporarily disabled")
+	}
 	for _, value := range []string{
 		githubLatestManifestURL,
 		githubLatestManifestURL + ".sig",
-		cnbLatestManifestURL,
-		cnbLatestManifestURL + ".sig",
 	} {
 		if err := validateUpdateMetadataURL(value); err != nil {
 			t.Fatalf("official metadata URL rejected: %s: %v", value, err)
 		}
 	}
 	for _, value := range []string{
+		cnbLatestManifestURL,
+		cnbLatestManifestURL + ".sig",
+		cnbCPUILatestManifestURL,
+		cnbCPUILatestManifestURL + ".sig",
 		"http://raw.githubusercontent.com/LONGHEIHEI/LinkPilot/linkpilot-update-channel/latest.json",
 		"https://user@raw.githubusercontent.com/LONGHEIHEI/LinkPilot/linkpilot-update-channel/latest.json",
 		"https://raw.githubusercontent.com.example.invalid/LONGHEIHEI/LinkPilot/linkpilot-update-channel/latest.json",
@@ -157,6 +163,32 @@ func TestUpdaterAcceptsOnlyExactSignedUpdateChannelURLs(t *testing.T) {
 	}
 }
 
+func TestUpdaterCNBChannelIsTemporarilyDisabledByDefault(t *testing.T) {
+	if cnbUpdateChannelEnabled {
+		t.Fatal("CNB update channel kill switch must default to disabled")
+	}
+	for _, edition := range []Edition{EditionWails, EditionCPUI} {
+		for _, channel := range []string{"stable", "preview"} {
+			for _, manifestURL := range manifestURLsForEdition(edition, channel) {
+				if strings.HasPrefix(manifestURL, cnbRepositoryURL) {
+					t.Fatalf("%s/%s manifest URLs still include CNB: %s", edition, channel, manifestURL)
+				}
+				if !strings.HasPrefix(manifestURL, "https://raw.githubusercontent.com/") {
+					t.Fatalf("%s/%s manifest URL is not GitHub raw: %s", edition, channel, manifestURL)
+				}
+			}
+		}
+	}
+	if mirrors := officialInstallerMirrors("v2.5.8", "LinkPilot_Setup_2.5.8.exe"); len(mirrors) != 1 ||
+		mirrors[0] != releaseDownloadURL+"v2.5.8/LinkPilot_Setup_2.5.8.exe" {
+		t.Fatalf("Wails installer mirrors = %#v", mirrors)
+	}
+	if mirrors := officialInstallerMirrorsForEdition("v2.5.8", "LinkPilot-Setup-2.5.8.exe", EditionCPUI); len(mirrors) != 1 ||
+		mirrors[0] != releaseDownloadURL+"v2.5.8/LinkPilot-Setup-2.5.8.exe" {
+		t.Fatalf("CPUI installer mirrors = %#v", mirrors)
+	}
+}
+
 func TestManifestRequiresSchemaDigestAndExactInstallerMetadata(t *testing.T) {
 	valid := testManifest("2.5.8", []byte("payload"))
 	if _, err := releaseFromManifest(valid); err != nil {
@@ -171,6 +203,9 @@ func TestManifestRequiresSchemaDigestAndExactInstallerMetadata(t *testing.T) {
 		"legacy name":    func(value *updateManifest) { value.Installer.Name = "HypoMux_Setup_2.5.8.exe" },
 		"zero size":      func(value *updateManifest) { value.Installer.Size = 0 },
 		"no mirrors":     func(value *updateManifest) { value.Installer.URLs = nil },
+		"only cnb mirror": func(value *updateManifest) {
+			value.Installer.URLs = []string{cnbDownloadURL + "v2.5.8/LinkPilot_Setup_2.5.8.exe"}
+		},
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -181,6 +216,23 @@ func TestManifestRequiresSchemaDigestAndExactInstallerMetadata(t *testing.T) {
 				t.Fatal("invalid manifest was accepted")
 			}
 		})
+	}
+}
+
+func TestManifestIgnoresCNBMirrorWhenCNBDisabled(t *testing.T) {
+	manifest := testManifest("2.5.8", []byte("payload"))
+	githubURL := releaseDownloadURL + "v2.5.8/LinkPilot_Setup_2.5.8.exe"
+	cnbURL := cnbDownloadURL + "v2.5.8/LinkPilot_Setup_2.5.8.exe"
+	manifest.Installer.URLs = []string{cnbURL, githubURL}
+	release, err := releaseFromManifest(manifest)
+	if err != nil {
+		t.Fatalf("mixed manifest rejected: %v", err)
+	}
+	if len(release.InstallerURLs) != 1 || release.InstallerURLs[0] != githubURL {
+		t.Fatalf("disabled CNB mirror was retained: %#v", release.InstallerURLs)
+	}
+	if before := manifest.Installer.URLs; len(before) != 2 || before[0] != cnbURL || before[1] != githubURL {
+		t.Fatalf("manifest URLs were mutated: %#v", before)
 	}
 }
 
@@ -207,7 +259,12 @@ func TestUpdaterChoosesNewestMetadataSource(t *testing.T) {
 			cnbManifest, cnbSignature := signedManifestJSON(t, testManifest("0.0.0", []byte("old")))
 			service := NewUpdaterService()
 			service.manifestPublicKey = testManifestPublicKey()
+			var mu sync.Mutex
+			requested := make([]string, 0)
 			service.client = clientFor(func(request *http.Request) *http.Response {
+				mu.Lock()
+				requested = append(requested, request.URL.String())
+				mu.Unlock()
 				switch request.URL.String() {
 				case githubLatestManifestURL:
 					return stringResponse(request, http.StatusOK, githubManifest)
@@ -228,6 +285,11 @@ func TestUpdaterChoosesNewestMetadataSource(t *testing.T) {
 			}
 			if result.Available != candidate.available || result.Release.TagName != "v"+candidate.version {
 				t.Fatalf("newest update result = %#v", result)
+			}
+			for _, requestedURL := range requested {
+				if strings.HasPrefix(requestedURL, cnbRepositoryURL) {
+					t.Fatalf("disabled CNB channel was requested: %s", requestedURL)
+				}
 			}
 		})
 	}
@@ -250,11 +312,16 @@ func TestUpdaterRejectsNonInstallerMetadataConflictForSameVersion(t *testing.T) 
 	}
 }
 
-func TestUpdaterUsesCNBManifestWhenGitHubMetadataIsUnavailable(t *testing.T) {
+func TestUpdaterDoesNotRequestCNBWhenGitHubMetadataIsUnavailable(t *testing.T) {
 	manifest, signature := signedManifestJSON(t, testManifest("2.5.8", []byte("payload")))
 	service := NewUpdaterService()
 	service.manifestPublicKey = testManifestPublicKey()
+	var mu sync.Mutex
+	requested := make([]string, 0)
 	service.client = clientFor(func(request *http.Request) *http.Response {
+		mu.Lock()
+		requested = append(requested, request.URL.String())
+		mu.Unlock()
 		switch request.URL.String() {
 		case cnbLatestManifestURL:
 			return stringResponse(request, http.StatusOK, manifest)
@@ -264,13 +331,19 @@ func TestUpdaterUsesCNBManifestWhenGitHubMetadataIsUnavailable(t *testing.T) {
 		return stringResponse(request, http.StatusServiceUnavailable, "")
 	})
 
-	result, err := service.Check()
-	if err != nil {
-		t.Fatal(err)
+	if result, err := service.Check(); err == nil {
+		t.Fatalf("disabled CNB channel was accepted: %#v", result)
 	}
-	if result.Release.TagName != "v2.5.8" || result.Release.InstallerURLs[0] !=
-		cnbDownloadURL+"v2.5.8/LinkPilot_Setup_2.5.8.exe" {
-		t.Fatalf("CNB manifest result = %#v", result.Release)
+	if len(requested) == 0 {
+		t.Fatal("GitHub channel was not attempted")
+	}
+	for _, requestedURL := range requested {
+		if strings.HasPrefix(requestedURL, cnbRepositoryURL) {
+			t.Fatalf("disabled CNB channel was requested: %s", requestedURL)
+		}
+		if !strings.HasPrefix(requestedURL, githubLatestManifestURL) {
+			t.Fatalf("unexpected update source requested: %s", requestedURL)
+		}
 	}
 }
 
@@ -278,7 +351,12 @@ func TestUpdaterUsesGitHubManifestWhenCNBMetadataIsUnavailable(t *testing.T) {
 	manifest, signature := signedManifestJSON(t, testManifest("2.5.8", []byte("payload")))
 	service := NewUpdaterService()
 	service.manifestPublicKey = testManifestPublicKey()
+	var mu sync.Mutex
+	requested := make([]string, 0)
 	service.client = clientFor(func(request *http.Request) *http.Response {
+		mu.Lock()
+		requested = append(requested, request.URL.String())
+		mu.Unlock()
 		switch request.URL.String() {
 		case githubLatestManifestURL:
 			return stringResponse(request, http.StatusOK, manifest)
@@ -296,14 +374,49 @@ func TestUpdaterUsesGitHubManifestWhenCNBMetadataIsUnavailable(t *testing.T) {
 	if result.Release.TagName != "v2.5.8" {
 		t.Fatalf("GitHub fallback result = %#v", result.Release)
 	}
+	for _, requestedURL := range requested {
+		if strings.HasPrefix(requestedURL, cnbRepositoryURL) {
+			t.Fatalf("disabled CNB channel was requested: %s", requestedURL)
+		}
+	}
 }
 
-func TestUpdaterFailsClosedWhenSignedChannelsConflictForSameVersion(t *testing.T) {
+func TestUpdaterFailsClosedWhenGitHubChannelsConflictForSameVersion(t *testing.T) {
+	stableManifest, stableSignature := signedManifestJSON(t, testManifest("2.5.8", []byte("stable")))
+	previewManifest, previewSignature := signedManifestJSON(t, testManifest("2.5.8", []byte("preview")))
+	service := NewUpdaterService()
+	service.manifestPublicKey = testManifestPublicKey()
+	service.client = clientFor(func(request *http.Request) *http.Response {
+		switch request.URL.String() {
+		case githubLatestManifestURL:
+			return stringResponse(request, http.StatusOK, stableManifest)
+		case githubLatestManifestURL + ".sig":
+			return bytesResponse(request, http.StatusOK, stableSignature)
+		case githubPreviewManifestURL:
+			return stringResponse(request, http.StatusOK, previewManifest)
+		case githubPreviewManifestURL + ".sig":
+			return bytesResponse(request, http.StatusOK, previewSignature)
+		default:
+			return stringResponse(request, http.StatusNotFound, "")
+		}
+	})
+
+	if result, err := service.checkVersion("2.5.7", "preview"); err == nil {
+		t.Fatalf("conflicting signed GitHub channels were accepted: %#v", result)
+	}
+}
+
+func TestUpdaterIgnoresDisabledCNBChannelConflict(t *testing.T) {
 	githubManifest, githubSignature := signedManifestJSON(t, testManifest("2.5.8", []byte("github")))
 	cnbManifest, cnbSignature := signedManifestJSON(t, testManifest("2.5.8", []byte("cnb")))
 	service := NewUpdaterService()
 	service.manifestPublicKey = testManifestPublicKey()
+	var mu sync.Mutex
+	requested := make([]string, 0)
 	service.client = clientFor(func(request *http.Request) *http.Response {
+		mu.Lock()
+		requested = append(requested, request.URL.String())
+		mu.Unlock()
 		switch request.URL.String() {
 		case githubLatestManifestURL:
 			return stringResponse(request, http.StatusOK, githubManifest)
@@ -318,16 +431,31 @@ func TestUpdaterFailsClosedWhenSignedChannelsConflictForSameVersion(t *testing.T
 		}
 	})
 
-	if result, err := service.Check(); err == nil {
-		t.Fatalf("conflicting signed channels were accepted: %#v", result)
+	result, err := service.Check()
+	if err != nil {
+		t.Fatalf("disabled CNB conflict blocked GitHub update: %v", err)
+	}
+	if result.Release.TagName != "v2.5.8" ||
+		result.Release.InstallerDigest != releaseFromTestManifest(t, testManifest("2.5.8", []byte("github"))).InstallerDigest {
+		t.Fatalf("GitHub update result = %#v", result.Release)
+	}
+	for _, requestedURL := range requested {
+		if strings.HasPrefix(requestedURL, cnbRepositoryURL) {
+			t.Fatalf("disabled CNB channel was requested: %s", requestedURL)
+		}
 	}
 }
 
-func TestUpdaterIgnoresTamperedChannelWhenOtherChannelIsTrusted(t *testing.T) {
+func TestUpdaterIgnoresTamperedCNBChannelWhenDisabled(t *testing.T) {
 	manifest, signature := signedManifestJSON(t, testManifest("2.5.8", []byte("payload")))
 	service := NewUpdaterService()
 	service.manifestPublicKey = testManifestPublicKey()
+	var mu sync.Mutex
+	requested := make([]string, 0)
 	service.client = clientFor(func(request *http.Request) *http.Response {
+		mu.Lock()
+		requested = append(requested, request.URL.String())
+		mu.Unlock()
 		switch request.URL.String() {
 		case cnbLatestManifestURL:
 			return stringResponse(request, http.StatusOK, manifest+" ")
@@ -349,14 +477,59 @@ func TestUpdaterIgnoresTamperedChannelWhenOtherChannelIsTrusted(t *testing.T) {
 	if result.Release.TagName != "v2.5.8" {
 		t.Fatalf("trusted fallback result = %#v", result.Release)
 	}
+	for _, requestedURL := range requested {
+		if strings.HasPrefix(requestedURL, cnbRepositoryURL) {
+			t.Fatalf("disabled CNB channel was requested: %s", requestedURL)
+		}
+	}
 }
 
-func TestUpdaterFailsWhenBothChannelSignaturesAreInvalid(t *testing.T) {
+func TestUpdaterFailsWhenGitHubChannelIsTamperedEvenIfCNBIsValid(t *testing.T) {
+	manifest, signature := signedManifestJSON(t, testManifest("2.5.8", []byte("payload")))
+	validCNBManifest, validCNBSignature := signedManifestJSON(t, testManifest("2.5.8", []byte("payload")))
+	service := NewUpdaterService()
+	service.manifestPublicKey = testManifestPublicKey()
+	var mu sync.Mutex
+	requested := make([]string, 0)
+	service.client = clientFor(func(request *http.Request) *http.Response {
+		mu.Lock()
+		requested = append(requested, request.URL.String())
+		mu.Unlock()
+		switch request.URL.String() {
+		case githubLatestManifestURL:
+			return stringResponse(request, http.StatusOK, manifest+" ")
+		case githubLatestManifestURL + ".sig":
+			return bytesResponse(request, http.StatusOK, signature)
+		case cnbLatestManifestURL:
+			return stringResponse(request, http.StatusOK, validCNBManifest)
+		case cnbLatestManifestURL + ".sig":
+			return bytesResponse(request, http.StatusOK, validCNBSignature)
+		default:
+			return stringResponse(request, http.StatusNotFound, "")
+		}
+	})
+
+	if result, err := service.Check(); err == nil {
+		t.Fatalf("tampered GitHub channel was accepted: %#v", result)
+	}
+	for _, requestedURL := range requested {
+		if strings.HasPrefix(requestedURL, cnbRepositoryURL) {
+			t.Fatalf("disabled CNB channel was requested: %s", requestedURL)
+		}
+	}
+}
+
+func TestUpdaterFailsWhenGitHubChannelSignatureIsInvalid(t *testing.T) {
 	manifest, _ := signedManifestJSON(t, testManifest("2.5.8", []byte("payload")))
 	invalidSignature := make([]byte, ed25519.SignatureSize)
 	service := NewUpdaterService()
 	service.manifestPublicKey = testManifestPublicKey()
+	var mu sync.Mutex
+	requested := make([]string, 0)
 	service.client = clientFor(func(request *http.Request) *http.Response {
+		mu.Lock()
+		requested = append(requested, request.URL.String())
+		mu.Unlock()
 		switch request.URL.String() {
 		case cnbLatestManifestURL, githubLatestManifestURL:
 			return stringResponse(request, http.StatusOK, manifest)
@@ -369,6 +542,11 @@ func TestUpdaterFailsWhenBothChannelSignaturesAreInvalid(t *testing.T) {
 
 	if result, err := service.Check(); err == nil {
 		t.Fatalf("invalid signed channels were accepted: %#v", result)
+	}
+	for _, requestedURL := range requested {
+		if strings.HasPrefix(requestedURL, cnbRepositoryURL) {
+			t.Fatalf("disabled CNB channel was requested: %s", requestedURL)
+		}
 	}
 }
 
@@ -389,62 +567,56 @@ func TestUpdaterRejectsMissingTamperedOrWrongManifestSignature(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			service := NewUpdaterService()
 			service.manifestPublicKey = testManifestPublicKey()
+			var mu sync.Mutex
+			requested := make([]string, 0)
 			service.client = clientFor(func(request *http.Request) *http.Response {
+				mu.Lock()
+				requested = append(requested, request.URL.String())
+				mu.Unlock()
 				switch request.URL.String() {
-				case cnbLatestManifestURL:
+				case githubLatestManifestURL:
 					return stringResponse(request, http.StatusOK, testCase.manifest)
-				case cnbLatestManifestURL + ".sig":
+				case githubLatestManifestURL + ".sig":
 					return bytesResponse(request, testCase.signatureStatus, testCase.signature)
 				default:
 					return stringResponse(request, http.StatusNotFound, "")
 				}
 			})
-			if _, err := service.checkUpdateManifest(context.Background(), cnbLatestManifestURL); err == nil {
+			if _, err := service.checkUpdateManifest(context.Background(), githubLatestManifestURL); err == nil {
 				t.Fatal("untrusted manifest was accepted")
+			}
+			for _, requestedURL := range requested {
+				if strings.HasPrefix(requestedURL, cnbRepositoryURL) {
+					t.Fatalf("disabled CNB channel was requested: %s", requestedURL)
+				}
 			}
 		})
 	}
 }
 
-func TestUpdaterDownloadFallsBackBetweenMirrorsInBothDirections(t *testing.T) {
-	for _, testCase := range []struct {
-		name string
-		urls func(string, string) []string
-	}{
-		{name: "CNB to GitHub", urls: officialInstallerMirrors},
-		{name: "GitHub to CNB", urls: func(tagName, installerName string) []string {
-			values := officialInstallerMirrors(tagName, installerName)
-			return []string{values[1], values[0]}
-		}},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			payload := []byte("signed-installer-placeholder")
-			release := testRelease("2.5.8", payload)
-			release.InstallerURLs = testCase.urls(release.TagName, release.InstallerName)
-			var mu sync.Mutex
-			attempted := make([]string, 0, 2)
-			service := NewUpdaterService()
-			service.verifyInstaller = func(string) error { return nil }
-			service.client = clientFor(func(request *http.Request) *http.Response {
-				mu.Lock()
-				attempted = append(attempted, request.URL.String())
-				attempt := len(attempted)
-				mu.Unlock()
-				if attempt == 1 {
-					return stringResponse(request, http.StatusServiceUnavailable, "")
-				}
-				return bytesResponse(request, http.StatusOK, payload)
-			})
+func TestUpdaterDownloadUsesOnlyGitHubMirrorWhenCNBDisabled(t *testing.T) {
+	payload := []byte("signed-installer-placeholder")
+	release := testRelease("2.5.8", payload)
+	expectedURL := releaseDownloadURL + "v2.5.8/LinkPilot_Setup_2.5.8.exe"
+	if len(release.InstallerURLs) != 1 || release.InstallerURLs[0] != expectedURL {
+		t.Fatalf("installer mirrors = %#v", release.InstallerURLs)
+	}
+	var mu sync.Mutex
+	attempted := make([]string, 0, 2)
+	service := NewUpdaterService()
+	service.verifyInstaller = func(string) error { return nil }
+	service.client = clientFor(func(request *http.Request) *http.Response {
+		mu.Lock()
+		attempted = append(attempted, request.URL.String())
+		mu.Unlock()
+		return stringResponse(request, http.StatusServiceUnavailable, "")
+	})
 
-			installerPath, err := service.Download(release)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer os.RemoveAll(filepath.Dir(installerPath))
-			if len(attempted) != 2 || attempted[0] != release.InstallerURLs[0] || attempted[1] != release.InstallerURLs[1] {
-				t.Fatalf("mirror attempts = %#v", attempted)
-			}
-		})
+	if installerPath, err := service.Download(release); err == nil || installerPath != "" {
+		t.Fatalf("all-mirror failure returned path=%q err=%v", installerPath, err)
+	}
+	if len(attempted) != 1 || attempted[0] != expectedURL {
+		t.Fatalf("mirror attempts = %#v", attempted)
 	}
 }
 
@@ -461,7 +633,7 @@ func TestUpdaterDownloadFailsWhenAllMirrorsFail(t *testing.T) {
 	}
 }
 
-func TestUpdaterStalledMirrorFallsBack(t *testing.T) {
+func TestUpdaterStalledMirrorTimesOut(t *testing.T) {
 	for _, stage := range []string{"headers", "body"} {
 		t.Run(stage, func(t *testing.T) {
 			payload := []byte("complete signed installer")
@@ -472,12 +644,6 @@ func TestUpdaterStalledMirrorFallsBack(t *testing.T) {
 			s.verifyInstaller = func(string) error { return nil }
 			s.client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				attempts++
-				if attempts > 1 {
-					if progress := s.Progress(); progress.Downloaded != 0 {
-						t.Errorf("fallback retained previous mirror progress: %+v", progress)
-					}
-					return bytesResponse(req, http.StatusOK, payload), nil
-				}
 				if stage == "headers" {
 					<-req.Context().Done()
 					return nil, req.Context().Err()
@@ -493,13 +659,14 @@ func TestUpdaterStalledMirrorFallsBack(t *testing.T) {
 				return response, nil
 			})}
 			path, err := s.Download(release)
-			if err != nil {
-				t.Fatal(err)
+			if err == nil || path != "" {
+				t.Fatalf("stalled download returned path=%q error=%v", path, err)
 			}
-			defer os.RemoveAll(filepath.Dir(path))
-			contents, err := os.ReadFile(path)
-			if err != nil || string(contents) != string(payload) || attempts != 2 {
-				t.Fatalf("fallback result: attempts=%d payload=%q error=%v", attempts, contents, err)
+			if attempts != 1 {
+				t.Fatalf("stalled download attempted %d mirrors, want 1", attempts)
+			}
+			if progress := s.Progress(); progress.State != "failed" {
+				t.Fatalf("progress after stall = %+v", progress)
 			}
 		})
 	}
@@ -546,26 +713,22 @@ func TestUpdaterIdleTimeoutAllowsProgressAndSignatureVerification(t *testing.T) 
 	}
 }
 
-func TestUpdaterDigestMismatchIsFailClosedAcrossMirrors(t *testing.T) {
+func TestUpdaterDigestMismatchIsFailClosed(t *testing.T) {
 	goodPayload := []byte("expected-payload")
 	release := testRelease("2.5.8", goodPayload)
-	release.InstallerURLs[0], release.InstallerURLs[1] = release.InstallerURLs[1], release.InstallerURLs[0]
 	verifyCalls := 0
 	attempt := 0
 	service := NewUpdaterService()
 	service.verifyInstaller = func(string) error { verifyCalls++; return nil }
 	service.client = clientFor(func(request *http.Request) *http.Response {
 		attempt++
-		if attempt == 1 {
-			return bytesResponse(request, http.StatusOK, []byte("tampered-payload"))
-		}
-		return bytesResponse(request, http.StatusOK, goodPayload)
+		return bytesResponse(request, http.StatusOK, []byte("tampered-payload"))
 	})
 
 	if installerPath, err := service.Download(release); err == nil || installerPath != "" {
 		t.Fatalf("digest inconsistency returned path=%q err=%v", installerPath, err)
 	}
-	if attempt != 2 || verifyCalls != 1 {
+	if attempt != 1 || verifyCalls != 0 {
 		t.Fatalf("attempts=%d verifyCalls=%d", attempt, verifyCalls)
 	}
 }

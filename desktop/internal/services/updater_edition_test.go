@@ -83,6 +83,10 @@ func TestCPUIUpdaterChecksOnlyCPUIChannelAndSelectsCPUIAsset(t *testing.T) {
 		requested = append(requested, url)
 		mu.Unlock()
 		switch url {
+		case githubCPUILatestManifestURL:
+			return stringResponse(request, http.StatusOK, manifest)
+		case githubCPUILatestManifestURL + ".sig":
+			return bytesResponse(request, http.StatusOK, signature)
 		case cnbCPUILatestManifestURL:
 			return stringResponse(request, http.StatusOK, manifest)
 		case cnbCPUILatestManifestURL + ".sig":
@@ -100,18 +104,76 @@ func TestCPUIUpdaterChecksOnlyCPUIChannelAndSelectsCPUIAsset(t *testing.T) {
 		result.Release.InstallerName != "LinkPilot-Setup-2.5.8.exe" {
 		t.Fatalf("CPUI check result = %#v", result.Release)
 	}
-	if result.Release.InstallerURLs[0] !=
-		cnbDownloadURL+"v2.5.8/LinkPilot-Setup-2.5.8.exe" {
+	if len(result.Release.InstallerURLs) != 1 ||
+		result.Release.InstallerURLs[0] != releaseDownloadURL+"v2.5.8/LinkPilot-Setup-2.5.8.exe" {
 		t.Fatalf("CPUI mirror selection = %#v", result.Release.InstallerURLs)
 	}
 	for _, url := range requested {
 		if !strings.Contains(url, "linkpilot-cpui-update-channel") && strings.Contains(url, "linkpilot-update-channel") {
 			t.Fatalf("CPUI updater requested Wails channel: %s", url)
 		}
-		if !strings.HasPrefix(url, cnbCPUILatestManifestURL) &&
-			!strings.HasPrefix(url, githubCPUILatestManifestURL) {
+		if strings.HasPrefix(url, cnbRepositoryURL) {
+			t.Fatalf("CPUI updater requested disabled CNB source: %s", url)
+		}
+		if !strings.HasPrefix(url, githubCPUILatestManifestURL) {
 			t.Fatalf("CPUI updater requested unexpected source: %s", url)
 		}
+	}
+}
+
+func TestCPUIUpdaterDiscoversCurrentAndNewerGitHubReleases(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		version   string
+		available bool
+	}{
+		{name: "current release discovered from GitHub", version: CurrentVersion, available: false},
+		{name: "newer release available from GitHub", version: "0.1.5", available: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manifest, signature := signedManifestJSON(t, cpuiManifest(tc.version, []byte("payload-"+tc.version)))
+			service := NewUpdaterServiceForEdition(EditionCPUI)
+			service.manifestPublicKey = testManifestPublicKey()
+			var mu sync.Mutex
+			requested := make([]string, 0)
+			service.client = clientFor(func(request *http.Request) *http.Response {
+				url := request.URL.String()
+				mu.Lock()
+				requested = append(requested, url)
+				mu.Unlock()
+				switch url {
+				case githubCPUILatestManifestURL:
+					return stringResponse(request, http.StatusOK, manifest)
+				case githubCPUILatestManifestURL + ".sig":
+					return bytesResponse(request, http.StatusOK, signature)
+				default:
+					return stringResponse(request, http.StatusNotFound, "")
+				}
+			})
+
+			result, err := service.Check()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.CurrentVersion != CurrentVersion ||
+				result.Release.TagName != "v"+tc.version ||
+				result.Release.InstallerName != "LinkPilot-Setup-"+tc.version+".exe" ||
+				result.Available != tc.available {
+				t.Fatalf("CPUI GitHub update result = %#v", result)
+			}
+			expectedURL := releaseDownloadURL + "v" + tc.version + "/LinkPilot-Setup-" + tc.version + ".exe"
+			if len(result.Release.InstallerURLs) != 1 || result.Release.InstallerURLs[0] != expectedURL {
+				t.Fatalf("CPUI GitHub mirrors = %#v", result.Release.InstallerURLs)
+			}
+			if len(requested) == 0 {
+				t.Fatal("GitHub CPUI channel was not queried")
+			}
+			for _, url := range requested {
+				if !strings.HasPrefix(url, githubCPUILatestManifestURL) {
+					t.Fatalf("CPUI update check requested unexpected source: %s", url)
+				}
+			}
+		})
 	}
 }
 
@@ -149,6 +211,9 @@ func TestCPUIUpdaterPreviewChannelIsEditionScoped(t *testing.T) {
 		if !strings.Contains(url, "linkpilot-cpui-update-channel") && strings.Contains(url, "linkpilot-update-channel") {
 			t.Fatalf("CPUI preview requested Wails channel: %s", url)
 		}
+		if strings.HasPrefix(url, cnbRepositoryURL) {
+			t.Fatalf("CPUI preview requested disabled CNB source: %s", url)
+		}
 		if strings.HasPrefix(url, githubCPUIPreviewManifestURL) {
 			foundPreview = true
 		}
@@ -165,9 +230,9 @@ func TestCPUIUpdaterRejectsStablePrereleaseAndWailsAssets(t *testing.T) {
 	stable.manifestPublicKey = testManifestPublicKey()
 	stable.client = clientFor(func(request *http.Request) *http.Response {
 		switch request.URL.String() {
-		case cnbCPUILatestManifestURL:
+		case githubCPUILatestManifestURL:
 			return stringResponse(request, http.StatusOK, prerelease)
-		case cnbCPUILatestManifestURL + ".sig":
+		case githubCPUILatestManifestURL + ".sig":
 			return bytesResponse(request, http.StatusOK, prereleaseSig)
 		default:
 			return stringResponse(request, http.StatusNotFound, "")
@@ -184,9 +249,9 @@ func TestCPUIUpdaterRejectsStablePrereleaseAndWailsAssets(t *testing.T) {
 	cpuiService.manifestPublicKey = testManifestPublicKey()
 	cpuiService.client = clientFor(func(request *http.Request) *http.Response {
 		switch request.URL.String() {
-		case cnbCPUILatestManifestURL:
+		case githubCPUILatestManifestURL:
 			return stringResponse(request, http.StatusOK, wailsManifest)
-		case cnbCPUILatestManifestURL + ".sig":
+		case githubCPUILatestManifestURL + ".sig":
 			return bytesResponse(request, http.StatusOK, wailsSig)
 		default:
 			return stringResponse(request, http.StatusNotFound, "")
@@ -204,9 +269,9 @@ func TestCPUIUpdaterRejectsStablePrereleaseAndWailsAssets(t *testing.T) {
 	serviceFor := func(manifestBody string, signature []byte) *UpdaterService {
 		wailsService.client = clientFor(func(request *http.Request) *http.Response {
 			switch request.URL.String() {
-			case cnbLatestManifestURL:
+			case githubLatestManifestURL:
 				return stringResponse(request, http.StatusOK, manifestBody)
-			case cnbLatestManifestURL + ".sig":
+			case githubLatestManifestURL + ".sig":
 				return bytesResponse(request, http.StatusOK, signature)
 			default:
 				return stringResponse(request, http.StatusNotFound, "")
@@ -227,11 +292,9 @@ func TestCPUIUpdaterRejectsStablePrereleaseAndWailsAssets(t *testing.T) {
 
 func TestEditionMetadataAndMirrorValidationAreDisjoint(t *testing.T) {
 	for _, url := range []string{
-		cnbCPUILatestManifestURL,
-		cnbCPUILatestManifestURL + ".sig",
 		githubCPUILatestManifestURL,
 		githubCPUILatestManifestURL + ".sig",
-		cnbCPUIPreviewManifestURL,
+		githubCPUIPreviewManifestURL,
 		githubCPUIPreviewManifestURL + ".sig",
 	} {
 		if err := validateUpdateMetadataURLForEdition(url, EditionCPUI); err != nil {
@@ -242,6 +305,10 @@ func TestEditionMetadataAndMirrorValidationAreDisjoint(t *testing.T) {
 		}
 	}
 	for _, url := range []string{
+		cnbCPUILatestManifestURL,
+		cnbCPUILatestManifestURL + ".sig",
+		cnbCPUIPreviewManifestURL,
+		cnbCPUIPreviewManifestURL + ".sig",
 		cnbLatestManifestURL,
 		cnbPreviewManifestURL,
 		githubLatestManifestURL,
@@ -254,11 +321,10 @@ func TestEditionMetadataAndMirrorValidationAreDisjoint(t *testing.T) {
 		"https://cnb.cool/Hypostasis-Cat/HypoMux/-/git/raw/cpui-update-channel/latest.json",
 	} {
 		if err := validateUpdateMetadataURLForEdition(url, EditionCPUI); err == nil {
-			t.Fatalf("CPUI accepted Wails or pre-rename metadata URL: %s", url)
+			t.Fatalf("CPUI accepted disabled CNB, Wails or pre-rename metadata URL: %s", url)
 		}
 	}
 	for _, url := range []string{
-		cnbDownloadURL + "v2.5.8/LinkPilot-Setup-2.5.8.exe",
 		releaseDownloadURL + "v2.5.8/LinkPilot-Setup-2.5.8.exe",
 	} {
 		if err := validateInstallerMirrorURLForEdition(url, "v2.5.8", "LinkPilot-Setup-2.5.8.exe", EditionCPUI); err != nil {
@@ -268,9 +334,18 @@ func TestEditionMetadataAndMirrorValidationAreDisjoint(t *testing.T) {
 			t.Fatalf("Wails accepted CPUI mirror: %s", url)
 		}
 	}
-	wailsURL := cnbDownloadURL + "v2.5.8/LinkPilot_Setup_2.5.8.exe"
+	if err := validateInstallerMirrorURLForEdition(
+		cnbDownloadURL+"v2.5.8/LinkPilot-Setup-2.5.8.exe", "v2.5.8", "LinkPilot-Setup-2.5.8.exe", EditionCPUI,
+	); err == nil {
+		t.Fatal("CPUI accepted disabled CNB mirror")
+	}
+	wailsURL := releaseDownloadURL + "v2.5.8/LinkPilot_Setup_2.5.8.exe"
 	if err := validateInstallerMirrorURLForEdition(wailsURL, "v2.5.8", "LinkPilot_Setup_2.5.8.exe", EditionCPUI); err == nil {
 		t.Fatal("CPUI accepted Wails mirror")
+	}
+	cnbWailsURL := cnbDownloadURL + "v2.5.8/LinkPilot_Setup_2.5.8.exe"
+	if err := validateInstallerMirrorURLForEdition(cnbWailsURL, "v2.5.8", "LinkPilot_Setup_2.5.8.exe", EditionCPUI); err == nil {
+		t.Fatal("CPUI accepted disabled CNB Wails mirror")
 	}
 	for _, legacy := range []string{
 		"LinkPilot-CPUI-Setup-2.5.8.exe",
@@ -317,7 +392,7 @@ func TestCPUIManifestRequiresExactCPUIAssetName(t *testing.T) {
 		"legacy cpui name":       func(value *updateManifest) { value.Installer.Name = "HypoMux-CPUI-Setup-2.5.8.exe" },
 		"old cpui name":          func(value *updateManifest) { value.Installer.Name = "LinkPilot-CPUI-Setup-2.5.8.exe" },
 		"wails urls": func(value *updateManifest) {
-			value.Installer.URLs = []string{cnbDownloadURL + "v2.5.8/LinkPilot_Setup_2.5.8.exe"}
+			value.Installer.URLs = []string{releaseDownloadURL + "v2.5.8/LinkPilot_Setup_2.5.8.exe"}
 		},
 		"prerelease malformed": func(value *updateManifest) {
 			value.Version = "2.5.8-beta"
@@ -339,7 +414,7 @@ func TestCPUIManifestRequiresExactCPUIAssetName(t *testing.T) {
 		InstallerName:   "LinkPilot_Setup_2.5.8.exe",
 		InstallerSize:   1,
 		InstallerDigest: "sha256:" + strings.Repeat("a", 64),
-		InstallerURLs:   []string{cnbDownloadURL + "v2.5.8/LinkPilot_Setup_2.5.8.exe"},
+		InstallerURLs:   []string{releaseDownloadURL + "v2.5.8/LinkPilot_Setup_2.5.8.exe"},
 	}
 	if err := validateReleaseInfoForEdition(wailsRelease, EditionCPUI); err == nil {
 		t.Fatal("CPUI accepted Wails release info")

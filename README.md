@@ -210,7 +210,7 @@ $env:LINKPILOT_DATA_DIR = "C:\path\to\fixture-or-profile-dir"
 说明：
 
 - 版本元数据以 `desktop/VERSION` 为唯一来源，使用 `go -C desktop run ./cmd/release-version -version X.Y.Z -write` 同步，并用 `go -C desktop run ./cmd/release-version -check` 校验；发布流程见 [发布版本说明](docs/RELEASE_VERSIONING.md)。
-- 当前发布由 [`.github/workflows/cpui-release.yml`](.github/workflows/cpui-release.yml) 在 `v*` 标签上触发（`Release LinkPilot Desktop`），使用固定版本 NSIS 3.11 构建 `LinkPilot-Setup-<version>.exe` 与 `.sha256`，并发布 GitHub Release；CNB 镜像与更新渠道发布需要配置对应 secrets。
+- 当前发布由 [`.github/workflows/cpui-release.yml`](.github/workflows/cpui-release.yml) 在 `v*` 标签上触发（`Release LinkPilot Desktop`），使用固定版本 NSIS 3.11 构建 `LinkPilot-Setup-<version>.exe` 与 `.sha256`，并发布 GitHub Release；CNB 更新通道当前通过临时开关屏蔽，配置更新清单签名密钥后发布 GitHub 更新渠道，恢复 CNB 需打开开关并配置对应 secrets。
 - 遗留 Wails 桌面（`desktop/main.go`、`desktop/frontend/`）仍保留在仓库中，但不是当前 CPUI 主界面；其构建需要 Node.js、pnpm 与 Wails，且 `desktop/frontend/dist` 未构建时 `desktop` 根目录的 `go build ./...` 会因既有 `go:embed` 失败。
 - 更完整的 CPUI 架构、页面、IPC 与测试说明见 [`ui/README.md`](ui/README.md)。
 
@@ -245,7 +245,7 @@ Windows 代码签名服务由 [SignPath.io](https://signpath.io/) 免费提供�
 
 **代码签名政策（Code signing policy）**
 
-- **发布**：官方安装包由本仓库的 GitHub Actions 构建。GitHub Releases 是权威发布页；腾讯 CNB Release 在对等配置 `CNB_TOKEN` 时作为中国大陆官方镜像，两处分发同一安装包。当前 CPUI 发布工作流保留可选的 `LINKPILOT_CPUI_SIGN_*` 签名钩子：只有配置对应 hooks/secrets 时才会对二进制与安装包签名，未配置时产物为未签名，完整配置后发布者应显示为 **SignPath Foundation**。自动更新使用独立的 `linkpilot-cpui-update-channel` / `linkpilot-cpui-update-channel-preview` 渠道；配置清单签名密钥与 `CNB_TOKEN` 时发布 `latest.json` / `latest.json.sig`，客户端校验 Ed25519 清单、安装包大小、SHA-256 与 Authenticode 签名。
+- **发布**：官方安装包由本仓库的 GitHub Actions 构建。GitHub Releases 是权威发布页；腾讯 CNB Release 在对等配置 `CNB_TOKEN` 时作为中国大陆官方镜像，两处分发同一安装包（CNB 更新通道当前临时屏蔽，恢复方式见[发布版本说明](docs/RELEASE_VERSIONING.md)）。当前 CPUI 发布工作流保留可选的 `LINKPILOT_CPUI_SIGN_*` 签名钩子：只有配置对应 hooks/secrets 时才会对二进制与安装包签名，未配置时产物为未签名，完整配置后发布者应显示为 **SignPath Foundation**。自动更新使用独立的 `linkpilot-cpui-update-channel` / `linkpilot-cpui-update-channel-preview` 渠道；配置清单签名密钥时发布 GitHub 更新渠道 `latest.json` / `latest.json.sig`，客户端校验 Ed25519 清单、安装包大小、SHA-256 与 Authenticode 签名。
 - **提交者与审阅者**：[Hypostasis-Cat](https://github.com/Hypostasis-Cat)。非提交者发起的 Pull Request 须经其审阅后方可合并。
 - **签名审批者**：[Hypostasis-Cat](https://github.com/Hypostasis-Cat)。每次生产环境签名请求都在 SignPath 中人工批准。
 - **隐私政策**：LinkPilot 不出售个人数据，也不默认上传遥测。程序只在用户或软件操作者请求相应功能时与其他网络系统通信：转发所选流量、检查更新、下载安装包和验证连通性。CPUI 不包含内置 AI 助手、模型提供商、对话或历史；可选的 MCP 服务仅监听本机回环地址，启用后所开放的数据会返回所连接的 MCP 客户端，写入操作需经审批队列确认。诊断默认脱敏，但应用名称、网卡标识、规则匹配值和手动输入内容仍可能包含个人信息。详见 [CPUI 仅 MCP 服务说明](docs/mcp-only.md)。
