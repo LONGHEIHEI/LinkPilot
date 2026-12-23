@@ -182,12 +182,19 @@ func TestDomainRuleDoHBootstrapNeverUsesAdapterDNSInStrictMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = resolver.Resolve(context.Background(), Query{
+	_, record, err := resolver.ResolveWithRecord(context.Background(), Query{
 		Domain: "doh.example", RecordType: RecordA,
 		Binding: Binding{Name: "Ethernet", SourceIP: "127.0.0.1", IfIndex: 1, DNSServers: []string{"192.0.2.99"}},
 	})
 	if err == nil {
 		t.Fatal("expected DoH bootstrap failure without configured legacy DNS")
+	}
+	if !strings.Contains(err.Error(), "DoH hostname bootstrap failed") || strings.Contains(err.Error(), "unsupported domain DNS rule transport") {
+		t.Fatalf("unexpected DoH rule error: %v", err)
+	}
+	if record.Success || record.MatchedRule != "doh.example" || record.Transport != "doh" ||
+		record.Provider != "Domain rule" || record.Server != "https://dns.example/dns-query" {
+		t.Fatalf("DoH rule failure record = %+v", record)
 	}
 	mu.Lock()
 	dialed := append([]string(nil), seen...)

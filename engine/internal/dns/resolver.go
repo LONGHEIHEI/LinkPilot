@@ -406,7 +406,7 @@ func (r *Resolver) runLookup(key cacheKey, binding Binding, call *lookup) {
 			record.MatchedRule = rule.Domain
 			record.AddressFamily = rule.AddressFamily
 			if rule.Server != "" {
-				record.Transport = domainRuleHistoryTransport(rule.Transport)
+				record.Transport = domainRuleResolvedTransport(rule.Transport)
 				record.Provider = "Domain rule"
 				record.Server = rule.Server
 			}

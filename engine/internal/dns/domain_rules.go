@@ -67,7 +67,11 @@ func domainRuleBlocks(family string, recordType RecordType) bool {
 	}
 }
 
-func domainRuleHistoryTransport(transport string) string {
+// domainRuleResolvedTransport maps configured URL schemes to resolver
+// transport identifiers. Rule dispatch and history attribution share this
+// mapping so tls:// reaches DoT and https:// reaches DoH instead of falling
+// through to the unsupported-transport error.
+func domainRuleResolvedTransport(transport string) string {
 	switch transport {
 	case "https":
 		return "doh"
@@ -136,7 +140,7 @@ func normalizeDomainRuleConfig(rules []DomainRule) ([]DomainRule, []parsedDomain
 			Labels:        strings.Count(base, ".") + 1,
 			Server:        canonicalServer,
 			AddressFamily: addressFamily,
-			Transport:     server.Transport,
+			Transport:     domainRuleResolvedTransport(server.Transport),
 			Host:          server.Host,
 			Port:          server.Port,
 			Path:          server.Path,
@@ -423,7 +427,7 @@ func (r *Resolver) resolveDomainRule(
 	binding Binding,
 	rule *parsedDomainRule,
 ) (Result, time.Duration, error) {
-	switch rule.Transport {
+	switch transport := domainRuleResolvedTransport(rule.Transport); transport {
 	case "udp", "tcp":
 		if !supportsEndpoint(binding, rule.Host) {
 			return Result{}, 0, fmt.Errorf("domain DNS rule server %s is incompatible with adapter %q address families", rule.Host, binding.Name)
@@ -432,7 +436,7 @@ func (r *Resolver) resolveDomainRule(
 		var result Result
 		var ttl time.Duration
 		var err error
-		if rule.Transport == "udp" {
+		if transport == "udp" {
 			result, ttl, err = r.queryUDPAt(ctx, domain, recordType, binding, rule.Host, port)
 		} else {
 			result, ttl, err = r.queryTCPAt(ctx, domain, recordType, binding, rule.Host, port)
@@ -463,6 +467,6 @@ func (r *Resolver) resolveDomainRule(
 		r.dohSuccesses.Add(1)
 		return result, ttl, nil
 	default:
-		return Result{}, 0, fmt.Errorf("unsupported domain DNS rule transport %q", rule.Transport)
+		return Result{}, 0, fmt.Errorf("unsupported domain DNS rule transport %q", transport)
 	}
 }
