@@ -638,8 +638,10 @@ fn dns_test_resolve_round_trips_and_validates_domain() {
 
 #[test]
 fn hide_virtual_adapters_round_trip_against_mock() {
-    let mut settings = linkpilot_ipc::AppSettings::default();
-    settings.hide_virtual_adapters = false;
+    let mut settings = linkpilot_ipc::AppSettings {
+        hide_virtual_adapters: false,
+        ..Default::default()
+    };
     let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
     let updated = client
         .settings_update(&settings, &["hide_virtual_adapters"])

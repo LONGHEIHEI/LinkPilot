@@ -42,9 +42,7 @@ fn hide_virtual_adapters_setting_saves_reloads_and_defaults_on() {
     assert!(base.hide_virtual_adapters);
     let off = settings_with(|s| s.hide_virtual_adapters = false);
     assert!(settings_dirty_fields(&base, &off).contains(&"hide_virtual_adapters"));
-    assert!(!settings_dirty_fields(&off, &off)
-        .iter()
-        .any(|field| *field == "hide_virtual_adapters"));
+    assert!(!settings_dirty_fields(&off, &off).contains(&"hide_virtual_adapters"));
 
     let mut draft = base.clone();
     copy_settings_field(&mut draft, &off, "hide_virtual_adapters");
