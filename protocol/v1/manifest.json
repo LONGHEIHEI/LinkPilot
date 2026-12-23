@@ -97,6 +97,12 @@
       "cancellation": "not_applicable"
     },
     {
+      "name": "dns.configure",
+      "idempotency": "idempotent",
+      "privilege": "none",
+      "cancellation": "not_applicable"
+    },
+    {
       "name": "dns.clearCache",
       "idempotency": "idempotent",
       "privilege": "none",

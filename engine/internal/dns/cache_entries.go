@@ -74,6 +74,7 @@ func (r *Resolver) CacheEntries(max int) CacheSnapshot {
 	if max > MaxCacheSnapshotLimit {
 		max = MaxCacheSnapshotLimit
 	}
+	state := r.snapshot()
 	now := r.now().UTC()
 	r.mu.Lock()
 	r.removeExpiredLocked(now)
@@ -92,7 +93,7 @@ func (r *Resolver) CacheEntries(max int) CacheSnapshot {
 			Address:    result.Address,
 			Addresses:  append([]string(nil), result.Addresses...),
 			Adapter:    result.Adapter,
-			Policy:     r.config.Policy,
+			Policy:     state.config.Policy,
 			Transport:  result.Transport,
 			Provider:   providerLabel(result.Transport, result.Server),
 			Server:     result.Server,

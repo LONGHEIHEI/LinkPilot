@@ -82,13 +82,8 @@ func TestRoutingSnapshotReportsDNSRewritesChangeNeedsRestart(t *testing.T) {
 	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	service := NewRoutingRuleService(settings, NewAdapterService(settings), nil)
-	initial := settings.Get()
-	initial.DNSMode = DNSModeRedirHost
-	if _, err := settings.UpdateFields(initial, []string{"dns_mode"}); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := writeSingBoxRuleSetPlanWithDNSRules(
-		nil, nil, []string{"aggregation", "direct"}, false, DNSModeRedirHost, nil, nil,
+		nil, nil, []string{"aggregation", "direct"}, false, DNSModeFakeIP, nil, nil,
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -109,6 +104,30 @@ func TestRoutingSnapshotReportsDNSRewritesChangeNeedsRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !after.RestartRequired || after.RestartReason != "dns_rewrites_changed" {
-		t.Fatalf("changed rewrites snapshot = %+v", after)
+		t.Fatalf("fakeip changed rewrites snapshot = %+v", after)
+	}
+
+	// Redir-Host rewrites hot-reload through dns.configure.
+	if _, err := writeSingBoxRuleSetPlanWithDNSRules(
+		nil, nil, []string{"aggregation", "direct"}, false, DNSModeRedirHost, nil, next.DNSRewrites,
+	); err != nil {
+		t.Fatal(err)
+	}
+	next = settings.Get()
+	next.DNSMode = DNSModeRedirHost
+	if _, err := settings.UpdateFields(next, []string{"dns_mode"}); err != nil {
+		t.Fatal(err)
+	}
+	next = settings.Get()
+	next.DNSRewrites = []DNSRewriteRule{{Pattern: "exact.example.com", Targets: []string{"10.0.0.2"}, Enabled: true}}
+	if _, err := settings.UpdateFields(next, []string{"dns_rewrites"}); err != nil {
+		t.Fatal(err)
+	}
+	hot, err := service.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hot.RestartRequired {
+		t.Fatalf("redir-host rewrite change requested restart: %q", hot.RestartReason)
 	}
 }

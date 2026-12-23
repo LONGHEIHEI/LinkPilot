@@ -44,15 +44,17 @@ func TestDNSDomainRulesManifestHashAndRestartRequirements(t *testing.T) {
 	changed := []DNSDomainRule{
 		{Domain: "*.example.com", Server: "1.1.1.1"},
 	}
+	// Redir-Host resolves every domain through the engine listener, so domain
+	// rule edits hot-reload through dns.configure without restarting TUN.
 	if required, reason := singBoxRuleSetRestartRequirementWithDNSDomainRules(
 		nil, nil, DNSModeRedirHost, changed,
-	); !required || reason != "dns_domain_rules_changed" {
-		t.Fatalf("changed domain rules = %v, %q; want true, dns_domain_rules_changed", required, reason)
+	); required {
+		t.Fatalf("changed redir-host domain rules requested restart: %q", reason)
 	}
 	if required, reason := singBoxRuleSetRestartRequirementWithDNSDomainRules(
 		nil, nil, DNSModeRedirHost, nil,
-	); !required || reason != "dns_domain_rules_changed" {
-		t.Fatalf("removed domain rules = %v, %q; want true, dns_domain_rules_changed", required, reason)
+	); required {
+		t.Fatalf("removed redir-host domain rules requested restart: %q", reason)
 	}
 
 	// A FakeIP manifest without domain-rule FakeIP combined with a changed
@@ -97,13 +99,8 @@ func TestRoutingSnapshotReportsDNSDomainRulesChangeNeedsRestart(t *testing.T) {
 	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	service := NewRoutingRuleService(settings, NewAdapterService(settings), nil)
-	initial := settings.Get()
-	initial.DNSMode = DNSModeRedirHost
-	if _, err := settings.UpdateFields(initial, []string{"dns_mode"}); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := writeSingBoxRuleSetPlanWithDNSDomainRules(
-		nil, nil, []string{"aggregation", "direct"}, false, DNSModeRedirHost, nil,
+		nil, nil, []string{"aggregation", "direct"}, false, DNSModeFakeIP, nil,
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -124,6 +121,31 @@ func TestRoutingSnapshotReportsDNSDomainRulesChangeNeedsRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !after.RestartRequired || after.RestartReason != "dns_domain_rules_changed" {
-		t.Fatalf("routing snapshot after domain rule change = %+v", after)
+		t.Fatalf("fakeip routing snapshot after domain rule change = %+v", after)
+	}
+
+	// Redir-Host edits hot-reload through dns.configure; the manifest mismatch
+	// must not surface as a restart requirement.
+	if _, err := writeSingBoxRuleSetPlanWithDNSDomainRules(
+		nil, nil, []string{"aggregation", "direct"}, false, DNSModeRedirHost, next.DNSDomainRules,
+	); err != nil {
+		t.Fatal(err)
+	}
+	next = settings.Get()
+	next.DNSMode = DNSModeRedirHost
+	if _, err := settings.UpdateFields(next, []string{"dns_mode"}); err != nil {
+		t.Fatal(err)
+	}
+	next = settings.Get()
+	next.DNSDomainRules = append(next.DNSDomainRules, DNSDomainRule{Domain: ".cn", Server: "223.5.5.5"})
+	if _, err := settings.UpdateFields(next, []string{"dns_domain_rules"}); err != nil {
+		t.Fatal(err)
+	}
+	hot, err := service.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hot.RestartRequired {
+		t.Fatalf("redir-host domain rule change requested restart: %q", hot.RestartReason)
 	}
 }

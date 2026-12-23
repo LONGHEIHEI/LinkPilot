@@ -307,6 +307,19 @@ pub struct SettingsSnapshot {
     pub config_path: String,
     #[serde(default)]
     pub settings: AppSettings,
+    /// True when DNS settings were applied to the running TUN engine without
+    /// restarting it.
+    #[serde(default)]
+    pub hot_applied: bool,
+    /// True when the saved settings still need an explicit TUN restart.
+    #[serde(default)]
+    pub restart_required: bool,
+    /// Backend restart reason, present only when `restart_required` is true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart_reason: Option<String>,
+    /// Fields whose DNS configuration was hot-applied in this response.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub applied_fields: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub startup_error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

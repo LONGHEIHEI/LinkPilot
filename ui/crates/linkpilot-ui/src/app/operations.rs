@@ -16,11 +16,11 @@ impl UiApp {
             } => {
                 match decode_reply::<SettingsSnapshot>(result) {
                     Ok(snapshot) => {
-                        let dns_tun_restart = settings_fields_require_dns_tun_restart(&fields)
-                            && self.engine_tun_running();
+                        let hot_applied = snapshot.hot_applied;
+                        let restart_required = snapshot.restart_required;
+                        let lang = self.lang;
                         self.apply_settings_snapshot_after_save(snapshot, &settings, &fields);
-                        if dns_tun_restart {
-                            let lang = self.lang;
+                        if restart_required {
                             self.push_toast(
                                 tr(
                                     lang,
@@ -30,6 +30,11 @@ impl UiApp {
                                 ToastKind::Warning,
                             );
                             self.rulesets_refresh_meta();
+                        } else if hot_applied {
+                            self.push_toast(
+                                tr(lang, "DNS 设置已生效", "DNS settings applied"),
+                                ToastKind::Success,
+                            );
                         } else {
                             self.ok_toast("设置已保存", "Settings saved");
                         }
@@ -598,16 +603,4 @@ impl UiApp {
             },
         }
     }
-}
-
-/// DNS fields baked into the sing-box TUN configuration. Saving changes to
-/// these fields while TUN is active leaves the running configuration stale
-/// until the engine restarts.
-pub(crate) fn settings_fields_require_dns_tun_restart(fields: &[String]) -> bool {
-    fields.iter().any(|field| {
-        matches!(
-            field.as_str(),
-            "dns_mode" | "dns_domain_rules" | "dns_rewrites" | "dns_hosts"
-        )
-    })
 }

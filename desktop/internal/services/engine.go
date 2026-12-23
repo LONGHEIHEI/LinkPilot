@@ -237,6 +237,8 @@ type EngineService struct {
 	tunAggregationEndpoint string
 	tunDNSBootstrap        dnsResolveResult
 	tunDefaultOutbound     string
+	tunDNSRuntime          *tunDNSRuntimeState
+	configureDNS           func(context.Context, tunDNSConfigurePayload) error
 	closing                bool
 	trafficMu              sync.Mutex
 	traffic                trafficStatsState
@@ -806,8 +808,8 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 	}
 	effectiveStrictRoute := settings.StrictRoute && !wfpFallbackApplied
 	effectiveDNSPolicy := settings.DNSPolicy
-	if mode == "tun" && dnsFallbackApplied && settings.DNSPolicy != "dot" && settings.DNSPolicy != "custom" && settings.DNSPolicy != "doh" {
-		effectiveDNSPolicy = "off"
+	if mode == "tun" {
+		effectiveDNSPolicy = desiredEffectiveDNSPolicy(settings, dnsFallbackApplied)
 	}
 	logOwned := false
 	if s.logs != nil {
@@ -942,18 +944,12 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 		var ignored any
 		_ = s.client.Request(ctx, "engine.stop", nil, &ignored)
 	}
-	dnsStartPayload := map[string]any{
-		"policy": effectiveDNSPolicy, "legacy_servers": settingsDNSServers(settings), "doh_servers": settings.DoHServers, "dot_servers": settings.DoTServers,
-		"hosts":        settings.DNSHosts,
-		"rewrites":     settings.DNSRewrites,
-		"domain_rules": settings.DNSDomainRules,
-		"cache_ttl_ms": 60000, "query_timeout_ms": 4000,
-	}
+	dnsStartPayload := buildTUNDNSConfigurePayload(settings, effectiveDNSPolicy, "", false)
 	if mode == "tun" {
 		// TUN system DNS is answered exclusively by the engine resolver: it
 		// must honor user settings without inheriting adapter/ISP DNS.
-		dnsStartPayload["strict"] = true
-		dnsStartPayload["egress_adapter"] = dnsEgress.Adapter.Name
+		dnsStartPayload.Strict = true
+		dnsStartPayload.EgressAdapter = dnsEgress.Adapter.Name
 	}
 	startPayload := map[string]any{
 		"mode": mode, "listen_host": "127.0.0.1", "weighted": settings.Weighted, "strategy": effectiveSchedulingStrategy(settings),
@@ -1029,6 +1025,7 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 		s.tunAggregationEndpoint = ""
 		s.tunDNSBootstrap = dnsResolveResult{}
 		s.tunDefaultOutbound = ""
+		s.tunDNSRuntime = nil
 		s.mu.Unlock()
 		if len(cleanupFailures) > 0 {
 			cause = fmt.Errorf("%w；启动失败后的网络回滚不完整：%v", cause, errors.Join(cleanupFailures...))
@@ -1197,11 +1194,13 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 		if activated.Tun.State != "running" {
 			return rollback(fmt.Errorf("TUN 未进入稳定运行状态：%s", activated.Tun.LastError))
 		}
+		runtimeDNS := newTUNDNSRuntimeState(settings, effectiveDNSPolicy, dnsEgress.Adapter.Name)
 		s.mu.Lock()
 		s.clashAPI = clashAPI
 		s.tunAggregationEndpoint = started.Endpoints.Channels["aggregation"]
 		s.tunDNSBootstrap = dnsResult
 		s.tunDefaultOutbound = settings.DefaultOutbound
+		s.tunDNSRuntime = runtimeDNS
 		s.mu.Unlock()
 		s.recordTUNNetworkEnvironment(true)
 		if effectiveStrictRoute {
@@ -1239,6 +1238,9 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 	s.lastPerformanceLog = time.Time{}
 	s.lastTUNHealthCheck = time.Now()
 	s.rememberRuntimeBindingsLocked(mode, selected, dnsEgress.Adapter)
+	if mode != "tun" {
+		s.tunDNSRuntime = nil
+	}
 	connectivityNotice := s.tunConnectivityNotice
 	s.mu.Unlock()
 	if s.logs != nil {
@@ -1371,6 +1373,7 @@ func (s *EngineService) stopLocked(ctx context.Context) (EngineSnapshot, error) 
 	s.tunAggregationEndpoint = ""
 	s.tunDNSBootstrap = dnsResolveResult{}
 	s.tunDefaultOutbound = ""
+	s.tunDNSRuntime = nil
 	// An automatic restart owns a recovery intent until startup succeeds.
 	// Keep it across cleanup/start failures; explicit Stop cancels it first.
 	if s.runtimeBindingRecovery == nil || !s.runtimeBindingEnabled {

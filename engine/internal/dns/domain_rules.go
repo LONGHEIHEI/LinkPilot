@@ -49,7 +49,7 @@ func (r *Resolver) DomainPolicy(value string) DomainPolicy {
 	if err != nil {
 		return DomainPolicy{AddressFamily: AddressFamilyAuto}
 	}
-	rule := r.matchDomainRule(domain)
+	rule := r.snapshot().matchDomainRule(domain)
 	if rule == nil {
 		return DomainPolicy{AddressFamily: AddressFamilyAuto}
 	}
@@ -393,8 +393,12 @@ func formatRuleURLHost(host string) string {
 }
 
 func (r *Resolver) matchDomainRule(domain string) *parsedDomainRule {
-	for index := range r.domainRules {
-		rule := &r.domainRules[index]
+	return r.snapshot().matchDomainRule(domain)
+}
+
+func (state resolverState) matchDomainRule(domain string) *parsedDomainRule {
+	for index := range state.domainRules {
+		rule := &state.domainRules[index]
 		if rule.SuffixOnly {
 			if strings.HasSuffix(domain, "."+rule.Base) {
 				return rule
@@ -426,6 +430,7 @@ func (r *Resolver) resolveDomainRule(
 	recordType uint16,
 	binding Binding,
 	rule *parsedDomainRule,
+	state resolverState,
 ) (Result, time.Duration, error) {
 	switch transport := domainRuleResolvedTransport(rule.Transport); transport {
 	case "udp", "tcp":
@@ -448,7 +453,7 @@ func (r *Resolver) resolveDomainRule(
 		r.legacySuccesses.Add(1)
 		return result, ttl, nil
 	case "dot":
-		result, ttl, err := r.queryDoT(ctx, domain, recordType, binding, rule.Endpoint)
+		result, ttl, err := r.queryDoTWithState(ctx, domain, recordType, binding, rule.Endpoint, state)
 		if err != nil {
 			r.dotFailures.Add(1)
 			return Result{}, 0, err
@@ -459,7 +464,7 @@ func (r *Resolver) resolveDomainRule(
 		if rule.Endpoint.IP != "" && !supportsEndpoint(binding, rule.Endpoint.IP) {
 			return Result{}, 0, fmt.Errorf("domain DNS rule server %s is incompatible with adapter %q address families", rule.Endpoint.IP, binding.Name)
 		}
-		result, ttl, err := r.queryDoH(ctx, domain, recordType, binding, rule.Endpoint)
+		result, ttl, err := r.queryDoHWithState(ctx, domain, recordType, binding, rule.Endpoint, state)
 		if err != nil {
 			r.dohFailures.Add(1)
 			return Result{}, 0, err

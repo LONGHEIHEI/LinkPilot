@@ -104,15 +104,25 @@ pub(super) fn dns_restart_reason_message(lang: Lang, reason: &str) -> &'static s
             "DNS 模式已保存，但当前 TUN 仍在使用旧模式；请重启 TUN 使新模式生效。",
             "DNS mode saved, but TUN is still using the previous mode; restart TUN to apply it.",
         ),
+        "dns_policy_changed" => tr(
+            lang,
+            "DNS 解析策略已保存，但当前 TUN 仍在使用旧策略；请重启 TUN 使新策略生效。",
+            "DNS resolution policy saved, but TUN is still using the previous policy; restart TUN to apply it.",
+        ),
+        "dns_egress_changed" => tr(
+            lang,
+            "DNS 出口设置已保存，但当前 TUN 仍在使用旧出口；请重启 TUN 使新出口设置生效。",
+            "DNS egress settings saved, but TUN is still using the previous egress; restart TUN to apply them.",
+        ),
         "dns_domain_rules_changed" => tr(
             lang,
-            "DNS 域名规则已保存，但当前 TUN 仍在使用旧配置；请重启 TUN 使新规则生效。",
-            "DNS domain rules saved, but TUN is still using the previous configuration; restart TUN to apply them.",
+            "FakeIP 模式下 DNS 域名规则需重启 TUN 才能生效；请重启 TUN 使新规则生效。",
+            "In FakeIP mode, DNS domain rules require a TUN restart; restart TUN to apply them.",
         ),
         "dns_rewrites_changed" => tr(
             lang,
-            "DNS 重写规则已保存，但当前 TUN 仍在使用旧配置；请重启 TUN 使新规则生效。",
-            "DNS rewrite rules saved, but TUN is still using the previous configuration; restart TUN to apply them.",
+            "FakeIP 模式下 DNS 重写规则需重启 TUN 才能生效；请重启 TUN 使新规则生效。",
+            "In FakeIP mode, DNS rewrite rules require a TUN restart; restart TUN to apply them.",
         ),
         "enable_fakeip" => tr(
             lang,
@@ -1439,8 +1449,8 @@ impl UiApp {
                         tr(lang, "匹配顺序", "Match order"),
                         tr(
                             lang,
-                            "示例：example.com 匹配自身及子域名；*.example.com 或 .cn 仅匹配子域名；单标签按后缀处理。更具体的域名优先，同长度按添加顺序；未命中域名使用上方 DNS 策略。可为规则选择地址族策略；非自动地址族可留空上游以使用全局 DNS 上游。上游支持 IP、tcp://、tls://、https://；其中 https:// DoH 也支持域名（如 https://dns.google/dns-query）。修改后需重启 TUN 生效；解析策略为关闭或系统 DNS 时仅影响内部解析。",
-                            "Example: example.com matches itself and subdomains; *.example.com or .cn matches subdomains only; a single label is treated as a suffix. More specific domains match first, ties keep input order; unmatched domains use the DNS policy above. Each rule can pick an address-family policy; non-Auto families may leave the upstream blank to use global DNS upstreams. Upstreams accept IP literals via IP, tcp://, tls:// or https://; https:// DoH also accepts domain hostnames (for example https://dns.google/dns-query). Restart TUN after changes; with DNS policy Off or System these rules only affect internal resolution.",
+                            "示例：example.com 匹配自身及子域名；*.example.com 或 .cn 仅匹配子域名；单标签按后缀处理。更具体的域名优先，同长度按添加顺序；未命中域名使用上方 DNS 策略。可为规则选择地址族策略；非自动地址族可留空上游以使用全局 DNS 上游。上游支持 IP、tcp://、tls://、https://；其中 https:// DoH 也支持域名（如 https://dns.google/dns-query）。修改在 Redir-Host 模式保存后热更新即时生效；FakeIP 模式需重启 TUN 生效；解析策略为关闭或系统 DNS 时仅影响内部解析。",
+                            "Example: example.com matches itself and subdomains; *.example.com or .cn matches subdomains only; a single label is treated as a suffix. More specific domains match first, ties keep input order; unmatched domains use the DNS policy above. Each rule can pick an address-family policy; non-Auto families may leave the upstream blank to use global DNS upstreams. Upstreams accept IP literals via IP, tcp://, tls:// or https://; https:// DoH also accepts domain hostnames (for example https://dns.google/dns-query). Changes apply live after saving in Redir-Host mode; in FakeIP mode restart TUN to apply them; with DNS policy Off or System these rules only affect internal resolution.",
                         ),
                     );
                 });
@@ -1617,6 +1627,7 @@ impl UiApp {
                 let mut rule_target_inputs = self.dns_rewrite_rule_target_inputs.clone();
                 rule_target_inputs.resize(rules.len(), String::new());
                 let dns_policy = draft.dns_policy.trim().to_ascii_lowercase();
+                let dns_mode = draft.dns_mode.trim().to_ascii_lowercase();
                 enum RewriteEdit {
                     Toggle(usize, bool),
                     RemoveRule(usize),
@@ -1648,8 +1659,8 @@ impl UiApp {
                         tr(lang, "DNS 重写规则说明", "DNS rewrite rule help"),
                         tr(
                             lang,
-                            "规则按域名模式匹配：精确规则优先于通配规则；通配规则中后缀更长的优先；长度相同时按添加顺序取第一条。仅返回最具体的一条启用规则的全部目标：A 查询返回 IPv4 目标，AAAA 查询返回 IPv6 目标，缺少对应地址族时返回空结果（NODATA）而不会回落到缓存或上游。严格地址族策略会阻断另一地址族并过滤目标；命中会写入解析记录（来源 Hosts），不写入 DNS 缓存。系统 DNS 策略不经过引擎解析，不会应用重写规则；修改后需重启 TUN 生效。",
-                            "Patterns match from most specific to least: exact rules win over wildcards, longer wildcard suffixes win over shorter ones, and equal-length wildcards keep add order; only the single most-specific enabled rule's full target list is used. A lookups return IPv4 targets and AAAA returns IPv6 targets; a missing family returns no data (NODATA) without falling back to cache or upstreams. Strict address-family policies block the other family and filter targets; hits are recorded in history with the Hosts source and are never cached. The System DNS policy bypasses engine resolution and does not apply rewrites. Restart TUN after changes.",
+                            "规则按域名模式匹配：精确规则优先于通配规则；通配规则中后缀更长的优先；长度相同时按添加顺序取第一条。仅返回最具体的一条启用规则的全部目标：A 查询返回 IPv4 目标，AAAA 查询返回 IPv6 目标，缺少对应地址族时返回空结果（NODATA）而不会回落到缓存或上游。严格地址族策略会阻断另一地址族并过滤目标；命中会写入解析记录（来源 Hosts），不写入 DNS 缓存。系统 DNS 策略不经过引擎解析，不会应用重写规则。修改在 Redir-Host 模式保存后热更新即时生效；FakeIP 模式需重启 TUN 生效。",
+                            "Patterns match from most specific to least: exact rules win over wildcards, longer wildcard suffixes win over shorter ones, and equal-length wildcards keep add order; only the single most-specific enabled rule's full target list is used. A lookups return IPv4 targets and AAAA returns IPv6 targets; a missing family returns no data (NODATA) without falling back to cache or upstreams. Strict address-family policies block the other family and filter targets; hits are recorded in history with the Hosts source and are never cached. The System DNS policy bypasses engine resolution and does not apply rewrites. Changes apply live after saving in Redir-Host mode; in FakeIP mode restart TUN to apply them.",
                         ),
                     );
                     if !rules.is_empty() {
@@ -2025,11 +2036,23 @@ impl UiApp {
                         let danger = ui.theme().danger;
                         ui.text(error).text_sm().text_color(danger).selectable();
                     }
-                    status_text(
-                        ui,
-                        Tone::Warning,
-                        tr(lang, "需重启 TUN 生效", "Restart TUN to apply"),
-                    );
+                    if dns_mode == "fakeip" {
+                        status_text(
+                            ui,
+                            Tone::Warning,
+                            tr(
+                                lang,
+                                "FakeIP 模式下需重启 TUN 生效",
+                                "Restart TUN to apply in FakeIP mode",
+                            ),
+                        );
+                    } else {
+                        status_text(
+                            ui,
+                            Tone::Success,
+                            tr(lang, "保存后热更新即时生效", "Applies live after saving"),
+                        );
+                    }
                 });
                 draft.dns_rewrites = rules;
                 draft.dns_hosts = project_dns_hosts_from_rewrites(&draft.dns_rewrites);

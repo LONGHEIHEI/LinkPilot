@@ -9,14 +9,17 @@ import (
 
 // Bootstrap uses the same adapter-scoped cache and coalescing as ordinary
 // lookups, but forces traditional DNS to avoid recursively calling DoH.
-func (r *Resolver) queryBootstrappedDoH(ctx context.Context, domain string, recordType uint16, binding Binding, endpoint Endpoint) (Result, time.Duration, error) {
-	return r.queryBootstrappedEncrypted(ctx, domain, recordType, binding, endpoint, "DoH", r.resolveDoHEndpoints)
+func (r *Resolver) queryBootstrappedDoH(ctx context.Context, domain string, recordType uint16, binding Binding, endpoint Endpoint, state resolverState) (Result, time.Duration, error) {
+	resolve := func(ctx context.Context, domain string, recordType uint16, binding Binding, endpoints []Endpoint) (Result, time.Duration, error) {
+		return r.resolveDoHEndpoints(ctx, domain, recordType, binding, endpoints, state)
+	}
+	return r.queryBootstrappedEncrypted(ctx, domain, recordType, binding, endpoint, "DoH", state, resolve)
 }
 
-func (r *Resolver) queryBootstrappedEncrypted(ctx context.Context, domain string, recordType uint16, binding Binding, endpoint Endpoint, protocol string,
+func (r *Resolver) queryBootstrappedEncrypted(ctx context.Context, domain string, recordType uint16, binding Binding, endpoint Endpoint, protocol string, state resolverState,
 	resolve func(context.Context, string, uint16, Binding, []Endpoint) (Result, time.Duration, error),
 ) (Result, time.Duration, error) {
-	bootstrapCtx, cancel := context.WithTimeout(ctx, remainingQueryBudget(ctx, r.config.QueryTimeout)/2)
+	bootstrapCtx, cancel := context.WithTimeout(ctx, remainingQueryBudget(ctx, state.config.QueryTimeout)/2)
 	types := []RecordType{}
 	if binding.SourceIP != "" {
 		types = append(types, RecordA)
@@ -31,7 +34,7 @@ func (r *Resolver) queryBootstrappedEncrypted(ctx context.Context, domain string
 	outcomes := make(chan outcome, len(types))
 	for _, kind := range types {
 		go func(kind RecordType) {
-			result, err := r.Resolve(bootstrapCtx, Query{Domain: endpoint.Host, RecordType: kind, Binding: binding, LegacyDNS: true})
+			result, _, err := r.resolveWithRecord(bootstrapCtx, Query{Domain: endpoint.Host, RecordType: kind, Binding: binding, LegacyDNS: true}, state)
 			outcomes <- outcome{result, err}
 		}(kind)
 	}

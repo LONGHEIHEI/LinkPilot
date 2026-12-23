@@ -108,6 +108,15 @@ sing-box reads them. Installed service policy failures use the additive
 selected-adapter DNS preflight used to build the sing-box upstream plan; the
 channel listeners still accept only already-resolved IP destinations.
 
+`dns.configure` hot-swaps the running engine resolver policy, legacy/DoH/DoT
+upstreams, DNS egress adapter, domain rules, hosts and rewrites without
+restarting proxy/TUN listeners. Its params use the same JSON shape as the
+`engine.start.dns` section. The call is atomic: invalid input returns
+`dns_failed` and leaves the previous configuration and cache intact; success
+clears cache/in-flight state while preserving history and counters, and
+returns `{configured, policy, strict, legacy_servers, doh_endpoints?,
+dot_endpoints?, egress_adapter?}`.
+
 `dns.testResolve` accepts `{domain, record_type?, timeout_ms?}` and resolves
 through the same resolver binding as the TUN DNS listener, including the
 configured policy, upstreams, domain rules, per-rule address-family policy and

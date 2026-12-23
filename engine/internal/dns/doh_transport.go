@@ -23,7 +23,7 @@ type dohPoolEntry struct {
 
 // Each transport has exactly one source binding and one configured endpoint.
 // Never inherit HTTP_PROXY/HTTPS_PROXY or the system's default DNS/dialer.
-func (r *Resolver) newDoHTransport(binding Binding, endpoint Endpoint) *http.Transport {
+func (r *Resolver) newDoHTransport(binding Binding, endpoint Endpoint, queryTimeout time.Duration) *http.Transport {
 	binding.DNSServers = append([]string(nil), binding.DNSServers...)
 	transport := &http.Transport{
 		TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12, ServerName: endpoint.Host},
@@ -39,7 +39,7 @@ func (r *Resolver) newDoHTransport(binding Binding, endpoint Endpoint) *http.Tra
 		// net/http may keep a dial alive for another waiting request after the
 		// initiating request is cancelled. Bound setup independently, and stop
 		// both TCP and TLS immediately when this resolver's root is cancelled.
-		ctx, cancel := context.WithTimeout(ctx, r.config.QueryTimeout)
+		ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 		stop := context.AfterFunc(r.root, cancel)
 		defer stop()
 		defer cancel()
@@ -64,6 +64,10 @@ func (r *Resolver) newDoHTransport(binding Binding, endpoint Endpoint) *http.Tra
 }
 
 func (r *Resolver) doHTransport(binding Binding, endpoint Endpoint) (*http.Transport, error) {
+	return r.doHTransportWithTimeout(binding, endpoint, r.snapshot().config.QueryTimeout)
+}
+
+func (r *Resolver) doHTransportWithTimeout(binding Binding, endpoint Endpoint, queryTimeout time.Duration) (*http.Transport, error) {
 	r.dohMu.Lock()
 	defer r.dohMu.Unlock()
 	if err := r.root.Err(); err != nil {
@@ -92,7 +96,7 @@ func (r *Resolver) doHTransport(binding Binding, endpoint Endpoint) (*http.Trans
 		r.dohTransports[oldest].transport.CloseIdleConnections()
 		delete(r.dohTransports, oldest)
 	}
-	transport := r.newDoHTransport(binding, endpoint)
+	transport := r.newDoHTransport(binding, endpoint, queryTimeout)
 	r.dohTransports[key] = &dohPoolEntry{transport: transport, used: r.dohSequence}
 	return transport, nil
 }

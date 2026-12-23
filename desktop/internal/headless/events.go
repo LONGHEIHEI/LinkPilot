@@ -39,7 +39,19 @@ func routingSettingsKey(settings services.AppSettings) string {
 		DNSMode        string
 		DNSDomainRules []services.DNSDomainRule
 		DNSRewrites    []services.DNSRewriteRule
-	}{settings.RoutingRules, settings.RoutingMatchOrder, settings.DNSMode, settings.DNSDomainRules, settings.DNSRewrites})
+		DNSPolicy      string
+		DNSServer      string
+		DNSServers     []string
+		DoHServers     []string
+		DoTServers     []string
+		DNSEgressMode  string
+		DNSAdapterID   string
+	}{
+		settings.RoutingRules, settings.RoutingMatchOrder,
+		settings.DNSMode, settings.DNSDomainRules, settings.DNSRewrites,
+		settings.DNSPolicy, settings.DNSServer, settings.DNSServers,
+		settings.DoHServers, settings.DoTServers, settings.DNSEgressMode, settings.DNSAdapterID,
+	})
 }
 
 func diagnosticProgressKey(snapshot services.DiagnosticSnapshot) string {
@@ -125,7 +137,7 @@ func (s *Server) seedEventBaselines() {
 	settingsRevision := svc.Settings.Revision()
 	settings := svc.Settings.Get()
 	add("settings.changed", hashJSON(settings))
-	add("routing.changed", routingSettingsKey(settings))
+	add("routing.changed", s.routingEventKey(settings))
 	add("ruleSets.changed", hashJSON(settings.RuleSets))
 
 	var poll eventPollState
@@ -293,12 +305,10 @@ func (s *Server) pollEventState() {
 			}
 		})
 
-		routingKey := routingSettingsKey(settings)
+		routingKey := s.routingEventKey(settings)
 		s.trackEvent("routing.changed", routingKey, func() any {
-			if svc.Routing != nil {
-				if snapshot, err := svc.Routing.Snapshot(); err == nil {
-					return snapshot
-				}
+			if snapshot, err := s.routingSnapshot(); err == nil {
+				return snapshot
 			}
 			rules := append([]services.RoutingRule(nil), settings.RoutingRules...)
 			order := append([]string(nil), settings.RoutingMatchOrder...)

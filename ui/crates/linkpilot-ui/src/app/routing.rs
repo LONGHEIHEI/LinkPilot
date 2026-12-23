@@ -150,6 +150,8 @@ impl UiApp {
         if matches!(
             reason,
             "dns_mode_changed"
+                | "dns_policy_changed"
+                | "dns_egress_changed"
                 | "dns_domain_rules_changed"
                 | "dns_rewrites_changed"
                 | "enable_fakeip"

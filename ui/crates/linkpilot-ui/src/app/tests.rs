@@ -53,6 +53,10 @@ fn hide_virtual_adapters_setting_saves_reloads_and_defaults_on() {
     app.apply_settings_snapshot(linkpilot_ipc::SettingsSnapshot {
         config_path: String::new(),
         settings: off.clone(),
+        hot_applied: false,
+        restart_required: false,
+        restart_reason: None,
+        applied_fields: Vec::new(),
         startup_error: None,
         startup_error_path: None,
     });
@@ -60,6 +64,10 @@ fn hide_virtual_adapters_setting_saves_reloads_and_defaults_on() {
     app.apply_settings_snapshot(linkpilot_ipc::SettingsSnapshot {
         config_path: String::new(),
         settings: base.clone(),
+        hot_applied: false,
+        restart_required: false,
+        restart_reason: None,
+        applied_fields: Vec::new(),
         startup_error: None,
         startup_error_path: None,
     });
@@ -93,6 +101,10 @@ fn settings_save_reply_applies_normalized_values_and_keeps_later_edits() {
         settings: initial.clone(),
         startup_error: None,
         startup_error_path: None,
+        hot_applied: false,
+        restart_required: false,
+        restart_reason: None,
+        applied_fields: Vec::new(),
     });
     let old = app.settings.as_ref().unwrap().settings.clone();
 
@@ -156,6 +168,10 @@ fn settings_save_reply_applies_normalized_values_and_keeps_later_edits() {
             settings: incoming.clone(),
             startup_error: None,
             startup_error_path: None,
+            hot_applied: false,
+            restart_required: false,
+            restart_reason: None,
+            applied_fields: Vec::new(),
         },
         &submitted,
         &fields,
@@ -207,6 +223,10 @@ fn settings_save_reply_keeps_text_typed_during_flight() {
         settings: initial.clone(),
         startup_error: None,
         startup_error_path: None,
+        hot_applied: false,
+        restart_required: false,
+        restart_reason: None,
+        applied_fields: Vec::new(),
     });
     let old = app.settings.as_ref().unwrap().settings.clone();
     app.http_port_text = "10802".into();
@@ -227,6 +247,10 @@ fn settings_save_reply_keeps_text_typed_during_flight() {
             settings: incoming,
             startup_error: None,
             startup_error_path: None,
+            hot_applied: false,
+            restart_required: false,
+            restart_reason: None,
+            applied_fields: Vec::new(),
         },
         &submitted,
         &fields,
@@ -732,6 +756,10 @@ fn settings_tab_defaults_aliases_and_resets_with_backend() {
     app.apply_settings_snapshot(linkpilot_ipc::SettingsSnapshot {
         config_path: String::new(),
         settings: AppSettings::default(),
+        hot_applied: false,
+        restart_required: false,
+        restart_reason: None,
+        applied_fields: Vec::new(),
         startup_error: None,
         startup_error_path: None,
     });
@@ -1274,11 +1302,18 @@ fn tray_signature_is_compact_and_tracks_phase() {
 }
 
 #[test]
-fn settings_update_warns_when_dns_fields_need_tun_restart() {
-    let snapshot = || {
+fn settings_update_uses_backend_hot_reload_metadata() {
+    let snapshot = |hot_applied: bool,
+                    restart_required: bool,
+                    restart_reason: Option<&str>,
+                    applied_fields: &[&str]| {
         serde_json::to_value(SettingsSnapshot {
             config_path: String::new(),
             settings: AppSettings::default(),
+            hot_applied,
+            restart_required,
+            restart_reason: restart_reason.map(str::to_string),
+            applied_fields: applied_fields.iter().map(|field| (*field).into()).collect(),
             startup_error: None,
             startup_error_path: None,
         })
@@ -1291,68 +1326,63 @@ fn settings_update_warns_when_dns_fields_need_tun_restart() {
         ..EngineSnapshot::default()
     });
 
-    for field in ["dns_mode", "dns_domain_rules", "dns_rewrites", "dns_hosts"] {
-        app.toasts.clear();
-        app.handle_done(
-            OpTag::SettingsUpdate {
-                settings: AppSettings::default(),
-                fields: vec![field.into()],
-            },
-            Ok(snapshot()),
-        );
-        let (message, kind) = app.toasts.last().expect("toast");
-        assert_eq!(*kind, ToastKind::Warning, "field {field}");
-        assert!(message.contains("重启 TUN"), "field {field}: {message}");
-    }
+    app.handle_done(
+        OpTag::SettingsUpdate {
+            settings: AppSettings::default(),
+            fields: vec!["dns_domain_rules".into()],
+        },
+        Ok(snapshot(
+            true,
+            false,
+            None,
+            &["dns_domain_rules", "dns_rewrites"],
+        )),
+    );
+    let (message, kind) = app.toasts.last().expect("hot apply toast");
+    assert_eq!(*kind, ToastKind::Success);
+    assert!(message.contains("已生效"), "message: {message}");
 
     app.toasts.clear();
     app.handle_done(
         OpTag::SettingsUpdate {
             settings: AppSettings::default(),
-            fields: vec!["socks_port".into()],
+            fields: vec!["dns_mode".into()],
         },
-        Ok(snapshot()),
+        Ok(snapshot(false, true, Some("dns_mode_changed"), &[])),
+    );
+    let (message, kind) = app.toasts.last().expect("restart warning toast");
+    assert_eq!(*kind, ToastKind::Warning);
+    assert!(message.contains("重启 TUN"), "message: {message}");
+
+    // Restart warnings take precedence over hot-apply success if both flags
+    // are ever set; the UI must never hide a pending restart requirement.
+    app.toasts.clear();
+    app.handle_done(
+        OpTag::SettingsUpdate {
+            settings: AppSettings::default(),
+            fields: vec!["dns_mode".into()],
+        },
+        Ok(snapshot(true, true, Some("dns_mode_changed"), &[])),
     );
     assert_eq!(
         app.toasts.last().map(|(_, kind)| *kind),
-        Some(ToastKind::Success)
+        Some(ToastKind::Warning)
     );
 
-    app.engine = Some(EngineSnapshot {
-        phase: "running".into(),
-        mode: "proxy".into(),
-        ..EngineSnapshot::default()
-    });
+    // Backend metadata, not a field-name heuristic, decides whether to warn:
+    // a DNS field save with neither flag is a normal successful save.
     app.toasts.clear();
     app.handle_done(
         OpTag::SettingsUpdate {
             settings: AppSettings::default(),
             fields: vec!["dns_domain_rules".into()],
         },
-        Ok(snapshot()),
+        Ok(snapshot(false, false, None, &[])),
     );
-    assert_eq!(
-        app.toasts.last().map(|(_, kind)| *kind),
-        Some(ToastKind::Success)
-    );
-
-    app.engine = Some(EngineSnapshot {
-        phase: "stopped".into(),
-        mode: "tun".into(),
-        ..EngineSnapshot::default()
-    });
-    app.toasts.clear();
-    app.handle_done(
-        OpTag::SettingsUpdate {
-            settings: AppSettings::default(),
-            fields: vec!["dns_domain_rules".into()],
-        },
-        Ok(snapshot()),
-    );
-    assert_eq!(
-        app.toasts.last().map(|(_, kind)| *kind),
-        Some(ToastKind::Success)
-    );
+    let (message, kind) = app.toasts.last().expect("normal save toast");
+    assert_eq!(*kind, ToastKind::Success);
+    assert!(message.contains("设置已保存"), "message: {message}");
+    assert!(!message.contains("重启 TUN"), "message: {message}");
 }
 
 #[test]
@@ -1370,7 +1400,13 @@ fn dns_tun_restart_reason_tracks_running_tun_and_dns_reasons() {
         app.dns_tun_restart_reason(),
         Some("dns_domain_rules_changed")
     );
-    for reason in ["dns_mode_changed", "dns_rewrites_changed", "enable_fakeip"] {
+    for reason in [
+        "dns_mode_changed",
+        "dns_policy_changed",
+        "dns_egress_changed",
+        "dns_rewrites_changed",
+        "enable_fakeip",
+    ] {
         app.routing_ui.restart_reason = reason.into();
         assert_eq!(app.dns_tun_restart_reason(), Some(reason));
     }

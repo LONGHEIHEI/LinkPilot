@@ -393,6 +393,10 @@ fn real_backend_vertical_slice() {
             .settings_update(&snapshot.settings, &["language"])
             .expect("settings.update");
         assert_eq!(updated.settings.language, "en");
+        assert!(!updated.hot_applied);
+        assert!(!updated.restart_required);
+        assert_eq!(updated.restart_reason, None);
+        assert!(updated.applied_fields.is_empty());
         let changed = next_event(&events, "no settings.changed event");
         assert_eq!(changed.topic, "settings.changed");
         assert_eq!(changed.data["settings"]["language"], "en");
@@ -450,6 +454,53 @@ fn mock_handshake_advertises_phase1_surface() {
         );
     }
     client.shutdown();
+}
+
+#[test]
+fn settings_snapshot_hot_reload_metadata_defaults_and_round_trips() {
+    let legacy: linkpilot_ipc::SettingsSnapshot =
+        serde_json::from_value(json!({"config_path": "/mock/settings.json", "settings": {}}))
+            .expect("deserialize legacy settings snapshot");
+    assert!(!legacy.hot_applied);
+    assert!(!legacy.restart_required);
+    assert_eq!(legacy.restart_reason, None);
+    assert!(legacy.applied_fields.is_empty());
+
+    let applied: linkpilot_ipc::SettingsSnapshot = serde_json::from_value(json!({
+        "config_path": "/mock/settings.json",
+        "settings": {},
+        "hot_applied": true,
+        "restart_required": false,
+        "applied_fields": ["dns_policy", "dns_domain_rules"]
+    }))
+    .expect("deserialize hot-applied settings snapshot");
+    assert!(applied.hot_applied);
+    assert!(!applied.restart_required);
+    assert_eq!(applied.restart_reason, None);
+    assert_eq!(
+        applied.applied_fields,
+        vec!["dns_policy".to_string(), "dns_domain_rules".to_string()]
+    );
+
+    let restart: linkpilot_ipc::SettingsSnapshot = serde_json::from_value(json!({
+        "config_path": "/mock/settings.json",
+        "settings": {},
+        "hot_applied": false,
+        "restart_required": true,
+        "restart_reason": "dns_mode_changed",
+        "applied_fields": []
+    }))
+    .expect("deserialize restart-required settings snapshot");
+    assert!(!restart.hot_applied);
+    assert!(restart.restart_required);
+    assert_eq!(restart.restart_reason.as_deref(), Some("dns_mode_changed"));
+
+    let null_fields: linkpilot_ipc::SettingsSnapshot = serde_json::from_value(json!({
+        "settings": {},
+        "applied_fields": null
+    }))
+    .expect("null applied_fields defaults to empty");
+    assert!(null_fields.applied_fields.is_empty());
 }
 
 #[test]
@@ -967,6 +1018,10 @@ fn phase1_typed_helpers_round_trip_against_mock() {
         .expect("settings.update");
     assert_eq!(settings.settings.language, "en");
     assert_eq!(settings.config_path, "/mock/settings.json");
+    assert!(!settings.hot_applied);
+    assert!(!settings.restart_required);
+    assert_eq!(settings.restart_reason, None);
+    assert_eq!(settings.applied_fields, vec!["language".to_string()]);
     assert!(!client
         .settings_set_autostart(true)
         .expect("autostart")

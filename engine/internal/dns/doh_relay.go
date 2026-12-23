@@ -31,8 +31,9 @@ func (r *Resolver) StartDoHRelay(binding Binding, endpoint Endpoint) (string, er
 	if !supportsEndpoint(binding, parsed.IP) {
 		return "", fmt.Errorf("DoH relay has no compatible bootstrap IP")
 	}
+	state := r.snapshot()
 	allowed := false
-	for _, configured := range ConfigEndpoints(r.config) {
+	for _, configured := range ConfigEndpoints(state.config) {
 		if configured.Host == parsed.Host && configured.Path == parsed.Path && configured.port() == parsed.port() && (configured.IP == "" || configured.IP == parsed.IP) {
 			allowed = true
 			break
@@ -41,10 +42,11 @@ func (r *Resolver) StartDoHRelay(binding Binding, endpoint Endpoint) (string, er
 	if !allowed {
 		return "", fmt.Errorf("DoH relay endpoint is not configured")
 	}
-	transport, err := r.doHTransport(binding, parsed)
+	transport, err := r.doHTransportWithTimeout(binding, parsed, state.config.QueryTimeout)
 	if err != nil {
 		return "", err
 	}
+	queryTimeout := state.config.QueryTimeout
 	key := dohPoolKey{binding: bindingKey(binding), endpoint: parsed}
 	r.dohMu.Lock()
 	defer r.dohMu.Unlock()
@@ -84,7 +86,7 @@ func (r *Resolver) StartDoHRelay(binding Binding, endpoint Endpoint) (string, er
 			query := append([]byte(nil), buffer[:n]...)
 			go func() {
 				defer func() { <-capacity }()
-				ctx, cancel := context.WithTimeout(r.root, r.config.QueryTimeout)
+				ctx, cancel := context.WithTimeout(r.root, queryTimeout)
 				defer cancel()
 				request, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+parsed.authority()+parsed.Path, bytes.NewReader(query))
 				if err != nil {

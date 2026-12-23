@@ -237,6 +237,8 @@ func (s *Server) handle(ctx context.Context, line []byte) (protocol.Response, bo
 		return s.testResolveDNS(ctx, request), false
 	case api.MethodDNSStatus:
 		return s.dnsStatus(request.ID), false
+	case api.MethodDNSConfigure:
+		return s.dnsConfigure(request), false
 	case api.MethodDNSClearCache:
 		return s.dnsClearCache(request.ID), false
 	case api.MethodDNSCacheEntries:
@@ -675,6 +677,34 @@ func (s *Server) dnsStatus(requestID string) protocol.Response {
 		return protocol.Failure(requestID, "invalid_state", "proxy engine is not running", nil)
 	}
 	return protocol.Result(requestID, status)
+}
+
+func (s *Server) dnsConfigure(request protocol.Request) protocol.Response {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	if s.proxy == nil || !s.proxy.Running() {
+		return protocol.Failure(request.ID, "invalid_state", "proxy engine is not running", nil)
+	}
+	var params api.DNSConfigureParams
+	if err := json.Unmarshal(request.Params, &params); err != nil {
+		return protocol.Failure(request.ID, "invalid_params", "invalid DNS configure params", nil)
+	}
+	if err := s.proxy.ConfigureDNS(params.ResolverConfig(), params.EgressAdapter); err != nil {
+		return protocol.Failure(request.ID, "dns_failed", err.Error(), nil)
+	}
+	status, ok := s.proxy.DNSStatus()
+	if !ok {
+		return protocol.Failure(request.ID, "invalid_state", "proxy engine is not running", nil)
+	}
+	return protocol.Result(request.ID, api.DNSConfigureResult{
+		Configured:    true,
+		Policy:        status.Policy,
+		Strict:        status.Strict,
+		LegacyServers: status.LegacyServers,
+		DoHEndpoints:  status.DoHEndpoints,
+		DoTEndpoints:  status.DoTEndpoints,
+		EgressAdapter: strings.TrimSpace(params.EgressAdapter),
+	})
 }
 
 func (s *Server) dnsClearCache(requestID string) protocol.Response {

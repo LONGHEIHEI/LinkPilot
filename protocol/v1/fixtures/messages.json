@@ -63,6 +63,7 @@
           "tun.deactivate",
           "dns.resolve",
           "dns.status",
+          "dns.configure",
           "dns.clearCache",
           "dns.dohRelay",
           "health.check",
@@ -775,6 +776,54 @@
         "legacy_successes": 0,
         "legacy_failures": 0,
         "automatic_fallbacks": 0
+      }
+    }
+  },
+  {
+    "name": "dns_configure_request",
+    "kind": "request",
+    "method": "dns.configure",
+    "message": {
+      "protocol": 1,
+      "id": "fixture-dns-configure",
+      "method": "dns.configure",
+      "params": {
+        "policy": "off",
+        "legacy_servers": ["223.5.5.5"],
+        "cache_ttl_ms": 180000,
+        "query_timeout_ms": 4000,
+        "strict": true,
+        "egress_adapter": "Ethernet",
+        "domain_rules": [
+          {
+            "domain": "example.com",
+            "server": "https://dns.example.com/dns-query",
+            "address_family": "auto"
+          }
+        ],
+        "rewrites": [
+          {
+            "pattern": "rewrite.example",
+            "targets": ["192.0.2.44"],
+            "enabled": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "dns_configure_response",
+    "kind": "response",
+    "method": "dns.configure",
+    "message": {
+      "protocol": 1,
+      "id": "fixture-dns-configure",
+      "result": {
+        "configured": true,
+        "policy": "off",
+        "strict": true,
+        "legacy_servers": ["223.5.5.5"],
+        "egress_adapter": "Ethernet"
       }
     }
   },

@@ -32,6 +32,7 @@ const (
 	MethodDNSResolve             = "dns.resolve"
 	MethodDNSTestResolve         = "dns.testResolve"
 	MethodDNSStatus              = "dns.status"
+	MethodDNSConfigure           = "dns.configure"
 	MethodDNSClearCache          = "dns.clearCache"
 	MethodDNSCacheEntries        = "dns.cacheEntries"
 	MethodDNSDeleteCacheEntry    = "dns.deleteCacheEntry"
@@ -67,6 +68,7 @@ var capabilities = []string{
 	MethodDNSResolve,
 	MethodDNSTestResolve,
 	MethodDNSStatus,
+	MethodDNSConfigure,
 	MethodDNSClearCache,
 	MethodDNSCacheEntries,
 	MethodDNSDeleteCacheEntry,
@@ -362,6 +364,20 @@ type DNSFallbackRequiredData struct {
 	Adapter string `json:"adapter"`
 	Policy  string `json:"policy"`
 	Reason  string `json:"reason"`
+}
+
+// DNSConfigureParams replaces the live resolver configuration while the
+// proxy is running. Its JSON shape matches the startup DNS section.
+type DNSConfigureParams = DNSStartConfig
+
+type DNSConfigureResult struct {
+	Configured    bool           `json:"configured"`
+	Policy        string         `json:"policy"`
+	Strict        bool           `json:"strict,omitempty"`
+	LegacyServers []string       `json:"legacy_servers"`
+	DoHEndpoints  []dns.Endpoint `json:"doh_endpoints,omitempty"`
+	DoTEndpoints  []dns.Endpoint `json:"dot_endpoints,omitempty"`
+	EgressAdapter string         `json:"egress_adapter,omitempty"`
 }
 
 type DNSDoHRelayParams struct {

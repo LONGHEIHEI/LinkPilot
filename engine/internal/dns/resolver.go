@@ -109,11 +109,43 @@ type lookup struct {
 	generation uint64
 }
 
-type Resolver struct {
-	root        context.Context
+type resolverState struct {
 	config      Config
-	dial        DialFunc
-	now         func() time.Time
+	domainRules []parsedDomainRule
+	rewrites    []compiledRewriteRule
+}
+
+func buildResolverState(config Config) (resolverState, error) {
+	normalized, err := NormalizeConfig(config)
+	if err != nil {
+		return resolverState{}, err
+	}
+	_, domainRules, err := normalizeDomainRuleConfig(normalized.DomainRules)
+	if err != nil {
+		return resolverState{}, err
+	}
+	_, hosts, err := normalizeHostMappings(normalized.Hosts)
+	if err != nil {
+		return resolverState{}, err
+	}
+	rewrites, err := compileRewriteMatcher(normalized.Rewrites, hosts)
+	if err != nil {
+		return resolverState{}, err
+	}
+	return resolverState{config: normalized, domainRules: domainRules, rewrites: rewrites}, nil
+}
+
+type Resolver struct {
+	root   context.Context
+	config Config
+	dial   DialFunc
+	now    func() time.Time
+
+	// configMu guards published DNS configuration and its compiled rule
+	// matchers. Published slices are immutable; readers take a snapshot and use
+	// it for a whole lookup so a hot Configure cannot mix two configurations.
+	// Never acquire configMu while holding mu.
+	configMu    sync.RWMutex
 	domainRules []parsedDomainRule
 	rewrites    []compiledRewriteRule
 
@@ -157,29 +189,17 @@ func New(root context.Context, config Config, dial DialFunc) (*Resolver, error) 
 	if dial == nil {
 		return nil, fmt.Errorf("DNS dial function is required")
 	}
-	normalized, err := NormalizeConfig(config)
-	if err != nil {
-		return nil, err
-	}
-	_, domainRules, err := normalizeDomainRuleConfig(normalized.DomainRules)
-	if err != nil {
-		return nil, err
-	}
-	_, hosts, err := normalizeHostMappings(normalized.Hosts)
-	if err != nil {
-		return nil, err
-	}
-	rewrites, err := compileRewriteMatcher(normalized.Rewrites, hosts)
+	state, err := buildResolverState(config)
 	if err != nil {
 		return nil, err
 	}
 	resolver := &Resolver{
 		root:            root,
-		config:          normalized,
+		config:          state.config,
 		dial:            dial,
 		now:             time.Now,
-		domainRules:     domainRules,
-		rewrites:        rewrites,
+		domainRules:     state.domainRules,
+		rewrites:        state.rewrites,
 		cache:           make(map[cacheKey]cacheEntry),
 		inflight:        make(map[cacheKey]*lookup),
 		strictFailures:  make(map[string]int),
@@ -188,6 +208,45 @@ func New(root context.Context, config Config, dial DialFunc) (*Resolver, error) 
 	context.AfterFunc(root, resolver.closeDoHTransports)
 	context.AfterFunc(root, resolver.closeDoTPools)
 	return resolver, nil
+}
+
+func (r *Resolver) snapshot() resolverState {
+	r.configMu.RLock()
+	state := resolverState{
+		config:      r.config,
+		domainRules: r.domainRules,
+		rewrites:    r.rewrites,
+	}
+	r.configMu.RUnlock()
+	return state
+}
+
+// Configure atomically validates and swaps DNS configuration while the
+// resolver is live. Invalid input leaves the previous configuration untouched.
+// Cached and in-flight answers from the previous generation are invalidated,
+// while history, counters and fallback registration are preserved.
+func (r *Resolver) Configure(config Config) error {
+	state, err := buildResolverState(config)
+	if err != nil {
+		return err
+	}
+	r.configMu.Lock()
+	r.config = state.config
+	r.domainRules = state.domainRules
+	r.rewrites = state.rewrites
+	r.configMu.Unlock()
+
+	r.mu.Lock()
+	r.cache = make(map[cacheKey]cacheEntry)
+	r.cacheExpiry = expiry.Index[cacheKey]{}
+	r.inflight = make(map[cacheKey]*lookup)
+	r.strictFailures = make(map[string]int)
+	r.fallbackEmitted = make(map[string]bool)
+	r.generation++
+	r.mu.Unlock()
+
+	r.pruneDNSTransports(state)
+	return nil
 }
 
 func (r *Resolver) SetFallbackHandler(handler func(FallbackEvent)) {
@@ -205,6 +264,10 @@ func (r *Resolver) Resolve(ctx context.Context, query Query) (Result, error) {
 // record created (or reused) for this lookup. Setup errors that never reach
 // the resolver return a zero record.
 func (r *Resolver) ResolveWithRecord(ctx context.Context, query Query) (Result, Record, error) {
+	return r.resolveWithRecord(ctx, query, r.snapshot())
+}
+
+func (r *Resolver) resolveWithRecord(ctx context.Context, query Query, state resolverState) (Result, Record, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -235,7 +298,7 @@ func (r *Resolver) ResolveWithRecord(ctx context.Context, query Query) (Result, 
 	r.queries.Add(1)
 
 	started := time.Now()
-	matchedRule := r.matchDomainRule(domain)
+	matchedRule := state.matchDomainRule(domain)
 	// Strict address-family rules (ipv4/ipv6) block the disallowed query family
 	// before Hosts, cache or any upstream so a blocked AAAA never records an
 	// upstream failure, never touches cache/counters and still appears in
@@ -250,7 +313,7 @@ func (r *Resolver) ResolveWithRecord(ctx context.Context, query Query) (Result, 
 			AddressFamily: matchedRule.AddressFamily,
 			Blocked:       true,
 		}
-		record := r.recordResolution(resolutionRecord(result, binding, r.config.Policy, false, durationMilliseconds(started)))
+		record := r.recordResolution(resolutionRecord(result, binding, state.config.Policy, false, durationMilliseconds(started)))
 		return result, record, nil
 	}
 	// DNS rewrites (including legacy exact Hosts) override cache and upstream
@@ -259,12 +322,12 @@ func (r *Resolver) ResolveWithRecord(ctx context.Context, query Query) (Result, 
 	// a missing target family returns a successful empty/NODATA result and
 	// never enters cache. PolicySystem keeps native/system DNS semantics and
 	// never consults rewrites; TUN system mode bypasses this listener entirely.
-	if r.config.Policy != PolicySystem {
-		if rule := r.matchRewrite(domain); rule != nil {
+	if state.config.Policy != PolicySystem {
+		if rule := state.matchRewrite(domain); rule != nil {
 			result := rewriteResult(domain, recordType, rule)
 			result.Adapter = binding.Name
 			result = applyDomainRuleMetadata(result, matchedRule)
-			record := r.recordResolution(resolutionRecord(result, binding, r.config.Policy, false, durationMilliseconds(started)))
+			record := r.recordResolution(resolutionRecord(result, binding, state.config.Policy, false, durationMilliseconds(started)))
 			return result, record, nil
 		}
 	}
@@ -281,16 +344,16 @@ func (r *Resolver) ResolveWithRecord(ctx context.Context, query Query) (Result, 
 			result.Cached = true
 			r.mu.Unlock()
 			r.cacheHits.Add(1)
-			record := r.recordResolution(resolutionRecord(result, binding, r.config.Policy, true, durationMilliseconds(started)))
+			record := r.recordResolution(resolutionRecord(result, binding, state.config.Policy, true, durationMilliseconds(started)))
 			return result, record, nil
 		}
 	}
 	call := r.inflight[key]
 	if call == nil {
-		lookupCtx, cancel := context.WithTimeout(r.root, r.config.QueryTimeout)
+		lookupCtx, cancel := context.WithTimeout(r.root, state.config.QueryTimeout)
 		call = &lookup{done: make(chan struct{}), ctx: lookupCtx, cancel: cancel, generation: r.generation}
 		r.inflight[key] = call
-		go r.runLookup(key, binding, call)
+		go r.runLookup(key, binding, call, state)
 	}
 	call.waiters++
 	r.mu.Unlock()
@@ -335,6 +398,7 @@ func (r *Resolver) ClearCache() int {
 }
 
 func (r *Resolver) Status() Status {
+	state := r.snapshot()
 	now := r.now().UTC()
 	r.mu.Lock()
 	r.removeExpiredLocked(now)
@@ -342,11 +406,11 @@ func (r *Resolver) Status() Status {
 	inflight := len(r.inflight)
 	r.mu.Unlock()
 	return Status{
-		Policy:             r.config.Policy,
-		Strict:             r.config.Strict,
-		LegacyServers:      append([]string(nil), r.config.LegacyServers...),
-		DoHEndpoints:       ConfigEndpoints(r.config),
-		DoTEndpoints:       ConfigDoTEndpoints(r.config),
+		Policy:             state.config.Policy,
+		Strict:             state.config.Strict,
+		LegacyServers:      append([]string(nil), state.config.LegacyServers...),
+		DoHEndpoints:       ConfigEndpoints(state.config),
+		DoTEndpoints:       ConfigDoTEndpoints(state.config),
 		CacheEntries:       cacheEntries,
 		Inflight:           inflight,
 		Queries:            r.queries.Load(),
@@ -361,7 +425,7 @@ func (r *Resolver) Status() Status {
 	}
 }
 
-func (r *Resolver) runLookup(key cacheKey, binding Binding, call *lookup) {
+func (r *Resolver) runLookup(key cacheKey, binding Binding, call *lookup, state resolverState) {
 	started := time.Now()
 	ctx := call.ctx
 	var result Result
@@ -369,26 +433,26 @@ func (r *Resolver) runLookup(key cacheKey, binding Binding, call *lookup) {
 	var err error
 	if key.legacyDNS {
 		_, wireType, _ := normalizeRecordType(key.recordType)
-		result, ttl, err = r.resolveLegacy(ctx, key.domain, wireType, binding)
+		result, ttl, err = r.resolveLegacy(ctx, key.domain, wireType, binding, state)
 	} else if key.networkDNS {
 		_, wireType, typeErr := normalizeRecordType(key.recordType)
 		if typeErr != nil {
 			err = typeErr
 		} else {
-			result, ttl, err = r.resolveLegacyUsing(ctx, key.domain, wireType, binding, networkDNSServers(binding))
+			result, ttl, err = r.resolveLegacyUsing(ctx, key.domain, wireType, binding, networkDNSServers(binding), state.config.QueryTimeout)
 		}
 	} else {
-		result, ttl, err = r.resolveUncached(ctx, key.domain, key.recordType, binding)
+		result, ttl, err = r.resolveUncached(ctx, key.domain, key.recordType, binding, state)
 	}
 	call.cancel()
-	rule := r.matchDomainRule(key.domain)
+	rule := state.matchDomainRule(key.domain)
 	if err == nil {
 		result = applyDomainRuleMetadata(result, rule)
 		result.Domain = key.domain
 		result.RecordType = key.recordType
 		result.Adapter = binding.Name
-		if ttl > r.config.CacheTTL {
-			ttl = r.config.CacheTTL
+		if ttl > state.config.CacheTTL {
+			ttl = state.config.CacheTTL
 		}
 		if ttl > 0 {
 			expiresAt := r.now().UTC().Add(ttl)
@@ -399,9 +463,9 @@ func (r *Resolver) runLookup(key cacheKey, binding Binding, call *lookup) {
 	durationMS := durationMilliseconds(started)
 	var record Record
 	if err == nil {
-		record = resolutionRecord(result, binding, r.config.Policy, false, durationMS)
+		record = resolutionRecord(result, binding, state.config.Policy, false, durationMS)
 	} else {
-		record = failureResolutionRecord(key.domain, key.recordType, binding, r.config.Policy, durationMS, err)
+		record = failureResolutionRecord(key.domain, key.recordType, binding, state.config.Policy, durationMS, err)
 		if rule != nil {
 			record.MatchedRule = rule.Domain
 			record.AddressFamily = rule.AddressFamily
@@ -414,7 +478,7 @@ func (r *Resolver) runLookup(key cacheKey, binding Binding, call *lookup) {
 	}
 	r.mu.Lock()
 	if err == nil && result.ExpiresAt != nil && call.generation == r.generation {
-		r.makeCacheRoomLocked(r.now().UTC())
+		r.makeCacheRoomLocked(r.now().UTC(), state.config.MaxCacheEntries)
 		r.cache[key] = cacheEntry{result: result, expiresAt: *result.ExpiresAt}
 		r.cacheExpiry.Set(key, *result.ExpiresAt)
 	}
@@ -435,9 +499,10 @@ func (r *Resolver) resolveUncached(
 	domain string,
 	recordType RecordType,
 	binding Binding,
+	state resolverState,
 ) (Result, time.Duration, error) {
-	rule := r.matchDomainRule(domain)
-	result, ttl, err := r.resolveUncachedRule(ctx, domain, recordType, binding, rule)
+	rule := state.matchDomainRule(domain)
+	result, ttl, err := r.resolveUncachedRule(ctx, domain, recordType, binding, rule, state)
 	if err == nil {
 		result = applyDomainRuleMetadata(result, rule)
 	}
@@ -450,6 +515,7 @@ func (r *Resolver) resolveUncachedRule(
 	recordType RecordType,
 	binding Binding,
 	rule *parsedDomainRule,
+	state resolverState,
 ) (Result, time.Duration, error) {
 	_, wireType, _ := normalizeRecordType(recordType)
 	// Domain-specific rules are evaluated most-specific first and bypass the
@@ -457,10 +523,10 @@ func (r *Resolver) resolveUncachedRule(
 	// Policy-only rules (blank server) keep global upstream selection while
 	// still enforcing strict blocks and preference metadata.
 	if rule != nil && rule.Server != "" {
-		return r.resolveDomainRule(ctx, domain, wireType, binding, rule)
+		return r.resolveDomainRule(ctx, domain, wireType, binding, rule, state)
 	}
-	if r.config.Policy == PolicyDoT {
-		result, ttl, err := r.resolveDoT(ctx, domain, wireType, binding, ConfigDoTEndpoints(r.config))
+	if state.config.Policy == PolicyDoT {
+		result, ttl, err := r.resolveDoT(ctx, domain, wireType, binding, ConfigDoTEndpoints(state.config), state)
 		if err != nil {
 			r.dotFailures.Add(1)
 			return Result{}, 0, fmt.Errorf("DoT resolution failed: %w", err)
@@ -471,9 +537,9 @@ func (r *Resolver) resolveUncachedRule(
 	// Network-provided DNS preserves the network's DNS64 prefix on IPv6-only
 	// links. Explicit provider policies retain their encrypted-only semantics.
 	// Strict TUN resolution never binds adapter-provided DNS for Auto.
-	if r.config.Policy == PolicyAuto && !r.config.Strict && binding.SourceIP == "" && len(binding.DNSServers) > 0 {
-		legacyCtx, cancel := context.WithTimeout(ctx, remainingQueryBudget(ctx, r.config.QueryTimeout)/2)
-		result, ttl, err := r.resolveLegacyUsing(legacyCtx, domain, wireType, binding, networkDNSServers(binding))
+	if state.config.Policy == PolicyAuto && !state.config.Strict && binding.SourceIP == "" && len(binding.DNSServers) > 0 {
+		legacyCtx, cancel := context.WithTimeout(ctx, remainingQueryBudget(ctx, state.config.QueryTimeout)/2)
+		result, ttl, err := r.resolveLegacyUsing(legacyCtx, domain, wireType, binding, networkDNSServers(binding), state.config.QueryTimeout)
 		cancel()
 		if err == nil {
 			return result, ttl, nil
@@ -482,15 +548,15 @@ func (r *Resolver) resolveUncachedRule(
 			return Result{}, 0, ctx.Err()
 		}
 	}
-	if r.config.Policy != PolicyOff && r.config.Policy != PolicySystem {
+	if state.config.Policy != PolicyOff && state.config.Policy != PolicySystem {
 		// Auto must leave a real deadline budget for source-bound traditional
 		// DNS when HTTPS resolvers silently drop packets.
 		dohCtx := ctx
 		cancelDoH := func() {}
-		if r.config.Policy == PolicyAuto {
-			dohCtx, cancelDoH = context.WithTimeout(ctx, remainingQueryBudget(ctx, r.config.QueryTimeout)/2)
+		if state.config.Policy == PolicyAuto {
+			dohCtx, cancelDoH = context.WithTimeout(ctx, remainingQueryBudget(ctx, state.config.QueryTimeout)/2)
 		}
-		result, ttl, err := r.resolveDoH(dohCtx, domain, wireType, binding)
+		result, ttl, err := r.resolveDoH(dohCtx, domain, wireType, binding, state)
 		cancelDoH()
 		if err == nil {
 			r.recordDoHSuccess(binding)
@@ -500,12 +566,12 @@ func (r *Resolver) resolveUncachedRule(
 			return Result{}, 0, ctx.Err()
 		}
 		r.dohFailures.Add(1)
-		if r.config.Policy != PolicyAuto {
-			r.recordStrictFailure(binding, err)
+		if state.config.Policy != PolicyAuto {
+			r.recordStrictFailure(state, binding, err)
 			return Result{}, 0, fmt.Errorf("DoH resolution failed: %w", err)
 		}
 		r.automaticFallbacks.Add(1)
-		legacyResult, legacyTTL, legacyErr := r.resolveLegacy(ctx, domain, wireType, binding)
+		legacyResult, legacyTTL, legacyErr := r.resolveLegacy(ctx, domain, wireType, binding, state)
 		if legacyErr == nil {
 			return legacyResult, legacyTTL, nil
 		}
@@ -514,7 +580,7 @@ func (r *Resolver) resolveUncachedRule(
 			fmt.Errorf("traditional DNS fallback failed: %w", legacyErr),
 		)
 	}
-	return r.resolveLegacy(ctx, domain, wireType, binding)
+	return r.resolveLegacy(ctx, domain, wireType, binding, state)
 }
 
 const (
@@ -527,26 +593,27 @@ func (r *Resolver) resolveDoH(
 	domain string,
 	recordType uint16,
 	binding Binding,
+	state resolverState,
 ) (Result, time.Duration, error) {
 	var endpoints []Endpoint
-	for _, endpoint := range ConfigEndpoints(r.config) {
+	for _, endpoint := range ConfigEndpoints(state.config) {
 		if endpoint.IP == "" || supportsEndpoint(binding, endpoint.IP) {
 			endpoints = append(endpoints, endpoint)
 		}
 	}
-	if binding.SourceIPv6 != "" && r.config.Policy == PolicyDNSPod {
-		return r.resolveDNSPodDualStack(ctx, domain, recordType, binding, endpoints)
+	if binding.SourceIPv6 != "" && state.config.Policy == PolicyDNSPod {
+		return r.resolveDNSPodDualStack(ctx, domain, recordType, binding, endpoints, state)
 	}
 	if len(endpoints) == 0 {
 		return Result{}, 0, fmt.Errorf("no DoH endpoint configured")
 	}
-	return r.resolveDoHEndpoints(ctx, domain, recordType, binding, endpoints)
+	return r.resolveDoHEndpoints(ctx, domain, recordType, binding, endpoints, state)
 }
 
 // DNSPod hostname bootstrap runs concurrently with existing IPv4 endpoints.
 // Healthy IPv4 must not wait for unavailable IPv6 DNS, and broken IPv4 must
 // not prevent an IPv6-capable link from reaching the encrypted provider.
-func (r *Resolver) resolveDNSPodDualStack(ctx context.Context, domain string, recordType uint16, binding Binding, endpoints []Endpoint) (Result, time.Duration, error) {
+func (r *Resolver) resolveDNSPodDualStack(ctx context.Context, domain string, recordType uint16, binding Binding, endpoints []Endpoint, state resolverState) (Result, time.Duration, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	type outcome struct {
@@ -559,15 +626,15 @@ func (r *Resolver) resolveDNSPodDualStack(ctx context.Context, domain string, re
 	if len(endpoints) > 0 {
 		pending++
 		go func() {
-			result, ttl, err := r.resolveDoHEndpoints(ctx, domain, recordType, binding, endpoints)
+			result, ttl, err := r.resolveDoHEndpoints(ctx, domain, recordType, binding, endpoints, state)
 			outcomes <- outcome{result, ttl, err}
 		}()
 	}
 	go func() {
 		v6 := binding
 		v6.SourceIP = ""
-		bootstrapCtx, stop := context.WithTimeout(ctx, remainingQueryBudget(ctx, r.config.QueryTimeout)/2)
-		bootstrap, _, err := r.resolveLegacy(bootstrapCtx, "doh.pub", dnsTypeAAAA, v6)
+		bootstrapCtx, stop := context.WithTimeout(ctx, remainingQueryBudget(ctx, state.config.QueryTimeout)/2)
+		bootstrap, _, err := r.resolveLegacy(bootstrapCtx, "doh.pub", dnsTypeAAAA, v6, state)
 		stop()
 		if err != nil {
 			outcomes <- outcome{err: fmt.Errorf("IPv6 DoH bootstrap: %w", err)}
@@ -586,7 +653,7 @@ func (r *Resolver) resolveDNSPodDualStack(ctx context.Context, domain string, re
 			outcomes <- outcome{err: errors.New("IPv6 DoH bootstrap returned no usable address")}
 			return
 		}
-		result, ttl, err := r.resolveDoHEndpoints(ctx, domain, recordType, binding, v6Endpoints)
+		result, ttl, err := r.resolveDoHEndpoints(ctx, domain, recordType, binding, v6Endpoints, state)
 		outcomes <- outcome{result, ttl, err}
 	}()
 	var failures []error
@@ -604,13 +671,13 @@ func (r *Resolver) resolveDNSPodDualStack(ctx context.Context, domain string, re
 	return Result{}, 0, errors.Join(failures...)
 }
 
-func (r *Resolver) resolveDoHEndpoints(ctx context.Context, domain string, recordType uint16, binding Binding, endpoints []Endpoint) (Result, time.Duration, error) {
+func (r *Resolver) resolveDoHEndpoints(ctx context.Context, domain string, recordType uint16, binding Binding, endpoints []Endpoint, state resolverState) (Result, time.Duration, error) {
 	// Race endpoints in small batches, each with its own bounded time budget.
 	// A single shared deadline would let the first endpoints consume the whole
 	// budget while blocked, starving later (possibly healthy) endpoints of any
 	// attempt; per-batch budgets guarantee every batch gets a real chance.
 	batchCount := (len(endpoints) + maxDoHRace - 1) / maxDoHRace
-	batchBudget := remainingQueryBudget(ctx, r.config.QueryTimeout) / time.Duration(batchCount)
+	batchBudget := remainingQueryBudget(ctx, state.config.QueryTimeout) / time.Duration(batchCount)
 	var failures []error
 	for start := 0; start < len(endpoints); start += maxDoHRace {
 		end := start + maxDoHRace
@@ -625,6 +692,7 @@ func (r *Resolver) resolveDoHEndpoints(ctx context.Context, domain string, recor
 			domain,
 			recordType,
 			binding,
+			state,
 		)
 		cancel()
 		if err == nil {
@@ -644,6 +712,7 @@ func (r *Resolver) raceDoHBatch(
 	domain string,
 	recordType uint16,
 	binding Binding,
+	state resolverState,
 ) (Result, time.Duration, error) {
 	type outcome struct {
 		result Result
@@ -654,12 +723,13 @@ func (r *Resolver) raceDoHBatch(
 	for _, endpoint := range batch {
 		endpoint := endpoint
 		go func() {
-			result, ttl, err := r.queryDoH(
+			result, ttl, err := r.queryDoHWithState(
 				ctx,
 				domain,
 				recordType,
 				binding,
 				endpoint,
+				state,
 			)
 			outcomes <- outcome{result: result, ttl: ttl, err: err}
 		}()
@@ -685,9 +755,10 @@ func (r *Resolver) resolveLegacy(
 	domain string,
 	recordType uint16,
 	binding Binding,
+	state resolverState,
 ) (Result, time.Duration, error) {
-	servers := LegacyServers(r.config, binding)
-	return r.resolveLegacyUsing(ctx, domain, recordType, binding, servers)
+	servers := LegacyServers(state.config, binding)
+	return r.resolveLegacyUsing(ctx, domain, recordType, binding, servers, state.config.QueryTimeout)
 }
 
 func networkDNSServers(binding Binding) []string {
@@ -700,7 +771,7 @@ func networkDNSServers(binding Binding) []string {
 	return servers
 }
 
-func (r *Resolver) resolveLegacyUsing(ctx context.Context, domain string, recordType uint16, binding Binding, servers []string) (Result, time.Duration, error) {
+func (r *Resolver) resolveLegacyUsing(ctx context.Context, domain string, recordType uint16, binding Binding, servers []string, queryTimeout time.Duration) (Result, time.Duration, error) {
 	var failures []error
 	if len(servers) == 0 {
 		return Result{}, 0, fmt.Errorf("no DNS server matches adapter %q address families", binding.Name)
@@ -708,7 +779,7 @@ func (r *Resolver) resolveLegacyUsing(ctx context.Context, domain string, record
 	for index, server := range servers {
 		// Reserve time for TCP and later servers even when the first DNS
 		// server drops UDP instead of returning an error.
-		attemptBudget := remainingQueryBudget(ctx, r.config.QueryTimeout) / time.Duration(2*(len(servers)-index))
+		attemptBudget := remainingQueryBudget(ctx, queryTimeout) / time.Duration(2*(len(servers)-index))
 		udpCtx, cancelUDP := context.WithTimeout(ctx, attemptBudget)
 		result, ttl, err := r.queryUDP(udpCtx, domain, recordType, binding, server)
 		cancelUDP()
@@ -861,8 +932,19 @@ func (r *Resolver) queryDoH(
 	binding Binding,
 	endpoint Endpoint,
 ) (Result, time.Duration, error) {
+	return r.queryDoHWithState(ctx, domain, recordType, binding, endpoint, r.snapshot())
+}
+
+func (r *Resolver) queryDoHWithState(
+	ctx context.Context,
+	domain string,
+	recordType uint16,
+	binding Binding,
+	endpoint Endpoint,
+	state resolverState,
+) (Result, time.Duration, error) {
 	if endpoint.IP == "" {
-		return r.queryBootstrappedDoH(ctx, domain, recordType, binding, endpoint)
+		return r.queryBootstrappedDoH(ctx, domain, recordType, binding, endpoint, state)
 	}
 	packet, queryID, err := buildQuery(domain, recordType)
 	if err != nil {
@@ -882,7 +964,7 @@ func (r *Resolver) queryDoH(
 	request.Header.Set("Accept", "application/dns-message")
 	request.Header.Set("Content-Type", "application/dns-message")
 	request.Header.Set("User-Agent", "LinkPilot-Engine/1")
-	transport, err := r.doHTransport(binding, endpoint)
+	transport, err := r.doHTransportWithTimeout(binding, endpoint, state.config.QueryTimeout)
 	if err != nil {
 		return Result{}, 0, err
 	}
@@ -929,17 +1011,17 @@ func (r *Resolver) recordDoHSuccess(binding Binding) {
 	r.mu.Unlock()
 }
 
-func (r *Resolver) recordStrictFailure(binding Binding, failure error) {
+func (r *Resolver) recordStrictFailure(state resolverState, binding Binding, failure error) {
 	// An explicitly custom encrypted-only policy must never request a desktop
 	// compatibility restart that silently changes the policy to plaintext.
-	if r.config.Policy == PolicyCustom || r.config.Policy == PolicyDoH || r.config.Policy == PolicyDoT {
+	if state.config.Policy == PolicyCustom || state.config.Policy == PolicyDoH || state.config.Policy == PolicyDoT {
 		return
 	}
 	key := bindingKey(binding)
 	var handler func(FallbackEvent)
 	r.mu.Lock()
 	r.strictFailures[key]++
-	if r.strictFailures[key] >= r.config.FailureThreshold && !r.fallbackEmitted[key] {
+	if r.strictFailures[key] >= state.config.FailureThreshold && !r.fallbackEmitted[key] {
 		r.fallbackEmitted[key] = true
 		handler = r.onFallback
 	}
@@ -947,7 +1029,7 @@ func (r *Resolver) recordStrictFailure(binding Binding, failure error) {
 	if handler != nil {
 		handler(FallbackEvent{
 			Adapter: binding.Name,
-			Policy:  r.config.Policy,
+			Policy:  state.config.Policy,
 			Reason:  limitText(failure.Error(), 512),
 		})
 	}
@@ -963,9 +1045,9 @@ func (r *Resolver) removeExpiredLocked(now time.Time) {
 	}
 }
 
-func (r *Resolver) makeCacheRoomLocked(now time.Time) {
+func (r *Resolver) makeCacheRoomLocked(now time.Time, maxEntries int) {
 	r.removeExpiredLocked(now)
-	for len(r.cache) >= r.config.MaxCacheEntries {
+	for len(r.cache) >= maxEntries {
 		oldestKey, _, ok := r.cacheExpiry.First()
 		if !ok {
 			return

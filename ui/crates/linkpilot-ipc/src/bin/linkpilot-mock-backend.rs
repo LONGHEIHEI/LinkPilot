@@ -145,7 +145,10 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
             }
             Ok(json!({
                 "config_path": "/mock/settings.json",
-                "settings": settings
+                "settings": settings,
+                "hot_applied": false,
+                "restart_required": false,
+                "applied_fields": fields
             }))
         }
         "settings.setAutostart" | "settings.setAutoStartEngine" | "autostart.set" => {

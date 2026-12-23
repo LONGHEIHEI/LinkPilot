@@ -69,7 +69,8 @@ Settings no longer contains DNS controls.
   - context and help tooltips explain the wildcard/priority rules, that strict
     per-domain `ipv4`/`ipv6` policies block the other family before rewrites,
     that the `system` DNS policy bypasses engine resolution and never applies
-    rewrites, and that TUN must restart after rewrite changes;
+    rewrites, and that changes hot-reload in Redir-Host mode while FakeIP needs
+    a TUN restart;
   - legacy `dns_hosts` exact mappings stay valid: on load without a
     `dns_rewrites` key the desktop migrates them into enabled exact rules; the
     UI also falls back to converting legacy `draft.dns_hosts` when
@@ -88,19 +89,24 @@ Settings no longer contains DNS controls.
     the FakeIP catch-all so matched names get real targets/NODATA in both
     Redir-Host and FakeIP modes; non-`system` TUN without the engine listener
     rejects rewrite rules, while `system` validates rules but emits none.
-    Manifest `dns_rewrites_hash` tracks enabled canonical rules and changes
-    surface `restartReason="dns_rewrites_changed"` after
-    `dns_domain_rules_changed`.
+    Manifest `dns_rewrites_hash` tracks enabled canonical rules and, in FakeIP
+    mode, changes surface `restartReason="dns_rewrites_changed"` after
+    `dns_domain_rules_changed`; Redir-Host edits hot-reload instead.
 - **Pending DNS restart notice** — while TUN is running (`running`/`degraded`,
-  mode `tun`) and the backend reports `restartRequired` with a DNS reason
-  (`dns_mode_changed`, `dns_domain_rules_changed`, `dns_rewrites_changed`, or
+  mode `tun`) and the backend reports `restartRequired` with a restart-only DNS
+  reason (`dns_mode_changed`, `dns_policy_changed`, `dns_egress_changed`,
+  FakeIP `dns_domain_rules_changed`/`dns_rewrites_changed`, or
   `enable_fakeip`), the DNS page shows a persistent bilingual warning notice
   above the tabs with a `Restart TUN` outline button. The button carries a
   tooltip and accessible name, shows the restart busy spinner, and is disabled
-  while the engine is busy or disconnected. Saving DNS fields while TUN is
-  running also raises a warning toast instead of a silent success; engine
-  start/stop/restart replies sync routing phase/mode and refresh rule-set
-  metadata so the notice clears after a restart.
+  while the engine is busy or disconnected. `settings.update` now returns
+  additive `hot_applied`, `restart_required`, optional `restart_reason`, and
+  always-present `applied_fields`; the UI trusts this metadata instead of
+  guessing from field names. Hot-applied DNS saves show a bilingual success
+  toast (“DNS 设置已生效” / “DNS settings applied”), restart-required saves show
+  the warning toast and refresh rule-set metadata, and normal saves keep the
+  standard saved toast. Engine start/stop/restart replies sync routing
+  phase/mode, refresh rule-set metadata, and clear the notice after restart.
 - **Test DNS resolution dialog** — a compact `Test DNS` header action opens a
   modal dialog with the domain input (default `example.com`, monospace,
   clearable, autofocused, Enter submits), a loading-disabled `Test resolution`
@@ -160,7 +166,7 @@ the error toast instead of failing silently.
 
 - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets
   --offline -- -D warnings`, and `cargo test -p linkpilot-ui --offline
-  --bin linkpilot-ui` pass (157 UI tests at the last full UI run).
+  --bin linkpilot-ui` pass (173 UI tests at the last full UI run).
 - Go targeted tests cover DNS rewrite validation/normalization, exact/wildcard
   matching and priority, multi-target family filtering, NODATA, uncached
   history attribution, legacy Hosts merge/migration, per-rule address-family
@@ -182,9 +188,12 @@ the error toast instead of failing silently.
   routing, active-tab snapshot persistence, records/testResolve attribution
   and blocked/NODATA display in both languages, cache result copy, cache
   snapshot/delete state, history filters/export, DNS cache result/error/
-  reset state handling, saving DNS fields while TUN runs warning toast,
-  pending DNS restart notice/button rendering and the `engine.restart`
-  operation, and routing phase/mode sync after engine operations.
+  reset state handling, backend-metadata-driven hot-applied success and
+  restart warning toasts (not field-name heuristics), pending DNS restart
+  notice/button rendering and reasons (including `dns_policy_changed`/
+  `dns_egress_changed`), Redir-Host hot vs FakeIP restart copy, and the
+  `engine.restart` operation plus routing phase/mode sync after engine
+  operations.
 
 ## Not yet verified
 

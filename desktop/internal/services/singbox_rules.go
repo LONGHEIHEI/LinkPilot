@@ -626,11 +626,16 @@ func singBoxRuleSetRestartRequirementLocked(
 	if manifestMode != currentMode {
 		return true, "dns_mode_changed"
 	}
-	if manifest.DNSDomainRulesHash != dnsDomainRulesFingerprint(domainRules) {
-		return true, "dns_domain_rules_changed"
-	}
-	if manifest.DNSRewritesHash != dnsRewritesFingerprint(rewrites) {
-		return true, "dns_rewrites_changed"
+	if currentMode == DNSModeFakeIP {
+		// FakeIP bakes domain/rewrite rules into sing-box's pinned config.
+		// Redir-Host resolves every domain through the engine listener, so these
+		// changes hot-reload through dns.configure without restarting TUN.
+		if manifest.DNSDomainRulesHash != dnsDomainRulesFingerprint(domainRules) {
+			return true, "dns_domain_rules_changed"
+		}
+		if manifest.DNSRewritesHash != dnsRewritesFingerprint(rewrites) {
+			return true, "dns_rewrites_changed"
+		}
 	}
 	live := liveExternalRuleSets(ruleSetDirectory(), sets)
 	// An older manifest carries no declaration list, so any enabled list is a

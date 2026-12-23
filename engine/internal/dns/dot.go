@@ -27,6 +27,7 @@ type dotPoolEntry struct {
 	idle      []dotIdleConn
 	tlsConfig *tls.Config
 	closed    bool
+	retired   bool
 	used      uint64
 }
 
@@ -34,6 +35,16 @@ func (entry *dotPoolEntry) close() {
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
 	entry.closed = true
+	for _, idle := range entry.idle {
+		_ = idle.conn.Close()
+	}
+	entry.idle = nil
+}
+
+func (entry *dotPoolEntry) retire() {
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	entry.retired = true
 	for _, idle := range entry.idle {
 		_ = idle.conn.Close()
 	}
@@ -81,7 +92,7 @@ func (r *Resolver) closeDoTPools() {
 	r.dotPools = nil
 }
 
-func (r *Resolver) resolveDoT(ctx context.Context, domain string, recordType uint16, binding Binding, configured []Endpoint) (Result, time.Duration, error) {
+func (r *Resolver) resolveDoT(ctx context.Context, domain string, recordType uint16, binding Binding, configured []Endpoint, state resolverState) (Result, time.Duration, error) {
 	var endpoints []Endpoint
 	for _, endpoint := range configured {
 		if endpoint.IP == "" || supportsEndpoint(binding, endpoint.IP) {
@@ -92,7 +103,7 @@ func (r *Resolver) resolveDoT(ctx context.Context, domain string, recordType uin
 		return Result{}, 0, fmt.Errorf("no DoT endpoint matches adapter %q address families", binding.Name)
 	}
 	batchCount := (len(endpoints) + 1) / 2
-	budget := remainingQueryBudget(ctx, r.config.QueryTimeout) / time.Duration(batchCount)
+	budget := remainingQueryBudget(ctx, state.config.QueryTimeout) / time.Duration(batchCount)
 	var failures []error
 	for start := 0; start < len(endpoints); start += 2 {
 		batch := endpoints[start:min(start+2, len(endpoints))]
@@ -105,7 +116,7 @@ func (r *Resolver) resolveDoT(ctx context.Context, domain string, recordType uin
 		outcomes := make(chan outcome, len(batch))
 		for _, endpoint := range batch {
 			go func() {
-				result, ttl, err := r.queryDoT(batchCtx, domain, recordType, binding, endpoint)
+				result, ttl, err := r.queryDoTWithState(batchCtx, domain, recordType, binding, endpoint, state)
 				outcomes <- outcome{result, ttl, err}
 			}()
 		}
@@ -130,8 +141,15 @@ func (r *Resolver) resolveDoT(ctx context.Context, domain string, recordType uin
 }
 
 func (r *Resolver) queryDoT(ctx context.Context, domain string, recordType uint16, binding Binding, endpoint Endpoint) (Result, time.Duration, error) {
+	return r.queryDoTWithState(ctx, domain, recordType, binding, endpoint, r.snapshot())
+}
+
+func (r *Resolver) queryDoTWithState(ctx context.Context, domain string, recordType uint16, binding Binding, endpoint Endpoint, state resolverState) (Result, time.Duration, error) {
 	if endpoint.IP == "" {
-		return r.queryBootstrappedEncrypted(ctx, domain, recordType, binding, endpoint, "DoT", r.resolveDoT)
+		resolve := func(ctx context.Context, domain string, recordType uint16, binding Binding, endpoints []Endpoint) (Result, time.Duration, error) {
+			return r.resolveDoT(ctx, domain, recordType, binding, endpoints, state)
+		}
+		return r.queryBootstrappedEncrypted(ctx, domain, recordType, binding, endpoint, "DoT", state, resolve)
 	}
 	packet, queryID, err := buildQuery(domain, recordType)
 	if err != nil {
@@ -202,7 +220,7 @@ func (r *Resolver) queryDoT(ctx context.Context, domain string, recordType uint1
 			canReuse = connection.SetDeadline(time.Time{}) == nil
 		}
 		pool.mu.Lock()
-		if canReuse && !pool.closed {
+		if canReuse && !pool.closed && !pool.retired {
 			pool.idle = append(pool.idle, dotIdleConn{connection, time.Now()})
 		} else {
 			_ = connection.Close()

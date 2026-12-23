@@ -1274,8 +1274,12 @@ fn dns_page_exposes_hosts_cache_filters_and_export() {
         "RewriteEdit::AddTargets",
         "当前 DNS 策略为系统 DNS",
         "The System DNS policy bypasses engine resolution",
-        "修改后需重启 TUN 生效",
-        "Restart TUN after changes",
+        "Redir-Host 模式保存后热更新即时生效",
+        "apply live after saving in Redir-Host mode",
+        "FakeIP 模式下需重启 TUN 生效",
+        "Restart TUN to apply in FakeIP mode",
+        "保存后热更新即时生效",
+        "Applies live after saving",
         "查看缓存",
         "View cache",
         "DnsAction::OpenDnsCache",
@@ -1451,7 +1455,24 @@ fn dns_page_shows_pending_tun_restart_notice_and_action() {
             .contains("DNS domain rules")
     );
     assert!(
+        super::dns::dns_restart_reason_message(Lang::Zh, "dns_domain_rules_changed")
+            .contains("FakeIP")
+    );
+    assert!(
         super::dns::dns_restart_reason_message(Lang::Zh, "dns_mode_changed").contains("DNS 模式")
+    );
+    assert!(
+        super::dns::dns_restart_reason_message(Lang::Zh, "dns_policy_changed").contains("解析策略")
+    );
+    assert!(
+        super::dns::dns_restart_reason_message(Lang::En, "dns_policy_changed")
+            .contains("resolution policy")
+    );
+    assert!(
+        super::dns::dns_restart_reason_message(Lang::Zh, "dns_egress_changed").contains("出口")
+    );
+    assert!(
+        super::dns::dns_restart_reason_message(Lang::En, "dns_egress_changed").contains("egress")
     );
     assert!(
         super::dns::dns_restart_reason_message(Lang::En, "dns_rewrites_changed")
@@ -1711,6 +1732,10 @@ fn dns_active_tab_survives_snapshot_refresh_and_resets_on_backend_reset() {
     app.apply_settings_snapshot(linkpilot_ipc::SettingsSnapshot {
         config_path: String::new(),
         settings: valid_settings(),
+        hot_applied: false,
+        restart_required: false,
+        restart_reason: None,
+        applied_fields: Vec::new(),
         startup_error: None,
         startup_error_path: None,
     });
@@ -1719,6 +1744,10 @@ fn dns_active_tab_survives_snapshot_refresh_and_resets_on_backend_reset() {
     app.apply_settings_snapshot(linkpilot_ipc::SettingsSnapshot {
         config_path: String::new(),
         settings: valid_settings(),
+        hot_applied: false,
+        restart_required: false,
+        restart_reason: None,
+        applied_fields: Vec::new(),
         startup_error: None,
         startup_error_path: None,
     });

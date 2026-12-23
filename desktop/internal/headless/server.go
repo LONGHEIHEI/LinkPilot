@@ -749,7 +749,7 @@ func (s *Server) handleRoutingSnapshot(ctx context.Context, params json.RawMessa
 	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
 		return nil, rpcErr, nil
 	}
-	snapshot, err := s.services.Routing.Snapshot()
+	snapshot, err := s.routingSnapshot()
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, contextRPCError(ctx), nil

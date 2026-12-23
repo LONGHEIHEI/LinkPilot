@@ -181,9 +181,41 @@ func (s *Server) emitSettingsChanged(settings services.AppSettings) map[string]a
 	return payload
 }
 
-func (s *Server) emitRoutingChanged(snapshot services.RoutingSnapshot) {
-	settings := s.services.Settings.Get()
+// withPendingTUNSRestart overlays DNS restart reasons that only exist in the
+// active engine runtime onto the settings-derived routing snapshot.
+func (s *Server) withPendingTUNSRestart(snapshot services.RoutingSnapshot) services.RoutingSnapshot {
+	if s == nil || s.services == nil || s.services.Engine == nil {
+		return snapshot
+	}
+	if required, reason := s.services.Engine.PendingTUNSRestart(); required {
+		snapshot.RestartRequired = true
+		snapshot.RestartReason = reason
+	}
+	return snapshot
+}
+
+func (s *Server) routingSnapshot() (services.RoutingSnapshot, error) {
+	snapshot, err := s.services.Routing.Snapshot()
+	if err != nil {
+		return snapshot, err
+	}
+	return s.withPendingTUNSRestart(snapshot), nil
+}
+
+func (s *Server) routingEventKey(settings services.AppSettings) string {
 	key := routingSettingsKey(settings)
+	if s != nil && s.services != nil && s.services.Engine != nil {
+		if required, reason := s.services.Engine.PendingTUNSRestart(); required {
+			return key + "|" + reason
+		}
+	}
+	return key
+}
+
+func (s *Server) emitRoutingChanged(snapshot services.RoutingSnapshot) {
+	snapshot = s.withPendingTUNSRestart(snapshot)
+	settings := s.services.Settings.Get()
+	key := s.routingEventKey(settings)
 	s.trackEvent("routing.changed", key, func() any { return snapshot })
 }
 
@@ -216,11 +248,27 @@ func (s *Server) handleSettingsUpdate(ctx context.Context, params json.RawMessag
 	if len(payload.Fields) == 0 {
 		return nil, rpcError(CodeInvalidParams, "invalid_params", "fields must not be empty", nil), nil
 	}
-	updated, err := s.services.Settings.UpdateFields(payload.Settings, payload.Fields)
+	updated, meta, err := s.services.Engine.ApplySettingsUpdate(ctx, payload.Settings, payload.Fields)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, contextRPCError(ctx), nil
+		}
 		return nil, s.serviceError(ctx, err, "settings"), nil
 	}
 	payloadOut := s.emitSettingsChanged(updated)
+	payloadOut["hot_applied"] = meta.HotApplied
+	payloadOut["restart_required"] = meta.RestartRequired
+	if meta.RestartReason != "" {
+		payloadOut["restart_reason"] = meta.RestartReason
+	}
+	applied := append([]string{}, meta.AppliedFields...)
+	payloadOut["applied_fields"] = applied
+	if snapshot, snapshotErr := s.routingSnapshot(); snapshotErr == nil {
+		s.emitRoutingChanged(snapshot)
+	}
+	if s.services.RuleSets != nil {
+		s.emitRuleSetsChanged(s.services.RuleSets.List())
+	}
 	return payloadOut, nil, nil
 }
 
@@ -794,6 +842,7 @@ func (s *Server) handleRoutingSave(ctx context.Context, params json.RawMessage) 
 		}
 		return nil, s.serviceError(ctx, err, "routing"), nil
 	}
+	snapshot = s.withPendingTUNSRestart(snapshot)
 	s.emitRoutingChanged(snapshot)
 	s.emitSettingsChanged(s.services.Settings.Get())
 	return snapshot, nil, nil
@@ -900,6 +949,7 @@ func (s *Server) handleRoutingImport(ctx context.Context, params json.RawMessage
 		}
 		return nil, s.serviceError(ctx, err, "routing"), nil
 	}
+	snapshot = s.withPendingTUNSRestart(snapshot)
 	s.emitRoutingChanged(snapshot)
 	s.emitSettingsChanged(s.services.Settings.Get())
 	return snapshot, nil, nil

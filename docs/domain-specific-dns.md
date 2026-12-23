@@ -24,7 +24,7 @@
 - 部分更新 `settings.update` / `UpdateFields(..., ["dns_domain_rules"])`：省略或 `null` 规则值会清空列表，显式 `[]` 同样清空。
 - 旧版全量写入（`Update`、旧 Wails 保存）缺少该字段（`nil`/`null`）时保留已保存规则，不会丢字段；显式 `[]` 才清空。
 - LinkPilot 不再提供旧配置迁移或回滚；规则只来自并保存到当前 LinkPilot 设置，不会读取 HypoMux 的配置。
-- `cloneSettings`、headless IPC `settings.snapshot/update` 与 mock backend 均支持并保留该字段；`routing.changed` 的变化键同时包含 `dns_mode` 与 `dns_domain_rules`。
+- `cloneSettings`、headless IPC `settings.snapshot/update` 与 mock backend 均支持并保留该字段；`routing.changed` 的变化键同时包含 `dns_mode`、`dns_policy`、传统/DoH/DoT 上游、DNS 出口字段、`dns_domain_rules` 与 `dns_rewrites`，并叠加运行中 TUN 的待重启原因。
 
 ## 域名格式、去重与匹配顺序
 
@@ -83,7 +83,7 @@
 - 匹配语义同引擎：精确规则先于通配，通配按后缀标签数降序、同长保持添加顺序，仅最具体的一条启用规则生效；`*.example.com`/`.example.com` 仅匹配任意深度子域，不匹配 apex。目标按 `A`/`AAAA` 过滤；命中规则但允许族无目标返回成功空结果（NODATA），不回退缓存/上游；命中不缓存并记录 `rewrite_rule`/`rewrite_mode`/`rewrite_targets`，来源 `Hosts`。
 - 严格 `ipv4`/`ipv6` 拦截先于重写/Hosts；`system` 策略绕过引擎解析、从不应用重写；其他非 `system` 策略在缓存/上游前应用。
 - TUN 配置仅在 `dnsPolicy != "system"` 且启用引擎 DNS 监听时生成重写规则：精确 `domain:[base]`、通配 `domain_suffix:["."+base]`，均指向 `dns-local`，插入在严格地址族拦截与 FakeIP catch-all 之间，保证被重写域名（含 FakeIP 模式）返回真实目标或 NODATA；非 `system` 且未启用引擎监听时拒绝生成配置；`system` 仅校验不生成。Redir-Host/FakeIP 下重写均优先于上游与 FakeIP 池，不被 `resolve` 忽略。
-- 规则集清单新增 `dns_rewrites_hash`（只哈希启用且规范化排序后的规则，禁用规则忽略，空为空串）；重启原因优先级 `dns_mode_changed` → `dns_domain_rules_changed` → `dns_rewrites_changed` → 其余；修改后需重启 TUN。headless `routingSettingsKey` 同时包含 `dns_rewrites`。
+- 规则集清单新增 `dns_rewrites_hash`（只哈希启用且规范化排序后的规则，禁用规则忽略，空为空串）；FakeIP 模式下重启原因优先级 `dns_mode_changed` → `dns_domain_rules_changed` → `dns_rewrites_changed` → 其余；Redir-Host 下域名规则/重写规则由引擎监听热更新，不再触发规则集重启原因。headless `routingSettingsKey` 同时包含 `dns_rewrites`。
 
 ## TUN/DNS 配置生成与模式差异
 
@@ -98,10 +98,15 @@
 ## 热更新与重启提示
 
 - 规则集 manifest（`rule-set-manifest.json`）新增 `dns_domain_rules_hash` 与 `dns_rewrites_hash`：分别对规范化排序后的域名规则列表、启用且规范化排序后的重写规则列表计算 SHA-256 十六进制摘要；无规则时为空字符串。
-- 修改域名规则或重写规则后，下一次快照/规则集刷新报告 `restartRequired=true`，`restartReason` 分别为 `dns_domain_rules_changed` 或 `dns_rewrites_changed`，提示用户重启 TUN 生效。
-- 重启原因优先级：`dns_mode_changed` → `dns_domain_rules_changed` → `dns_rewrites_changed` → 外部规则/出口/优先级变更 → `enable_fakeip`；等价规则（大小写、空白、默认端口/协议写法不同）指纹一致不会误报，域名/重写规则变化也不会被错误标记为 `enable_fakeip`。
-- headless 路由变化键同时包含 `dns_mode`、`dns_domain_rules` 与 `dns_rewrites`，设置更新会触发 `settings.changed` 与 `routing.changed`（在无真实 TUN/引擎操作的前提下）。
-- CPUI 在 TUN 运行中保存 `dns_mode` / `dns_domain_rules` / `dns_rewrites` / `dns_hosts` 时不再静默成功：保存后显示双语 warning toast 并刷新规则集元数据；DNS 页在所有标签页顶部显示持久重启提示与“重启 TUN”按钮（调用 `engine.restart`，引擎忙碌或断开时禁用）。`engine.start` / `engine.stop` / `engine.restart` 成功后同步 routing phase/mode，启动/重启成功后刷新规则集元数据以清除旧的重启提示。
+- FakeIP 模式下修改域名规则或重写规则后，下一次快照/规则集刷新报告 `restartRequired=true`，`restartReason` 分别为 `dns_domain_rules_changed` 或 `dns_rewrites_changed`；Redir-Host 下域名规则/重写规则通过 `dns.configure` 热更新，不要求重启 TUN。
+- 引擎 IPC 新增 `dns.configure`：校验后原子替换运行中 Resolver 的解析策略、传统/DoH/DoT 上游、DNS 出口网卡、域名规则、重写/Hosts，清空缓存与 in-flight 状态并保留解析历史与计数；校验失败返回 `dns_failed` 且保留旧配置与缓存，成功后仅清理不再被新配置引用的空闲 DoH/DoT 资源。无需重启代理/TUN 监听器、路由或 WFP。
+- 桌面 `settings.update`（经 `EngineService.ApplySettingsUpdate`）在 TUN 运行中按生效配置与运行快照分类，并返回 `hot_applied`、`restart_required`、可选 `restart_reason` 与 `applied_fields`（始终为数组）：
+  - **可直接热更新**：Redir-Host 且引擎 DNS 监听器已激活时，非 `system` 的 `dns_policy`（含切到 `off`，只要不触发 FakeIP 需求变化）、`dns_server`/`dns_servers`、`doh_servers`、`dot_servers`、`dns_domain_rules`、`dns_rewrites`、`dns_hosts`。保存持久化后调用 `dns.configure`，仅当调用成功才返回 `hot_applied=true` 且 `applied_fields` 列出实际 DNS 字段；调用失败会仅回滚本次请求的 DNS 字段（保留并发的无关设置改动）并返回含“DNS 设置热更新失败”的错误，不会静默留下旧运行配置。
+  - **仍需重启 TUN**：`dns_mode` 变更；`dns_policy` 切换到/离开 `system`；FakeIP 下的域名规则/重写/Hosts 变更；FakeIP 需求翻转（`enable_fakeip`，如无域名路由时 `off` 与非 `system` 策略互切）；运行中 TUN 的 `dns_egress_mode`/`dns_adapter_id` 变更。此类保存只持久化设置并返回 `restart_required=true`（及 `restart_reason`），不向旧运行配置静默应用。
+  - DNS 字段保存与引擎生命周期通过 `lifecycleGate` 串行化，避免与启动/停止/重启竞态；非 DNS 字段保存不等待该门。
+- 重启原因优先级：运行快照分类为 `dns_mode_changed` → (`FakeIP`) `dns_domain_rules_changed` → (`FakeIP`) `dns_rewrites_changed` → `dns_policy_changed`（系统策略切换）→ `dns_egress_changed` → `enable_fakeip`；规则集 manifest 检查同时覆盖 `dns_mode_changed`、FakeIP 域名/重写哈希、外部规则集/出口/优先级与 `enable_fakeip`。等价规则（大小写、空白、默认端口/协议写法不同）指纹一致不会误报。
+- headless `settings.update` 返回设置与上述四项元数据并触发 `settings.changed`/`routing.changed`；`routing.snapshot` 与 `routing.changed` 载荷叠加运行中 TUN 的待重启原因；轮询/事件键同时包含 DNS 策略/上游/出口字段和待重启原因，无真实 TUN/引擎操作时也可验证状态变化。
+- CPUI 不再按字段名猜测是否需要重启，而是读取 `settings.update` 元数据：`hot_applied` 为真时显示“DNS 设置已生效”成功 toast；`restart_required` 为真时显示双语 warning toast 并刷新规则集元数据；其余保存显示普通成功 toast。DNS 页在所有标签页顶部对真正需重启的原因（含新增的 `dns_policy_changed`/`dns_egress_changed`）显示持久提示与“重启 TUN”按钮（调用 `engine.restart`，引擎忙碌或断开时禁用）。`engine.start` / `engine.stop` / `engine.restart` 成功后同步 routing phase/mode，启动/重启成功后刷新规则集元数据以清除旧的重启提示。
 
 ## 限制
 
@@ -117,12 +122,12 @@
 - 域名/地址族校验测试：`desktop/internal/services/dns_domain_rules_test.go` 覆盖默认值、旧配置/全量写入/部分更新/迁移/回滚/非法规则拒绝、域名与服务器归一化/校验、`address_family` 归一化与非法值拒绝、空白服务器仅限非 `auto`、去重覆盖 server+family、排序与指纹、DNS server/rule 生成、adapter 绑定、排除与可用性。
 - 地址族与 TUN 回环测试：`desktop/internal/services/tun_dns_family_test.go`、`tun_dns_family_config_windows_test.go` 覆盖严格拦截规则的最具体优先排除、FakeIP resolve strategy 选择、网卡能力/IPv6 可用性/NAT64 回退以及 TUN 配置生成；`engine/internal/dns/domain_family_test.go`、`engine/internal/proxy/dns_family_test.go` 覆盖宿主 Resolver 的严格拦截先于重写/Hosts/缓存/上游、成功空结果与记录归属、empty-type 回退、偏好地址族顺序/失败回退/健康跳过/取消、NAT64 与适配器能力约束。
 - DNS 重写测试：`engine/internal/dns/rewrites_test.go`、`engine/internal/proxy/dns_rewrite_test.go` 覆盖规则校验/默认启用、精确/通配优先级、多目标 A/AAAA 过滤、NODATA、不缓存与历史归属、严格地址族先于重写、`system` 绕过及旧 Hosts 合并；`desktop/internal/services/dns_rewrites_test.go`、`dns_rewrites_restart_test.go`、`dns_rewrites_tun_config_windows_test.go` 覆盖设置持久化/迁移/投影、指纹/重启优先级、TUN 重写规则生成与模式差异；`desktop/internal/headless/dns_rewrites_test.go` 覆盖 headless 往返/校验/路由变化键。
-- 重启提示测试：`desktop/internal/services/dns_domain_rules_restart_test.go` 覆盖 manifest 指纹、等价规则不误报、`dns_domain_rules_changed` 与 `enable_fakeip` 优先级、路由快照重启要求；地址族变化同样改变指纹。`engine/internal/dns/domain_rules_test.go` 新增回环 HTTPS DoH 用例，覆盖带 token 路径的 POST/`Content-Type`、精确/通配域名、可区分的 A/AAAA 答案、默认上游不被命中、失败规则不回退默认以及 `MatchedRule`/`Transport`/`DoHPath` 历史字段；CPUI 定向测试覆盖保存 DNS 字段 warning toast、DNS 页持久重启提示/按钮（tooltip、aria、禁用与忙碌态）及引擎操作后的 routing 元数据同步。
+- 重启提示与热更新测试：`desktop/internal/services/dns_domain_rules_restart_test.go` 覆盖 manifest 指纹、等价规则不误报、`dns_domain_rules_changed` 与 `enable_fakeip` 优先级、FakeIP 路由快照重启要求及 Redir-Host 不误报重启；地址族变化同样改变指纹。`engine/internal/dns/domain_rules_test.go` 新增回环 HTTPS DoH 用例，覆盖带 token 路径的 POST/`Content-Type`、精确/通配域名、可区分的 A/AAAA 答案、默认上游不被命中、失败规则不回退默认以及 `MatchedRule`/`Transport`/`DoHPath` 历史字段；`engine/internal/dns/hot_reload_test.go` 覆盖运行中热替换、校验失败保留旧配置/缓存、DoH/DoT 资源清理与无回退；`desktop/internal/services/dns_hot_reload_test.go` 覆盖 Redir-Host 热更新（DoH 路径、域名规则、重写/Hosts）、重启原因表（模式、FakeIP 规则/重写、系统策略、出口、FakeIP 翻转）、失败仅回滚请求 DNS 字段并保留并发无关改动、非 DNS 不等待生命周期门与待重启状态清理；`desktop/internal/headless/dns_hot_reload_test.go` 覆盖无 TUN 时响应元数据与 `settings.changed`/`routing.changed` 事件、`routingSettingsKey` 对策略/上游/出口敏感；CPUI 定向测试覆盖基于后端元数据的热生效成功 toast、重启 warning toast、普通保存不再按字段名误报、重启原因提示（含 `dns_policy_changed`/`dns_egress_changed`）及 DNS 页持久重启提示/按钮（tooltip、aria、禁用、忙碌态）和 Redir-Host/FakeIP 文案差异。
 - TUN 配置矩阵：`desktop/internal/services/dns_domain_rules_tun_config_windows_test.go` 覆盖 `FakeIP`/`Redir-Host` × `auto`/`custom`/`dot`/`off`/`system`/`alidns` × 单 upstream/pool × 有/无域名规则共 48 组，逐个使用 bundled `bin/sing-box.exe check` 校验生成的 JSON，并断言 DNS servers/rules 顺序、resolve 行为、路由排除、off/system 行为与 manifest 状态；另覆盖域名 DoH 规则的引导 IP 写入、TLS `server_name` 保留、路由排除与 IPv4-only 回退配置检查。
 - 域名 DoH 引导测试：`desktop/internal/services/dns_domain_rules_bootstrap_test.go` 使用假解析回调验证仅对去重后的 `https://` 域名主机按网卡地址族（A/AAAA）查询一次、过滤不兼容地址并汇总引导失败；`dns_domain_rules_test.go` 覆盖域名格式校验、规范化/指纹、引导地址选择/地址族错误与排除生成。
 - 回环行为测试：`desktop/internal/services/dns_domain_rules_live_windows_test.go` 使用 bundled `sing-box.exe` 与本地回环 mock DNS/SOCKS/HTTP，覆盖 Redir-Host/FakeIP × 单 upstream/pool 四种场景：Redir-Host 命中返回指定 server 真实结果、未命中走默认；FakeIP 拦截查询返回 FakeIP 且不查询上游、路由 resolve 命中域名走指定 DNS、未命中走默认 DNS。仅绑定 `127.0.0.1` 临时端口，不创建 TUN、不改路由/DNS/网卡/服务。
 - headless IPC：`desktop/internal/headless/dns_domain_rules_test.go` 覆盖 snapshot/update 归一化回写（含 `address_family` 默认 `auto`、非 `auto` 空白上游、同域覆盖 server+family、非法地址族/空 Auto 上游拒绝）、不落盘、清空、`routingSettingsKey` 对 DNS 模式/域名规则/顺序敏感、更新触发 `routing.changed`。
-- Rust：`cargo fmt --all -- --check`、`cargo clippy -p linkpilot-ui -p linkpilot-ipc --all-targets --locked --offline -- -D warnings`、`cargo test -p linkpilot-ui --locked --offline`（150 项）与 `cargo test -p linkpilot-ipc --locked --offline`（mock 单元/集成测试；真实后端切片需按隔离运行时配置 `LINKPILOT_BACKEND`）通过；`linkpilot-ipc/tests/client.rs` 覆盖旧快照缺省/`null`、`address_family` 缺省、`matched_rule`/`address_family`/`blocked` 字段与 mock backend 往返。
+- Rust：`cargo fmt --all -- --check`、`cargo clippy -p linkpilot-ui -p linkpilot-ipc --all-targets --locked --offline -- -D warnings`、`cargo test -p linkpilot-ui --locked --offline`（173 项）与 `cargo test -p linkpilot-ipc --locked --offline`（mock 单元/集成测试；真实后端切片需按隔离运行时配置 `LINKPILOT_BACKEND`）通过；`linkpilot-ipc/tests/client.rs` 覆盖旧快照缺省/`null`、`address_family` 缺省、`matched_rule`/`address_family`/`blocked` 字段与 mock backend 往返。
 - Go 验证：`gofmt`、`go vet ./internal/dns ./internal/proxy ./internal/api/v1 ./internal/server ./internal/services ./internal/headless`、`go test ./internal/dns ./internal/proxy ./internal/api/v1 ./internal/server -count=1`、`go test ./internal/services -count=1` 与定向 headless DNS/设置用例通过。
 
 ## 未验证项与后续

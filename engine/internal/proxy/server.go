@@ -599,6 +599,39 @@ func (s *Server) SetDNSEgressAdapter(name string) error {
 	return nil
 }
 
+// ConfigureDNS validates and hot-swaps resolver policy, upstreams, domain
+// rules, rewrites and the DNS egress binding without restarting listeners.
+func (s *Server) ConfigureDNS(config dns.Config, egressAdapter string) error {
+	normalized, err := dns.NormalizeConfig(config)
+	if err != nil {
+		return err
+	}
+	egress := strings.TrimSpace(egressAdapter)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.running || s.resolver == nil {
+		return fmt.Errorf("proxy engine is not running")
+	}
+	if egress != "" {
+		known := false
+		for _, adapter := range s.config.Adapters {
+			if adapter.Name == egress {
+				known = true
+				break
+			}
+		}
+		if !known {
+			return fmt.Errorf("unknown DNS egress adapter %q", egress)
+		}
+	}
+	if err := s.resolver.Configure(normalized); err != nil {
+		return err
+	}
+	s.config.DNS = normalized
+	s.dnsEgressAdapter = egress
+	return nil
+}
+
 func (s *Server) dnsListenerBinding(egressAdapter string) (dns.Binding, error) {
 	adapters := s.scheduler.snapshot().Adapters
 	selectAdapter := func(name string) *Adapter {
@@ -674,7 +707,10 @@ func (s *Server) dialDNS(
 		SourceIPv6:  binding.SourceIPv6,
 		IPv6IfIndex: binding.IPv6IfIndex,
 	}
-	dialer, err := boundNetworkDialer(adapter, s.config.DNS.QueryTimeout, network)
+	s.mu.RLock()
+	queryTimeout := s.config.DNS.QueryTimeout
+	s.mu.RUnlock()
+	dialer, err := boundNetworkDialer(adapter, queryTimeout, network)
 	if err != nil {
 		return nil, err
 	}

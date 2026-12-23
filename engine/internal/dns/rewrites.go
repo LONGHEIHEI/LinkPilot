@@ -245,8 +245,12 @@ func compileRewriteMatcher(rules []RewriteRule, legacyHosts map[string][]parsedH
 }
 
 func (r *Resolver) matchRewrite(domain string) *compiledRewriteRule {
-	for index := range r.rewrites {
-		rule := &r.rewrites[index]
+	return r.snapshot().matchRewrite(domain)
+}
+
+func (state resolverState) matchRewrite(domain string) *compiledRewriteRule {
+	for index := range state.rewrites {
+		rule := &state.rewrites[index]
 		if !rule.Enabled {
 			continue
 		}
