@@ -978,7 +978,6 @@ dependencies = [
  "cpui-icons",
  "linkpilot-ipc",
  "pulldown-cmark",
- "qrcode",
  "serde",
  "serde_json",
  "windows-sys 0.59.0",

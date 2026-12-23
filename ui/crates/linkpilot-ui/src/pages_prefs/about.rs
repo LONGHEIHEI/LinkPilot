@@ -87,60 +87,6 @@ impl UiApp {
                                     }
                                 }
                             });
-                        let qr_links: Vec<(&str, String)> = [(
-                            tr(lang, "最新发布", "Latest release"),
-                            about.releases.clone(),
-                        )]
-                        .into_iter()
-                        .filter(|(_, url)| !url.is_empty() && validate_url(url).is_ok())
-                        .collect();
-                        if !qr_links.is_empty() {
-                            ui.separator();
-                            let text_width = about_qr_text_width(ui.available_width());
-                            for (index, (label, url)) in qr_links.iter().enumerate() {
-                                if index > 0 {
-                                    ui.separator();
-                                }
-                                ui.row()
-                                    .w_fill()
-                                    .gap(ABOUT_QR_GAP)
-                                    .items_center()
-                                    .py(8)
-                                    .children(|ui| {
-                                        ui.column()
-                                            .w_fill()
-                                            .min_w(0.0)
-                                            .max_w(text_width)
-                                            .gap(4)
-                                            .children(|ui| {
-                                                field_label(ui, label);
-                                                ui.text(url.clone())
-                                                    .text_sm()
-                                                    .mono()
-                                                    .selectable()
-                                                    .w_fill()
-                                                    .truncate()
-                                                    .tooltip(url.clone());
-                                            });
-                                        ui.column().w(ABOUT_QR_SIZE).items_center().children(
-                                            |ui| match crate::markdown::draw_qr(
-                                                ui,
-                                                url,
-                                                ABOUT_QR_SIZE,
-                                            ) {
-                                                Ok(_summary) => {}
-                                                Err(error) => {
-                                                    ui.text(excerpt(&error, 64))
-                                                        .text_sm()
-                                                        .muted()
-                                                        .tooltip(error)
-                                                        .selectable();
-                                                }
-                                            },
-                                        );
-                                    });
-                            }
-                        }
                     });
                 }
                 None => {

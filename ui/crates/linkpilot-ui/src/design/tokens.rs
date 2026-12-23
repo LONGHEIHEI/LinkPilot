@@ -99,8 +99,6 @@ pub(crate) const ACTION_GAP: f32 = 8.0;
 pub(crate) const ACTION_HEIGHT: f32 = 32.0;
 pub(crate) const FORM_ROW_GAP: f32 = 10.0;
 pub(crate) const BUTTON_GROUP_GAP: f32 = 8.0;
-pub(crate) const ABOUT_QR_SIZE: f32 = 104.0;
-pub(crate) const ABOUT_QR_GAP: f32 = 12.0;
 pub(crate) const HEALTH_TUN_THREE_COLUMN_MIN_WIDTH: f32 = 900.0;
 pub(crate) const APPEARANCE_MATERIAL_WIDE_MIN_WIDTH: f32 = 900.0;
 pub(crate) const SETTINGS_SWITCH_THREE_COLUMN_MIN_WIDTH: f32 = 960.0;
@@ -128,8 +126,3 @@ pub(crate) const DNS_CACHE_LIST_MIN_HEIGHT: f32 = 180.0;
 pub(crate) const DNS_CACHE_DIALOG_CHROME_HEIGHT: f32 = 230.0;
 pub(crate) const DNS_CACHE_SOURCE_WIDTH: f32 = 170.0;
 pub(crate) const DNS_CACHE_TTL_WIDTH: f32 = 64.0;
-
-/// High-contrast QR modules stay fixed so codes scan reliably on every theme.
-pub(crate) const QR_LIGHT: u32 = 0xffffff;
-pub(crate) const QR_DARK: u32 = 0x09090b;
-pub(crate) const QR_RADIUS: f32 = 12.0;

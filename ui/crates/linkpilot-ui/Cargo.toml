@@ -17,7 +17,6 @@ cpui-desktop.workspace = true
 cpui-icons.workspace = true
 linkpilot-ipc = { path = "../linkpilot-ipc" }
 pulldown-cmark.workspace = true
-qrcode.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

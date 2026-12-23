@@ -76,12 +76,6 @@ pub(crate) fn connections_stats_columns(available_width: f32) -> u32 {
     }
 }
 
-/// Available width for the About link text beside the fixed QR canvas. Keeping
-/// the text column capped prevents a long URL from pushing the QR to a new row.
-pub(crate) fn about_qr_text_width(content_width: f32) -> f32 {
-    (content_width - ABOUT_QR_SIZE - ABOUT_QR_GAP).max(140.0)
-}
-
 /// Width of a shared wide modal at a logical window width, leaving safe
 /// margins on both sides so narrow windows never overflow.
 pub(crate) fn wide_dialog_width(window_width: f32) -> f32 {

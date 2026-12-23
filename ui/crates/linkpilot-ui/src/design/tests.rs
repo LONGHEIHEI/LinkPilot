@@ -789,14 +789,6 @@ fn traffic_direction_colors_are_theme_aware_and_distinct() {
 }
 
 #[test]
-fn qr_constants_keep_contrast() {
-    let light = Color::hex(QR_LIGHT);
-    let dark = Color::hex(QR_DARK);
-    assert!(light.r > 0.99 && light.g > 0.99 && light.b > 0.99);
-    assert!(dark.r < 0.06 && dark.g < 0.06 && dark.b < 0.06);
-}
-
-#[test]
 fn appearance_preview_is_single_layer_without_preview_details() {
     let src = crate::test_sources::design_source();
     let preview = src
@@ -870,9 +862,6 @@ fn responsive_grid_and_form_helpers_cover_wide_and_narrow_widths() {
         settings_switch_columns(SETTINGS_SWITCH_THREE_COLUMN_MIN_WIDTH - 0.01),
         2
     );
-    assert!((96.0..=112.0).contains(&ABOUT_QR_SIZE));
-    assert_eq!(about_qr_text_width(993.0), 993.0 - 104.0 - 12.0);
-    assert_eq!(about_qr_text_width(250.0), 140.0);
     let src = crate::test_sources::design_source();
     for helper in [
         concat!("fn ", "form_row"),
@@ -953,8 +942,6 @@ fn polished_pages_use_responsive_helpers() {
     let prefs = crate::test_sources::pages_prefs_source();
     assert!(prefs.contains("appearance_material_columns(ui.available_width())"));
     assert!(prefs.contains("settings_switch_columns(ui.available_width())"));
-    assert!(prefs.contains("about_qr_text_width(ui.available_width())"));
-    assert!(prefs.contains("ABOUT_QR_SIZE"));
     assert!(prefs.contains(".col_span(2)"));
     let pages = crate::test_sources::pages_source();
     assert!(pages.contains("overview_columns(ui.available_width())"));
@@ -985,4 +972,21 @@ fn about_page_removes_official_website_entry() {
     }
     assert!(prefs.contains("about.repository"));
     assert!(prefs.contains("about.releases"));
+}
+
+#[test]
+fn about_page_removes_latest_release_qr_block() {
+    let prefs = crate::test_sources::pages_prefs_source();
+    for banned in [
+        "最新发布",
+        "Latest release",
+        "draw_qr",
+        "about_qr_text_width",
+        "ABOUT_QR_SIZE",
+    ] {
+        assert!(
+            !prefs.contains(banned),
+            "pages_prefs.rs should not contain the removed latest-release QR block: {banned}"
+        );
+    }
 }

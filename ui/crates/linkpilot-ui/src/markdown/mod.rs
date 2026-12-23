@@ -6,12 +6,10 @@
 //! model drawn with CPUI `rich_text`, `table` and containers.
 
 mod parser;
-mod qr;
 mod render;
 
 #[allow(unused_imports)]
 pub use parser::*;
-pub use qr::*;
 pub use render::*;
 
 #[cfg(test)]
