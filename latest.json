@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
-  "version": "0.1.8",
-  "name": "LinkPilot 0.1.8",
-  "notes": "## LinkPilot 0.1.8\n\n本次更新带来 DNS 配置运行中热生效、桌面与应用图标修复，以及 CNB 发布镜像和更新通道恢复。\n\n### 修复与改进\n\n- DNS 配置运行中热生效：Redir-Host 模式下修改解析策略、上游服务器、域名规则、DNS 重写或自定义 Hosts 后保存即生效，无需重启 TUN；FakeIP、DNS 模式或 DNS 出口变更仍会提示需要重启\n- 修复安装或升级后桌面与应用图标仍显示旧图标：为 `linkpilot-ui.exe` 嵌入 PE 图标资源，打包阶段校验嵌入图标，安装完成后刷新 Shell 图标缓存并重写快捷方式图标\n- 恢复 CNB 仓库、发布镜像与更新通道：客户端优先检查 CNB 签名更新清单并在不可用时回退 GitHub，安装包镜像优先 CNB 并保留 GitHub 地址，发布流程同步 CNB Release 与更新通道\n- 清理 README 与历史 release notes，移除旧 HypoMux 内容、旧截图与旧发布说明，保留当前 LinkPilot 文档与下载入口\n- 补充 updater 回归测试，覆盖仓库路径大小写以及 CNB 与 GitHub 双通道的清单和镜像校验\n- 界面优化：移除页面顶部的最近一次错误提示条，错误仍通过提示消息反馈\n",
+  "version": "0.1.9",
+  "name": "LinkPilot 0.1.9",
+  "notes": "## LinkPilot 0.1.9\n\n本次更新带来全新的流量统计页面与导出、连接创建时间与最新排序、DNS 解析记录分页筛选、诊断最近事件分页，以及设置与侧栏布局整理。\n\n### 修复与改进\n\n- 流量统计独立页面：新增一级「流量统计」页面，提供「实时」「趋势」「明细」三个标签，展示当前速率、会话与今日累计、峰值、域名/进程/出口/规则排行和吞吐趋势图，并支持筛选、排序及导出\n- 连接列表增强：活动连接显示创建时间，默认按创建时间从新到旧排序，也可切换为其他排序方式\n- DNS 解析记录分页与筛选：解析记录支持分页加载，可按域名、记录类型与解析结果筛选，并保留 JSON/CSV 导出\n- 诊断最近事件增强：最近事件支持分页浏览；后端持续推送结构化日志事件，界面可及时显示新的日志记录\n- 设置与诊断页面整理：MCP 服务迁入设置标签页；诊断、健康检查与 MTU 合并为同一页面下的三个标签，切换标签时保留各视图状态\n- 关于与更新精简：移除最新发布信息的二维码区块及二维码依赖，页面更简洁\n- 侧栏菜单优化：统一为四字菜单名称并移除分组标题，隐藏规则订阅入口，菜单项高度提升到 44px 以便点击\n- 路由管理精简：简化路由管理页面的布局与操作\n- 概览页面优化：刷新改为第一张卡片上的图标按钮，状态行间距与卡片内边距更紧凑，移除重复的实时流量状态卡片\n- 流量页面修复：移除连接页内嵌的流量统计视图，修复趋势图超出卡片边界的问题\n- 发布流程修复：在 CNB Release 的上传、确认与发布后校验中补充 `SHA256SUMS.txt`，确保双端校验文件齐全\n",
   "installer": {
-    "name": "LinkPilot-Setup-0.1.8.exe",
-    "size": 43022022,
-    "sha256": "2e2283f0b62387b046ecb7a478d224a28963f15256ed94f0596ee350ce1bcd3c",
+    "name": "LinkPilot-Setup-0.1.9.exe",
+    "size": 43080297,
+    "sha256": "8a9aa2a2b6dc235c83f9a50dbabae7cc5462f6012e56e888369736dbefd3eca4",
     "urls": [
-      "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/v0.1.8/LinkPilot-Setup-0.1.8.exe",
-      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.8/LinkPilot-Setup-0.1.8.exe"
+      "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/v0.1.9/LinkPilot-Setup-0.1.9.exe",
+      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.9/LinkPilot-Setup-0.1.9.exe"
     ]
   }
 }
