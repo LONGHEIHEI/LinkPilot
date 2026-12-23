@@ -46,6 +46,22 @@ func requireContainsNone(t *testing.T, name, text string, needles ...string) {
 	}
 }
 
+func workflowStepBlock(t *testing.T, workflow, stepName, nextStepName string) string {
+	t.Helper()
+	startMarker := "- name: " + stepName + "\n"
+	start := strings.Index(workflow, startMarker)
+	if start < 0 {
+		t.Fatalf("cpui-release.yml is missing step %q", stepName)
+	}
+	rest := workflow[start+len(startMarker):]
+	endMarker := "- name: " + nextStepName + "\n"
+	end := strings.Index(rest, endMarker)
+	if end < 0 {
+		t.Fatalf("cpui-release.yml step %q is missing next step %q", stepName, nextStepName)
+	}
+	return rest[:end]
+}
+
 func TestCPUINSISInstallerSafetyAndLayout(t *testing.T) {
 	script := readRepoFile(t, "desktop/build/cpui/installer.nsi")
 	requireContainsAll(t, "installer.nsi", script,
@@ -599,6 +615,18 @@ func TestCPUIReleaseWorkflowStaticContract(t *testing.T) {
 		"FCDCE3229717A2A148E7CDA0AB5BDB667F39D8FB33EDE1DA8DABC336BD5AD110",
 		"sourceforge.net/projects/nsis",
 	)
+	for _, step := range []struct {
+		name     string
+		nextStep string
+	}{
+		{"Ensure CNB Release and upload LinkPilot assets", "Check existing GitHub Release"},
+		{"Verify CNB Release assets are byte-identical", "Publish LinkPilot update channel to GitHub and CNB"},
+	} {
+		block := workflowStepBlock(t, workflow, step.name, step.nextStep)
+		requireContainsAll(t, "cpui-release.yml step "+step.name, block,
+			`for name in "${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "linkpilot-package-manifest.json" "SHA256SUMS.txt"; do`,
+		)
+	}
 }
 
 func readRepoRustSource(t *testing.T, rel string) string {

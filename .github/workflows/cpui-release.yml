@@ -474,7 +474,7 @@ jobs:
             --argjson expected '${{ steps.version.outputs.prerelease }}' \
             '(.name // "") == $name and (.prerelease // false) == $expected' <<<"${release_json}" >/dev/null
           mkdir -p artifacts/cnb-existing
-          for name in "${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "linkpilot-package-manifest.json"; do
+          for name in "${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "linkpilot-package-manifest.json" "SHA256SUMS.txt"; do
             file="artifacts/${name}"
             asset_url="https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/${tag}/${name}"
             existing="artifacts/cnb-existing/${name}"
@@ -679,7 +679,7 @@ jobs:
             echo "${label} did not become available or was not byte-identical."
             return 1
           }
-          for name in "${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "linkpilot-package-manifest.json"; do
+          for name in "${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "linkpilot-package-manifest.json" "SHA256SUMS.txt"; do
             verify_download "CNB ${name}" \
               "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/${RELEASE_TAG}/${name}" \
               "artifacts/${name}" "artifacts/verify-cnb/${name}"
