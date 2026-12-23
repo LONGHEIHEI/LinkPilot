@@ -30,6 +30,7 @@ impl UiApp {
                 ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
                     ui.button(tr(lang, "清空全部", "Clear all"))
                         .primary()
+                        .icon(IconName::Trash)
                         .disabled(true)
                         .clicked()
                 })
