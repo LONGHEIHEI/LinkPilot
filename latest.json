@@ -1,14 +1,15 @@
 {
   "schema_version": 1,
-  "version": "0.1.7",
-  "name": "LinkPilot 0.1.7",
-  "notes": "## LinkPilot 0.1.7\n\n本次更新带来了全新的 LinkPilot 主图标，并集中改进了界面交互与配置持久化体验。\n\n### 修复与改进\n\n- 全新主图标：更新 LinkPilot 主图标资源，并同步应用到 CPUI 窗口与系统托盘\n- 界面文字可选中复制：主要页面中的标签、摘要、诊断信息与日志等文本支持选中复制\n- 弹窗与对话框背景改为完全不透明，提升内容可读性\n- 隐藏虚拟网卡开关生效：CPUI 网卡列表会过滤隐藏的虚拟网卡，并补齐虚拟网卡分类\n- DNS 规则修改后提示需要重启 TUN 并可直接重启；修复带路径 DoH 相关问题并补充回归测试\n- 修复配置持久化：保存设置后回填规范化值，开机自启正确指向 UI 可执行文件\n",
+  "version": "0.1.8",
+  "name": "LinkPilot 0.1.8",
+  "notes": "## LinkPilot 0.1.8\n\n本次更新带来 DNS 配置运行中热生效、桌面与应用图标修复，以及 CNB 发布镜像和更新通道恢复。\n\n### 修复与改进\n\n- DNS 配置运行中热生效：Redir-Host 模式下修改解析策略、上游服务器、域名规则、DNS 重写或自定义 Hosts 后保存即生效，无需重启 TUN；FakeIP、DNS 模式或 DNS 出口变更仍会提示需要重启\n- 修复安装或升级后桌面与应用图标仍显示旧图标：为 `linkpilot-ui.exe` 嵌入 PE 图标资源，打包阶段校验嵌入图标，安装完成后刷新 Shell 图标缓存并重写快捷方式图标\n- 恢复 CNB 仓库、发布镜像与更新通道：客户端优先检查 CNB 签名更新清单并在不可用时回退 GitHub，安装包镜像优先 CNB 并保留 GitHub 地址，发布流程同步 CNB Release 与更新通道\n- 清理 README 与历史 release notes，移除旧 HypoMux 内容、旧截图与旧发布说明，保留当前 LinkPilot 文档与下载入口\n- 补充 updater 回归测试，覆盖仓库路径大小写以及 CNB 与 GitHub 双通道的清单和镜像校验\n- 界面优化：移除页面顶部的最近一次错误提示条，错误仍通过提示消息反馈\n",
   "installer": {
-    "name": "LinkPilot-Setup-0.1.7.exe",
-    "size": 42920368,
-    "sha256": "f3d863cef3d6049581c5b6222136b30b0df141f07761f08be3c410d044777a6c",
+    "name": "LinkPilot-Setup-0.1.8.exe",
+    "size": 43022022,
+    "sha256": "2e2283f0b62387b046ecb7a478d224a28963f15256ed94f0596ee350ce1bcd3c",
     "urls": [
-      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.7/LinkPilot-Setup-0.1.7.exe"
+      "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/v0.1.8/LinkPilot-Setup-0.1.8.exe",
+      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.8/LinkPilot-Setup-0.1.8.exe"
     ]
   }
 }
