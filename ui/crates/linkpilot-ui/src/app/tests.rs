@@ -2567,8 +2567,7 @@ fn recent_events_filter_logs_changed_and_map_logs_entry() {
     assert_eq!(app.events.front().unwrap().source, "updater");
     assert_eq!(app.events.front().unwrap().kind, "progress");
 
-    let mut next_seq = 4;
-    for _ in 0..120 {
+    for next_seq in 4..124 {
         app.handle_event(EventNotification {
             seq: next_seq,
             topic: "logs.entry".into(),
@@ -2581,7 +2580,6 @@ fn recent_events_filter_logs_changed_and_map_logs_entry() {
                 "message": "adapter=Ethernet"
             }),
         });
-        next_seq += 1;
     }
     assert_eq!(app.events.len(), MAX_RECENT_EVENTS);
     assert_eq!(app.events.front().unwrap().seq, 123);

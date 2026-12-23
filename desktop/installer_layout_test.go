@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -480,8 +481,10 @@ func TestPreviewPublishingIsIsolatedFromStable(t *testing.T) {
 		t.Fatal("both GitHub release paths must explicitly classify prereleases")
 	}
 	for _, required := range []string{
-		`--prerelease=${{ steps.version.outputs.prerelease }}`,
-		`--make-latest "${{ steps.version.outputs.make_latest }}"`,
+		`--argjson prerelease '${{ steps.version.outputs.prerelease }}'`,
+		`prerelease: $prerelease`,
+		`--arg make_latest "${{ steps.version.outputs.make_latest }}"`,
+		`make_latest: ${{ steps.version.outputs.make_latest }}`,
 		`channel_ref="refs/heads/${{ steps.version.outputs.channel }}"`,
 		`-tag $env:GITHUB_REF_NAME -write -notes`,
 		`group: linkpilot-release-publish`,
@@ -646,13 +649,16 @@ func TestHomeThroughputUsesLightweightFastTelemetryAndSynchronizedLayers(t *test
 	for _, required := range []string{
 		`export const HOME_TELEMETRY_POLL_MS = 800`,
 		`}, HOME_TELEMETRY_POLL_MS);`,
-		`map[string]any{"include_connections": false}`,
 		`.throughput-line,` + "\n" + `.throughput-line-glow,` + "\n" + `.throughput-fill {`,
 		`transition: d 680ms cubic-bezier(0.22, 1, 0.36, 1);`,
 	} {
 		if !strings.Contains(stateSource+engineSource+css, required) {
 			t.Fatalf("home throughput synchronization is missing %q", required)
 		}
+	}
+	telemetryRequest := regexp.MustCompile(`"include_connections":\s+false`)
+	if !telemetryRequest.MatchString(engineSource) {
+		t.Fatal(`home throughput synchronization is missing "include_connections": false`)
 	}
 }
 
