@@ -133,6 +133,7 @@ fn overview_wires_localized_phase_and_warning_detail() {
     assert!(overview.contains("OVERVIEW_STATUS_SIZE_COMPACT"));
     assert!(overview.contains("OVERVIEW_STATUS_LINE_HEIGHT"));
     assert!(overview.contains("OVERVIEW_STATUS_MODE_SIZE"));
+    assert!(overview.contains("OVERVIEW_STATUS_SUBINFO_GAP"));
     assert!(overview.contains(".text_color(color)"));
     assert!(overview.contains("tone_color(&t, other)"));
     assert!(overview.contains("title.tooltip(phase.to_string())"));
@@ -860,8 +861,9 @@ fn overview_hero_uses_two_columns_when_wide_and_stacks_when_narrow() {
     let left_column = engine_surface
         .find("ui.column().w_fill().gap(OVERVIEW_HERO_GAP).children(|ui| {")
         .expect("left hero column");
+    assert!(hero_flat.contains("ui.column().gap(OVERVIEW_STATUS_SUBINFO_GAP).children(|ui| {"));
     let status_group = engine_surface
-        .find("ui.column().gap(4).children(|ui| {")
+        .find(".gap(OVERVIEW_STATUS_SUBINFO_GAP)")
         .expect("status and subinfo group");
     let status_call = engine_surface
         .find("self.overview_engine_status_title(")
@@ -894,14 +896,15 @@ fn overview_hero_uses_two_columns_when_wide_and_stacks_when_narrow() {
     assert!(wide_speed.contains("render_overview_speed_chart("));
     assert!(wide_speed.contains("OVERVIEW_SPEED_CHART_WIDTH,"));
     assert!(wide_speed.contains("OVERVIEW_SPEED_CHART_HEIGHT,"));
-    // Narrow layout: status, subinfo (grouped with the same 4 px spacing as
-    // the wide column), speed band with compact values and a 240x52 chart,
-    // controls, meta in order.
+    // Narrow layout: status, subinfo (grouped with the same subinfo spacing
+    // token as the wide column), speed band with compact values and a 240x52
+    // chart, controls, meta in order.
     let narrow = engine_surface
         .split("// Narrow layout")
         .nth(1)
         .expect("narrow hero branch");
-    assert!(narrow.contains("ui.column().gap(4).children(|ui| {"));
+    let narrow_flat = narrow.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(narrow_flat.contains("ui.column().gap(OVERVIEW_STATUS_SUBINFO_GAP).children(|ui| {"));
     let narrow_status = narrow
         .find("self.overview_engine_status_title(")
         .expect("narrow status");

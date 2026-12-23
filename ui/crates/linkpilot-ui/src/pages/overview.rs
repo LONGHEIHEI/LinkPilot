@@ -775,7 +775,7 @@ impl UiApp {
                         .gap(OVERVIEW_HERO_COLUMN_GAP)
                         .children(|ui| {
                             ui.column().w_fill().gap(OVERVIEW_HERO_GAP).children(|ui| {
-                                ui.column().gap(4).children(|ui| {
+                                ui.column().gap(OVERVIEW_STATUS_SUBINFO_GAP).children(|ui| {
                                     self.overview_engine_status_title(
                                         ui,
                                         OverviewStatusTitle {
@@ -816,7 +816,7 @@ impl UiApp {
                         });
                 } else {
                     // Narrow layout: stack status, speed band, controls and meta.
-                    ui.column().gap(4).children(|ui| {
+                    ui.column().gap(OVERVIEW_STATUS_SUBINFO_GAP).children(|ui| {
                         self.overview_engine_status_title(
                             ui,
                             OverviewStatusTitle {
