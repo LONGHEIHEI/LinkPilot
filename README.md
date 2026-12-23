@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-0.1.8-0078d4?style=flat-square" alt="Version 0.1.8">
+  <img src="https://img.shields.io/badge/Version-0.1.9-0078d4?style=flat-square" alt="Version 0.1.9">
   <img src="https://img.shields.io/badge/Core-Go-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go Core">
   <img src="https://img.shields.io/badge/UI-Rust%20%2B%20CPUI-000000?style=flat-square&logo=rust&logoColor=white" alt="Rust and CPUI">
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square&logo=windows" alt="Windows 10 and 11">
@@ -37,7 +37,7 @@ LinkPilot 聚合的是多个独立连接，而不是把单条 TCP 连接拆成�
 
 > **Windows 安装包：**[GitHub Releases](https://github.com/LONGHEIHEI/LinkPilot/releases/latest) · [腾讯 CNB Release](https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/latest)
 >
-> 当前版本为 **v0.1.8**。请下载最新版 `LinkPilot-Setup-<version>.exe` 与同名 `.sha256` 校验文件。
+> 当前版本为 **v0.1.9**。请下载最新版 `LinkPilot-Setup-<version>.exe` 与同名 `.sha256` 校验文件。
 >
 > 官方安装包由本仓库的 GitHub Actions 构建并发布，发布方式与更新渠道说明见[发布版本说明](docs/RELEASE_VERSIONING.md)。
 

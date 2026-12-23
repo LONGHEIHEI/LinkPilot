@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-0.1.8-0078d4?style=flat-square" alt="Version 0.1.8">
+  <img src="https://img.shields.io/badge/Version-0.1.9-0078d4?style=flat-square" alt="Version 0.1.9">
   <img src="https://img.shields.io/badge/Core-Go-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go Core">
   <img src="https://img.shields.io/badge/UI-Rust%20%2B%20CPUI-000000?style=flat-square&logo=rust&logoColor=white" alt="Rust and CPUI">
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square&logo=windows" alt="Windows 10 and 11">
@@ -37,7 +37,7 @@ Website and documentation: [https://linkpilot.com](https://linkpilot.com) · Git
 
 > **Windows installer:** [GitHub Releases](https://github.com/LONGHEIHEI/LinkPilot/releases/latest) · [Tencent CNB Release](https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/latest)
 >
-> The current version is **v0.1.8**. Download the latest `LinkPilot-Setup-<version>.exe` and its matching `.sha256` checksum file.
+> The current version is **v0.1.9**. Download the latest `LinkPilot-Setup-<version>.exe` and its matching `.sha256` checksum file.
 >
 > Official installers are built and published by this repository's GitHub Actions; see [release versioning](docs/RELEASE_VERSIONING.md) for the release process and update channels.
 

@@ -2,7 +2,7 @@ version: '3'
 
 vars:
   APP_NAME: "linkpilot"
-  APP_VERSION: "0.1.8"
+  APP_VERSION: "0.1.9"
   BIN_DIR: "bin"
   PACKAGE_MANAGER: '{{.PACKAGE_MANAGER | default "pnpm"}}'
   WAILS3: '{{.WAILS3 | default "wails3"}}'
