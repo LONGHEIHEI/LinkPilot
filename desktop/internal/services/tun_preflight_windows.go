@@ -80,22 +80,23 @@ $ErrorActionPreference = 'Stop'
 $inspectionErrors = @()
 $aliases = @()
 $risks = @()
+$adapters = @()
+$icsRunning = $false
 function Write-InspectionSnapshot {
   ConvertTo-Json -InputObject @{
     aliases = @($aliases)
     risks = @($risks)
+    adapters = @($adapters)
+    ics_running = [bool]$icsRunning
     errors = @($inspectionErrors)
   } -Compress
 }
 try {
-  $adapterPattern = '(?i)(tun|tap|wintun|wireguard|tailscale|vpn|virtual|vgate)'
-  $adapters = @(Get-NetAdapter -ErrorAction Stop)
-  foreach ($adapter in $adapters) {
-    if ($adapter.Status -eq 'Up' -and $adapter.Name -ne 'LinkPilot-Tun' -and
-        ($adapter.Name -match $adapterPattern -or $adapter.InterfaceDescription -match $adapterPattern)) {
-      $risks += ('active foreign virtual adapter: ' + $adapter.Name + ' [' + $adapter.InterfaceDescription + ']')
-    }
-  }
+  $adapters = @(Get-NetAdapter -ErrorAction Stop |
+    Where-Object { $_.Status -eq 'Up' } |
+    ForEach-Object {
+      @{ name = [string]$_.Name; description = [string]$_.InterfaceDescription }
+    })
 } catch {
   $inspectionErrors += ('虚拟网卡检查失败：' + $_.Exception.Message)
 }
@@ -112,9 +113,7 @@ try {
 Write-InspectionSnapshot
 try {
   $ics = Get-Service -Name SharedAccess -ErrorAction SilentlyContinue
-  if ($null -ne $ics -and $ics.Status -eq 'Running') {
-    $risks += 'Internet Connection Sharing service is running'
-  }
+  $icsRunning = ($null -ne $ics -and $ics.Status -eq 'Running')
 } catch {
   $inspectionErrors += ('网络共享检查失败：' + $_.Exception.Message)
 }
@@ -128,9 +127,11 @@ Write-InspectionSnapshot
 // erase an already detected default-route conflict.
 func decodeNetworkInspection(output []byte, inspectionErr error) ([]string, []string, string) {
 	type inspectionPayload struct {
-		Aliases []string `json:"aliases"`
-		Risks   []string `json:"risks"`
-		Errors  []string `json:"errors"`
+		Aliases    []string                  `json:"aliases"`
+		Risks      []string                  `json:"risks"`
+		Adapters   []inspectedNetworkAdapter `json:"adapters"`
+		ICSRunning bool                      `json:"ics_running"`
+		Errors     []string                  `json:"errors"`
 	}
 	var payload inspectionPayload
 	completed := false
@@ -168,9 +169,10 @@ func decodeNetworkInspection(output []byte, inspectionErr error) ([]string, []st
 		seen[key] = struct{}{}
 		aliases = append(aliases, value)
 	}
-	risks := make([]string, 0, len(payload.Risks))
-	seen = make(map[string]struct{}, len(payload.Risks))
-	for _, value := range payload.Risks {
+	risks := make([]string, 0, len(payload.Risks)+len(payload.Adapters)+1)
+	rawRisks := preflightNetworkRisks(payload.Adapters, payload.Risks, payload.ICSRunning)
+	seen = make(map[string]struct{}, len(rawRisks))
+	for _, value := range rawRisks {
 		value = strings.TrimSpace(value)
 		if value == "" {
 			continue

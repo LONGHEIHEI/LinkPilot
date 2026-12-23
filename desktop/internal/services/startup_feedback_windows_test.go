@@ -18,6 +18,29 @@ func TestPartialNetworkInspectionPreservesCompletedEvidence(t *testing.T) {
 	}
 }
 
+func TestDecodeNetworkInspectionClassifiesAdaptersAndIcs(t *testing.T) {
+	output := []byte(`{"aliases":[],"risks":["IPv4 forwarding enabled: Ethernet"],"adapters":[` +
+		`{"name":"vEthernet (Default Switch)","description":"Hyper-V Virtual Ethernet Adapter"},` +
+		`{"name":"vEthernet (FSE HostVnic)","description":"Hyper-V Virtual Ethernet Container Adapter"},` +
+		`{"name":"VPN","description":"WireGuard Tunnel"}],"ics_running":true,"errors":[]}`)
+	_, risks, detail := decodeNetworkInspection(output, nil)
+	if detail != "" || len(risks) != 2 ||
+		!strings.Contains(risks[0], "VPN") || risks[1] != "IPv4 forwarding enabled: Ethernet" {
+		t.Fatalf("unexpected decoded risks: %v (%s)", risks, detail)
+	}
+	for _, risk := range risks {
+		if strings.Contains(risk, "Hyper-V") || strings.Contains(risk, "Internet Connection Sharing") {
+			t.Fatalf("benign Hyper-V evidence surfaced as a risk: %v", risks)
+		}
+	}
+
+	output = []byte(`{"aliases":[],"risks":[],"adapters":[],"ics_running":true,"errors":[]}`)
+	_, risks, detail = decodeNetworkInspection(output, nil)
+	if detail != "" || len(risks) != 1 || risks[0] != icsServiceRisk {
+		t.Fatalf("standalone ICS evidence was lost: %v (%s)", risks, detail)
+	}
+}
+
 func TestEmptyNetworkInspectionIsIncomplete(t *testing.T) {
 	_, _, detail := decodeNetworkInspection(nil, nil)
 	if detail == "" {
