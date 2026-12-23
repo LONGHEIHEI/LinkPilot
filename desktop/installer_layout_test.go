@@ -333,7 +333,7 @@ func TestReleasePublishesOneSignedInstallerThenUpdatesSignedChannel(t *testing.T
 }
 
 func TestReleaseNotesAreTheSingleSourceForReleaseBodiesAndManifest(t *testing.T) {
-	notesPath := "../.github/release-notes/v2.5.8.md"
+	notesPath := "../.github/release-notes/v0.1.7.md"
 	notes, err := os.ReadFile(notesPath)
 	if err != nil {
 		t.Fatal(err)
