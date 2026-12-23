@@ -340,98 +340,29 @@ impl UiApp {
         traffic_kpi_strip(ui, lang, &snapshot, current_speed, &history);
 
         match tab {
-            TrafficTab::Live => self.traffic_live_tab(ui, lang, &snapshot, current_speed),
+            TrafficTab::Live => self.traffic_live_tab(ui, lang, &snapshot),
             TrafficTab::Trend => self.traffic_trend_tab(ui, lang, &snapshot, &history),
             TrafficTab::Details => self.traffic_details_tab(ui, lang, &snapshot),
         }
     }
 
-    fn traffic_live_tab(
-        &mut self,
-        ui: &mut Ui<'_>,
-        lang: Lang,
-        snapshot: &TrafficStatsSnapshot,
-        current_speed: Option<(f64, f64)>,
-    ) {
-        let t = ui.theme();
-        let up_color = traffic_up_color(&t);
-        let down_color = traffic_down_color(&t);
+    fn traffic_live_tab(&mut self, ui: &mut Ui<'_>, lang: Lang, snapshot: &TrafficStatsSnapshot) {
         let sampled = parse_rfc3339_seconds(&snapshot.sampled_at).map(|seconds| seconds * 1000);
-        let (phase_tone, phase_label) = traffic_phase_display(lang, &snapshot.phase);
-        group_surface(ui, |ui| {
-            ui.row()
-                .w_fill()
-                .items_center()
-                .gap(12)
-                .flex_wrap()
-                .children(|ui| {
-                    tag_selectable(ui, &phase_label, phase_tone);
-                    ui.row().items_center().gap(6).children(|ui| {
-                        ui.icon(IconName::Plug).size(14);
-                        ui.text(snapshot.active_connections.max(0).to_string())
-                            .font_semibold()
-                            .tabular_nums(true)
-                            .selectable();
-                        ui.text(tr(lang, "条活动连接", "active"))
-                            .text_sm()
-                            .muted()
-                            .selectable();
-                    });
-                    ui.text(if snapshot.sampled_at.trim().is_empty() {
-                        tr(lang, "等待 Core 遥测", "Waiting for Core telemetry").to_string()
-                    } else {
-                        format!(
-                            "{} {}",
-                            tr(lang, "采样于", "Sampled"),
-                            format_local_time_ms(sampled, lang)
-                        )
-                    })
-                    .text_sm()
-                    .muted()
-                    .selectable();
-                });
-            ui.row()
-                .w_fill()
-                .gap(16)
-                .items_end()
-                .flex_wrap()
-                .children(|ui| {
-                    let (down_text, up_text) = match current_speed {
-                        Some((down, up)) => (format_bps(down), format_bps(up)),
-                        None => ("—".to_string(), "—".to_string()),
-                    };
-                    let color_available = current_speed.is_some();
-                    metric_cell(
-                        ui,
-                        MetricCell {
-                            icon: Some((IconName::ArrowDown, 13.0)),
-                            icon_gap: 5.0,
-                            label: tr(lang, "下行", "Down"),
-                            value: &down_text,
-                            value_size: CONNECTIONS_STATS_TOTAL_VALUE_SIZE,
-                            color: if color_available {
-                                down_color
-                            } else {
-                                t.muted_foreground
-                            },
-                        },
-                    );
-                    metric_cell(
-                        ui,
-                        MetricCell {
-                            icon: Some((IconName::ArrowUp, 13.0)),
-                            icon_gap: 5.0,
-                            label: tr(lang, "上行", "Up"),
-                            value: &up_text,
-                            value_size: CONNECTIONS_STATS_TOTAL_VALUE_SIZE,
-                            color: if color_available {
-                                up_color
-                            } else {
-                                t.muted_foreground
-                            },
-                        },
-                    );
-                });
+        // The live KPI strip already shows phase, active connections and
+        // current speed; keep only the unique sample timestamp here.
+        ui.row().w_fill().justify_end().children(|ui| {
+            ui.text(if snapshot.sampled_at.trim().is_empty() {
+                tr(lang, "等待 Core 遥测", "Waiting for Core telemetry").to_string()
+            } else {
+                format!(
+                    "{} {}",
+                    tr(lang, "采样于", "Sampled"),
+                    format_local_time_ms(sampled, lang)
+                )
+            })
+            .text_sm()
+            .muted()
+            .selectable();
         });
 
         let rank_groups = [

@@ -630,6 +630,28 @@ fn traffic_page_source_keeps_tabs_rankings_trend_states_and_export_dialog() {
     assert!(traffic.contains("self.traffic_ui.tab"));
     assert!(traffic.contains("self.traffic_ui.trend_range"));
     assert!(traffic.contains("self.traffic_ui.detail_page = page;"));
+    let live = traffic
+        .split("fn traffic_live_tab(")
+        .nth(1)
+        .expect("traffic_live_tab exists")
+        .split("fn traffic_trend_tab(")
+        .next()
+        .expect("traffic_trend_tab follows traffic_live_tab");
+    for marker in [
+        "connections_rank_group(",
+        "采样于",
+        "Sampled",
+        "等待 Core 遥测",
+        "Waiting for Core telemetry",
+    ] {
+        assert!(live.contains(marker), "Live tab missing {marker}");
+    }
+    for removed in ["metric_cell(", "条活动连接", "tag_selectable("] {
+        assert!(
+            !live.contains(removed),
+            "Live tab still renders duplicate status card marker {removed}"
+        );
+    }
 }
 
 #[test]
