@@ -2,7 +2,7 @@
 
 本说明对应 CPUI（`ui/`）与 Go 无头后端（`desktop/internal/headless`）的 MCP-only 变更：CPUI 不再提供内置 AI 助手、模型提供商配置、对话历史、模型发现/连接测试、AI 功能开关及任何 `ai.*` 方法；仅保留本机 Streamable HTTP MCP 服务与写入操作审批队列。
 
-> 旧 Wails 桌面端（`desktop/frontend`、`desktop/main.go` 以及遗留的 `AIService` 聊天/提供方代码）在本次变更中保持原样，不在 CPUI/无头后端的移除范围内。
+> 该变更时旧 Wails 桌面端保持原样；随后旧 Wails React 前端（`desktop/frontend/src` 等）已在废弃前端清理中移除，仅保留最小 Wails Go 壳、静态占位页面与共享桌面服务（含遗留的 `AIService` 聊天/提供方代码）。
 
 ## 页面与导航
 

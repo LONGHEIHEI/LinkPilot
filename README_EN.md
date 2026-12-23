@@ -168,7 +168,7 @@ Notes:
 
 - `desktop/VERSION` is the single version source. Sync it with `go -C desktop run ./cmd/release-version -version X.Y.Z -write` and verify with `go -C desktop run ./cmd/release-version -check`; see [release versioning](docs/RELEASE_VERSIONING.md) for the release process.
 - The current release is triggered by [`.github/workflows/cpui-release.yml`](.github/workflows/cpui-release.yml) on `v*` tags (`Release LinkPilot Desktop`). It uses pinned NSIS 3.11 to build `LinkPilot-Setup-<version>.exe` and `.sha256` and publishes a GitHub Release; when `CNB_TOKEN` is configured it also syncs the CNB tag, CNB Release and CNB update channel, and when the manifest signing key is configured it publishes both GitHub and CNB update channels.
-- The legacy Wails desktop (`desktop/main.go`, `desktop/frontend/`) remains in the repository but is not the current CPUI primary UI. Building it requires Node.js, pnpm, and Wails, and `go build ./...` at the `desktop` root currently fails on the existing `go:embed` unless `desktop/frontend/dist` has been built.
+- The legacy Wails desktop has been trimmed to a minimal Go shell and static placeholder page (`desktop/main.go`, `desktop/frontend/index.html`, and the tracked `desktop/frontend/dist/index.html`). It is no longer the current CPUI primary UI; the old React/TypeScript/Vite frontend has been removed, so `go build ./...` / `go test ./...` work directly at the `desktop` root, while a full Wails installer build still requires Wails v3 and NSIS.
 - See [`ui/README.md`](ui/README.md) for full CPUI architecture, pages, IPC, and test details.
 
 ## License

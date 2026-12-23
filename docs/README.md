@@ -7,7 +7,7 @@
 
 ## 功能说明
 
-- [CPUI 仅 MCP 服务](mcp-only.md)：CPUI 与无头后端移除内置 AI 助手后保留的本机 MCP 服务（现位于系统设置的 MCP 服务标签）、Bearer 令牌、只读模式与写入审批队列，以及旧 Wails 端不受影响的边界。
+- [CPUI 仅 MCP 服务](mcp-only.md)：CPUI 与无头后端移除内置 AI 助手后保留的本机 MCP 服务（现位于系统设置的 MCP 服务标签）、Bearer 令牌、只读模式与写入审批队列，以及旧 Wails 前端移除后的历史边界说明。
 - [CPUI DNS 功能](cpui-dns-features.md)：独立域名解析页中的代理 DNS 模式、域指定 DNS 与地址族策略、DNS 重写/自动 Hosts、缓存查看与清空、解析历史筛选/分页/导出及测试解析对话框。
 - [CPUI 诊断页最近事件与 `logs.changed` 修复](cpui-diagnostics-events.md)：`logs.entry` 结构化日志事件、`logs.changed` 合并节流与 UI 过滤/分页实现。
 - [AI 助手与外部 MCP（旧 Wails 历史说明）](AI_ASSISTANT.md)：模型接入、API 密钥的 DPAPI 加密存储、外部 MCP 数据边界；CPUI/无头后端已移除内置助手，仅保留 MCP，见 [mcp-only.md](mcp-only.md)。
@@ -20,7 +20,7 @@
 
 ## 方案与验证
 
-> 以下 Phase 1–5、布局打磨、概览页布局重设计和 parity 审计等文档是开发阶段报告或历史审计记录，保留当时的结论与截图/测试记录（包括当时的 13 页导航、独立页面与二维码等）；当前页面、侧栏菜单、设置与诊断标签、入口及行为以根目录 [README.md](../README.md) 和 [ui/README.md](../ui/README.md) 为准。
+> 以下 Phase 1–5、布局打磨、概览页布局重设计和 parity 审计等文档是开发阶段报告或历史审计记录，保留当时的结论与截图/测试记录（包括当时的 13 页导航、独立页面与二维码等）；旧 Wails React/TypeScript 前端已移除，历史文档中出现的 `desktop/frontend/src`、`qa/`、pnpm/Vite 等路径与命令仅作为当时记录保留。当前页面、侧栏菜单、设置与诊断标签、入口及行为以根目录 [README.md](../README.md) 和 [ui/README.md](../ui/README.md) 为准。
 
 - [CPUI 重构 Phase 0 报告](cpui-phase0.md)：CPUI 0.4.0 Rust UI 工程、Go 无头后端与 JSONL IPC 垂直切片、PoC 矩阵、实测结果与限制。
 - [CPUI 重构 Phase 1 报告](cpui-phase1.md)：完整 P0/P1 方法/事件、13 页 CPUI 应用、校验/队列/托盘产品化、GFM/QR、Live2D Option C 决策、测试结果与差距。
@@ -38,5 +38,5 @@
 - 其余 `steam-*`、`UI_REFINEMENT_PLAN_*`、`*_2026-*` 等文件是带日期的阶段性方案与评审记录，完成状态见各自文档头部。
 
 - `architecture/`：Engine、TUN、DNS、双栈出口与 Windows 资格验证的架构记录。
-- `migration/`：Wails 客户端迁移的功能清单、计划、UI 对照矩阵与变更记录。
-- `validation/`：Wails 各批次验证报告及截图证据（`wails/`），以及安装器、更新器、IPv6 与发布评审记录。
+- `migration/`：Wails 客户端迁移的功能清单、计划、UI 对照矩阵与变更记录（历史文档；旧 Wails React 前端已移除，仅保留最小 Wails Go 壳与构建配置）。
+- `validation/`：Wails 各批次验证报告及截图证据（`wails/`），以及安装器、更新器、IPv6 与发布评审记录（历史记录）。

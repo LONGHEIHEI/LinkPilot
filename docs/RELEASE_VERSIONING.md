@@ -20,7 +20,7 @@ go -C desktop run ./cmd/release-version -version 2.8.0-beta.1 -write
 go -C desktop run ./cmd/release-version -check
 ```
 
-`desktop/VERSION` 是本地版本源。命令同步前端展示、package.json、Core Taskfile、更新器、Wails 配置、Windows EXE / NSIS / MSIX 元数据。README 中面向公众的最新正式版标识由正式发布时维护，不随 Beta / RC 改动。
+`desktop/VERSION` 是本地版本源。命令同步 `desktop/frontend/package.json`、Core/Wails Taskfile、更新器、Wails 配置、Windows EXE / NSIS 元数据以及生成的 `VERSION` / `version.nsh`。README 中面向公众的最新正式版标识由正式发布时维护，不随 Beta / RC 改动。
 
 Windows 数字版本和产品展示版本分别生成。例如：
 

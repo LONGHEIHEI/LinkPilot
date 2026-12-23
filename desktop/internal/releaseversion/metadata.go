@@ -21,14 +21,11 @@ func SyncMetadata(root string, v Version, check bool) error {
 		{"Taskfile.yml", `(APP_VERSION: ")[^"]+`, display, 1},
 		{"build/config.yml", `(?m)(^  version: ")[^"]+`, display, 1},
 		{"frontend/package.json", `("version": ")[^"]+`, display, 1},
-		{"frontend/src/product.ts", `(version: ")[^"]+`, display, 1},
 		{"internal/services/updater.go", `(CurrentVersion\s*= ")[^"]+`, display, 1},
 		{"build/windows/nsis/wails_tools.nsh", `( !define INFO_PRODUCTVERSION ")[^"]+`, display, 1},
 		{"build/windows/info.json", `("(?:file_version|product_version)": ")[^"]+`, numeric, 2},
 		{"build/windows/info.json", `("(?:FileVersion|ProductVersion)": ")[^"]+`, display, 4},
 		{"build/windows/wails.exe.manifest", `(name="io\.linkpilot\.desktop" version=")[^"]+`, numeric, 1},
-		{"build/windows/msix/template.xml", `(\bVersion=")[^"]+`, numeric, 1},
-		{"build/windows/msix/app_manifest.xml", `(\bVersion=")[^"]+`, numeric, 1},
 	}
 	contents := map[string][]byte{}
 	for _, e := range edits {

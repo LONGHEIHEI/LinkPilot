@@ -22,6 +22,9 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
+// The legacy Wails shell only embeds the minimal static placeholder built from
+// frontend/index.html; the CPUI desktop UI lives in ui/ and does not use this.
+//
 //go:embed all:frontend/dist
 var assets embed.FS
 

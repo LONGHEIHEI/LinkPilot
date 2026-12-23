@@ -24,7 +24,6 @@ permissions:
 
 env:
   WAILS_VERSION: v3.0.0
-  PNPM_VERSION: 10.34.5
   INSTALLER_PATH: desktop/bin/linkpilot-amd64-installer.exe
 
 jobs:
@@ -68,11 +67,6 @@ jobs:
             engine/go.sum
             desktop/go.sum
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: 22
-
       - name: Prepare and validate release version
         shell: pwsh
         run: |
@@ -82,44 +76,6 @@ jobs:
             go -C desktop run ./cmd/release-version -check
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Restore pnpm tool cache
-        id: pnpm-tool
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/linkpilot-pnpm
-          key: pnpm-tool-${{ runner.os }}-${{ runner.arch }}-${{ env.PNPM_VERSION }}-v1
-
-      - name: Install pinned pnpm
-        if: steps.pnpm-tool.outputs.cache-hit != 'true'
-        shell: pwsh
-        run: |
-          # Install the requested version directly, without a v11 bootstrap/self-update.
-          npm install --global --prefix "$env:RUNNER_TEMP/linkpilot-pnpm" "pnpm@${env:PNPM_VERSION}" --no-audit --no-fund
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Configure pnpm
-        id: pnpm
-        shell: pwsh
-        run: |
-          $pnpmDirectory = Join-Path $env:RUNNER_TEMP 'linkpilot-pnpm'
-          $pnpmCommand = Join-Path $pnpmDirectory 'pnpm.cmd'
-          $installedVersion = & $pnpmCommand --version
-          if ($LASTEXITCODE -ne 0 -or $installedVersion -ne $env:PNPM_VERSION) {
-            throw "Expected pnpm $env:PNPM_VERSION, got $installedVersion."
-          }
-          Add-Content -LiteralPath $env:GITHUB_PATH -Value $pnpmDirectory -Encoding utf8
-          $storePath = & $pnpmCommand --dir desktop/frontend store path --silent
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "store=$storePath" -Encoding utf8
-
-      - name: Restore frontend dependency cache
-        uses: actions/cache@v4
-        with:
-          path: ${{ steps.pnpm.outputs.store }}
-          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ env.PNPM_VERSION }}-${{ hashFiles('desktop/frontend/pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ env.PNPM_VERSION }}-
 
       - name: Install Wails and NSIS
         shell: pwsh
@@ -152,27 +108,6 @@ jobs:
           }
           Add-Content -LiteralPath $env:GITHUB_PATH -Value $nsisDirectory -Encoding utf8
           Add-Content -LiteralPath $env:GITHUB_ENV -Value "MAKENSIS=$makensis" -Encoding utf8
-
-      - name: Install frontend dependencies
-        shell: pwsh
-        run: pnpm --dir desktop/frontend install --frozen-lockfile
-
-      - name: Generate Wails frontend bindings
-        working-directory: desktop
-        shell: pwsh
-        run: wails3 generate bindings -clean=true -ts -i
-
-      - name: Lint frontend styles
-        shell: pwsh
-        run: pnpm --dir desktop/frontend lint:css
-
-      - name: Run frontend tests
-        shell: pwsh
-        run: pnpm --dir desktop/frontend test
-
-      - name: Build frontend assets for Go validation
-        shell: pwsh
-        run: pnpm --dir desktop/frontend build
 
       - name: Validate Go modules
         shell: pwsh

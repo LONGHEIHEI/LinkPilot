@@ -1,6 +1,6 @@
 # CPUI parity audit
 
-Reference: legacy HypoMux `desktop/frontend/src` + `desktop/internal/services`.
+Reference (historical): the legacy HypoMux Wails frontend (removed in the legacy frontend cleanup) + `desktop/internal/services`.
 Scope of this pass: three primary operational pages moved to fresh CPUI parity
 renderers in `ui/crates/linkpilot-ui/src/pages_parity.rs`. Style follows the
 CPUI desktop shell (flat hairline sections, compact form rows, horizontal

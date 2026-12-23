@@ -1492,16 +1492,11 @@ fn tray_icon_and_windows_icon_assets_match() {
         appicon.as_slice()
     );
 
-    for relative in [
-        "support/icon.ico",
-        "desktop/frontend/public/support/icon.ico",
-    ] {
-        let copy = std::fs::read(repo.join(relative)).expect(relative);
-        assert_eq!(
-            copy, ico,
-            "{relative} must match the master Windows icon.ico"
-        );
-    }
+    let copy = std::fs::read(repo.join("support/icon.ico")).expect("support/icon.ico");
+    assert_eq!(
+        copy, ico,
+        "support/icon.ico must match the master Windows icon.ico"
+    );
 }
 
 #[test]

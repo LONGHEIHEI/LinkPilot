@@ -1,6 +1,6 @@
 # LinkPilot Desktop
 
-LinkPilot 的 Windows 桌面客户端，使用 Wails v3、React、TypeScript、Vite 与 Fluent UI React v9 构建。
+LinkPilot 的 Windows 桌面后端与遗留 Wails 壳。当前主界面为 CPUI（`ui/`，Rust 进程），通过 JSONL IPC 连接 `desktop/cmd/linkpilot-backend`；`desktop/main.go` 仅保留最小 Wails v3 Go 壳与静态占位页面，供历史 Wails 构建链使用。
 
 桌面 WebView2 进程始终以普通用户权限运行。TUN、WFP、路由、DNS 与网络恢复操作由独立的 Go Core 承担；正式安装时 Core 注册为 `LinkPilotCore` Windows Service，开发环境可回退到原生 UAC 按需启动。
 
@@ -8,16 +8,18 @@ LinkPilot 的 Windows 桌面客户端，使用 Wails v3、React、TypeScript、V
 
 ```text
 LinkPilot/
-├─ frontend/          React/TypeScript 前端、Wails bindings 与静态资源
+├─ frontend/          最小 Wails 占位页面（index.html、package.json、build.mjs 与已跟踪的 dist/index.html）
 ├─ internal/
 │  ├─ engineclient/   Core IPC 客户端与权限边界
 │  ├─ platform/       Window、Tray、Dialog、Lifecycle 等平台适配
+│  ├─ headless/       CPUI 无头 JSONL 后端
+│  ├─ setup/          安装/升级事务助手
 │  └─ services/       设置、聚合、TUN、分流、体检、更新等桌面服务
-├─ build/             Wails 平台构建配置与 Windows NSIS 脚本
-├─ qa/                必要的视觉与功能验证证据
+├─ cmd/               linkpilot-backend、linkpilot-setup、release-version 等入口
+├─ build/             Wails 平台构建配置、Windows NSIS 脚本与 CPUI 打包脚本
 ├─ bin/               本地构建产物和运行依赖（不提交）
-├─ main.go            Wails 桌面入口
-└─ Taskfile.yml       开发、构建和打包任务
+├─ main.go            Wails 桌面入口（最小遗留壳）
+└─ Taskfile.yml       Wails 构建和打包任务
 ```
 
 迁移与架构总文档位于仓库根目录：
@@ -32,28 +34,12 @@ LinkPilot/
 
 ## 开发
 
-前端依赖使用 pnpm：
-
-```powershell
-cd frontend
-pnpm install
-pnpm run build
-```
-
-在项目目录启动 Wails 开发模式：
-
-```powershell
-wails3 dev
-```
-
-不要使用 `cmd start /b` 托管 Vite。需要独立启动时，应由 PowerShell `Start-Process` 直接运行 `node.exe` 与 Vite 脚本，并重定向标准输出和错误输出。
+旧 Wails React/TypeScript/Vite 前端与 pnpm 依赖已移除；`desktop/frontend` 仅保留静态占位页面。`desktop/frontend/dist/index.html` 已纳入版本控制，因此无需 Node.js/pnpm 即可直接执行 Go 构建与测试；如需重新生成最小占位产物，可在 Node 环境运行 `node frontend/build.mjs`。
 
 ## 快速验证
 
 ```powershell
 go test ./...
-cd frontend
-pnpm run build
 ```
 
 Engine 测试与构建在仓库根目录的 `engine/` 模块执行。
@@ -91,6 +77,6 @@ Windows 测试覆盖三种栈的内置 sing-box 配置检查，以及仅绑定�
 wails3 task windows:build
 ```
 
-当前本地运行资源输出到 `bin/`。该目录、前端 `dist/`、生成的 bindings、Task 缓存与打包下载物均由 `.gitignore` 排除。
+完整 Wails 安装包构建需要 Wails v3 与 NSIS；当前本地运行资源输出到 `bin/`。旧前端依赖、bindings 与 Vite 缓存已不再使用，`frontend/dist/index.html` 是跟踪的最小占位页面；`bin/`、Task 缓存与打包下载物由 `.gitignore` 排除。
 
 发布前仍需完成管理员环境下的 Service、TUN/WFP、覆盖升级、卸载恢复、WebView2 缺失以及 100%/125%/150% DPI 实机矩阵。

@@ -1,6 +1,6 @@
 # AI 助手与外部 MCP
 
-> **已被取代（仅限 CPUI / 无头后端）**：CPUI（`ui/`）与 `desktop/internal/headless` 已移除内置 AI 助手、模型配置、对话历史、模型发现/测试与所有 `ai.*` 方法，仅保留本机 MCP 服务与写入审批队列，详见 [CPUI 仅 MCP 服务说明](mcp-only.md)。本文档保留作为旧 Wails 桌面端（`desktop/frontend`、`desktop/main.go` 与遗留 `AIService` 聊天/提供方代码）的历史功能说明；这些旧前端/桌面代码未在本次变更中修改。
+> **已被取代（仅限 CPUI / 无头后端）**：CPUI（`ui/`）与 `desktop/internal/headless` 已移除内置 AI 助手、模型配置、对话历史、模型发现/测试与所有 `ai.*` 方法，仅保留本机 MCP 服务与写入审批队列，详见 [CPUI 仅 MCP 服务说明](mcp-only.md)。本文档保留作为旧 Wails 桌面端（含遗留 `AIService` 聊天/提供方代码与共享桌面服务）的历史功能说明；旧 Wails React 前端（`desktop/frontend/src` 等）随后已在清理中移除，仅保留最小 Wails Go 壳与静态占位页面。
 
 LinkPilot 的内置助手和外部 MCP 共用桌面业务服务。模型负责选择工具，LinkPilot 校验参数、请求操作确认并执行已有的启停、分流与诊断流程。没有通用命令执行、任意文件读取或任意 URL 抓取工具。
 
@@ -26,7 +26,7 @@ LinkPilot 的内置助手和外部 MCP 共用桌面业务服务。模型负责�
 
 在 **AI 助手 → 外观** 打开「小 Mux 衣柜」，导入 `.muxskin` / ZIP 皮肤包，预览各状态后安装并应用。也可以从透明 PNG 创建皮肤，填写名称、作者并调整气泡锚点后导出分享。支持大小调节、动画开关、删除和恢复默认；皮肤与选择保存在当前应用的本机 WebView 存储中，清除应用浏览数据会移除这些内容。
 
-V1 皮肤包含描述文件和 PNG 资源；V2 另外支持 Cubism 3/4 Live2D 模型、物理与动作数据。皮肤不能更改 AI 模型、执行工具或跳过操作确认。支持待机、思考、等待确认、回复、悬停和拖动；Live2D 的眨眼、呼吸、视线与状态动作依赖模型参数和绑定。关闭动画、隐藏页面或角色离开可视区域时暂停；加载失败显示 PNG 回退。详细格式和限制见 [皮肤创作规范](../desktop/frontend/public/skins/SKIN_SPEC.md)，可从衣柜下载 [示例皮肤包](../desktop/frontend/public/skins/mux-starter.muxskin)。
+V1 皮肤包含描述文件和 PNG 资源；V2 另外支持 Cubism 3/4 Live2D 模型、物理与动作数据。皮肤不能更改 AI 模型、执行工具或跳过操作确认。支持待机、思考、等待确认、回复、悬停和拖动；Live2D 的眨眼、呼吸、视线与状态动作依赖模型参数和绑定。关闭动画、隐藏页面或角色离开可视区域时暂停；加载失败显示 PNG 回退。原皮肤创作规范与示例皮肤包已随旧 Wails React 前端清理移除。
 
 ## 操作与诊断
 
@@ -75,12 +75,10 @@ V1 皮肤包含描述文件和 PNG 资源；V2 另外支持 Cubism 3/4 Live2D �
 
 ## 开发与验证
 
-Go 后端位于 `desktop/internal/services/ai_*.go`；前端位于 `desktop/frontend/src/components/ai/`，通过 `platform/ai.ts` 调用 Wails 服务。与桌面启动时创建的现有服务实例共享状态。
+Go 后端位于 `desktop/internal/services/ai_*.go`，与桌面启动时创建的现有服务实例共享状态。旧 Wails React 前端（`desktop/frontend/src/components/ai/`、`platform/ai.ts` 等）已随旧前端清理移除。
 
 ```powershell
 go -C desktop test ./internal/services -run '^TestAI' -count=1
-npm --prefix desktop/frontend test -- src/components/ai/AIAssistant.test.tsx src/pages/RoutingPage.test.tsx
-npm --prefix desktop/frontend run build
 ```
 
 自动测试使用本机假模型服务验证两种协议、工具返回、拒绝/取消/过期批准、MCP 认证与只读边界、DPAPI 存储和规则版本冲突；不会调用付费模型或修改系统网络。实际服务商接入、外部客户端互操作、管理员 TUN 操作和网络恢复仍需在真实桌面环境验证。
