@@ -167,7 +167,7 @@ $env:LINKPILOT_DATA_DIR = "C:\path\to\fixture-or-profile-dir"
 说明：
 
 - 版本元数据以 `desktop/VERSION` 为唯一来源，使用 `go -C desktop run ./cmd/release-version -version X.Y.Z -write` 同步，并用 `go -C desktop run ./cmd/release-version -check` 校验；发布流程见 [发布版本说明](docs/RELEASE_VERSIONING.md)。
-- 当前发布由 [`.github/workflows/cpui-release.yml`](.github/workflows/cpui-release.yml) 在 `v*` 标签上触发（`Release LinkPilot Desktop`），使用固定版本 NSIS 3.11 构建 `LinkPilot-Setup-<version>.exe` 与 `.sha256`，并发布 GitHub Release；CNB 更新通道当前通过临时开关屏蔽，配置更新清单签名密钥后发布 GitHub 更新渠道，恢复 CNB 需打开开关并配置对应 secrets。
+- 当前发布由 [`.github/workflows/cpui-release.yml`](.github/workflows/cpui-release.yml) 在 `v*` 标签上触发（`Release LinkPilot Desktop`），使用固定版本 NSIS 3.11 构建 `LinkPilot-Setup-<version>.exe` 与 `.sha256`，并发布 GitHub Release；配置 `CNB_TOKEN` 时同步 CNB 标签、CNB Release 与 CNB 更新渠道，配置更新清单签名密钥后发布 GitHub 与 CNB 更新渠道。
 - 遗留 Wails 桌面（`desktop/main.go`、`desktop/frontend/`）仍保留在仓库中，但不是当前 CPUI 主界面；其构建需要 Node.js、pnpm 与 Wails，且 `desktop/frontend/dist` 未构建时 `desktop` 根目录的 `go build ./...` 会因既有 `go:embed` 失败。
 - 更完整的 CPUI 架构、页面、IPC 与测试说明见 [`ui/README.md`](ui/README.md)。
 

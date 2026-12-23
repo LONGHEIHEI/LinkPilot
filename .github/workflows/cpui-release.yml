@@ -18,12 +18,11 @@ env:
   # NSIS compiler used for local verification.
   NSIS_VERSION: '3.11'
   NSIS_SHA256: 'C7D27F780DDB6CFFB4730138CD1591E841F4B7EDB155856901CDF5F214394FA1'
-  # Temporary CNB update-channel kill switch. Keep 'false' while CNB secrets
-  # or mirror publishing are unavailable: GitHub Release publishing always
-  # runs, and the signed GitHub update channel publishes as soon as the
-  # manifest signing key secret is configured. Set to 'true' only after
-  # CNB_TOKEN and the CNB mirror are restored and verified.
-  CNB_UPDATE_CHANNEL_ENABLED: 'false'
+  # CNB release mirror and update-channel publishing switch. When true and
+  # CNB_TOKEN is configured, releases publish the CNB Release assets and
+  # mirror the signed update channel to CNB; GitHub Release publishing and
+  # the signed GitHub update channel remain available as fallbacks.
+  CNB_UPDATE_CHANNEL_ENABLED: 'true'
 
 jobs:
   build:
@@ -213,7 +212,7 @@ jobs:
           else
             echo "cnb=false" >> "${GITHUB_OUTPUT}"
             if [[ "${CNB_ENABLED:-false}" != "true" ]]; then
-              echo "CNB update channel is temporarily disabled by CNB_UPDATE_CHANNEL_ENABLED; skipping CNB Release and update-channel publishing."
+              echo "CNB update channel publishing is disabled by CNB_UPDATE_CHANNEL_ENABLED; skipping CNB Release and update-channel publishing."
             else
               echo "CNB_TOKEN is not configured; skipping CNB Release and update-channel publishing."
             fi
@@ -311,6 +310,7 @@ jobs:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
           VERSION: ${{ steps.version.outputs.version }}
           INSTALLER_NAME: ${{ steps.stage_release.outputs.installer_name }}
+          CNB_ENABLED: ${{ steps.capabilities.outputs.cnb }}
         run: |
           set -euo pipefail
           installer_path="artifacts/${INSTALLER_NAME}"
@@ -319,7 +319,7 @@ jobs:
           release_notes_path="${{ steps.release_notes.outputs.path }}"
           github_url="https://github.com/LONGHEIHEI/LinkPilot/releases/download/${RELEASE_TAG}/${INSTALLER_NAME}"
           cnb_url="https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/${RELEASE_TAG}/${INSTALLER_NAME}"
-          if [[ "${CNB_UPDATE_CHANNEL_ENABLED:-false}" == "true" ]]; then
+          if [[ "${CNB_ENABLED:-false}" == "true" ]]; then
             manifest_urls="$(jq -c -n --arg cnb_url "${cnb_url}" --arg github_url "${github_url}" '[ $cnb_url, $github_url ]')"
           else
             manifest_urls="$(jq -c -n --arg github_url "${github_url}" '[ $github_url ]')"
@@ -734,5 +734,5 @@ jobs:
               -output ../channel-verify/cnb-latest.json.sig \
               -verify-public-key "${public_key}"
           else
-            echo "CNB update channel verification skipped because CNB_UPDATE_CHANNEL_ENABLED is not true."
+            echo "CNB update channel verification skipped because CNB publishing is not enabled."
           fi

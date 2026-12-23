@@ -47,18 +47,16 @@ Windows 数字版本和产品展示版本分别生成。例如：
 
 - **构建**（`windows-2025`）：同步 `release-version -tag <tag> -write`（不要求发布说明文件），使用固定版本与 SHA-256 的便携 NSIS 3.11（从 GitHub 托管的 NSIS 镜像下载，避免 SourceForge 对 CI 的下载拦截）运行 `desktop/build/cpui/package.ps1`，保留现有 `LINKPILOT_CPUI_SIGN_*` 可选签名钩子，校验并上传安装器（`LinkPilot-Setup-<version>.exe`）、`.sha256`、`linkpilot-package-manifest.json` 与 `SHA256SUMS.txt`。
 - **GitHub Release（始终执行）**：`publish`（`ubuntu-latest`，`contents: write`）仅使用内置 `GITHUB_TOKEN` 即可创建或更新 GitHub Release 并上传/校验上述资产，即使仓库没有配置任何 Actions secrets 也能完成首次发布。`.github/release-notes/<tag>.md` 存在且非空时沿用原文；缺失或为空时自动生成包含版本与标签的回退说明。
-- **CNB（临时屏蔽，可选）**：当前 `CNB_UPDATE_CHANNEL_ENABLED` 为 `'false'`，因此跳过 CNB 标签同步预检、CNB Release 创建与资产上传/校验，以及 CNB 更新渠道同步/校验；`CNB_TOKEN` 缺失也不会阻塞 GitHub 发布。恢复后需同时配置 `CNB_TOKEN` 并打开更新清单签名密钥对应的开关。
-- **GitHub 更新渠道（可选，仅依赖签名密钥）**：只要配置更新清单签名密钥（`LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY`，兼容 `HYPOMUX_*` / `UPDATE_MANIFEST_ED25519_PRIVATE_KEY` 回退），就会签名 `latest.json`、推送 `linkpilot-cpui-update-channel` / `linkpilot-cpui-update-channel-preview` 到 GitHub 并校验原始清单与 Ed25519 签名；不需要 `CNB_TOKEN` 或 CNB 可用。签名密钥缺失时这些步骤会明确记录并跳过，不会阻塞 GitHub Release。
+- **CNB（启用，可选）**：`CNB_UPDATE_CHANNEL_ENABLED` 为 `'true'`；配置 `CNB_TOKEN` 时执行 CNB 标签同步预检、CNB Release 创建与资产上传/校验，以及 CNB 更新渠道同步/校验。`CNB_TOKEN` 缺失时跳过 CNB 步骤，不会阻塞 GitHub 发布。
+- **GitHub 与 CNB 更新渠道（可选，需签名密钥）**：配置更新清单签名密钥（`LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY`，兼容 `HYPOMUX_*` / `UPDATE_MANIFEST_ED25519_PRIVATE_KEY` 回退）后，工作流会签名 `latest.json`、推送 `linkpilot-cpui-update-channel` / `linkpilot-cpui-update-channel-preview` 到 GitHub，并在 CNB 可用时同步推送到 CNB，随后校验两处的原始清单与 Ed25519 签名。签名密钥缺失时这些步骤会明确记录并跳过，不会阻塞 GitHub Release。
 
-### CNB 更新通道临时屏蔽
+### CNB 更新通道与镜像
 
-当前处于临时屏蔽状态，恢复前客户端和发布工作流只使用 GitHub 更新通道：
-
-- **客户端**：`desktop/internal/services/updater.go` 中 `cnbUpdateChannelEnabled = false`（带注释的临时开关）。客户端不请求 CNB manifest；manifest 中混入的 CNB 安装包 URL 会被过滤，仅剩 CNB 镜像时失败关闭；下载只使用 GitHub Release 镜像。Ed25519 签名、SHA-256、大小与 Authenticode 校验保持不变。
-- **发布工作流**：`.github/workflows/cpui-release.yml` 顶部 `CNB_UPDATE_CHANNEL_ENABLED: 'false'`。开关关闭时 `cnb=false`，跳过 CNB 标签预检、CNB Release 上传/校验和 CNB 更新渠道同步/校验；GitHub Release 始终发布，manifest 的 `installer.urls` 仅生成 GitHub URL。
+- **客户端**：`desktop/internal/services/updater.go` 中 `cnbUpdateChannelEnabled = true`。客户端优先请求 CNB 签名 manifest，并在 CNB 不可用时回退 GitHub；manifest 可同时列出 CNB 与 GitHub 安装包镜像（CNB 优先），但两处元数据必须一致，且安装包仍需通过 Ed25519 清单签名、SHA-256、大小与 Authenticode 校验；任一分片篡改或校验不一致都会失败关闭。
+- **发布工作流**：`.github/workflows/cpui-release.yml` 顶部 `CNB_UPDATE_CHANNEL_ENABLED: 'true'`。`CNB_TOKEN` 已配置且 `cnb=true` 时执行 CNB 标签预检、CNB Release 上传/校验和 CNB 更新渠道同步/校验；GitHub Release 始终发布，manifest 的 `installer.urls` 在 CNB 可用时生成 `[CNB, GitHub]`，否则只生成 GitHub URL。
 - **创建标签**：`.github/workflows/create-release-tag.yml` 在 `CNB_TOKEN` 为空时跳过 CNB 凭据、远端与标签同步并成功退出，只校验 GitHub 标签。
 
-恢复 CNB 更新通道需要：配置 `CNB_TOKEN` 与 Ed25519 清单签名密钥；把 `desktop/internal/services/updater.go` 的 `cnbUpdateChannelEnabled` 和 `.github/workflows/cpui-release.yml` 的 `CNB_UPDATE_CHANNEL_ENABLED` 打开为 `true` 并同步相关测试断言；重新触发渠道发布或发布新标签，确认 CNB 标签、CNB Release、`latest.json` / `latest.json.sig` 可读且与 GitHub 字节一致。若仓库为 private，匿名客户端访问 `raw.githubusercontent.com` 和 GitHub Release 下载 URL 会返回 404，自动更新需要公开仓库或带认证的分发方式。
+维护 CNB 更新通道需要：配置 `CNB_TOKEN` 与 Ed25519 清单签名密钥；保持 `desktop/internal/services/updater.go` 的 `cnbUpdateChannelEnabled` 和 `.github/workflows/cpui-release.yml` 的 `CNB_UPDATE_CHANNEL_ENABLED` 为 `true` 并同步相关测试断言；发布后确认 CNB 标签、CNB Release、`latest.json` / `latest.json.sig` 可匿名读取且与 GitHub 字节一致。若仓库为 private，匿名客户端访问 `raw.githubusercontent.com` 和 GitHub Release 下载 URL 会返回 404，自动更新需要公开仓库或带认证的分发方式。
 
 ## 更新渠道
 

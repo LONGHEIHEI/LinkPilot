@@ -103,7 +103,6 @@ func TestUpdaterAcceptsOnlyExactOfficialInstallerURLs(t *testing.T) {
 		"https://github.com/LONGHEIHEI/LinkPilot/releases/download/v2.5.8/HypoMux_Setup_2.5.8.exe",
 		"https://github.com/Hypostasis-Cat/HypoMux/releases/download/v2.5.8/" + installerName,
 		"https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/download/v2.5.8/" + installerName,
-		cnbDownloadURL + "v2.5.8/" + installerName,
 		"https://github.com/LONGHEIHEI/LinkPilot/releases/download/v2.5.8/../v2.5.8/" + installerName,
 		"https://github.com/LONGHEIHEI/LinkPilot/releases/download/v2.5.9/" + installerName,
 		"https://github.com/another/repository/releases/download/v2.5.8/" + installerName,
@@ -125,20 +124,17 @@ func TestUpdaterAcceptsOnlyExactOfficialInstallerURLs(t *testing.T) {
 }
 
 func TestUpdaterAcceptsOnlyExactSignedUpdateChannelURLs(t *testing.T) {
-	if cnbUpdateChannelEnabled {
-		t.Fatal("CNB update channel is expected to be temporarily disabled")
-	}
 	for _, value := range []string{
 		githubLatestManifestURL,
 		githubLatestManifestURL + ".sig",
+		cnbLatestManifestURL,
+		cnbLatestManifestURL + ".sig",
 	} {
 		if err := validateUpdateMetadataURL(value); err != nil {
 			t.Fatalf("official metadata URL rejected: %s: %v", value, err)
 		}
 	}
 	for _, value := range []string{
-		cnbLatestManifestURL,
-		cnbLatestManifestURL + ".sig",
 		cnbCPUILatestManifestURL,
 		cnbCPUILatestManifestURL + ".sig",
 		"http://raw.githubusercontent.com/LONGHEIHEI/LinkPilot/linkpilot-update-channel/latest.json",
@@ -163,28 +159,43 @@ func TestUpdaterAcceptsOnlyExactSignedUpdateChannelURLs(t *testing.T) {
 	}
 }
 
-func TestUpdaterCNBChannelIsTemporarilyDisabledByDefault(t *testing.T) {
-	if cnbUpdateChannelEnabled {
-		t.Fatal("CNB update channel kill switch must default to disabled")
+func TestUpdaterCNBChannelIsEnabledByDefault(t *testing.T) {
+	if !cnbUpdateChannelEnabled {
+		t.Fatal("CNB update channel must be enabled by default")
 	}
 	for _, edition := range []Edition{EditionWails, EditionCPUI} {
 		for _, channel := range []string{"stable", "preview"} {
-			for _, manifestURL := range manifestURLsForEdition(edition, channel) {
+			urls := manifestURLsForEdition(edition, channel)
+			cnbCount, githubCount := 0, 0
+			for _, manifestURL := range urls {
 				if strings.HasPrefix(manifestURL, cnbRepositoryURL) {
-					t.Fatalf("%s/%s manifest URLs still include CNB: %s", edition, channel, manifestURL)
+					cnbCount++
+				} else if strings.HasPrefix(manifestURL, "https://raw.githubusercontent.com/") {
+					githubCount++
+				} else {
+					t.Fatalf("%s/%s manifest URL is unexpected: %s", edition, channel, manifestURL)
 				}
-				if !strings.HasPrefix(manifestURL, "https://raw.githubusercontent.com/") {
-					t.Fatalf("%s/%s manifest URL is not GitHub raw: %s", edition, channel, manifestURL)
-				}
+			}
+			wantCNB, wantGitHub := 2, 2
+			if channel == "stable" {
+				wantCNB, wantGitHub = 1, 1
+			}
+			if cnbCount != wantCNB || githubCount != wantGitHub {
+				t.Fatalf("%s/%s manifest URLs = %#v", edition, channel, urls)
+			}
+			if !strings.HasPrefix(urls[0], cnbRepositoryURL) {
+				t.Fatalf("%s/%s CNB manifest is not preferred: %#v", edition, channel, urls)
 			}
 		}
 	}
-	if mirrors := officialInstallerMirrors("v2.5.8", "LinkPilot_Setup_2.5.8.exe"); len(mirrors) != 1 ||
-		mirrors[0] != releaseDownloadURL+"v2.5.8/LinkPilot_Setup_2.5.8.exe" {
+	if mirrors := officialInstallerMirrors("v2.5.8", "LinkPilot_Setup_2.5.8.exe"); len(mirrors) != 2 ||
+		mirrors[0] != cnbDownloadURL+"v2.5.8/LinkPilot_Setup_2.5.8.exe" ||
+		mirrors[1] != releaseDownloadURL+"v2.5.8/LinkPilot_Setup_2.5.8.exe" {
 		t.Fatalf("Wails installer mirrors = %#v", mirrors)
 	}
-	if mirrors := officialInstallerMirrorsForEdition("v2.5.8", "LinkPilot-Setup-2.5.8.exe", EditionCPUI); len(mirrors) != 1 ||
-		mirrors[0] != releaseDownloadURL+"v2.5.8/LinkPilot-Setup-2.5.8.exe" {
+	if mirrors := officialInstallerMirrorsForEdition("v2.5.8", "LinkPilot-Setup-2.5.8.exe", EditionCPUI); len(mirrors) != 2 ||
+		mirrors[0] != cnbDownloadURL+"v2.5.8/LinkPilot-Setup-2.5.8.exe" ||
+		mirrors[1] != releaseDownloadURL+"v2.5.8/LinkPilot-Setup-2.5.8.exe" {
 		t.Fatalf("CPUI installer mirrors = %#v", mirrors)
 	}
 }
@@ -203,9 +214,16 @@ func TestManifestRequiresSchemaDigestAndExactInstallerMetadata(t *testing.T) {
 		"legacy name":    func(value *updateManifest) { value.Installer.Name = "HypoMux_Setup_2.5.8.exe" },
 		"zero size":      func(value *updateManifest) { value.Installer.Size = 0 },
 		"no mirrors":     func(value *updateManifest) { value.Installer.URLs = nil },
-		"only cnb mirror": func(value *updateManifest) {
-			value.Installer.URLs = []string{cnbDownloadURL + "v2.5.8/LinkPilot_Setup_2.5.8.exe"}
+		"unknown mirror": func(value *updateManifest) {
+			value.Installer.URLs = []string{"https://downloads.example.invalid/v2.5.8/LinkPilot_Setup_2.5.8.exe"}
 		},
+	}
+	cnbOnly := valid
+	cnbOnly.Installer.URLs = []string{cnbDownloadURL + "v2.5.8/LinkPilot_Setup_2.5.8.exe"}
+	if release, err := releaseFromManifest(cnbOnly); err != nil {
+		t.Fatalf("CNB-only manifest rejected: %v", err)
+	} else if len(release.InstallerURLs) != 1 || release.InstallerURLs[0] != cnbOnly.Installer.URLs[0] {
+		t.Fatalf("CNB-only manifest mirrors = %#v", release.InstallerURLs)
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -219,19 +237,19 @@ func TestManifestRequiresSchemaDigestAndExactInstallerMetadata(t *testing.T) {
 	}
 }
 
-func TestManifestIgnoresCNBMirrorWhenCNBDisabled(t *testing.T) {
+func TestManifestPrefersCNBMirrorWhenCNBEnabled(t *testing.T) {
 	manifest := testManifest("2.5.8", []byte("payload"))
 	githubURL := releaseDownloadURL + "v2.5.8/LinkPilot_Setup_2.5.8.exe"
 	cnbURL := cnbDownloadURL + "v2.5.8/LinkPilot_Setup_2.5.8.exe"
-	manifest.Installer.URLs = []string{cnbURL, githubURL}
+	manifest.Installer.URLs = []string{githubURL, cnbURL}
 	release, err := releaseFromManifest(manifest)
 	if err != nil {
 		t.Fatalf("mixed manifest rejected: %v", err)
 	}
-	if len(release.InstallerURLs) != 1 || release.InstallerURLs[0] != githubURL {
-		t.Fatalf("disabled CNB mirror was retained: %#v", release.InstallerURLs)
+	if len(release.InstallerURLs) != 2 || release.InstallerURLs[0] != cnbURL || release.InstallerURLs[1] != githubURL {
+		t.Fatalf("CNB mirror was not preferred: %#v", release.InstallerURLs)
 	}
-	if before := manifest.Installer.URLs; len(before) != 2 || before[0] != cnbURL || before[1] != githubURL {
+	if before := manifest.Installer.URLs; len(before) != 2 || before[0] != githubURL || before[1] != cnbURL {
 		t.Fatalf("manifest URLs were mutated: %#v", before)
 	}
 }
@@ -286,10 +304,17 @@ func TestUpdaterChoosesNewestMetadataSource(t *testing.T) {
 			if result.Available != candidate.available || result.Release.TagName != "v"+candidate.version {
 				t.Fatalf("newest update result = %#v", result)
 			}
+			requestedCNB, requestedGitHub := false, false
 			for _, requestedURL := range requested {
-				if strings.HasPrefix(requestedURL, cnbRepositoryURL) {
-					t.Fatalf("disabled CNB channel was requested: %s", requestedURL)
+				if strings.HasPrefix(requestedURL, cnbLatestManifestURL) {
+					requestedCNB = true
 				}
+				if strings.HasPrefix(requestedURL, githubLatestManifestURL) {
+					requestedGitHub = true
+				}
+			}
+			if !requestedCNB || !requestedGitHub {
+				t.Fatalf("metadata sources requested = %#v", requested)
 			}
 		})
 	}
@@ -312,7 +337,7 @@ func TestUpdaterRejectsNonInstallerMetadataConflictForSameVersion(t *testing.T) 
 	}
 }
 
-func TestUpdaterDoesNotRequestCNBWhenGitHubMetadataIsUnavailable(t *testing.T) {
+func TestUpdaterUsesCNBManifestWhenGitHubMetadataIsUnavailable(t *testing.T) {
 	manifest, signature := signedManifestJSON(t, testManifest("2.5.8", []byte("payload")))
 	service := NewUpdaterService()
 	service.manifestPublicKey = testManifestPublicKey()
@@ -331,19 +356,23 @@ func TestUpdaterDoesNotRequestCNBWhenGitHubMetadataIsUnavailable(t *testing.T) {
 		return stringResponse(request, http.StatusServiceUnavailable, "")
 	})
 
-	if result, err := service.Check(); err == nil {
-		t.Fatalf("disabled CNB channel was accepted: %#v", result)
+	result, err := service.Check()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(requested) == 0 {
-		t.Fatal("GitHub channel was not attempted")
+	if result.Release.TagName != "v2.5.8" {
+		t.Fatalf("CNB fallback result = %#v", result.Release)
 	}
+	requestedCNB := false
 	for _, requestedURL := range requested {
-		if strings.HasPrefix(requestedURL, cnbRepositoryURL) {
-			t.Fatalf("disabled CNB channel was requested: %s", requestedURL)
-		}
-		if !strings.HasPrefix(requestedURL, githubLatestManifestURL) {
+		if strings.HasPrefix(requestedURL, cnbLatestManifestURL) {
+			requestedCNB = true
+		} else if !strings.HasPrefix(requestedURL, githubLatestManifestURL) {
 			t.Fatalf("unexpected update source requested: %s", requestedURL)
 		}
+	}
+	if !requestedCNB {
+		t.Fatalf("CNB channel was not requested: %#v", requested)
 	}
 }
 
@@ -374,10 +403,17 @@ func TestUpdaterUsesGitHubManifestWhenCNBMetadataIsUnavailable(t *testing.T) {
 	if result.Release.TagName != "v2.5.8" {
 		t.Fatalf("GitHub fallback result = %#v", result.Release)
 	}
+	requestedCNB, requestedGitHub := false, false
 	for _, requestedURL := range requested {
-		if strings.HasPrefix(requestedURL, cnbRepositoryURL) {
-			t.Fatalf("disabled CNB channel was requested: %s", requestedURL)
+		if strings.HasPrefix(requestedURL, cnbLatestManifestURL) {
+			requestedCNB = true
 		}
+		if strings.HasPrefix(requestedURL, githubLatestManifestURL) {
+			requestedGitHub = true
+		}
+	}
+	if !requestedCNB || !requestedGitHub {
+		t.Fatalf("metadata sources requested = %#v", requested)
 	}
 }
 
@@ -406,7 +442,7 @@ func TestUpdaterFailsClosedWhenGitHubChannelsConflictForSameVersion(t *testing.T
 	}
 }
 
-func TestUpdaterIgnoresDisabledCNBChannelConflict(t *testing.T) {
+func TestUpdaterFailsOnConflictingCNBChannelMetadata(t *testing.T) {
 	githubManifest, githubSignature := signedManifestJSON(t, testManifest("2.5.8", []byte("github")))
 	cnbManifest, cnbSignature := signedManifestJSON(t, testManifest("2.5.8", []byte("cnb")))
 	service := NewUpdaterService()
@@ -431,22 +467,24 @@ func TestUpdaterIgnoresDisabledCNBChannelConflict(t *testing.T) {
 		}
 	})
 
-	result, err := service.Check()
-	if err != nil {
-		t.Fatalf("disabled CNB conflict blocked GitHub update: %v", err)
+	if result, err := service.Check(); err == nil {
+		t.Fatalf("conflicting CNB and GitHub metadata was accepted: %#v", result)
 	}
-	if result.Release.TagName != "v2.5.8" ||
-		result.Release.InstallerDigest != releaseFromTestManifest(t, testManifest("2.5.8", []byte("github"))).InstallerDigest {
-		t.Fatalf("GitHub update result = %#v", result.Release)
-	}
+	requestedCNB, requestedGitHub := false, false
 	for _, requestedURL := range requested {
-		if strings.HasPrefix(requestedURL, cnbRepositoryURL) {
-			t.Fatalf("disabled CNB channel was requested: %s", requestedURL)
+		if strings.HasPrefix(requestedURL, cnbLatestManifestURL) {
+			requestedCNB = true
 		}
+		if strings.HasPrefix(requestedURL, githubLatestManifestURL) {
+			requestedGitHub = true
+		}
+	}
+	if !requestedCNB || !requestedGitHub {
+		t.Fatalf("metadata sources requested = %#v", requested)
 	}
 }
 
-func TestUpdaterIgnoresTamperedCNBChannelWhenDisabled(t *testing.T) {
+func TestUpdaterIgnoresTamperedCNBChannelAndFallsBackToGitHub(t *testing.T) {
 	manifest, signature := signedManifestJSON(t, testManifest("2.5.8", []byte("payload")))
 	service := NewUpdaterService()
 	service.manifestPublicKey = testManifestPublicKey()
@@ -477,14 +515,18 @@ func TestUpdaterIgnoresTamperedCNBChannelWhenDisabled(t *testing.T) {
 	if result.Release.TagName != "v2.5.8" {
 		t.Fatalf("trusted fallback result = %#v", result.Release)
 	}
+	requestedCNB := false
 	for _, requestedURL := range requested {
-		if strings.HasPrefix(requestedURL, cnbRepositoryURL) {
-			t.Fatalf("disabled CNB channel was requested: %s", requestedURL)
+		if strings.HasPrefix(requestedURL, cnbLatestManifestURL) {
+			requestedCNB = true
 		}
+	}
+	if !requestedCNB {
+		t.Fatalf("tampered CNB channel was not checked: %#v", requested)
 	}
 }
 
-func TestUpdaterFailsWhenGitHubChannelIsTamperedEvenIfCNBIsValid(t *testing.T) {
+func TestUpdaterSucceedsWhenCNBIsValidAndGitHubChannelIsTampered(t *testing.T) {
 	manifest, signature := signedManifestJSON(t, testManifest("2.5.8", []byte("payload")))
 	validCNBManifest, validCNBSignature := signedManifestJSON(t, testManifest("2.5.8", []byte("payload")))
 	service := NewUpdaterService()
@@ -509,17 +551,26 @@ func TestUpdaterFailsWhenGitHubChannelIsTamperedEvenIfCNBIsValid(t *testing.T) {
 		}
 	})
 
-	if result, err := service.Check(); err == nil {
-		t.Fatalf("tampered GitHub channel was accepted: %#v", result)
+	result, err := service.Check()
+	if err != nil {
+		t.Fatalf("valid CNB manifest did not cover tampered GitHub channel: %v", err)
 	}
+	if result.Release.TagName != "v2.5.8" ||
+		result.Release.InstallerDigest != releaseFromTestManifest(t, testManifest("2.5.8", []byte("payload"))).InstallerDigest {
+		t.Fatalf("CNB update result = %#v", result.Release)
+	}
+	requestedCNB := false
 	for _, requestedURL := range requested {
-		if strings.HasPrefix(requestedURL, cnbRepositoryURL) {
-			t.Fatalf("disabled CNB channel was requested: %s", requestedURL)
+		if strings.HasPrefix(requestedURL, cnbLatestManifestURL) {
+			requestedCNB = true
 		}
+	}
+	if !requestedCNB {
+		t.Fatalf("valid CNB channel was not checked: %#v", requested)
 	}
 }
 
-func TestUpdaterFailsWhenGitHubChannelSignatureIsInvalid(t *testing.T) {
+func TestUpdaterFailsWhenAllChannelSignaturesAreInvalid(t *testing.T) {
 	manifest, _ := signedManifestJSON(t, testManifest("2.5.8", []byte("payload")))
 	invalidSignature := make([]byte, ed25519.SignatureSize)
 	service := NewUpdaterService()
@@ -543,10 +594,17 @@ func TestUpdaterFailsWhenGitHubChannelSignatureIsInvalid(t *testing.T) {
 	if result, err := service.Check(); err == nil {
 		t.Fatalf("invalid signed channels were accepted: %#v", result)
 	}
+	requestedCNB, requestedGitHub := false, false
 	for _, requestedURL := range requested {
-		if strings.HasPrefix(requestedURL, cnbRepositoryURL) {
-			t.Fatalf("disabled CNB channel was requested: %s", requestedURL)
+		if strings.HasPrefix(requestedURL, cnbLatestManifestURL) {
+			requestedCNB = true
 		}
+		if strings.HasPrefix(requestedURL, githubLatestManifestURL) {
+			requestedGitHub = true
+		}
+	}
+	if !requestedCNB || !requestedGitHub {
+		t.Fatalf("metadata sources requested = %#v", requested)
 	}
 }
 
@@ -587,19 +645,27 @@ func TestUpdaterRejectsMissingTamperedOrWrongManifestSignature(t *testing.T) {
 			}
 			for _, requestedURL := range requested {
 				if strings.HasPrefix(requestedURL, cnbRepositoryURL) {
-					t.Fatalf("disabled CNB channel was requested: %s", requestedURL)
+					t.Fatalf("direct manifest check requested CNB source: %s", requestedURL)
 				}
 			}
 		})
 	}
 }
 
-func TestUpdaterDownloadUsesOnlyGitHubMirrorWhenCNBDisabled(t *testing.T) {
+func TestUpdaterDownloadUsesCNBThenGitHubMirrors(t *testing.T) {
 	payload := []byte("signed-installer-placeholder")
 	release := testRelease("2.5.8", payload)
-	expectedURL := releaseDownloadURL + "v2.5.8/LinkPilot_Setup_2.5.8.exe"
-	if len(release.InstallerURLs) != 1 || release.InstallerURLs[0] != expectedURL {
+	expectedURLs := []string{
+		cnbDownloadURL + "v2.5.8/LinkPilot_Setup_2.5.8.exe",
+		releaseDownloadURL + "v2.5.8/LinkPilot_Setup_2.5.8.exe",
+	}
+	if len(release.InstallerURLs) != len(expectedURLs) {
 		t.Fatalf("installer mirrors = %#v", release.InstallerURLs)
+	}
+	for index, expectedURL := range expectedURLs {
+		if release.InstallerURLs[index] != expectedURL {
+			t.Fatalf("installer mirrors = %#v", release.InstallerURLs)
+		}
 	}
 	var mu sync.Mutex
 	attempted := make([]string, 0, 2)
@@ -615,8 +681,13 @@ func TestUpdaterDownloadUsesOnlyGitHubMirrorWhenCNBDisabled(t *testing.T) {
 	if installerPath, err := service.Download(release); err == nil || installerPath != "" {
 		t.Fatalf("all-mirror failure returned path=%q err=%v", installerPath, err)
 	}
-	if len(attempted) != 1 || attempted[0] != expectedURL {
+	if len(attempted) != len(expectedURLs) {
 		t.Fatalf("mirror attempts = %#v", attempted)
+	}
+	for index, expectedURL := range expectedURLs {
+		if attempted[index] != expectedURL {
+			t.Fatalf("mirror attempts = %#v", attempted)
+		}
 	}
 }
 
@@ -662,8 +733,8 @@ func TestUpdaterStalledMirrorTimesOut(t *testing.T) {
 			if err == nil || path != "" {
 				t.Fatalf("stalled download returned path=%q error=%v", path, err)
 			}
-			if attempts != 1 {
-				t.Fatalf("stalled download attempted %d mirrors, want 1", attempts)
+			if attempts != len(release.InstallerURLs) {
+				t.Fatalf("stalled download attempted %d mirrors, want %d", attempts, len(release.InstallerURLs))
 			}
 			if progress := s.Progress(); progress.State != "failed" {
 				t.Fatalf("progress after stall = %+v", progress)

@@ -52,13 +52,11 @@ const (
 	defaultInstallerPatternLiteral = `(?i)^LinkPilot_Setup_[A-Za-z0-9][A-Za-z0-9._+\-]*\.exe$`
 	cpuiInstallerPatternLiteral    = `(?i)^LinkPilot-Setup-[A-Za-z0-9][A-Za-z0-9._+\-]*\.exe$`
 
-	// cnbUpdateChannelEnabled is a temporary kill switch for the CNB update
-	// channel. While false, clients only request GitHub update manifests,
-	// reject CNB metadata/installer URLs, and ignore CNB mirrors listed in a
-	// manifest (failing closed when no GitHub mirror remains). Set to true to
-	// re-enable CNB only after CNB_TOKEN/secrets and mirror publishing are
-	// restored and verified.
-	cnbUpdateChannelEnabled = false
+	// cnbUpdateChannelEnabled enables the CNB update channel and installer
+	// mirror. Clients check CNB signed manifests first and fall back to
+	// GitHub; manifests may list CNB and GitHub mirrors, with CNB preferred
+	// for downloads while still requiring byte-identical verified payloads.
+	cnbUpdateChannelEnabled = true
 )
 
 var (
@@ -459,7 +457,6 @@ func (s *UpdaterService) Download(release ReleaseInfo) (string, error) {
 	target := filepath.Join(directory, release.InstallerName)
 	partial := target + ".part"
 	attemptFailures := make([]string, 0, len(release.InstallerURLs))
-	integrityFailures := make([]string, 0, len(release.InstallerURLs))
 	for _, mirrorURL := range release.InstallerURLs {
 		_ = os.Remove(partial)
 		s.setProgress(UpdateProgress{State: "downloading", Total: release.InstallerSize, Message: updateMirrorLabel(mirrorURL)})
@@ -470,18 +467,15 @@ func (s *UpdaterService) Download(release ReleaseInfo) (string, error) {
 		cancel()
 		if attemptErr != nil {
 			label := updateMirrorLabel(mirrorURL)
-			attemptFailures = append(attemptFailures, label+": "+attemptErr.Error())
 			if integrityFailure {
-				integrityFailures = append(integrityFailures, label+": "+attemptErr.Error())
+				_ = os.Remove(partial)
+				return "", s.failDownload(fmt.Errorf(
+					"检测到官方更新镜像内容或签名不一致，已拒绝安装：%s: %s",
+					label, attemptErr.Error(),
+				))
 			}
+			attemptFailures = append(attemptFailures, label+": "+attemptErr.Error())
 			continue
-		}
-		if len(integrityFailures) > 0 {
-			_ = os.Remove(partial)
-			return "", s.failDownload(fmt.Errorf(
-				"检测到官方更新镜像内容或签名不一致，已拒绝安装：%s",
-				strings.Join(integrityFailures, "；"),
-			))
 		}
 		if err := os.Rename(partial, target); err != nil {
 			_ = os.Remove(partial)
@@ -492,9 +486,6 @@ func (s *UpdaterService) Download(release ReleaseInfo) (string, error) {
 		return target, nil
 	}
 	message := "所有官方更新镜像均下载失败"
-	if len(integrityFailures) > 0 {
-		message = "安装包完整性或 Authenticode 验证失败"
-	}
 	if len(attemptFailures) > 0 {
 		message += "：" + strings.Join(attemptFailures, "；")
 	}

@@ -37,22 +37,45 @@ func TestUpdaterManifestURLsUseCanonicalRepositoryOwnerCase(t *testing.T) {
 		}
 	}
 
-	for _, edition := range []Edition{EditionWails, EditionCPUI} {
-		for _, channel := range []string{"stable", "preview"} {
-			urls := manifestURLsForEdition(edition, channel)
-			wantCount := 1
-			if channel == "preview" {
-				wantCount = 2
-			}
-			if len(urls) != wantCount {
-				t.Fatalf("%s/%s manifest URLs = %#v", edition, channel, urls)
+	cnbRawPrefix := cnbRepositoryURL + "/-/git/raw/"
+	casesByEdition := []struct {
+		edition         Edition
+		expectedStable  []string
+		expectedPreview []string
+	}{
+		{
+			edition:        EditionWails,
+			expectedStable: []string{cnbRawPrefix + "linkpilot-update-channel/latest.json", rawPrefix + "linkpilot-update-channel/latest.json"},
+			expectedPreview: []string{
+				cnbRawPrefix + "linkpilot-update-channel/latest.json", rawPrefix + "linkpilot-update-channel/latest.json",
+				cnbRawPrefix + "linkpilot-update-channel-preview/latest.json", rawPrefix + "linkpilot-update-channel-preview/latest.json",
+			},
+		},
+		{
+			edition:        EditionCPUI,
+			expectedStable: []string{cnbRawPrefix + "linkpilot-cpui-update-channel/latest.json", rawPrefix + "linkpilot-cpui-update-channel/latest.json"},
+			expectedPreview: []string{
+				cnbRawPrefix + "linkpilot-cpui-update-channel/latest.json", rawPrefix + "linkpilot-cpui-update-channel/latest.json",
+				cnbRawPrefix + "linkpilot-cpui-update-channel-preview/latest.json", rawPrefix + "linkpilot-cpui-update-channel-preview/latest.json",
+			},
+		},
+	}
+	for _, tc := range casesByEdition {
+		for channel, want := range map[string][]string{"stable": tc.expectedStable, "preview": tc.expectedPreview} {
+			urls := manifestURLsForEdition(tc.edition, channel)
+			if strings.Join(urls, "\n") != strings.Join(want, "\n") {
+				t.Fatalf("%s/%s manifest URLs = %#v, want %#v", tc.edition, channel, urls, want)
 			}
 			for _, manifestURL := range urls {
-				if !strings.HasPrefix(manifestURL, rawPrefix) {
-					t.Fatalf("%s/%s manifest URL lost canonical owner casing: %s", edition, channel, manifestURL)
+				if strings.HasPrefix(manifestURL, cnbRepositoryURL) {
+					if !strings.HasPrefix(manifestURL, cnbRawPrefix) {
+						t.Fatalf("%s/%s CNB manifest URL is noncanonical: %s", tc.edition, channel, manifestURL)
+					}
+				} else if !strings.HasPrefix(manifestURL, rawPrefix) {
+					t.Fatalf("%s/%s manifest URL lost canonical owner casing: %s", tc.edition, channel, manifestURL)
 				}
-				if err := validateUpdateMetadataURLForEdition(manifestURL, edition); err != nil {
-					t.Fatalf("%s/%s manifest URL rejected: %v", edition, channel, err)
+				if err := validateUpdateMetadataURLForEdition(manifestURL, tc.edition); err != nil {
+					t.Fatalf("%s/%s manifest URL rejected: %v", tc.edition, channel, err)
 				}
 			}
 		}
