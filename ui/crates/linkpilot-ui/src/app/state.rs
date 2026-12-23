@@ -134,6 +134,7 @@ pub(crate) enum ConnectionSortKey {
     Policy,
     Traffic,
     Duration,
+    Created,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -484,7 +485,7 @@ impl Default for ConnectionsUi {
             outbound_filter: "all".into(),
             adapter_filter: String::new(),
             sort: ConnectionSort {
-                key: ConnectionSortKey::Duration,
+                key: ConnectionSortKey::Created,
                 ascending: false,
             },
             request_active: false,

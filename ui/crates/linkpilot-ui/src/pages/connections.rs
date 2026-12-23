@@ -102,11 +102,34 @@ fn connection_duration_key(connection: &ConnectionView) -> i64 {
     }
 }
 
+fn connection_created_key(connection: &ConnectionView) -> Option<i64> {
+    parse_rfc3339_seconds(&connection.started_at)
+}
+
 fn compare_connections(
     left: &ConnectionView,
     right: &ConnectionView,
     sort: ConnectionSort,
 ) -> Ordering {
+    if sort.key == ConnectionSortKey::Created {
+        let left_key = connection_created_key(left);
+        let right_key = connection_created_key(right);
+        return match (left_key, right_key) {
+            (Some(a), Some(b)) => {
+                let by_time = if sort.ascending { a.cmp(&b) } else { b.cmp(&a) };
+                by_time.then_with(|| {
+                    if sort.ascending {
+                        left.id.cmp(&right.id)
+                    } else {
+                        right.id.cmp(&left.id)
+                    }
+                })
+            }
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        };
+    }
     let ordering = match sort.key {
         ConnectionSortKey::Process => natural_compare(
             &connection_process_key(left),
@@ -125,6 +148,7 @@ fn compare_connections(
         ConnectionSortKey::Duration => {
             connection_duration_key(left).cmp(&connection_duration_key(right))
         }
+        ConnectionSortKey::Created => unreachable!("created sort handled above"),
     };
     if sort.ascending {
         ordering
@@ -185,6 +209,36 @@ pub(crate) struct ProcessConnectionGroup {
     pub connections: Vec<ConnectionView>,
 }
 
+fn group_newest_started(group: &ProcessConnectionGroup) -> Option<i64> {
+    group
+        .connections
+        .iter()
+        .filter_map(connection_created_key)
+        .max()
+}
+
+fn compare_process_groups(
+    left: &ProcessConnectionGroup,
+    right: &ProcessConnectionGroup,
+    sort: ConnectionSort,
+) -> Ordering {
+    if sort.key == ConnectionSortKey::Created {
+        return match (group_newest_started(left), group_newest_started(right)) {
+            (Some(a), Some(b)) => {
+                if sort.ascending {
+                    a.cmp(&b)
+                } else {
+                    b.cmp(&a)
+                }
+            }
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        };
+    }
+    compare_connections(&left.summary, &right.summary, sort)
+}
+
 pub(crate) fn group_connections_by_process(
     connections: &[ConnectionView],
     sort: ConnectionSort,
@@ -231,7 +285,12 @@ pub(crate) fn group_connections_by_process(
         .into_iter()
         .filter_map(|key| groups.remove(&key))
         .collect();
-    out.sort_by(|left, right| compare_connections(&left.summary, &right.summary, sort));
+    for group in &mut out {
+        group
+            .connections
+            .sort_by(|left, right| compare_connections(left, right, sort));
+    }
+    out.sort_by(|left, right| compare_process_groups(left, right, sort));
     out
 }
 
@@ -286,6 +345,10 @@ pub(crate) fn group_connections_by_adapter(
             .unwrap_or(Ordering::Equal)
     });
     out
+}
+
+pub(crate) fn format_created_at_label(lang: Lang, started_label: &str) -> String {
+    format!("{} {}", tr(lang, "创建于", "Created"), started_label)
 }
 
 pub(crate) fn connection_policy_label(connection: &ConnectionView, lang: Lang) -> String {

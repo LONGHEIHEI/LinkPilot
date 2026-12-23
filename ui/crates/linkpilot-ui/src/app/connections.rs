@@ -452,6 +452,7 @@ impl UiApp {
             ConnectionSortKey::Policy => true,
             ConnectionSortKey::Traffic => false,
             ConnectionSortKey::Duration => false,
+            ConnectionSortKey::Created => false,
         };
         let ui = &mut self.connections_ui;
         if ui.sort.key == key {

@@ -96,7 +96,7 @@ pub(super) fn connection_row(
                     .truncate()
                     .tooltip(egress.clone());
             });
-            ui.column().w(160.0).gap(1).children(|ui| {
+            ui.column().w(110.0).gap(1).children(|ui| {
                 ui.row().items_center().gap(4).children(|ui| {
                     ui.icon(IconName::ArrowUp).size(12).text_color(up_color);
                     ui.text(format_connection_bytes(connection.bytes_up))
@@ -112,11 +112,14 @@ pub(super) fn connection_row(
                         .text_color(down_color);
                 });
             });
-            ui.column().w(140.0).gap(1).children(|ui| {
+            ui.column().w(210.0).gap(1).children(|ui| {
                 ui.text(format_connection_duration(&connection.started_at, now))
                     .font_medium()
                     .tabular_nums(true);
-                ui.text(started_label.clone()).text_sm().muted();
+                ui.text(format_created_at_label(lang, &started_label))
+                    .text_sm()
+                    .muted()
+                    .tabular_nums(true);
             });
         });
     ui.tooltip(
@@ -281,7 +284,7 @@ pub(super) fn render_process_group(
                     .truncate()
                     .tooltip(adapter_text);
             });
-            ui.column().w(160.0).gap(1).children(|ui| {
+            ui.column().w(110.0).gap(1).children(|ui| {
                 ui.row().items_center().gap(4).children(|ui| {
                     ui.icon(IconName::ArrowUp).size(12).text_color(up_color);
                     ui.text(format_connection_bytes(group.summary.bytes_up))
@@ -297,7 +300,7 @@ pub(super) fn render_process_group(
                         .text_color(down_color);
                 });
             });
-            ui.column().w(140.0).gap(1).children(|ui| {
+            ui.column().w(210.0).gap(1).children(|ui| {
                 ui.text(format_connection_duration(&group.summary.started_at, now))
                     .font_medium()
                     .tabular_nums(true);

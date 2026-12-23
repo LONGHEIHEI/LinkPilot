@@ -4,7 +4,7 @@ use super::overview::*;
 use crate::design::{traffic_down_color, traffic_up_color, OVERVIEW_RATE_HISTORY_MAX};
 use crate::models::*;
 use crate::util::*;
-use crate::UiApp;
+use crate::{ConnectionSort, ConnectionSortKey, ConnectionsUi, UiApp};
 use cpui::Tone;
 use linkpilot_ipc::{AdapterView, EngineSnapshot, TrafficRatePoint};
 
@@ -1157,4 +1157,98 @@ fn page_headers_keep_titles_without_descriptive_copy() {
             "pages.rs still renders {removed}"
         );
     }
+}
+
+#[test]
+fn connections_default_sort_shows_newest_created_first_and_keeps_other_sorts() {
+    let default_sort = ConnectionsUi::default().sort;
+    assert_eq!(default_sort.key, ConnectionSortKey::Created);
+    assert!(!default_sort.ascending);
+
+    let older = ConnectionView {
+        id: 1,
+        process: "old.exe".into(),
+        started_at: "2026-12-22T01:02:03Z".into(),
+        bytes_up: 10,
+        bytes_down: 10,
+        ..Default::default()
+    };
+    let middle = ConnectionView {
+        id: 2,
+        process: "new.exe".into(),
+        started_at: "2026-12-22T01:05:03Z".into(),
+        ..Default::default()
+    };
+    let newer = ConnectionView {
+        id: 3,
+        process: "new.exe".into(),
+        started_at: "2026-12-22T01:06:03Z".into(),
+        ..Default::default()
+    };
+    let items = vec![older.clone(), middle.clone(), newer.clone()];
+
+    let ordered = crate::pages::select_connections(&items, "", "all", "", default_sort);
+    assert_eq!(
+        ordered.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![3, 2, 1]
+    );
+    let ascending = ConnectionSort {
+        key: ConnectionSortKey::Created,
+        ascending: true,
+    };
+    let ordered = crate::pages::select_connections(&items, "", "all", "", ascending);
+    assert_eq!(
+        ordered.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![1, 2, 3]
+    );
+
+    let duration_desc = ConnectionSort {
+        key: ConnectionSortKey::Duration,
+        ascending: false,
+    };
+    let ordered = crate::pages::select_connections(&items, "", "all", "", duration_desc);
+    assert_eq!(
+        ordered.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![1, 2, 3]
+    );
+
+    let groups = crate::pages::group_connections_by_process(&items, default_sort);
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0].summary.process, "new.exe");
+    assert_eq!(
+        groups[0]
+            .connections
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>(),
+        vec![3, 2]
+    );
+    assert_eq!(groups[0].summary.started_at, "2026-12-22T01:05:03Z");
+    assert_eq!(groups[1].summary.process, "old.exe");
+
+    let missing = ConnectionView {
+        id: 4,
+        process: "none.exe".into(),
+        ..Default::default()
+    };
+    let with_missing = vec![missing.clone(), older.clone()];
+    let ordered = crate::pages::select_connections(&with_missing, "", "all", "", default_sort);
+    assert_eq!(
+        ordered.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![1, 4]
+    );
+    let ordered = crate::pages::select_connections(&with_missing, "", "all", "", ascending);
+    assert_eq!(
+        ordered.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![1, 4]
+    );
+
+    assert_eq!(
+        crate::pages::format_created_at_label(Lang::Zh, "14:23:05"),
+        "创建于 14:23:05"
+    );
+    assert_eq!(
+        crate::pages::format_created_at_label(Lang::En, "2:23:05 PM"),
+        "Created 2:23:05 PM"
+    );
 }

@@ -7,7 +7,7 @@ use crate::design::*;
 use crate::models::*;
 use crate::pages::*;
 use crate::util::*;
-use crate::{ConnectionSortKey, ConnectionsView, UiApp};
+use crate::{ConnectionSort, ConnectionSortKey, ConnectionsView, UiApp};
 pub(crate) const CONNECTION_CHILD_INDENT: f32 = 20.0;
 
 pub(super) fn connection_match_type_label(lang: Lang, match_type: &str) -> &'static str {
@@ -25,7 +25,49 @@ fn connection_sort_label(lang: Lang, key: ConnectionSortKey) -> &'static str {
         ConnectionSortKey::Policy => tr(lang, "出口策略", "Egress policy"),
         ConnectionSortKey::Traffic => tr(lang, "流量", "Traffic"),
         ConnectionSortKey::Duration => tr(lang, "时长", "Duration"),
+        ConnectionSortKey::Created => tr(lang, "创建时间", "Created"),
     }
+}
+
+fn connection_sort_button(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    key: ConnectionSortKey,
+    sort: ConnectionSort,
+    width: f32,
+) -> bool {
+    let label = connection_sort_label(lang, key);
+    let active = sort.key == key;
+    let arrow = if active {
+        if sort.ascending {
+            "↑"
+        } else {
+            "↓"
+        }
+    } else {
+        "↕"
+    };
+    let button = ui.button(format!("{label} {arrow}")).ghost();
+    let button = if width > 0.0 {
+        button.w(width)
+    } else {
+        button.w_fill()
+    };
+    button
+        .aria_label(format!("{} {}", tr(lang, "按", "Sort by"), label))
+        .tooltip(format!(
+            "{} {}{}",
+            tr(lang, "按", "Sort "),
+            label,
+            if active && sort.ascending {
+                tr(lang, " 升序排序", " ascending")
+            } else if active {
+                tr(lang, " 降序排序", " descending")
+            } else {
+                tr(lang, " 排序", "")
+            }
+        ))
+        .clicked()
 }
 
 fn connection_outbound_options(lang: Lang, has_adapter: bool) -> Vec<(String, String)> {
@@ -435,8 +477,8 @@ impl UiApp {
                     TableColumn::new(tr(lang, "进程", "Process")).w(180.0),
                     TableColumn::new(tr(lang, "目标", "Destination")).w_fill(),
                     TableColumn::new(tr(lang, "出口策略", "Egress policy")).w(170.0),
-                    TableColumn::new(tr(lang, "流量", "Traffic")).w(160.0),
-                    TableColumn::new(tr(lang, "时长", "Duration")).w(140.0),
+                    TableColumn::new(tr(lang, "流量", "Traffic")).w(110.0),
+                    TableColumn::new(tr(lang, "时长", "Duration")).w(210.0),
                 ];
                 let _ = columns;
                 ui.row()
@@ -450,51 +492,25 @@ impl UiApp {
                             ConnectionSortKey::Destination,
                             ConnectionSortKey::Policy,
                             ConnectionSortKey::Traffic,
-                            ConnectionSortKey::Duration,
                         ] {
-                            let label = connection_sort_label(lang, key);
-                            let active = sort.key == key;
-                            let arrow = if active {
-                                if sort.ascending {
-                                    "↑"
-                                } else {
-                                    "↓"
-                                }
-                            } else {
-                                "↕"
-                            };
                             let width = match key {
                                 ConnectionSortKey::Process => 180.0,
                                 ConnectionSortKey::Destination => 0.0,
                                 ConnectionSortKey::Policy => 170.0,
-                                ConnectionSortKey::Traffic => 160.0,
-                                ConnectionSortKey::Duration => 140.0,
+                                ConnectionSortKey::Traffic => 110.0,
+                                ConnectionSortKey::Duration | ConnectionSortKey::Created => 210.0,
                             };
-                            let mut button = ui.button(format!("{label} {arrow}")).ghost();
-                            if width > 0.0 {
-                                button = button.w(width);
-                            } else {
-                                button = button.w_fill();
-                            }
-                            if button
-                                .aria_label(format!("{} {}", tr(lang, "按", "Sort by"), label))
-                                .tooltip(format!(
-                                    "{} {}{}",
-                                    tr(lang, "按", "Sort "),
-                                    label,
-                                    if active && sort.ascending {
-                                        tr(lang, " 升序排序", " ascending")
-                                    } else if active {
-                                        tr(lang, " 降序排序", " descending")
-                                    } else {
-                                        tr(lang, " 排序", "")
-                                    }
-                                ))
-                                .clicked()
-                            {
+                            if connection_sort_button(ui, lang, key, sort, width) {
                                 sort_click = Some(key);
                             }
                         }
+                        ui.row().w(210.0).items_center().gap(2).children(|ui| {
+                            for key in [ConnectionSortKey::Duration, ConnectionSortKey::Created] {
+                                if connection_sort_button(ui, lang, key, sort, 0.0) {
+                                    sort_click = Some(key);
+                                }
+                            }
+                        });
                     });
                 if grouped_by_adapter {
                     for group in group_connections_by_adapter(&page_items, &[]) {

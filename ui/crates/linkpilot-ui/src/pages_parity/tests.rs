@@ -725,6 +725,36 @@ fn traffic_attribution_labels_and_fallbacks_cover_structured_connections() {
 }
 
 #[test]
+fn connections_rows_show_local_created_time_and_created_sort_controls() {
+    let src = crate::test_sources::pages_parity_source();
+    assert!(src.contains("ConnectionSortKey::Created => tr(lang, \"创建时间\", \"Created\")"));
+    let rows = src
+        .split("fn connection_row(")
+        .nth(1)
+        .expect("connection_row exists")
+        .split("#[allow(clippy::too_many_arguments)]")
+        .next()
+        .expect("process group renderer follows connection row");
+    assert!(rows.contains(
+        "let started_ms = parse_rfc3339_seconds(&connection.started_at).map(|s| s * 1000);"
+    ));
+    assert!(rows.contains("format_local_time_ms(started_ms, lang)"));
+    assert!(rows.contains("format_created_at_label(lang, &started_label)"));
+    assert!(rows.contains("format_connection_duration(&connection.started_at, now)"));
+    let connections = src
+        .split("pub(crate) fn page_connections(")
+        .nth(1)
+        .expect("page_connections exists")
+        .split("fn connections_quick_rule_dialog(")
+        .next()
+        .expect("quick rule dialog follows connections page");
+    assert!(connections
+        .contains("for key in [ConnectionSortKey::Duration, ConnectionSortKey::Created]"));
+    assert!(connections.contains("connection_sort_button(ui, lang, key, sort, 0.0)"));
+    assert!(connections.contains("connection_sort_button(ui, lang, key, sort, width)"));
+}
+
+#[test]
 fn connections_stats_include_rule_hit_table_and_controls() {
     let src = crate::test_sources::pages_parity_source();
     for marker in [
