@@ -985,6 +985,10 @@ Section
     Delete "$INSTDIR\bin\libcronet.dll"
     Call RemoveLegacyAutostartTask
     Call RestoreAutostart
+    ; The installed linkpilot-ui.exe now embeds its icon resource and the
+    ; shortcuts/uninstaller were rewritten above. Ask the shell to re-read icon
+    ; and association caches so Windows does not keep a stale cached icon.
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
     Goto installationDone
     registrationFailed:
     Call RollbackSetupTransaction

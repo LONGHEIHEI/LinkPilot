@@ -251,6 +251,7 @@ $payloadNames = @(
 # provided fixtures (or the default local build outputs) for deterministic
 # packaging/staging tests that do not need a full toolchain.
 $defaultUi = Join-Path (Join-Path (Join-Path $repoRoot "ui") "target") "release\linkpilot-ui.exe"
+$windowsIconPath = Join-Path (Join-Path (Join-Path $repoRoot "desktop") "build") "windows\icon.ico"
 $defaultBackend = Join-Path (Join-Path $repoRoot "desktop") "bin\linkpilot-backend.exe"
 $defaultHelper = Join-Path (Join-Path $repoRoot "desktop") "bin\linkpilot-setup.exe"
 $defaultEngine = Join-Path (Join-Path $repoRoot "desktop") "bin\linkpilot-engine.exe"
@@ -326,6 +327,7 @@ if ($WhatIf) {
     Write-Host "[cpui-package] WhatIf: staging=$stageDir"
     if (-not $SkipBuild) {
         Write-Host "[cpui-package] WhatIf: would run go build for engine/backend/helper and cargo build --release --locked --package linkpilot-ui"
+        Write-Host "[cpui-package] WhatIf: would verify linkpilot-ui.exe embeds $windowsIconPath"
     } else {
         Write-Host "[cpui-package] WhatIf: would copy fixture binaries from -UiBinary/-BackendBinary/-HelperBinary/-EngineBinary/-SingBoxBinary/-WintunDll"
     }
@@ -404,6 +406,7 @@ if ($SkipBuild) {
             "build", "--release", "--locked", "--package", "linkpilot-ui"
         ) -WorkingDirectory $uiDir
         Copy-StagedFile -Source $defaultUi -Destination (Join-Path $stageDir "linkpilot-ui.exe") -Label "ui"
+        & (Join-Path $scriptDir "verify-exe-icon.ps1") -Exe (Join-Path $stageDir "linkpilot-ui.exe") -Icon $windowsIconPath
         Copy-StagedFile -Source $defaultSingBox -Destination (Join-Path $stageBinDir "sing-box.exe") -Label "sing-box"
         Copy-StagedFile -Source $defaultWintun -Destination (Join-Path $stageBinDir "wintun.dll") -Label "wintun"
     } finally {

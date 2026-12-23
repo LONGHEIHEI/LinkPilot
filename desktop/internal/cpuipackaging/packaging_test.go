@@ -202,6 +202,7 @@ func TestCPUINSISInstallerSafetyAndLayout(t *testing.T) {
 		"Call RemovePreviousInstallation",
 		`Delete "$INSTDIR\linkpilot.exe"`,
 		"Call RestoreAutostart",
+		`System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'`,
 		"SetErrorLevel 0",
 	}
 	last := -1
@@ -225,6 +226,7 @@ func TestCPUINSISInstallerSafetyAndLayout(t *testing.T) {
 		`advfirewall firewall delete rule name="LinkPilot NAT Type Detection"`,
 		`/Delete /TN "\LinkPilotAutoStart" /F`,
 		`Delete "$INSTDIR\linkpilot.exe"`,
+		`System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'`,
 	)
 	requireContainsAll(t, "uninstall section", uninstallSection,
 		`taskkill.exe" /IM "linkpilot-ui.exe" /T /F`,
@@ -296,6 +298,8 @@ func TestCPUIPackageScriptStaticContract(t *testing.T) {
 		"linkpilot-package-manifest.json",
 		"SHA256SUMS.txt",
 		"signing hook",
+		"verify-exe-icon.ps1",
+		`$windowsIconPath = Join-Path (Join-Path (Join-Path $repoRoot "desktop") "build") "windows\icon.ico"`,
 		"if (-not $resolvedMakensis)",
 		"Pass -AllowMissingMakensis or -StagingOnly",
 	)
@@ -336,6 +340,14 @@ func TestCPUIPackageScriptStaticContract(t *testing.T) {
 	if recurseLines > 1 {
 		t.Fatalf("package.ps1 has %d recursive removals", recurseLines)
 	}
+
+	iconVerifier := readRepoFile(t, "desktop/build/cpui/verify-exe-icon.ps1")
+	requireContainsAll(t, "verify-exe-icon.ps1", iconVerifier,
+		"RT_GROUP_ICON",
+		"RT_ICON",
+		"ReadIcons",
+		"does not match",
+	)
 }
 
 func TestCPUIWorkflowStaticContract(t *testing.T) {
