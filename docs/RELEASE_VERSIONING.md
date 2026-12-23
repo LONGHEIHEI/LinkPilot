@@ -47,7 +47,7 @@ Windows 数字版本和产品展示版本分别生成。例如：
 
 - **构建**（`windows-2025`）：同步 `release-version -tag <tag> -write`（不要求发布说明文件），使用固定版本与 SHA-256 的便携 NSIS 3.11（从 GitHub 托管的 NSIS 镜像下载，避免 SourceForge 对 CI 的下载拦截）运行 `desktop/build/cpui/package.ps1`，保留现有 `LINKPILOT_CPUI_SIGN_*` 可选签名钩子，校验并上传安装器（`LinkPilot-Setup-<version>.exe`）、`.sha256`、`linkpilot-package-manifest.json` 与 `SHA256SUMS.txt`。
 - **GitHub Release（始终执行）**：`publish`（`ubuntu-latest`，`contents: write`）仅使用内置 `GITHUB_TOKEN` 即可创建或更新 GitHub Release 并上传/校验上述资产，即使仓库没有配置任何 Actions secrets 也能完成首次发布。`.github/release-notes/<tag>.md` 存在且非空时沿用原文；缺失或为空时自动生成包含版本与标签的回退说明。
-- **CNB（启用，可选）**：`CNB_UPDATE_CHANNEL_ENABLED` 为 `'true'`；配置 `CNB_TOKEN` 时执行 CNB 标签同步预检、CNB Release 创建与资产上传/校验，以及 CNB 更新渠道同步/校验。`CNB_TOKEN` 缺失时跳过 CNB 步骤，不会阻塞 GitHub 发布。
+- **CNB（启用，可选）**：`CNB_UPDATE_CHANNEL_ENABLED` 为 `'true'`；配置 `CNB_TOKEN` 时执行 CNB 标签同步预检、CNB Release 创建与资产上传/校验，以及 CNB 更新渠道同步/校验。`CNB_TOKEN` 缺失时跳过 CNB 步骤，不会阻塞 GitHub 发布。Release 正文发布前校验 UTF-8 与常见 CP437/CP1252 乱码，通过 JSON 请求体以原始 UTF-8 字节提交，已存在但正文不一致的 CNB Release 会先自愈更新；发布后逐字节核对 GitHub 与 CNB 正文均与版本化发布说明一致。
 - **GitHub 与 CNB 更新渠道（可选，需签名密钥）**：配置更新清单签名密钥（`LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY`，兼容 `HYPOMUX_*` / `UPDATE_MANIFEST_ED25519_PRIVATE_KEY` 回退）后，工作流会签名 `latest.json`、推送 `linkpilot-cpui-update-channel` / `linkpilot-cpui-update-channel-preview` 到 GitHub，并在 CNB 可用时同步推送到 CNB，随后校验两处的原始清单与 Ed25519 签名。签名密钥缺失时这些步骤会明确记录并跳过，不会阻塞 GitHub Release。
 
 ### CNB 更新通道与镜像

@@ -277,6 +277,7 @@ jobs:
             } > "${release_notes_path}"
             echo "No versioned release notes found for ${RELEASE_TAG}; using generated fallback notes."
           fi
+          python3 .github/scripts/check_release_notes_encoding.py "${release_notes_path}"
           printf 'path=%s\n' "${release_notes_path}" >> "${GITHUB_OUTPUT}"
 
       - name: Validate staged LinkPilot assets
@@ -403,28 +404,75 @@ jobs:
           CNB_IMAGE: docker.cnb.cool/looc/git-cnb@sha256:c254172bb9d6025733a0e2991b4a99af8c46aeedcadcb468788ef5a0dc00275c
         run: |
           set -euo pipefail
+          export LC_ALL=C.UTF-8
+          export LANG=C.UTF-8
           tag="${RELEASE_TAG}"
           release_notes_path="${{ steps.release_notes.outputs.path }}"
-          release_body="$(cat "${release_notes_path}"; printf '\036')"
-          release_body="${release_body%$'\036'}"
-          cnb() {
-            docker run --rm -e CNB_TOKEN "${CNB_IMAGE}" \
-              git-cnb --repo=LONGHEIHEI/LinkPilot "$@"
+          mkdir -p artifacts/cnb
+          # Build the release payload from the UTF-8 release notes file with jq
+          # and send it with --data-binary so no multi-line Chinese text passes
+          # through a command-line argument or platform-default code page.
+          jq -n \
+            --rawfile body "${release_notes_path}" \
+            --arg tag "${tag}" \
+            --arg name "LinkPilot ${VERSION}" \
+            --arg make_latest "${{ steps.version.outputs.make_latest }}" \
+            --argjson prerelease '${{ steps.version.outputs.prerelease }}' \
+            '{
+              tag_name: $tag,
+              name: $name,
+              body: $body,
+              draft: false,
+              make_latest: $make_latest,
+              prerelease: $prerelease,
+              target_commitish: $tag
+            }' > artifacts/cnb/create-release.json
+          jq empty artifacts/cnb/create-release.json
+          jq -j '.body' artifacts/cnb/create-release.json > artifacts/cnb/request-body.md
+          cmp --silent "${release_notes_path}" artifacts/cnb/request-body.md
+          cnb_api() {
+            curl --fail --silent --show-error \
+              -H "Authorization: Bearer ${CNB_TOKEN}" \
+              -H "Accept: application/json" \
+              "$@"
           }
-          if ! cnb release get -t "${tag}" >/dev/null 2>&1; then
-            cnb release create -t "${tag}" -n "LinkPilot ${VERSION}" \
-              --body "${release_body}" --make-latest "${{ steps.version.outputs.make_latest }}" \
-              --prerelease=${{ steps.version.outputs.prerelease }}
+          release_url="https://api.cnb.cool/LONGHEIHEI/LinkPilot/-/releases/tags/${tag}"
+          release_json="$(cnb_api "${release_url}" 2>/dev/null || true)"
+          release_id="$(jq -r '.id // empty' <<<"${release_json}" 2>/dev/null || true)"
+          if [[ -z "${release_id}" ]]; then
+            cnb_api --request POST \
+              -H "Content-Type: application/json; charset=utf-8" \
+              --data-binary @artifacts/cnb/create-release.json \
+              "https://api.cnb.cool/LONGHEIHEI/LinkPilot/-/releases" >/dev/null
+            release_json="$(cnb_api "${release_url}")"
+            release_id="$(jq -r '.id // empty' <<<"${release_json}")"
           fi
-          cnb release get -t "${tag}" >/dev/null
-          cnb --json release get -t "${tag}" | jq -e \
-            --argjson expected '${{ steps.version.outputs.prerelease }}' \
-            '(.prerelease // false) == $expected' >/dev/null
-          cnb --json release get -t "${tag}" | jq -j '.body' > artifacts/cnb-release-notes.md
-          if ! cmp --silent "${release_notes_path}" artifacts/cnb-release-notes.md; then
-            echo "CNB Release body differs from ${release_notes_path}."
+          if [[ -z "${release_id}" ]]; then
+            echo "Unable to resolve the CNB Release id for ${tag}."
             exit 1
           fi
+          jq -j '.body' <<<"${release_json}" > artifacts/cnb/cnb-release-notes.md
+          if ! cmp --silent "${release_notes_path}" artifacts/cnb/cnb-release-notes.md; then
+            echo "CNB Release body differs from ${release_notes_path}; updating it with UTF-8 release notes."
+            jq -n --rawfile body "${release_notes_path}" '{body: $body}' > artifacts/cnb/patch-release.json
+            jq empty artifacts/cnb/patch-release.json
+            jq -j '.body' artifacts/cnb/patch-release.json > artifacts/cnb/patch-body.md
+            cmp --silent "${release_notes_path}" artifacts/cnb/patch-body.md
+            cnb_api --request PATCH \
+              -H "Content-Type: application/json; charset=utf-8" \
+              --data-binary @artifacts/cnb/patch-release.json \
+              "https://api.cnb.cool/LONGHEIHEI/LinkPilot/-/releases/${release_id}" >/dev/null
+            release_json="$(cnb_api "${release_url}")"
+            jq -j '.body' <<<"${release_json}" > artifacts/cnb/cnb-release-notes.md
+          fi
+          if ! cmp --silent "${release_notes_path}" artifacts/cnb/cnb-release-notes.md; then
+            echo "CNB Release body still differs from ${release_notes_path}."
+            exit 1
+          fi
+          jq -e \
+            --arg name "LinkPilot ${VERSION}" \
+            --argjson expected '${{ steps.version.outputs.prerelease }}' \
+            '(.name // "") == $name and (.prerelease // false) == $expected' <<<"${release_json}" >/dev/null
           mkdir -p artifacts/cnb-existing
           for name in "${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "linkpilot-package-manifest.json"; do
             file="artifacts/${name}"
@@ -558,6 +606,52 @@ jobs:
               "artifacts/${name}" "artifacts/verify-github/${name}"
           done
           sha256sum "artifacts/${INSTALLER_NAME}" "artifacts/verify-github/${INSTALLER_NAME}"
+
+      - name: Verify GitHub and CNB Release bodies match release notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          CNB_ENABLED: ${{ steps.capabilities.outputs.cnb }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          release_notes_path="${{ steps.release_notes.outputs.path }}"
+          mkdir -p artifacts/verify-release-body
+          for attempt in $(seq 1 12); do
+            if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" \
+                 | jq -j '.body' > artifacts/verify-release-body/github.md &&
+               cmp --silent "${release_notes_path}" artifacts/verify-release-body/github.md; then
+              echo "GitHub Release body matches ${release_notes_path} byte-for-byte."
+              break
+            fi
+            if [[ "${attempt}" == 12 ]]; then
+              echo "GitHub Release body differs from ${release_notes_path}."
+              exit 1
+            fi
+            sleep 5
+          done
+          if [[ "${CNB_ENABLED}" == "true" ]]; then
+            for attempt in $(seq 1 12); do
+              if curl --fail --silent --show-error --location \
+                   -H "Authorization: Bearer ${CNB_TOKEN}" \
+                   -H "Accept: application/json" \
+                   "https://api.cnb.cool/LONGHEIHEI/LinkPilot/-/releases/tags/${RELEASE_TAG}" \
+                   | jq -j '.body' > artifacts/verify-release-body/cnb.md &&
+                 cmp --silent "${release_notes_path}" artifacts/verify-release-body/cnb.md &&
+                 cmp --silent artifacts/verify-release-body/github.md artifacts/verify-release-body/cnb.md; then
+                echo "CNB Release body matches GitHub and ${release_notes_path} byte-for-byte."
+                break
+              fi
+              if [[ "${attempt}" == 12 ]]; then
+                echo "CNB Release body differs from GitHub or ${release_notes_path}."
+                exit 1
+              fi
+              sleep 5
+            done
+          else
+            echo "CNB Release body verification skipped because CNB publishing is not enabled."
+          fi
 
       - name: Verify CNB Release assets are byte-identical
         if: steps.capabilities.outputs.cnb == 'true'
