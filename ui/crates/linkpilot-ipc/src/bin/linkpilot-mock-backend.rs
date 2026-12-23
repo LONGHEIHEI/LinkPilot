@@ -708,6 +708,19 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
             let id = params.get("id").and_then(Value::as_str).unwrap_or("");
             Ok(json!({"deleted": id == "entry-1"}))
         }
+        "engine.exportTrafficStats" => {
+            let format = params.get("format").and_then(Value::as_str).unwrap_or("");
+            let count = params
+                .get("rows")
+                .and_then(Value::as_array)
+                .map(Vec::len)
+                .unwrap_or(0);
+            if !path_ok(params.get("path")) || (format != "json" && format != "csv") || count > 300
+            {
+                return Err(bad);
+            }
+            Ok(json!({"path": params.get("path").and_then(Value::as_str).unwrap_or("")}))
+        }
         "dns.exportRecords" => {
             let format = params.get("format").and_then(Value::as_str).unwrap_or("");
             let count = params
@@ -932,7 +945,7 @@ fn handle(
                         "settings.snapshot", "settings.update", "settings.setAutostart",
                         "settings.setAutoStartEngine",
                         "autostart.get", "autostart.set",
-                        "engine.snapshot", "engine.start", "engine.stop", "engine.restart", "engine.connections", "engine.trafficStats",
+                        "engine.snapshot", "engine.start", "engine.stop", "engine.restart", "engine.connections", "engine.trafficStats", "engine.exportTrafficStats",
                         "engine.trayStatus", "engine.saveScheduling",
                         "engine.hotspot.adapters", "engine.hotspot.status", "engine.hotspot.preferences",
                         "engine.hotspot.savePreferences", "engine.hotspot.sessionConfig",

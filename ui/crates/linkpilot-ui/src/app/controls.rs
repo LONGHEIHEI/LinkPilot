@@ -112,6 +112,9 @@ impl App for UiApp {
             if self.last_loaded_page == Some(Page::Connections) && self.page != Page::Connections {
                 self.connections_on_page_leave();
             }
+            if self.last_loaded_page == Some(Page::Traffic) && self.page != Page::Traffic {
+                self.traffic_on_page_leave();
+            }
             if self.last_loaded_page == Some(Page::Dns) && self.page != Page::Dns {
                 self.dns_records_on_page_leave();
             }

@@ -151,6 +151,8 @@ pub fn validate_required(field: &str, value: &str) -> Result<(), String> {
 pub const MAX_DNS_EXPORT_RECORDS: usize = 300;
 /// Maximum accepted DNS history filter substring length in bytes.
 pub const MAX_DNS_RECORDS_QUERY_LEN: usize = 256;
+/// Maximum traffic rows accepted by `engine.exportTrafficStats`.
+pub const MAX_TRAFFIC_EXPORT_RECORDS: usize = 300;
 /// Maximum accepted DNS cache entry id length.
 pub const MAX_DNS_CACHE_ENTRY_ID_LEN: usize = 128;
 
@@ -213,6 +215,20 @@ pub fn validate_dns_export(format: &str, count: usize) -> Result<(), String> {
     if count > MAX_DNS_EXPORT_RECORDS {
         return Err(format!(
             "at most {MAX_DNS_EXPORT_RECORDS} DNS records can be exported"
+        ));
+    }
+    Ok(())
+}
+
+/// Validates the format and row count for `engine.exportTrafficStats`.
+pub fn validate_traffic_export(format: &str, count: usize) -> Result<(), String> {
+    let format = format.trim().to_ascii_lowercase();
+    if format != "json" && format != "csv" {
+        return Err("format must be json or csv".into());
+    }
+    if count > MAX_TRAFFIC_EXPORT_RECORDS {
+        return Err(format!(
+            "at most {MAX_TRAFFIC_EXPORT_RECORDS} traffic rows can be exported"
         ));
     }
     Ok(())
@@ -292,5 +308,10 @@ mod tests {
         assert!(validate_dns_export("xml", 1).is_err());
         assert!(validate_dns_export("", 1).is_err());
         assert!(validate_dns_export("json", MAX_DNS_EXPORT_RECORDS + 1).is_err());
+        assert!(validate_traffic_export("json", 0).is_ok());
+        assert!(validate_traffic_export(" CSV ", MAX_TRAFFIC_EXPORT_RECORDS).is_ok());
+        assert!(validate_traffic_export("xml", 1).is_err());
+        assert!(validate_traffic_export("", 1).is_err());
+        assert!(validate_traffic_export("json", MAX_TRAFFIC_EXPORT_RECORDS + 1).is_err());
     }
 }

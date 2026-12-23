@@ -113,6 +113,12 @@ pub(crate) const DNS_RECORDS_PAGE_SIZE: usize = 20;
 pub(crate) const CONNECTIONS_STATS_CLOSED_PROCESS_WIDTH: f32 = 160.0;
 pub(crate) const CONNECTIONS_STATS_CLOSED_BYTES_WIDTH: f32 = 140.0;
 pub(crate) const CONNECTIONS_STATS_CLOSED_TIME_WIDTH: f32 = 130.0;
+pub(crate) const TRAFFIC_KPI_MIN_COLUMN_WIDTH: f32 = 190.0;
+pub(crate) const TRAFFIC_TREND_CHART_HEIGHT: f32 = 180.0;
+pub(crate) const TRAFFIC_DETAIL_SEARCH_WIDTH: f32 = 240.0;
+pub(crate) const TRAFFIC_DETAIL_FILTER_WIDTH: f32 = 150.0;
+pub(crate) const TRAFFIC_DETAIL_SORT_WIDTH: f32 = 150.0;
+pub(crate) const TRAFFIC_RANK_DEFAULT_LIMIT: usize = 10;
 /// Shared centered modal width for data-heavy dialogs, capped to the window
 /// minus safe margins on narrow sizes.
 pub(crate) const WIDE_DIALOG_WIDTH: f32 = 820.0;

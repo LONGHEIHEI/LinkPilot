@@ -88,6 +88,7 @@ impl UiApp {
             adapters: Vec::new(),
             adapters_err: None,
             connections_ui: ConnectionsUi::default(),
+            traffic_ui: TrafficUi::default(),
             dns_records_ui: DnsRecordsUi::default(),
             dns_test_ui: DnsTestUi::default(),
             dns_ui: DnsUi::default(),
@@ -137,6 +138,7 @@ impl UiApp {
             dns_history_outcome: DnsOutcomeFilter::All,
             dns_cache_ui: DnsCacheUi::default(),
             dns_export_ui: DnsExportUi::default(),
+            traffic_export_ui: TrafficExportUi::default(),
             appearance: None,
             appearance_err: None,
             appearance_base: json!({}),
@@ -219,6 +221,8 @@ impl UiApp {
         self.adapters.clear();
         self.adapters_err = None;
         self.connections_ui = ConnectionsUi::default();
+        self.traffic_ui = TrafficUi::default();
+        self.traffic_export_ui = TrafficExportUi::default();
         self.dns_records_ui = DnsRecordsUi::default();
         self.dns_test_ui = DnsTestUi::default();
         self.dns_ui = DnsUi::default();
@@ -370,9 +374,14 @@ impl UiApp {
                 self.start_load(LoadKind::Engine);
                 self.start_load(LoadKind::Tray);
                 self.start_load(LoadKind::Adapters);
+                self.load_traffic_stats(false);
             }
             Page::Connections => {
                 self.connections_on_page_enter();
+            }
+            Page::Traffic => {
+                self.start_load(LoadKind::Engine);
+                self.traffic_on_page_enter();
             }
             Page::Blocked => self.start_load(LoadKind::Blocked),
             Page::Routing => {

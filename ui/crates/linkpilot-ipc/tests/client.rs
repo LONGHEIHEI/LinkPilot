@@ -1010,6 +1010,35 @@ fn dns_export_records_round_trips_and_validates() {
 }
 
 #[test]
+fn traffic_export_round_trips_and_validates() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    client.handshake();
+    let stats = client.engine_traffic_stats().expect("engine.trafficStats");
+    let path = client
+        .engine_export_traffic_stats(
+            "  C:\\exports\\traffic.csv  ",
+            " CSV ",
+            &stats.recent_closed,
+        )
+        .expect("engine.exportTrafficStats");
+    assert_eq!(path, "C:\\exports\\traffic.csv");
+    assert!(matches!(
+        client.engine_export_traffic_stats("", "json", &stats.recent_closed),
+        Err(IpcError::Validation(_))
+    ));
+    assert!(matches!(
+        client.engine_export_traffic_stats("C:\\x.json", "xml", &stats.recent_closed),
+        Err(IpcError::Validation(_))
+    ));
+    let too_many = vec![stats.recent_closed[0].clone(); 301];
+    assert!(matches!(
+        client.engine_export_traffic_stats("C:\\x.json", "json", &too_many),
+        Err(IpcError::Validation(_))
+    ));
+    client.shutdown();
+}
+
+#[test]
 fn traffic_stats_snapshot_tolerates_missing_optional_fields() {
     let legacy: linkpilot_ipc::TrafficStatsSnapshot = serde_json::from_value(json!({
         "phase": "stopped",

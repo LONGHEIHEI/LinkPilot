@@ -46,6 +46,7 @@ pub fn parse_dark_env(value: &str) -> bool {
 pub enum Page {
     Overview,
     Connections,
+    Traffic,
     Blocked,
     Routing,
     RuleSets,
@@ -55,9 +56,10 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 8] = [
+    pub const ALL: [Page; 9] = [
         Page::Overview,
         Page::Connections,
+        Page::Traffic,
         Page::Blocked,
         Page::Routing,
         Page::RuleSets,
@@ -71,6 +73,7 @@ impl Page {
         match self {
             Page::Overview => "overview",
             Page::Connections => "connections",
+            Page::Traffic => "traffic",
             Page::Blocked => "blocked",
             Page::Routing => "routing",
             Page::RuleSets => "rulesets",
@@ -84,6 +87,9 @@ impl Page {
         match value.trim().to_ascii_lowercase().as_str() {
             "overview" | "home" => Some(Page::Overview),
             "connections" => Some(Page::Connections),
+            "traffic" | "stats" | "traffic-stats" | "traffic_stats" | "statistics" => {
+                Some(Page::Traffic)
+            }
             "blocked" | "blocked-domains" | "blocked_domains" => Some(Page::Blocked),
             "routing" => Some(Page::Routing),
             "rulesets" | "rules" | "rule-sets" | "rule_sets" => Some(Page::RuleSets),
@@ -103,6 +109,7 @@ impl Page {
         match self {
             Page::Overview => IconName::Home,
             Page::Connections => IconName::Plug,
+            Page::Traffic => IconName::History,
             Page::Blocked => IconName::Shield,
             Page::Routing => IconName::Globe,
             Page::RuleSets => IconName::Layers,
@@ -116,6 +123,7 @@ impl Page {
         match self {
             Page::Overview => tr(lang, "概览", "Overview"),
             Page::Connections => tr(lang, "连接", "Connections"),
+            Page::Traffic => tr(lang, "流量统计", "Traffic"),
             Page::Blocked => tr(lang, "拦截域名", "Blocked Domains"),
             Page::Routing => tr(lang, "路由", "Routing"),
             Page::RuleSets => tr(lang, "规则集", "Rule Sets"),
@@ -202,6 +210,7 @@ mod formatting;
 mod image;
 mod routing_match;
 mod time;
+mod traffic;
 mod validation;
 mod widgets;
 
@@ -211,6 +220,7 @@ pub use formatting::*;
 pub use image::*;
 pub use routing_match::*;
 pub use time::*;
+pub use traffic::*;
 pub use validation::*;
 pub use widgets::*;
 

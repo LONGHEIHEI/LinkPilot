@@ -69,7 +69,12 @@ impl UiApp {
             ui.poll_generation += 1;
             ui.poll_generation
         };
-        if self.page != Page::Connections || !self.connections_ui.live || !self.connected() {
+        let polling = match self.page {
+            Page::Connections => self.connections_ui.live,
+            Page::Traffic => true,
+            _ => false,
+        };
+        if !polling || !self.connected() {
             return;
         }
         let Some(delay) = self.poll_delay(CONNECTIONS_POLL_INTERVAL) else {

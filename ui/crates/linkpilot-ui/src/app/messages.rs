@@ -113,6 +113,9 @@ impl UiApp {
                 }
                 if self.page == Page::Connections && self.connections_ui.live && self.connected() {
                     self.connections_reload_current(false);
+                } else if self.page == Page::Traffic && self.connected() {
+                    self.load_traffic_stats(false);
+                    self.start_load(LoadKind::Engine);
                 }
             }
             Some("dns-records-poll") => {

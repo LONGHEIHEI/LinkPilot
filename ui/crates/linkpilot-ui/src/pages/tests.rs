@@ -9,6 +9,31 @@ use cpui::Tone;
 use linkpilot_ipc::{AdapterView, EngineSnapshot, TrafficRatePoint};
 
 #[test]
+fn overview_includes_traffic_summary_and_traffic_page_dispatch() {
+    let pages = crate::test_sources::pages_source();
+    for marker in [
+        "Page::Traffic => self.page_traffic(ui)",
+        "self.load_traffic_stats(false);",
+        "self.overview_traffic_summary(ui, lang);",
+        "fn overview_traffic_summary(",
+        "fn overview_traffic_metric(",
+        "查看流量统计",
+        "View traffic",
+        "self.page = Page::Traffic;",
+        "overview_speed_cells(",
+        "render_overview_speed_chart(",
+        "traffic_totals_total_bytes(&snapshot.session)",
+        "traffic_totals_total_bytes(&snapshot.today)",
+        "snapshot.active_connections",
+    ] {
+        assert!(
+            pages.contains(marker),
+            "overview/traffic dispatch missing {marker}"
+        );
+    }
+}
+
+#[test]
 fn overview_engine_phase_maps_missing_and_unknown_to_localized_unavailable() {
     for (lang, expected) in [(Lang::Zh, "不可用"), (Lang::En, "Unavailable")] {
         for phase in ["", "  ", "unknown", " unknown "] {

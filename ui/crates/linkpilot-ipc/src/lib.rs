@@ -39,6 +39,7 @@ pub use types::{
 pub use validate::{
     validate_directory_path, validate_dns_cache_entry_id, validate_dns_export,
     validate_dns_records_query, validate_path, validate_port, validate_required,
-    validate_routing_test_input, validate_url, MAX_DNS_CACHE_ENTRY_ID_LEN, MAX_DNS_EXPORT_RECORDS,
-    MAX_DNS_RECORDS_QUERY_LEN, MAX_PATH_LEN, MAX_URL_LEN,
+    validate_routing_test_input, validate_traffic_export, validate_url, MAX_DNS_CACHE_ENTRY_ID_LEN,
+    MAX_DNS_EXPORT_RECORDS, MAX_DNS_RECORDS_QUERY_LEN, MAX_PATH_LEN, MAX_TRAFFIC_EXPORT_RECORDS,
+    MAX_URL_LEN,
 };

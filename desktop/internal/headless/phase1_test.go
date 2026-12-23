@@ -136,7 +136,7 @@ func TestPhase1HandshakeSettingsAppearanceAndHost(t *testing.T) {
 	}
 	decodeResult(t, handshake, &hs)
 	for _, method := range []string{
-		"settings.update", "engine.start", "engine.stop", "engine.restart", "engine.connections", "engine.trafficStats",
+		"settings.update", "engine.start", "engine.stop", "engine.restart", "engine.connections", "engine.trafficStats", "engine.exportTrafficStats",
 		"adapter.refresh", "adapter.saveSelection",
 		"blockedDomains.add", "blockedDomains.replaceRuntime", "routing.save", "routing.validate",
 		"routing.testMatch", "routing.listProcesses", "routing.import", "routing.export", "diagnostics.run", "diagnostics.cancel",

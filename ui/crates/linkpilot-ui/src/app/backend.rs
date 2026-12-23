@@ -338,6 +338,10 @@ pub(crate) fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcEr
                 client.dns_export_records(path, format, &snapshot.records),
             )
         }
+        OpTag::EngineExportTrafficStats { path, format, rows } => enc(
+            "engine.exportTrafficStats",
+            client.engine_export_traffic_stats(path, format, rows),
+        ),
         OpTag::DnsTestResolve { domain } => enc("dns.testResolve", client.dns_test_resolve(domain)),
         OpTag::AppearanceUpdate { payload } => {
             enc("appearance.update", client.appearance_update(payload))

@@ -755,6 +755,41 @@ fn connections_rows_show_local_created_time_and_created_sort_controls() {
 }
 
 #[test]
+fn traffic_page_source_keeps_tabs_rankings_trend_states_and_export_dialog() {
+    let src = crate::test_sources::pages_parity_source();
+    let traffic = src
+        .split("pub(crate) fn page_traffic(")
+        .nth(1)
+        .expect("page_traffic exists");
+    for marker in [
+        "traffic_live_tab(",
+        "traffic_trend_tab(",
+        "traffic_details_tab(",
+        "traffic_export_dialog(",
+        "TRAFFIC_RANK_DEFAULT_LIMIT",
+        "traffic_trend_summary(",
+        "traffic_trend_chart_view(",
+        "traffic_closed_filter_values(",
+        "connections_closed_row(",
+        "form_row(ui",
+        "button_group(ui",
+        "traffic-export",
+        "导出流量明细",
+        "Export traffic details",
+        "后端仅保留约 2 分钟（120 个 1 秒采样）",
+        "Exports up to 300 rows at once",
+        "Page::Traffic",
+    ] {
+        assert!(traffic.contains(marker), "Traffic page missing {marker}");
+    }
+    assert!(!traffic.contains("top_connections"));
+    assert!(traffic.contains("self.traffic_ui.ranks_expanded = !expanded;"));
+    assert!(traffic.contains("self.traffic_ui.tab"));
+    assert!(traffic.contains("self.traffic_ui.trend_range"));
+    assert!(traffic.contains("self.traffic_ui.detail_page = page;"));
+}
+
+#[test]
 fn connections_stats_include_rule_hit_table_and_controls() {
     let src = crate::test_sources::pages_parity_source();
     for marker in [

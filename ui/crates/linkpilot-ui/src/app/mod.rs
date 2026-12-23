@@ -19,6 +19,7 @@ mod runtime;
 mod shell;
 mod state;
 mod throttle;
+mod traffic;
 mod tray;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -39,7 +40,7 @@ use linkpilot_ipc::{
     DNSDeleteCacheEntryResult, DNSRecord, DNSRecordsQuery, DNSRecordsSnapshot,
     DNSTestResolveResult, EngineSnapshot, EventNotification, HandshakeResult, IpcError, Outbound,
     RoutingRule, RoutingSnapshot, RoutingTestMatchResult, SettingsSnapshot, SystemAbout,
-    TrafficStatsSnapshot, WriteQueue,
+    TrafficClosedConnection, TrafficStatsSnapshot, WriteQueue,
 };
 use serde::Serialize;
 use serde_json::{json, Value};

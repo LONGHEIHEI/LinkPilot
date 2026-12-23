@@ -5,7 +5,7 @@ use crate::design::DNS_RECORDS_PAGE_SIZE;
 use linkpilot_ipc::{
     AdapterView, AppSettings, BlockedDomainEntry, DNSCacheEntry, DNSRecord, DNSRecordsSnapshot,
     DNSTestResolveResult, DnsDomainRule, Outbound, RoutingRule, RoutingTestMatchResult,
-    RoutingTestRuleSetIssue,
+    RoutingTestRuleSetIssue, TrafficClosedConnection, TrafficRatePoint, TrafficTotals,
 };
 
 #[test]
@@ -97,7 +97,7 @@ fn env_parsers_cover_aliases() {
 
 #[test]
 fn page_keys_round_trip() {
-    assert_eq!(Page::ALL.len(), 8);
+    assert_eq!(Page::ALL.len(), 9);
     for page in Page::ALL {
         assert_eq!(Page::parse(page.key()), Some(page));
         assert!(!page.label(Lang::Zh).is_empty());
@@ -967,6 +967,320 @@ fn dns_cache_entry_formatting_helpers() {
     fallback.server.clear();
     assert_eq!(dns_cache_entry_source_primary(&fallback), "AliDNS DoH");
     assert_eq!(dns_cache_entry_source_secondary(&fallback), "—");
+}
+
+#[test]
+fn traffic_page_key_label_icon_and_aliases() {
+    assert_eq!(Page::Traffic.key(), "traffic");
+    assert_eq!(Page::Traffic.label(Lang::Zh), "流量统计");
+    assert_eq!(Page::Traffic.label(Lang::En), "Traffic");
+    assert_eq!(Page::Traffic.nav_label(Lang::Zh), "流量统计");
+    assert_eq!(Page::Traffic.nav_label(Lang::En), "Traffic");
+    assert_eq!(Page::Traffic.icon(), IconName::History);
+    for alias in [
+        "traffic",
+        " Traffic ",
+        "stats",
+        "traffic-stats",
+        "traffic_stats",
+        "statistics",
+    ] {
+        assert_eq!(Page::parse(alias), Some(Page::Traffic));
+    }
+    let connections = Page::ALL
+        .iter()
+        .position(|page| *page == Page::Connections)
+        .expect("Connections present");
+    let traffic = Page::ALL
+        .iter()
+        .position(|page| *page == Page::Traffic)
+        .expect("Traffic present");
+    assert_eq!(traffic, connections + 1);
+}
+
+#[test]
+fn traffic_export_paths_are_timestamped_and_follow_format() {
+    assert_eq!(
+        traffic_export_filename("json", 1_700_000_000),
+        "traffic-stats-20231114-221320.json"
+    );
+    assert_eq!(
+        traffic_export_filename("CSV", 1_700_000_000),
+        "traffic-stats-20231114-221320.csv"
+    );
+    assert_eq!(
+        traffic_export_filename("json", 0),
+        "traffic-stats-00000000-000000.json"
+    );
+    assert_eq!(
+        traffic_export_default_path("C:\\cfg", "json", 1_700_000_000),
+        "C:\\cfg\\exports\\traffic-stats-20231114-221320.json"
+    );
+    assert_eq!(
+        traffic_export_default_path("/home/user/.linkpilot", "csv", 1_700_000_000),
+        "/home/user/.linkpilot/exports/traffic-stats-20231114-221320.csv"
+    );
+    assert_eq!(
+        traffic_export_default_path("", "csv", 1_700_000_000),
+        "traffic-stats-20231114-221320.csv"
+    );
+    assert_eq!(
+        traffic_export_path_with_format("C:\\out\\traffic.json", "csv"),
+        "C:\\out\\traffic.csv"
+    );
+    assert_eq!(
+        traffic_export_path_with_format("C:\\out\\traffic", "json"),
+        "C:\\out\\traffic.json"
+    );
+    assert_eq!(traffic_export_path_with_format("", "csv"), "");
+}
+
+#[test]
+fn traffic_closed_filter_values_and_query_filter() {
+    let rows = vec![
+        TrafficClosedConnection {
+            id: 1,
+            process: "chrome.exe".into(),
+            domain: "example.com".into(),
+            target: "example.com:443".into(),
+            outbound: "proxy-a".into(),
+            adapter: "Wi-Fi".into(),
+            rule_attribution: Some(linkpilot_ipc::TrafficRuleAttribution {
+                rule_set_name: "Ads".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        TrafficClosedConnection {
+            id: 2,
+            process: "curl.exe".into(),
+            target: "10.0.0.1:80".into(),
+            outbound: "direct".into(),
+            adapter: "Ethernet".into(),
+            ..Default::default()
+        },
+        TrafficClosedConnection {
+            id: 3,
+            process: "svc.exe".into(),
+            domain: "cdn.test".into(),
+            outbound: "proxy-b".into(),
+            adapter: String::new(),
+            ..Default::default()
+        },
+    ];
+    let values = traffic_closed_filter_values(&rows);
+    assert_eq!(values.processes, vec!["chrome.exe", "curl.exe", "svc.exe"]);
+    assert_eq!(values.domains, vec!["cdn.test", "example.com"]);
+    assert_eq!(values.outbounds, vec!["direct", "proxy-a", "proxy-b"]);
+    assert_eq!(values.adapters, vec!["Ethernet", "Wi-Fi"]);
+
+    assert_eq!(
+        filter_traffic_closed_rows(&rows, "", "", "", "", "").len(),
+        3
+    );
+    let by_query = filter_traffic_closed_rows(&rows, "ADS", "", "", "", "");
+    assert_eq!(
+        by_query.iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![1]
+    );
+    let missing_domain = filter_traffic_closed_rows(&rows, "10.0.0.1", "", "", "", "");
+    assert_eq!(
+        missing_domain.iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![2]
+    );
+    let combined =
+        filter_traffic_closed_rows(&rows, "", "chrome.exe", "example.com", "proxy-a", "Wi-Fi");
+    assert_eq!(
+        combined.iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![1]
+    );
+    assert!(filter_traffic_closed_rows(&rows, "nomatch", "", "", "", "").is_empty());
+}
+
+#[test]
+fn traffic_closed_sorting_and_totals() {
+    let rows = vec![
+        TrafficClosedConnection {
+            id: 1,
+            process: "zeta.exe".into(),
+            domain: "b.test".into(),
+            outbound: "direct".into(),
+            adapter: "Ethernet".into(),
+            ended_at: "2026-12-22T01:00:00Z".into(),
+            duration_ms: 200,
+            bytes_up: 10,
+            bytes_down: 90,
+            ..Default::default()
+        },
+        TrafficClosedConnection {
+            id: 2,
+            process: "Alpha.exe".into(),
+            domain: "a.test".into(),
+            outbound: "proxy".into(),
+            adapter: "Wi-Fi".into(),
+            ended_at: "2026-12-22T01:05:00Z".into(),
+            duration_ms: 100,
+            bytes_up: i64::MAX,
+            bytes_down: 10,
+            ..Default::default()
+        },
+        TrafficClosedConnection {
+            id: 3,
+            process: "beta.exe".into(),
+            domain: "c.test".into(),
+            outbound: "proxy".into(),
+            adapter: "Wi-Fi".into(),
+            ended_at: "2026-12-22T01:03:00Z".into(),
+            duration_ms: 100,
+            bytes_up: 50,
+            bytes_down: 50,
+            ..Default::default()
+        },
+    ];
+    assert_eq!(traffic_closed_total_bytes(&rows[0]), 100);
+    assert_eq!(traffic_closed_total_bytes(&rows[1]), i64::MAX);
+    let totals = TrafficTotals {
+        download_bytes: 100,
+        upload_bytes: 50,
+        total_bytes: 400,
+    };
+    assert_eq!(traffic_totals_total_bytes(&totals), 400);
+    let fallback = TrafficTotals {
+        download_bytes: 100,
+        upload_bytes: 50,
+        total_bytes: 20,
+    };
+    assert_eq!(traffic_totals_total_bytes(&fallback), 150);
+
+    let mut sorted = rows.clone();
+    sort_traffic_closed_rows(&mut sorted, TrafficDetailSortKey::EndedAt, false);
+    assert_eq!(
+        sorted.iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![2, 3, 1]
+    );
+    sort_traffic_closed_rows(&mut sorted, TrafficDetailSortKey::EndedAt, true);
+    assert_eq!(
+        sorted.iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![1, 3, 2]
+    );
+    sort_traffic_closed_rows(&mut sorted, TrafficDetailSortKey::Process, true);
+    assert_eq!(
+        sorted.iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![2, 3, 1]
+    );
+    sort_traffic_closed_rows(&mut sorted, TrafficDetailSortKey::Traffic, false);
+    assert_eq!(
+        sorted.iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![2, 3, 1]
+    );
+    // Equal keys fall back to the row id so refreshes keep a stable order.
+    sort_traffic_closed_rows(&mut sorted, TrafficDetailSortKey::Duration, true);
+    assert_eq!(
+        sorted.iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![2, 3, 1]
+    );
+}
+
+#[test]
+fn traffic_trend_summary_range_limited_empty_and_chart() {
+    assert_eq!(TrafficTrendRange::default(), TrafficTrendRange::FiveMinutes);
+    assert_eq!(TrafficTrendRange::FiveMinutes.seconds(), 300);
+    assert_eq!(TrafficTrendRange::Hour.seconds(), 3600);
+    assert_eq!(TrafficTrendRange::Day.seconds(), 86_400);
+    assert_eq!(TrafficTrendRange::Week.seconds(), 604_800);
+    assert_eq!(TrafficTrendRange::FiveMinutes.label(Lang::En), "5m");
+    assert_eq!(
+        TrafficDetailSortKey::default(),
+        TrafficDetailSortKey::EndedAt
+    );
+    assert_eq!(TrafficDetailSortKey::Traffic.label(Lang::Zh), "流量");
+
+    assert_eq!(traffic_history_peak(&[]), None);
+    let history = vec![
+        TrafficRatePoint {
+            at: "2026-12-22T00:50:00Z".into(),
+            download_bps: 300.0,
+            upload_bps: 5.0,
+        },
+        TrafficRatePoint {
+            at: "2026-12-22T01:00:00Z".into(),
+            download_bps: 100.0,
+            upload_bps: 50.0,
+        },
+        TrafficRatePoint {
+            at: "2026-12-22T01:01:00Z".into(),
+            download_bps: 200.0,
+            upload_bps: 25.0,
+        },
+        TrafficRatePoint {
+            at: "2026-12-22T01:02:00Z".into(),
+            download_bps: f64::NAN,
+            upload_bps: -4.0,
+        },
+    ];
+    let peak = traffic_history_peak(&history).expect("peak");
+    assert_eq!(peak, (300.0, 50.0));
+
+    let empty = traffic_trend_summary(&[], TrafficTrendRange::Hour);
+    assert!(empty.points.is_empty());
+    assert_eq!(empty.requested_seconds, 3600);
+    assert!(!empty.limited);
+    assert!(traffic_trend_chart(&empty).download.is_empty());
+
+    let five = traffic_trend_summary(&history, TrafficTrendRange::FiveMinutes);
+    assert_eq!(five.points.len(), 3);
+    assert_eq!(five.span_seconds, 120);
+    assert!(five.limited);
+    assert_eq!(five.download_peak_bps, 200.0);
+    assert_eq!(five.upload_peak_bps, 50.0);
+    assert_eq!(five.download_average_bps, 100.0);
+    assert_eq!(five.upload_average_bps, 25.0);
+    assert_eq!(five.latest_at, "2026-12-22T01:02:00Z");
+
+    let hour = traffic_trend_summary(&history, TrafficTrendRange::Hour);
+    assert_eq!(hour.points.len(), 4);
+    assert_eq!(hour.span_seconds, 720);
+    assert!(hour.limited);
+    assert_eq!(hour.download_peak_bps, 300.0);
+
+    let full_five_min = traffic_trend_summary(
+        &[
+            TrafficRatePoint {
+                at: "2026-12-22T00:57:00Z".into(),
+                download_bps: 100.0,
+                upload_bps: 50.0,
+            },
+            TrafficRatePoint {
+                at: "2026-12-22T01:02:00Z".into(),
+                download_bps: 200.0,
+                upload_bps: 100.0,
+            },
+        ],
+        TrafficTrendRange::FiveMinutes,
+    );
+    assert_eq!(full_five_min.span_seconds, 300);
+    assert!(!full_five_min.limited);
+
+    let chart = traffic_trend_chart(&full_five_min);
+    assert_eq!(chart.max_bps, 200.0);
+    assert_eq!(chart.download.len(), 2);
+    assert_eq!(chart.download[0], (0.0, 0.5));
+    assert_eq!(chart.download[1], (1.0, 1.0));
+    assert_eq!(chart.upload[0], (0.0, 0.25));
+    assert_eq!(chart.upload[1], (1.0, 0.5));
+
+    let single = traffic_trend_summary(
+        &[TrafficRatePoint {
+            at: "2026-12-22T01:02:00Z".into(),
+            download_bps: 0.0,
+            upload_bps: 0.0,
+        }],
+        TrafficTrendRange::Week,
+    );
+    let single_chart = traffic_trend_chart(&single);
+    assert_eq!(single_chart.max_bps, 0.0);
+    assert_eq!(single_chart.download, vec![(0.5, 0.0)]);
+    assert!(single.limited);
 }
 
 #[test]

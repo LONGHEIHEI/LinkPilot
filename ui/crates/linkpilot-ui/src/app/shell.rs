@@ -234,6 +234,7 @@ impl UiApp {
                         for page in [
                             Page::Overview,
                             Page::Connections,
+                            Page::Traffic,
                             Page::Blocked,
                             Page::Routing,
                             Page::RuleSets,
@@ -310,6 +311,7 @@ impl UiApp {
             match self.page {
                 Page::Overview => self.overview_on_page_leave(),
                 Page::Connections => self.connections_on_page_leave(),
+                Page::Traffic => self.traffic_on_page_leave(),
                 Page::Dns => self.dns_records_on_page_leave(),
                 _ => {}
             }

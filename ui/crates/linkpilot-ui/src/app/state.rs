@@ -577,6 +577,34 @@ pub(crate) struct DnsExportUi {
     pub error: Option<String>,
 }
 
+/// Session-only view preferences for the first-level Traffic page. Values reset
+/// when the shell reconnects to a backend or restarts.
+#[derive(Default)]
+pub(crate) struct TrafficUi {
+    pub tab: TrafficTab,
+    pub trend_range: TrafficTrendRange,
+    pub detail_sort_key: TrafficDetailSortKey,
+    /// `false` keeps the newest/tallest rows first by default.
+    pub detail_sort_ascending: bool,
+    pub detail_query: String,
+    pub detail_process: String,
+    pub detail_domain: String,
+    pub detail_outbound: String,
+    pub detail_adapter: String,
+    pub detail_page: usize,
+    pub ranks_expanded: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct TrafficExportUi {
+    pub open: bool,
+    pub format: String,
+    pub scope: String,
+    pub path: String,
+    pub pending: bool,
+    pub error: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum DnsTab {
     #[default]
@@ -806,6 +834,11 @@ pub(crate) enum OpTag {
         format: String,
         query: DNSRecordsQuery,
     },
+    EngineExportTrafficStats {
+        path: String,
+        format: String,
+        rows: Vec<TrafficClosedConnection>,
+    },
     DnsTestResolve {
         domain: String,
     },
@@ -898,6 +931,7 @@ impl OpTag {
             OpTag::DnsExportRecords { .. } | OpTag::DnsExportRecordsPage { .. } => {
                 "dns.exportRecords"
             }
+            OpTag::EngineExportTrafficStats { .. } => "engine.exportTrafficStats",
             OpTag::DnsTestResolve { .. } => "dns.testResolve",
             OpTag::DnsClearRecords => "dns.clearRecords",
             OpTag::AppearanceUpdate { .. } => "appearance.update",

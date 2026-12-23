@@ -11,6 +11,7 @@ mod connections_stats;
 mod routing;
 mod routing_dialogs;
 mod rulesets;
+mod traffic;
 
 #[cfg(test)]
 mod tests;

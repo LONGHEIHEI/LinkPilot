@@ -881,6 +881,7 @@ pub const PHASE1_METHODS: &[&str] = &[
     "engine.restart",
     "engine.connections",
     "engine.trafficStats",
+    "engine.exportTrafficStats",
     "engine.trayStatus",
     "engine.saveScheduling",
     "engine.hotspot.adapters",

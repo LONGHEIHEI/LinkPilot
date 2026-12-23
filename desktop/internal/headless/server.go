@@ -186,6 +186,7 @@ func (s *Server) SupportedMethods() []string {
 		"dns.records",
 		"dns.testResolve",
 		"engine.connections",
+		"engine.exportTrafficStats",
 		"engine.hotspot.adapters",
 		"engine.hotspot.preferences",
 		"engine.hotspot.savePreferences",

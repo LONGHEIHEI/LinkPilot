@@ -51,6 +51,26 @@ pub(crate) fn closed_connections_page_bounds(total: usize, page: usize) -> Close
     }
 }
 
+/// Shared phase tag tone/label used by the Connections statistics view and the
+/// first-level Traffic page live tab.
+pub(crate) fn traffic_phase_display(lang: Lang, phase: &str) -> (Tone, String) {
+    match phase.trim() {
+        "running" => (
+            Tone::Success,
+            tr(lang, "聚合运行中", "Engine running").to_string(),
+        ),
+        "stopped" => (
+            Tone::Accent,
+            tr(lang, "聚合未运行", "Engine stopped").to_string(),
+        ),
+        "" => (
+            Tone::Neutral,
+            tr(lang, "引擎状态未知", "Engine status unknown").to_string(),
+        ),
+        other => (Tone::Neutral, other.to_string()),
+    }
+}
+
 /// Localized outbound label used by statistics rankings and closed rows.
 pub(crate) fn traffic_outbound_label(lang: Lang, outbound: &str, detail: &str) -> String {
     let outbound = outbound.trim();
@@ -572,7 +592,12 @@ pub(crate) fn traffic_closed_client_label(connection: &TrafficClosedConnection) 
     }
 }
 
-fn connections_totals_block(ui: &mut Ui<'_>, lang: Lang, title: &str, totals: &TrafficTotals) {
+pub(crate) fn connections_totals_block(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    title: &str,
+    totals: &TrafficTotals,
+) {
     let t = ui.theme();
     let up_color = traffic_up_color(&t);
     let down_color = traffic_down_color(&t);
@@ -625,7 +650,7 @@ fn connections_totals_block(ui: &mut Ui<'_>, lang: Lang, title: &str, totals: &T
     });
 }
 
-fn connections_rank_group(
+pub(crate) fn connections_rank_group(
     ui: &mut Ui<'_>,
     lang: Lang,
     title: &str,
@@ -850,7 +875,7 @@ fn connections_rule_group(
     }
 }
 
-fn connections_closed_row(
+pub(crate) fn connections_closed_row(
     ui: &mut Ui<'_>,
     lang: Lang,
     connection: &TrafficClosedConnection,
@@ -1049,16 +1074,7 @@ impl UiApp {
         }
 
         let sampled = parse_rfc3339_seconds(&snapshot.sampled_at).map(|seconds| seconds * 1000);
-        let phase = snapshot.phase.trim();
-        let (phase_tone, phase_label) = match phase {
-            "running" => (Tone::Success, tr(lang, "聚合运行中", "Engine running")),
-            "stopped" => (Tone::Accent, tr(lang, "聚合未运行", "Engine stopped")),
-            "" => (
-                Tone::Neutral,
-                tr(lang, "引擎状态未知", "Engine status unknown"),
-            ),
-            other => (Tone::Neutral, other),
-        };
+        let (phase_tone, phase_label) = traffic_phase_display(lang, &snapshot.phase);
         group_surface(ui, |ui| {
             ui.row()
                 .w_fill()
@@ -1066,7 +1082,7 @@ impl UiApp {
                 .gap(12)
                 .flex_wrap()
                 .children(|ui| {
-                    tag_selectable(ui, phase_label, phase_tone);
+                    tag_selectable(ui, &phase_label, phase_tone);
                     ui.row().items_center().gap(6).children(|ui| {
                         ui.icon(IconName::Plug).size(14);
                         ui.text(snapshot.active_connections.max(0).to_string())

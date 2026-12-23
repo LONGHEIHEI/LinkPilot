@@ -633,6 +633,7 @@ fn sidebar_restores_grouped_page_navigation() {
     for page in [
         "Page::Overview,",
         "Page::Connections,",
+        "Page::Traffic,",
         "Page::Blocked,",
         "Page::Routing,",
         "Page::RuleSets,",
@@ -670,6 +671,7 @@ fn sidebar_restores_grouped_page_navigation() {
     for page in [
         "Page::Overview,",
         "Page::Connections,",
+        "Page::Traffic,",
         "Page::Blocked,",
         "Page::Routing,",
         "Page::RuleSets,",
@@ -1268,6 +1270,228 @@ fn traffic_stats_reply_reset_and_view_switch_state() {
     assert!(app.connections_ui.stats.error.is_empty());
     assert_eq!(app.connections_ui.stats.page, 0);
     assert!(app.connections_ui.context_menu_id.is_none());
+}
+
+#[test]
+fn traffic_page_defaults_filters_scope_and_export_state() {
+    let mut app = UiApp::new(None, None);
+    assert_eq!(app.traffic_ui.tab, TrafficTab::Live);
+    assert_eq!(app.traffic_ui.trend_range, TrafficTrendRange::FiveMinutes);
+    assert_eq!(
+        app.traffic_ui.detail_sort_key,
+        TrafficDetailSortKey::EndedAt
+    );
+    assert!(!app.traffic_ui.detail_sort_ascending);
+    assert!(!app.traffic_ui.ranks_expanded);
+    assert_eq!(app.traffic_ui.detail_page, 0);
+    assert!(app.traffic_ui.detail_query.is_empty());
+    assert!(!app.traffic_export_ui.open);
+    assert!(app.traffic_export_ui.error.is_none());
+
+    app.page = Page::Connections;
+    let before = app.connections_ui.poll_generation;
+    app.traffic_on_page_enter();
+    assert_eq!(app.connections_ui.poll_generation, before + 1);
+    assert!(app.connections_ui.stats.loading);
+    app.traffic_on_page_leave();
+    assert_eq!(app.connections_ui.poll_generation, before + 2);
+
+    app.connections_ui.stats.has_snapshot = true;
+    app.connections_ui.stats.snapshot = linkpilot_ipc::TrafficStatsSnapshot {
+        recent_closed: vec![
+            linkpilot_ipc::TrafficClosedConnection {
+                id: 1,
+                process: "chrome.exe".into(),
+                domain: "example.com".into(),
+                target: "example.com:443".into(),
+                outbound: "proxy-a".into(),
+                adapter: "Wi-Fi".into(),
+                ended_at: "2026-12-22T01:00:00Z".into(),
+                duration_ms: 100,
+                bytes_up: 5,
+                bytes_down: 10,
+                ..Default::default()
+            },
+            linkpilot_ipc::TrafficClosedConnection {
+                id: 2,
+                process: "curl.exe".into(),
+                target: "10.0.0.1:80".into(),
+                outbound: "direct".into(),
+                adapter: "Ethernet".into(),
+                ended_at: "2026-12-22T01:05:00Z".into(),
+                duration_ms: 50,
+                bytes_up: 100,
+                bytes_down: 300,
+                ..Default::default()
+            },
+            linkpilot_ipc::TrafficClosedConnection {
+                id: 3,
+                process: "chrome.exe".into(),
+                domain: "cdn.test".into(),
+                outbound: "proxy-a".into(),
+                adapter: "Wi-Fi".into(),
+                ended_at: "2026-12-22T01:03:00Z".into(),
+                duration_ms: 200,
+                bytes_up: 50,
+                bytes_down: 50,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+
+    let ordered: Vec<u64> = app
+        .traffic_detail_filtered_rows()
+        .iter()
+        .map(|row| row.id)
+        .collect();
+    assert_eq!(ordered, vec![2, 3, 1]);
+    app.traffic_ui.detail_query = "example".into();
+    let ids: Vec<u64> = app
+        .traffic_detail_filtered_rows()
+        .iter()
+        .map(|row| row.id)
+        .collect();
+    assert_eq!(ids, vec![1]);
+    app.traffic_ui.detail_query.clear();
+    app.traffic_ui.detail_outbound = "proxy-a".into();
+    app.traffic_ui.detail_sort_key = TrafficDetailSortKey::Traffic;
+    app.traffic_ui.detail_sort_ascending = true;
+    let ids: Vec<u64> = app
+        .traffic_detail_filtered_rows()
+        .iter()
+        .map(|row| row.id)
+        .collect();
+    assert_eq!(ids, vec![1, 3]);
+    app.traffic_ui.detail_outbound.clear();
+    app.traffic_ui.detail_process = "curl.exe".into();
+    let ids: Vec<u64> = app
+        .traffic_detail_filtered_rows()
+        .iter()
+        .map(|row| row.id)
+        .collect();
+    assert_eq!(ids, vec![2]);
+    app.traffic_ui.detail_process.clear();
+    app.traffic_ui.detail_sort_ascending = false;
+
+    app.settings = Some(linkpilot_ipc::SettingsSnapshot {
+        config_path: "C:\\cfg\\settings.json".into(),
+        settings: AppSettings::default(),
+        hot_applied: false,
+        restart_required: false,
+        restart_reason: None,
+        applied_fields: Vec::new(),
+        startup_error: None,
+        startup_error_path: None,
+    });
+    app.open_traffic_export();
+    assert!(app.traffic_export_ui.open);
+    assert_eq!(app.traffic_export_ui.format, "json");
+    assert_eq!(app.traffic_export_ui.scope, "filtered");
+    assert!(app
+        .traffic_export_ui
+        .path
+        .starts_with("C:\\cfg\\exports\\traffic-stats-"));
+    assert!(app.traffic_export_ui.path.ends_with(".json"));
+
+    app.traffic_ui.detail_query = "nothing".into();
+    app.traffic_export_ui.scope = "filtered".into();
+    assert!(app.traffic_detail_rows_for_scope().is_empty());
+    app.traffic_export_ui.scope = "all".into();
+    assert_eq!(app.traffic_detail_rows_for_scope().len(), 3);
+
+    app.traffic_ui.detail_query.clear();
+    app.connections_ui.stats.snapshot.recent_closed = (1..=305)
+        .map(|id| linkpilot_ipc::TrafficClosedConnection {
+            id,
+            process: "proc.exe".into(),
+            domain: if id == 7 {
+                "match.test".into()
+            } else {
+                "other.test".into()
+            },
+            outbound: "direct".into(),
+            ..Default::default()
+        })
+        .collect();
+    app.traffic_export_ui.scope = "all".into();
+    assert_eq!(
+        app.traffic_detail_rows_for_scope().len(),
+        linkpilot_ipc::MAX_TRAFFIC_EXPORT_RECORDS
+    );
+    app.traffic_ui.detail_query = "match".into();
+    app.traffic_export_ui.scope = "filtered".into();
+    let scoped = app.traffic_detail_rows_for_scope();
+    assert_eq!(scoped.len(), 1);
+    assert_eq!(scoped[0].id, 7);
+
+    app.traffic_export_ui.path.clear();
+    let toast_count = app.toasts.len();
+    app.start_traffic_export();
+    assert!(!app.traffic_export_ui.pending);
+    assert!(app.traffic_export_ui.error.is_some());
+    assert_eq!(app.toasts.len(), toast_count + 1);
+
+    app.traffic_export_ui.path = "C:\\out\\traffic.csv".into();
+    app.traffic_export_ui.format = "csv".into();
+    app.start_traffic_export();
+    assert!(app.traffic_export_ui.pending);
+    assert!(app.traffic_export_ui.error.is_none());
+    let tag = OpTag::EngineExportTrafficStats {
+        path: "C:\\out\\traffic.csv".into(),
+        format: "csv".into(),
+        rows: Vec::new(),
+    };
+    assert_eq!(tag.label(), "engine.exportTrafficStats");
+    app.handle_done(tag, Ok(json!("C:\\out\\traffic.csv")));
+    assert!(!app.traffic_export_ui.pending);
+    assert!(!app.traffic_export_ui.open);
+    assert!(app.traffic_export_ui.error.is_none());
+    assert_eq!(app.toasts.len(), toast_count + 3);
+
+    app.open_traffic_export();
+    assert_eq!(app.traffic_export_ui.format, "csv");
+    assert!(app.traffic_export_ui.path.ends_with(".csv"));
+    app.traffic_export_ui.pending = true;
+    app.handle_done(
+        OpTag::EngineExportTrafficStats {
+            path: "p".into(),
+            format: "json".into(),
+            rows: Vec::new(),
+        },
+        Err(IpcError::Protocol("disk full".into())),
+    );
+    assert!(!app.traffic_export_ui.pending);
+    assert!(app.traffic_export_ui.open);
+    assert!(app
+        .traffic_export_ui
+        .error
+        .as_deref()
+        .is_some_and(|error| error.contains("disk full")));
+    app.close_traffic_export();
+    assert!(!app.traffic_export_ui.open);
+    assert!(app.traffic_export_ui.error.is_none());
+
+    app.traffic_ui.tab = TrafficTab::Details;
+    app.traffic_ui.trend_range = TrafficTrendRange::Week;
+    app.traffic_ui.detail_sort_key = TrafficDetailSortKey::Domain;
+    app.traffic_ui.detail_sort_ascending = true;
+    app.traffic_ui.detail_process = "proc.exe".into();
+    app.traffic_ui.detail_page = 4;
+    app.traffic_ui.ranks_expanded = true;
+    app.reset_backend_state();
+    assert_eq!(app.traffic_ui.tab, TrafficTab::Live);
+    assert_eq!(app.traffic_ui.trend_range, TrafficTrendRange::FiveMinutes);
+    assert_eq!(
+        app.traffic_ui.detail_sort_key,
+        TrafficDetailSortKey::EndedAt
+    );
+    assert!(!app.traffic_ui.detail_sort_ascending);
+    assert!(app.traffic_ui.detail_process.is_empty());
+    assert_eq!(app.traffic_ui.detail_page, 0);
+    assert!(!app.traffic_ui.ranks_expanded);
+    assert!(!app.traffic_export_ui.open);
+    assert!(!app.traffic_export_ui.pending);
 }
 
 #[test]

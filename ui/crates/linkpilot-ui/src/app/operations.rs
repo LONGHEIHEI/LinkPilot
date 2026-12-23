@@ -442,6 +442,25 @@ impl UiApp {
                     }
                 }
             }
+            OpTag::EngineExportTrafficStats { .. } => {
+                self.traffic_export_ui.pending = false;
+                match decode_reply::<String>(result) {
+                    Ok(path) => {
+                        self.traffic_export_ui.open = false;
+                        self.traffic_export_ui.error = None;
+                        self.ok_toast("流量统计已导出", "Traffic stats exported");
+                        self.push_toast(path, ToastKind::Success);
+                    }
+                    Err(error) => {
+                        self.traffic_export_ui.error = Some(error.clone());
+                        let lang = self.lang;
+                        self.push_toast(
+                            tr(lang, "导出失败", "Export failed").to_string() + " · " + &error,
+                            ToastKind::Error,
+                        );
+                    }
+                }
+            }
             OpTag::DnsTestResolve { .. } => {
                 self.dns_test_ui.loading = false;
                 match decode_reply::<DNSTestResolveResult>(result) {

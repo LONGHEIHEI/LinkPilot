@@ -113,6 +113,29 @@ impl BackendClient {
         Ok(result.deleted)
     }
 
+    pub fn engine_export_traffic_stats(
+        &self,
+        path: &str,
+        format: &str,
+        rows: &[TrafficClosedConnection],
+    ) -> Result<String, IpcError> {
+        validate_path(path).map_err(IpcError::Validation)?;
+        validate_traffic_export(format, rows.len()).map_err(IpcError::Validation)?;
+        let format = format.trim().to_ascii_lowercase();
+        let result: Value = self.request(
+            "engine.exportTrafficStats",
+            json!({"path": path.trim(), "format": format, "rows": rows}),
+            Some(Duration::from_secs(20)),
+        )?;
+        result
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| {
+                IpcError::Protocol("engine.exportTrafficStats result missing path".into())
+            })
+    }
+
     pub fn dns_export_records(
         &self,
         path: &str,

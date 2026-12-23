@@ -28,6 +28,7 @@ var phase1Handlers = map[string]func(*Server, context.Context, json.RawMessage) 
 	"engine.restart":                 (*Server).handleEngineRestart,
 	"engine.connections":             (*Server).handleEngineConnections,
 	"engine.trafficStats":            (*Server).handleEngineTrafficStats,
+	"engine.exportTrafficStats":      (*Server).handleEngineExportTrafficStats,
 	"dns.clearCache":                 (*Server).handleDNSClearCache,
 	"dns.cacheEntries":               (*Server).handleDNSCacheEntries,
 	"dns.deleteCacheEntry":           (*Server).handleDNSDeleteCacheEntry,
@@ -426,6 +427,33 @@ func (s *Server) handleEngineTrafficStats(ctx context.Context, params json.RawMe
 		return nil, s.serviceError(ctx, err, "engine"), nil
 	}
 	return snapshot, nil, nil
+}
+
+func (s *Server) handleEngineExportTrafficStats(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		Path   string                             `json:"path"`
+		Format string                             `json:"format"`
+		Rows   []services.TrafficClosedConnection `json:"rows"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	path := strings.TrimSpace(payload.Path)
+	if path == "" || strings.ContainsRune(path, 0) || len(path) > 4096 {
+		return nil, rpcError(CodeInvalidParams, "invalid_params", "export path is required and must not contain NUL", nil), nil
+	}
+	format := strings.ToLower(strings.TrimSpace(payload.Format))
+	if format != "json" && format != "csv" {
+		return nil, rpcError(CodeInvalidParams, "invalid_params", "format must be json or csv", nil), nil
+	}
+	if len(payload.Rows) > 300 {
+		return nil, rpcError(CodeInvalidParams, "invalid_params", "at most 300 traffic rows can be exported", nil), nil
+	}
+	exported, err := s.services.Engine.ExportTrafficStats(payload.Rows, format, path)
+	if err != nil {
+		return nil, s.serviceError(ctx, err, "traffic"), nil
+	}
+	return map[string]any{"path": exported}, nil, nil
 }
 
 func (s *Server) handleDNSClearCache(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {

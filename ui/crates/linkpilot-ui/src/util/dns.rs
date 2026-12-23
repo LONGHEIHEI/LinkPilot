@@ -761,8 +761,9 @@ pub fn format_dns_cache_expiry(expires_at: &str, lang: Lang) -> String {
     }
 }
 
-/// Timestamped DNS export file name, e.g. `dns-records-20261222-010203.json`.
-pub fn dns_export_filename(format: &str, unix_seconds: i64) -> String {
+/// Timestamped export file name for a record prefix, e.g.
+/// `dns-records-20261222-010203.json`.
+fn export_filename(prefix: &str, format: &str, unix_seconds: i64) -> String {
     let stamp = format_timestamp(unix_seconds);
     let digits: String = stamp.chars().filter(|ch| ch.is_ascii_digit()).collect();
     let compact = if digits.len() >= 14 {
@@ -775,7 +776,26 @@ pub fn dns_export_filename(format: &str, unix_seconds: i64) -> String {
     } else {
         "json"
     };
-    "dns-records-".to_string() + &compact + "." + ext
+    prefix.to_string() + &compact + "." + ext
+}
+
+/// Default export path under `config_dir/exports`, falling back to the bare
+/// timestamped file name when the config directory is unknown.
+fn export_default_path(prefix: &str, config_dir: &str, format: &str, unix_seconds: i64) -> String {
+    let filename = export_filename(prefix, format, unix_seconds);
+    let dir = config_dir.trim();
+    if dir.is_empty() {
+        return filename;
+    }
+    let separator = if dir.contains('\\') { "\\" } else { "/" };
+    let trimmed = dir.trim_end_matches(['\\', '/']);
+    trimmed.to_string() + separator + "exports" + separator + &filename
+}
+
+/// Timestamped DNS export file name, e.g. `dns-records-20261222-010203.json`.
+#[cfg(test)]
+pub fn dns_export_filename(format: &str, unix_seconds: i64) -> String {
+    export_filename("dns-records-", format, unix_seconds)
 }
 
 /// Directory containing the persisted settings file, or empty when unknown.
@@ -793,14 +813,18 @@ pub fn dns_export_config_dir(config_path: &str) -> String {
 /// Default export path under `config_dir/exports`, falling back to the bare
 /// timestamped file name when the config directory is unknown.
 pub fn dns_export_default_path(config_dir: &str, format: &str, unix_seconds: i64) -> String {
-    let filename = dns_export_filename(format, unix_seconds);
-    let dir = config_dir.trim();
-    if dir.is_empty() {
-        return filename;
-    }
-    let separator = if dir.contains('\\') { "\\" } else { "/" };
-    let trimmed = dir.trim_end_matches(['\\', '/']);
-    trimmed.to_string() + separator + "exports" + separator + &filename
+    export_default_path("dns-records-", config_dir, format, unix_seconds)
+}
+
+/// Timestamped traffic export file name, e.g. `traffic-stats-20261222-010203.csv`.
+#[cfg(test)]
+pub fn traffic_export_filename(format: &str, unix_seconds: i64) -> String {
+    export_filename("traffic-stats-", format, unix_seconds)
+}
+
+/// Default traffic export path under `config_dir/exports`.
+pub fn traffic_export_default_path(config_dir: &str, format: &str, unix_seconds: i64) -> String {
+    export_default_path("traffic-stats-", config_dir, format, unix_seconds)
 }
 
 /// Replaces the extension of an export path when the format changes.
@@ -826,6 +850,11 @@ pub fn dns_export_path_with_format(path: &str, format: &str) -> String {
         }
         None => trimmed.to_string() + "." + ext,
     }
+}
+
+/// Replaces the extension of a traffic export path when the format changes.
+pub fn traffic_export_path_with_format(path: &str, format: &str) -> String {
+    dns_export_path_with_format(path, format)
 }
 
 /// Policy label for a test result, falling back to the raw engine value.
