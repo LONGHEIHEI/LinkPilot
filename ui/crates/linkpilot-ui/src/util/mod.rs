@@ -51,14 +51,11 @@ pub enum Page {
     RuleSets,
     Dns,
     Diagnostics,
-    Health,
-    Mtu,
-    Mcp,
     Settings,
 }
 
 impl Page {
-    pub const ALL: [Page; 11] = [
+    pub const ALL: [Page; 8] = [
         Page::Overview,
         Page::Connections,
         Page::Blocked,
@@ -66,9 +63,6 @@ impl Page {
         Page::RuleSets,
         Page::Dns,
         Page::Diagnostics,
-        Page::Health,
-        Page::Mtu,
-        Page::Mcp,
         Page::Settings,
     ];
 
@@ -82,9 +76,6 @@ impl Page {
             Page::RuleSets => "rulesets",
             Page::Dns => "dns",
             Page::Diagnostics => "diagnostics",
-            Page::Health => "health",
-            Page::Mtu => "mtu",
-            Page::Mcp => "mcp",
             Page::Settings => "settings",
         }
     }
@@ -97,13 +88,13 @@ impl Page {
             "routing" => Some(Page::Routing),
             "rulesets" | "rules" | "rule-sets" | "rule_sets" => Some(Page::RuleSets),
             "dns" => Some(Page::Dns),
-            "diagnostics" => Some(Page::Diagnostics),
-            "health" | "tun" | "wfp" => Some(Page::Health),
-            "mtu" => Some(Page::Mtu),
-            "mcp" | "ai" | "assistant" => Some(Page::Mcp),
-            // Appearance and About & Updates live as tabs inside Settings;
-            // the legacy aliases open Settings on the matching tab.
-            "settings" | "appearance" | "about" | "updates" | "update" => Some(Page::Settings),
+            // Health and MTU live as tabs inside the merged Diagnostics page;
+            // their legacy aliases open that page on the matching tab.
+            "diagnostics" | "health" | "tun" | "wfp" | "mtu" => Some(Page::Diagnostics),
+            // Appearance, About & Updates and MCP live as tabs inside
+            // Settings; their legacy aliases open Settings on the matching tab.
+            "settings" | "appearance" | "about" | "updates" | "update" | "mcp" | "ai"
+            | "assistant" => Some(Page::Settings),
             _ => None,
         }
     }
@@ -117,9 +108,6 @@ impl Page {
             Page::RuleSets => IconName::Layers,
             Page::Dns => IconName::Link,
             Page::Diagnostics => IconName::Wrench,
-            Page::Health => IconName::ShieldCheck,
-            Page::Mtu => IconName::Contrast,
-            Page::Mcp => IconName::Server,
             Page::Settings => IconName::Settings,
         }
     }
@@ -133,21 +121,13 @@ impl Page {
             Page::RuleSets => tr(lang, "规则集", "Rule Sets"),
             Page::Dns => "DNS",
             Page::Diagnostics => tr(lang, "诊断", "Diagnostics"),
-            Page::Health => tr(lang, "健康检查", "Health"),
-            Page::Mtu => tr(lang, "MTU", "MTU"),
-            Page::Mcp => tr(lang, "MCP 服务", "MCP server"),
             Page::Settings => tr(lang, "设置", "Settings"),
         }
     }
 
-    /// Sidebar navigation label. The MCP page keeps its full name in the page
-    /// header while using a shorter label in the sidebar.
+    /// Sidebar navigation label.
     pub fn nav_label(self, lang: Lang) -> &'static str {
-        if self == Page::Mcp {
-            tr(lang, "MCP 服务", "MCP")
-        } else {
-            self.label(lang)
-        }
+        self.label(lang)
     }
 }
 

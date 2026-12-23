@@ -4,19 +4,8 @@ use super::*;
 use crate::design::dialog_theme;
 
 impl UiApp {
-    pub(crate) fn page_mtu(&mut self, ui: &mut Ui<'_>) {
+    pub(crate) fn mtu_view(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
-        let page = self.page;
-        page_header_with(ui, lang, page, |ui| {
-            if ui
-                .button(tr(lang, "刷新网卡", "Refresh adapters"))
-                .ghost()
-                .icon(IconName::Refresh)
-                .clicked()
-            {
-                self.start_load(LoadKind::Adapters);
-            }
-        });
         let adapters = self.adapters.clone();
         if adapters.is_empty() {
             if let Some(error) = self.adapters_err.clone() {

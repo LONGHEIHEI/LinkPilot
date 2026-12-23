@@ -658,8 +658,8 @@ fn cpui_shell_is_mcp_only_without_legacy_ai_surfaces() {
         assert!(tools.contains(marker), "pages_tools.rs is missing {marker}");
     }
     let util = crate::test_sources::util_source();
-    assert!(util.contains("Page::Mcp => \"mcp\""));
-    assert!(util.contains("\"mcp\" | \"ai\" | \"assistant\""));
+    assert!(util.contains("\"mcp\" | \"ai\""));
+    assert!(util.contains("| \"assistant\" => Some(Page::Settings)"));
     for field in ["\"default_outbound\"", "\"close_to_tray\""] {
         assert!(main.contains(field), "main.rs settings are missing {field}");
     }

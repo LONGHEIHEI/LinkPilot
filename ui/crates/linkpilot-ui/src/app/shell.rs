@@ -250,13 +250,7 @@ impl UiApp {
                             }
                         }
                         ui.sidebar_label(tr(lang, "网络与工具", "Network & Tools"));
-                        for page in [
-                            Page::Dns,
-                            Page::Diagnostics,
-                            Page::Health,
-                            Page::Mtu,
-                            Page::Mcp,
-                        ] {
+                        for page in [Page::Dns, Page::Diagnostics] {
                             ui.sidebar_item(&mut target, page, page.nav_label(lang))
                                 .icon(page.icon());
                         }

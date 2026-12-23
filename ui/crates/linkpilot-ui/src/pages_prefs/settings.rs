@@ -21,10 +21,11 @@ use super::validation::{
 // Settings page
 // ---------------------------------------------------------------------------
 
-const SETTINGS_TABS: [SettingsTab; 3] = [
+const SETTINGS_TABS: [SettingsTab; 4] = [
     SettingsTab::General,
     SettingsTab::Appearance,
     SettingsTab::About,
+    SettingsTab::Mcp,
 ];
 
 pub(super) fn settings_tab_label(lang: Lang, tab: SettingsTab) -> &'static str {
@@ -32,6 +33,7 @@ pub(super) fn settings_tab_label(lang: Lang, tab: SettingsTab) -> &'static str {
         SettingsTab::General => tr(lang, "常规", "General"),
         SettingsTab::Appearance => tr(lang, "外观", "Appearance"),
         SettingsTab::About => tr(lang, "关于与更新", "About & Updates"),
+        SettingsTab::Mcp => tr(lang, "MCP 服务", "MCP server"),
     }
 }
 
@@ -175,6 +177,19 @@ impl UiApp {
                         about_actions.push(AboutAction::Check);
                     }
                 }
+                SettingsTab::Mcp => {
+                    if ui
+                        .button(tr(lang, "重新读取", "Reload"))
+                        .ghost()
+                        .icon(IconName::Refresh)
+                        .clicked()
+                    {
+                        self.mcp_err = None;
+                        self.mcp_pending_err = None;
+                        self.start_op(OpTag::McpStatus);
+                        self.start_op(OpTag::McpPending);
+                    }
+                }
             });
         });
         let mut active_tab = self.settings_ui.active_tab;
@@ -236,6 +251,7 @@ impl UiApp {
             SettingsTab::General => self.settings_general_tab(ui, general_actions),
             SettingsTab::Appearance => self.page_appearance(ui, appearance_actions),
             SettingsTab::About => self.page_about(ui, about_actions),
+            SettingsTab::Mcp => self.page_mcp(ui),
         }
     }
 

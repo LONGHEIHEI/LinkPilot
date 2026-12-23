@@ -3,21 +3,8 @@
 use super::*;
 
 impl UiApp {
-    pub(crate) fn page_diagnostics(&mut self, ui: &mut Ui<'_>) {
+    pub(crate) fn diagnostics_view(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
-        let page = self.page;
-        page_header_with(ui, lang, page, |ui| {
-            if ui
-                .button(tr(lang, "刷新", "Refresh"))
-                .ghost()
-                .icon(IconName::Refresh)
-                .clicked()
-            {
-                self.start_load(LoadKind::Diagnostics);
-                self.start_load(LoadKind::Logs);
-                self.start_load(LoadKind::Adapters);
-            }
-        });
 
         group_surface(ui, |ui| {
             ui.row()

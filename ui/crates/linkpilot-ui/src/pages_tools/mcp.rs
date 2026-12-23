@@ -5,20 +5,6 @@ use super::*;
 impl UiApp {
     pub(crate) fn page_mcp(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
-        let page = self.page;
-        page_header_with(ui, lang, page, |ui| {
-            if ui
-                .button(tr(lang, "重新读取", "Reload"))
-                .ghost()
-                .icon(IconName::Refresh)
-                .clicked()
-            {
-                self.mcp_err = None;
-                self.mcp_pending_err = None;
-                self.start_op(OpTag::McpStatus);
-                self.start_op(OpTag::McpPending);
-            }
-        });
 
         let status = self.mcp_status.clone();
         let enabled = status

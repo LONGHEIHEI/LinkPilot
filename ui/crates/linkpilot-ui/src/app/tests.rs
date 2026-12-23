@@ -637,16 +637,17 @@ fn sidebar_restores_grouped_page_navigation() {
         "Page::Routing,",
         "Page::RuleSets,",
         "Page::Dns,",
-        "Page::Diagnostics,",
-        "Page::Health,",
-        "Page::Mtu,",
-        "Page::Mcp,",
+        "Page::Diagnostics",
         "Page::Settings,",
     ] {
         assert!(sidebar.contains(page), "sidebar lost {page}");
     }
     assert!(
-        !main.contains("Page::Appearance") && !main.contains("Page::About"),
+        !main.contains("Page::Appearance")
+            && !main.contains("Page::About")
+            && !main.contains("Page::Health")
+            && !main.contains("Page::Mtu")
+            && !main.contains("Page::Mcp"),
         "merged pages should no longer exist as standalone Page variants"
     );
     let workspace = sidebar
@@ -685,15 +686,12 @@ fn sidebar_restores_grouped_page_navigation() {
         .split("tr(lang, \"应用\", \"Application\")")
         .next()
         .expect("application group follows network");
-    for page in [
-        "Page::Dns,",
-        "Page::Diagnostics,",
-        "Page::Health,",
-        "Page::Mtu,",
-        "Page::Mcp,",
-    ] {
+    for page in ["Page::Dns,", "Page::Diagnostics"] {
         assert!(network_pages.contains(page), "network group lost {page}");
     }
+    assert!(!network_pages.contains("Page::Health"));
+    assert!(!network_pages.contains("Page::Mtu"));
+    assert!(!network_pages.contains("Page::Mcp"));
     let application_pages = sidebar
         .split("tr(lang, \"应用\", \"Application\")")
         .nth(1)
@@ -732,28 +730,89 @@ fn settings_tab_defaults_aliases_and_resets_with_backend() {
             Some(SettingsTab::About)
         );
     }
+    for alias in ["mcp", "ai", "assistant"] {
+        assert_eq!(SettingsTab::from_page_alias(alias), Some(SettingsTab::Mcp));
+    }
+    assert_eq!(DiagnosticsTab::default(), DiagnosticsTab::Diagnostics);
+    assert_eq!(
+        DiagnosticsUi::default().active_tab,
+        DiagnosticsTab::Diagnostics
+    );
+    assert_eq!(DiagnosticsTab::from_page_alias("diagnostics"), None);
+    for alias in ["health", "tun", "wfp"] {
+        assert_eq!(
+            DiagnosticsTab::from_page_alias(alias),
+            Some(DiagnosticsTab::Health)
+        );
+    }
+    assert_eq!(
+        DiagnosticsTab::from_page_alias("mtu"),
+        Some(DiagnosticsTab::Mtu)
+    );
     assert_eq!(
         initial_page_and_tab(None),
-        (Page::Overview, SettingsTab::General)
+        (
+            Page::Overview,
+            SettingsTab::General,
+            DiagnosticsTab::Diagnostics
+        )
     );
     assert_eq!(
         initial_page_and_tab(Some("settings")),
-        (Page::Settings, SettingsTab::General)
+        (
+            Page::Settings,
+            SettingsTab::General,
+            DiagnosticsTab::Diagnostics
+        )
     );
     assert_eq!(
         initial_page_and_tab(Some("appearance")),
-        (Page::Settings, SettingsTab::Appearance)
+        (
+            Page::Settings,
+            SettingsTab::Appearance,
+            DiagnosticsTab::Diagnostics
+        )
     );
     for alias in ["about", "updates", "update"] {
         assert_eq!(
             initial_page_and_tab(Some(alias)),
-            (Page::Settings, SettingsTab::About)
+            (
+                Page::Settings,
+                SettingsTab::About,
+                DiagnosticsTab::Diagnostics
+            )
         );
     }
+    for alias in ["mcp", "ai", "assistant"] {
+        assert_eq!(
+            initial_page_and_tab(Some(alias)),
+            (
+                Page::Settings,
+                SettingsTab::Mcp,
+                DiagnosticsTab::Diagnostics
+            )
+        );
+    }
+    for alias in ["health", "tun", "wfp"] {
+        assert_eq!(
+            initial_page_and_tab(Some(alias)),
+            (
+                Page::Diagnostics,
+                SettingsTab::General,
+                DiagnosticsTab::Health
+            )
+        );
+    }
+    assert_eq!(
+        initial_page_and_tab(Some("mtu")),
+        (Page::Diagnostics, SettingsTab::General, DiagnosticsTab::Mtu)
+    );
 
     let mut app = UiApp::new(None, None);
     assert_eq!(app.settings_ui.active_tab, SettingsTab::General);
+    assert_eq!(app.diagnostics_ui.active_tab, DiagnosticsTab::Diagnostics);
     app.settings_ui.active_tab = SettingsTab::About;
+    app.diagnostics_ui.active_tab = DiagnosticsTab::Health;
     app.apply_settings_snapshot(linkpilot_ipc::SettingsSnapshot {
         config_path: String::new(),
         settings: AppSettings::default(),
@@ -765,8 +824,10 @@ fn settings_tab_defaults_aliases_and_resets_with_backend() {
         startup_error_path: None,
     });
     assert_eq!(app.settings_ui.active_tab, SettingsTab::About);
+    assert_eq!(app.diagnostics_ui.active_tab, DiagnosticsTab::Health);
     app.reset_backend_state();
     assert_eq!(app.settings_ui.active_tab, SettingsTab::General);
+    assert_eq!(app.diagnostics_ui.active_tab, DiagnosticsTab::Diagnostics);
 }
 
 #[test]
@@ -1274,6 +1335,13 @@ fn startup_loads_defer_page_specific_snapshots() {
         "self.start_load(LoadKind::Updater);",
     ] {
         assert!(about_arm.contains(marker), "About tab missing {marker}");
+    }
+    let mcp_arm = load_tab
+        .split("SettingsTab::Mcp => {")
+        .nth(1)
+        .expect("MCP tab arm");
+    for marker in ["OpTag::McpStatus", "OpTag::McpPending"] {
+        assert!(mcp_arm.contains(marker), "MCP tab missing {marker}");
     }
     for forbidden in ["LoadKind::About", "LoadKind::Updater"] {
         assert!(

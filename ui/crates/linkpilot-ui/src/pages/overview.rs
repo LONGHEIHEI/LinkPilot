@@ -658,9 +658,6 @@ impl UiApp {
             Page::RuleSets => self.page_rulesets(ui),
             Page::Dns => self.page_dns(ui),
             Page::Diagnostics => self.page_diagnostics(ui),
-            Page::Health => self.page_health(ui),
-            Page::Mtu => self.page_mtu(ui),
-            Page::Mcp => self.page_mcp(ui),
             Page::Settings => self.page_settings(ui),
         }
     }

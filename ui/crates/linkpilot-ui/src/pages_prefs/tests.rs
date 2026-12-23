@@ -1966,13 +1966,15 @@ fn settings_page_merges_appearance_and_about_into_line_tabs() {
     let dns_section = src.find("// DNS page").unwrap();
     let settings = &src[settings_start..dns_section];
     for marker in [
-        "const SETTINGS_TABS: [SettingsTab; 3]",
+        "const SETTINGS_TABS: [SettingsTab; 4]",
         "SettingsTab::General",
         "SettingsTab::Appearance",
         "SettingsTab::About",
+        "SettingsTab::Mcp",
         "tr(lang, \"常规\", \"General\")",
         "tr(lang, \"外观\", \"Appearance\")",
         "tr(lang, \"关于与更新\", \"About & Updates\")",
+        "tr(lang, \"MCP 服务\", \"MCP server\")",
         "ui.tabs(&mut active_tab, &settings_tabs).line().changed()",
         "self.settings_ui.active_tab = active_tab;",
         "self.load_settings_tab(active_tab);",
@@ -1980,6 +1982,7 @@ fn settings_page_merges_appearance_and_about_into_line_tabs() {
         "SettingsTab::General => self.settings_general_tab(ui, general_actions),",
         "SettingsTab::Appearance => self.page_appearance(ui, appearance_actions),",
         "SettingsTab::About => self.page_about(ui, about_actions),",
+        "SettingsTab::Mcp => self.page_mcp(ui),",
     ] {
         assert!(
             settings.contains(marker),
@@ -2030,6 +2033,8 @@ fn settings_page_merges_appearance_and_about_into_line_tabs() {
         "AboutAction::Check",
         "检查更新",
         "Check for updates",
+        "OpTag::McpStatus",
+        "OpTag::McpPending",
     ] {
         assert!(
             header.contains(marker),

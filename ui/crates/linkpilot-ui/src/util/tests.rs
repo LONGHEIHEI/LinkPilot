@@ -97,27 +97,43 @@ fn env_parsers_cover_aliases() {
 
 #[test]
 fn page_keys_round_trip() {
-    assert_eq!(Page::ALL.len(), 11);
+    assert_eq!(Page::ALL.len(), 8);
     for page in Page::ALL {
         assert_eq!(Page::parse(page.key()), Some(page));
         assert!(!page.label(Lang::Zh).is_empty());
         assert!(!page.label(Lang::En).is_empty());
     }
-    for alias in ["appearance", "about", "updates", "update"] {
+    for alias in [
+        "appearance",
+        "about",
+        "updates",
+        "update",
+        "mcp",
+        "ai",
+        "assistant",
+    ] {
         assert_eq!(Page::parse(alias), Some(Page::Settings));
+    }
+    for alias in ["health", "tun", "wfp", "mtu"] {
+        assert_eq!(Page::parse(alias), Some(Page::Diagnostics));
     }
     assert_eq!(
         Page::ALL.iter().filter(|p| **p == Page::Settings).count(),
         1
     );
+    assert_eq!(
+        Page::ALL
+            .iter()
+            .filter(|p| **p == Page::Diagnostics)
+            .count(),
+        1
+    );
     assert_eq!(Page::parse(" Home "), Some(Page::Overview));
-    assert_eq!(Page::parse("mcp"), Some(Page::Mcp));
-    assert_eq!(Page::parse("ai"), Some(Page::Mcp));
-    assert_eq!(Page::parse("assistant"), Some(Page::Mcp));
-    assert_eq!(Page::Mcp.label(Lang::Zh), "MCP 服务");
-    assert_eq!(Page::Mcp.label(Lang::En), "MCP server");
-    assert_eq!(Page::Mcp.nav_label(Lang::Zh), "MCP 服务");
-    assert_eq!(Page::Mcp.nav_label(Lang::En), "MCP");
+    assert_eq!(Page::Settings.label(Lang::Zh), "设置");
+    assert_eq!(Page::Settings.label(Lang::En), "Settings");
+    assert_eq!(Page::Settings.nav_label(Lang::Zh), "设置");
+    assert_eq!(Page::Diagnostics.label(Lang::Zh), "诊断");
+    assert_eq!(Page::Diagnostics.label(Lang::En), "Diagnostics");
     assert_eq!(Page::Overview.nav_label(Lang::Zh), "概览");
     assert_eq!(Page::parse("unknown"), None);
 }

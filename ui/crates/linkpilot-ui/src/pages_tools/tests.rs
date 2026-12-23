@@ -41,41 +41,100 @@ fn tools_pages_keep_main_titles_without_descriptive_copy() {
                 "pages_tools.rs still renders {removed}"
             );
         }
-    assert_eq!(production.matches("page_header_with(").count(), 4);
-    assert!(production.contains("page_header_with(ui, lang, page, |ui| {"));
+    assert_eq!(production.matches("page_header_with(").count(), 1);
+    assert!(production.contains("page_header_with(ui, lang, page, |ui| match active_tab {"));
     // Useful MCP lifecycle details live in the existing tooltip.
     assert!(production.contains("Disabling clears the token, port and pending approvals"));
     assert!(
         production.contains("enabling again rotates the token and invalidates old connections.")
     );
+    let mcp = production
+        .split("pub(crate) fn page_mcp(")
+        .nth(1)
+        .expect("page_mcp exists")
+        .split("const DIAGNOSTICS_TABS")
+        .next()
+        .expect("mcp body");
+    assert!(
+        !mcp.contains("page_header_with("),
+        "MCP tab must reuse the Settings page header"
+    );
+    for marker in [
+        "OpTag::McpEnable",
+        "OpTag::McpDisable",
+        "OpTag::McpPending",
+        "OpTag::McpDecide",
+    ] {
+        assert!(mcp.contains(marker), "MCP tab lost {marker}");
+    }
+}
+
+#[test]
+fn tools_pages_merge_diagnostics_health_and_mtu_into_tabs() {
+    let src = crate::test_sources::pages_tools_source();
+    let merged_start = src
+        .find("const DIAGNOSTICS_TABS")
+        .expect("merged Diagnostics tabs exist");
+    let merged_end = src
+        .find("/// Local pre-validation")
+        .expect("merged Diagnostics section ends");
+    let merged = &src[merged_start..merged_end];
+    for marker in [
+        "const DIAGNOSTICS_TABS: [DiagnosticsTab; 3]",
+        "DiagnosticsTab::Diagnostics",
+        "DiagnosticsTab::Health",
+        "DiagnosticsTab::Mtu",
+        "ui.tabs(&mut active_tab, &diagnostics_tabs).line().changed()",
+        "self.diagnostics_ui.active_tab = active_tab;",
+        "self.load_diagnostics_tab(active_tab);",
+        "match self.diagnostics_ui.active_tab {",
+        "DiagnosticsTab::Diagnostics => self.diagnostics_view(ui),",
+        "DiagnosticsTab::Health => self.health_view(ui),",
+        "DiagnosticsTab::Mtu => self.mtu_view(ui),",
+    ] {
+        assert!(
+            merged.contains(marker),
+            "merged Diagnostics page missing {marker}"
+        );
+    }
+    assert_eq!(merged.matches("ui.tabs(").count(), 1);
+    for marker in [
+        "重新预检",
+        "Re-run preflight",
+        "OpTag::TunPreflight",
+        "刷新网卡",
+        "Refresh adapters",
+    ] {
+        assert!(merged.contains(marker), "merged header missing {marker}");
+    }
 }
 
 #[test]
 fn tools_pages_hide_virtual_adapters_without_filtering_health_preflight() {
     let src = crate::test_sources::pages_tools_source();
     let diagnostics = src
-        .split("fn page_diagnostics(")
+        .split("fn diagnostics_view(")
         .nth(1)
-        .expect("page_diagnostics exists")
-        .split("fn page_health(")
+        .expect("diagnostics_view exists")
+        .split("fn health_view(")
         .next()
         .expect("diagnostics body");
     assert!(diagnostics.contains("let visible = visible_adapters(&adapters, hide_virtual);"));
     assert!(diagnostics.contains("for adapter in &visible {"));
     let mtu = src
-        .split("fn page_mtu(")
+        .split("fn mtu_view(")
         .nth(1)
-        .expect("page_mtu exists")
+        .expect("mtu_view exists")
         .split("fn page_mcp(")
         .next()
         .expect("mtu body");
     assert!(mtu.contains("self.hide_virtual_adapters_enabled()"));
     assert!(mtu.contains("visible_adapters("));
     let health = src
-        .split("fn page_health(")
+        .split("fn health_view(")
         .nth(1)
-        .expect("page_health exists")
-        .split("fn page_mtu(")
+        .expect("health_view exists")
+        .split("fn mtu_view(")
         .next()
         .expect("health body");
     assert!(!health.contains("hide_virtual_adapters_enabled"));

@@ -2,20 +2,23 @@
 
 use super::*;
 
-/// Resolves the startup page and, for legacy `appearance` / `about` aliases,
-/// the matching tab inside the merged Settings page.
-pub(crate) fn initial_page_and_tab(raw: Option<&str>) -> (Page, SettingsTab) {
+/// Resolves the startup page and, for legacy aliases, the matching tab inside
+/// the merged Settings or Diagnostics page.
+pub(crate) fn initial_page_and_tab(raw: Option<&str>) -> (Page, SettingsTab, DiagnosticsTab) {
     let page = raw.and_then(Page::parse).unwrap_or(Page::Overview);
-    let tab = raw
+    let settings_tab = raw
         .and_then(SettingsTab::from_page_alias)
         .unwrap_or_default();
-    (page, tab)
+    let diagnostics_tab = raw
+        .and_then(DiagnosticsTab::from_page_alias)
+        .unwrap_or_default();
+    (page, settings_tab, diagnostics_tab)
 }
 
 impl UiApp {
     pub(crate) fn new(instance: Option<SingleInstance>, instance_error: Option<String>) -> Self {
         let page_env = linkpilot_ipc::env_var_string("UI_PAGE");
-        let (page, settings_tab) = initial_page_and_tab(page_env.as_deref());
+        let (page, settings_tab, diagnostics_tab) = initial_page_and_tab(page_env.as_deref());
         let dark = linkpilot_ipc::env_var_string("UI_DARK")
             .map(|value| parse_dark_env(&value))
             .unwrap_or(false);
@@ -90,6 +93,9 @@ impl UiApp {
             dns_ui: DnsUi::default(),
             settings_ui: SettingsUi {
                 active_tab: settings_tab,
+            },
+            diagnostics_ui: DiagnosticsUi {
+                active_tab: diagnostics_tab,
             },
             blocked: None,
             blocked_err: None,
@@ -217,6 +223,7 @@ impl UiApp {
         self.dns_test_ui = DnsTestUi::default();
         self.dns_ui = DnsUi::default();
         self.settings_ui = SettingsUi::default();
+        self.diagnostics_ui = DiagnosticsUi::default();
         self.blocked = None;
         self.blocked_err = None;
         self.routing_ui = RoutingUi::default();
@@ -385,24 +392,31 @@ impl UiApp {
                 self.rulesets_refresh_meta();
             }
             Page::Diagnostics => {
-                self.start_load(LoadKind::Diagnostics);
-                self.start_load(LoadKind::Logs);
-            }
-            Page::Health => {
-                self.start_load(LoadKind::Adapters);
-                self.start_load(LoadKind::Engine);
-                self.start_load(LoadKind::Tun);
-            }
-            Page::Mtu => self.start_load(LoadKind::Adapters),
-            Page::Mcp => {
-                self.start_op(OpTag::McpStatus);
-                self.start_op(OpTag::McpPending);
+                self.load_diagnostics_tab(self.diagnostics_ui.active_tab);
             }
             Page::Settings => {
                 self.start_load(LoadKind::Settings);
                 self.start_load(LoadKind::Autostart);
                 self.load_settings_tab(self.settings_ui.active_tab);
             }
+        }
+    }
+
+    /// Lazily loads the snapshot owned by a merged Diagnostics tab. Switching
+    /// tabs only triggers the newly shown snapshot; ongoing work stays in
+    /// `UiApp` and keeps receiving replies.
+    pub(crate) fn load_diagnostics_tab(&mut self, tab: DiagnosticsTab) {
+        match tab {
+            DiagnosticsTab::Diagnostics => {
+                self.start_load(LoadKind::Diagnostics);
+                self.start_load(LoadKind::Logs);
+            }
+            DiagnosticsTab::Health => {
+                self.start_load(LoadKind::Adapters);
+                self.start_load(LoadKind::Engine);
+                self.start_load(LoadKind::Tun);
+            }
+            DiagnosticsTab::Mtu => self.start_load(LoadKind::Adapters),
         }
     }
 
@@ -430,6 +444,10 @@ impl UiApp {
                 if self.update_progress.is_none() && self.update_err.is_none() {
                     self.start_load(LoadKind::Updater);
                 }
+            }
+            SettingsTab::Mcp => {
+                self.start_op(OpTag::McpStatus);
+                self.start_op(OpTag::McpPending);
             }
         }
     }

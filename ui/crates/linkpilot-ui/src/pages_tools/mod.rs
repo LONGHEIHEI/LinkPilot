@@ -14,12 +14,103 @@ use crate::design::{
 };
 use crate::pages::{alert_error, field_label, loading_row};
 use crate::util::*;
-use crate::{LoadKind, OpTag, UiApp};
+use crate::{DiagnosticsTab, LoadKind, OpTag, UiApp};
 
 mod diagnostics;
 mod health;
 mod mcp;
 mod mtu;
+
+const DIAGNOSTICS_TABS: [DiagnosticsTab; 3] = [
+    DiagnosticsTab::Diagnostics,
+    DiagnosticsTab::Health,
+    DiagnosticsTab::Mtu,
+];
+
+fn diagnostics_tab_label(lang: Lang, tab: DiagnosticsTab) -> &'static str {
+    match tab {
+        DiagnosticsTab::Diagnostics => tr(lang, "诊断", "Diagnostics"),
+        DiagnosticsTab::Health => tr(lang, "健康检查", "Health"),
+        DiagnosticsTab::Mtu => "MTU",
+    }
+}
+
+impl UiApp {
+    /// Merged diagnostics entry: one header and line tab bar over the
+    /// existing Diagnostics, Health (TUN/WFP) and MTU views. Each view keeps
+    /// its own snapshot state, so switching tabs never discards running work
+    /// or results.
+    pub(crate) fn page_diagnostics(&mut self, ui: &mut Ui<'_>) {
+        let lang = self.lang;
+        let page = self.page;
+        let active_tab = self.diagnostics_ui.active_tab;
+        let recheck_ids: Vec<String> = self
+            .adapters
+            .iter()
+            .filter(|adapter| adapter.selected)
+            .map(|adapter| adapter.id.clone())
+            .collect();
+        page_header_with(ui, lang, page, |ui| match active_tab {
+            DiagnosticsTab::Diagnostics => {
+                if ui
+                    .button(tr(lang, "刷新", "Refresh"))
+                    .ghost()
+                    .icon(IconName::Refresh)
+                    .clicked()
+                {
+                    self.start_load(LoadKind::Diagnostics);
+                    self.start_load(LoadKind::Logs);
+                    self.start_load(LoadKind::Adapters);
+                }
+            }
+            DiagnosticsTab::Health => {
+                if ui
+                    .button(tr(lang, "重新预检", "Re-run preflight"))
+                    .primary()
+                    .icon(IconName::ShieldCheck)
+                    .clicked()
+                {
+                    self.start_load(LoadKind::Adapters);
+                    self.start_load(LoadKind::Engine);
+                    self.start_op(OpTag::TunPreflight {
+                        adapter_ids: recheck_ids.clone(),
+                    });
+                }
+            }
+            DiagnosticsTab::Mtu => {
+                if ui
+                    .button(tr(lang, "刷新网卡", "Refresh adapters"))
+                    .ghost()
+                    .icon(IconName::Refresh)
+                    .clicked()
+                {
+                    self.start_load(LoadKind::Adapters);
+                }
+            }
+        });
+        let mut active_tab = self.diagnostics_ui.active_tab;
+        let diagnostics_tabs: Vec<(DiagnosticsTab, String)> = DIAGNOSTICS_TABS
+            .iter()
+            .map(|tab| (*tab, diagnostics_tab_label(lang, *tab).to_string()))
+            .collect();
+        ui.row()
+            .w_fill()
+            .items_center()
+            .gap(12)
+            .flex_wrap()
+            .children(|ui| {
+                if ui.tabs(&mut active_tab, &diagnostics_tabs).line().changed() {
+                    self.diagnostics_ui.active_tab = active_tab;
+                    self.load_diagnostics_tab(active_tab);
+                }
+            });
+        match self.diagnostics_ui.active_tab {
+            DiagnosticsTab::Diagnostics => self.diagnostics_view(ui),
+            DiagnosticsTab::Health => self.health_view(ui),
+            DiagnosticsTab::Mtu => self.mtu_view(ui),
+        }
+    }
+}
 
 /// Local pre-validation for MTU probe targets.
 pub(crate) fn validate_mtu_target(value: &str) -> Result<String, String> {

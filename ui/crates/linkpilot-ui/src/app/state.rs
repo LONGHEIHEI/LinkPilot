@@ -597,15 +597,17 @@ pub(crate) enum SettingsTab {
     General,
     Appearance,
     About,
+    Mcp,
 }
 
 impl SettingsTab {
-    /// Maps legacy `appearance` / `about` / `update` page aliases to the tab
-    /// that hosts them inside the merged Settings page.
+    /// Maps legacy `appearance` / `about` / `update` / `mcp` page aliases to
+    /// the tab that hosts them inside the merged Settings page.
     pub(crate) fn from_page_alias(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "appearance" => Some(SettingsTab::Appearance),
             "about" | "updates" | "update" => Some(SettingsTab::About),
+            "mcp" | "ai" | "assistant" => Some(SettingsTab::Mcp),
             _ => None,
         }
     }
@@ -614,6 +616,31 @@ impl SettingsTab {
 #[derive(Default)]
 pub(crate) struct SettingsUi {
     pub active_tab: SettingsTab,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum DiagnosticsTab {
+    #[default]
+    Diagnostics,
+    Health,
+    Mtu,
+}
+
+impl DiagnosticsTab {
+    /// Maps legacy `health` / `tun` / `wfp` / `mtu` page aliases to the tab
+    /// that hosts them inside the merged Diagnostics page.
+    pub(crate) fn from_page_alias(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "health" | "tun" | "wfp" => Some(DiagnosticsTab::Health),
+            "mtu" => Some(DiagnosticsTab::Mtu),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct DiagnosticsUi {
+    pub active_tab: DiagnosticsTab,
 }
 
 static NEXT_UI_ID: AtomicU64 = AtomicU64::new(1);

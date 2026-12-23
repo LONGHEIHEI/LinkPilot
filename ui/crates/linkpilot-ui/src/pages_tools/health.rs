@@ -4,30 +4,8 @@ use super::*;
 use crate::design::dialog_theme;
 
 impl UiApp {
-    pub(crate) fn page_health(&mut self, ui: &mut Ui<'_>) {
+    pub(crate) fn health_view(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
-        let selected_ids: Vec<String> = self
-            .adapters
-            .iter()
-            .filter(|adapter| adapter.selected)
-            .map(|adapter| adapter.id.clone())
-            .collect();
-        let page = self.page;
-        let recheck_ids = selected_ids.clone();
-        page_header_with(ui, lang, page, |ui| {
-            if ui
-                .button(tr(lang, "重新预检", "Re-run preflight"))
-                .primary()
-                .icon(IconName::ShieldCheck)
-                .clicked()
-            {
-                self.start_load(LoadKind::Adapters);
-                self.start_load(LoadKind::Engine);
-                self.start_op(OpTag::TunPreflight {
-                    adapter_ids: recheck_ids.clone(),
-                });
-            }
-        });
         if let Some(error) = self.engine_err.clone() {
             alert_error(
                 ui,
