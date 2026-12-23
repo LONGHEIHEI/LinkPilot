@@ -652,6 +652,32 @@ fn traffic_page_source_keeps_tabs_rankings_trend_states_and_export_dialog() {
             "Live tab still renders duplicate status card marker {removed}"
         );
     }
+    let chart = src
+        .split("fn traffic_trend_chart_view(")
+        .nth(1)
+        .expect("traffic_trend_chart_view exists")
+        .split("impl UiApp")
+        .next()
+        .expect("impl UiApp follows traffic_trend_chart_view");
+    for marker in [
+        ".canvas(Sizing::FILL, height)",
+        "TRAFFIC_TREND_PLOT_INSET",
+        "Rect::new(plot_left, 0.0, plot_width, height)",
+        "流量趋势曲线",
+        "Traffic trend curve",
+        "ui.tooltip(&response, detail.to_string())",
+    ] {
+        assert!(
+            chart.contains(marker),
+            "Traffic trend chart missing {marker}"
+        );
+    }
+    for removed in ["ui.available_width()", "Rect::new(0.0, 0.0, width, height)"] {
+        assert!(
+            !chart.contains(removed),
+            "Traffic trend chart still overflows canvas marker {removed}"
+        );
+    }
 }
 
 #[test]

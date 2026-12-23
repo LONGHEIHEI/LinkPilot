@@ -116,6 +116,8 @@ pub(crate) const CONNECTIONS_STATS_CLOSED_BYTES_WIDTH: f32 = 140.0;
 pub(crate) const CONNECTIONS_STATS_CLOSED_TIME_WIDTH: f32 = 130.0;
 pub(crate) const TRAFFIC_KPI_MIN_COLUMN_WIDTH: f32 = 190.0;
 pub(crate) const TRAFFIC_TREND_CHART_HEIGHT: f32 = 180.0;
+/// Inset that keeps the 2 px trend stroke and round caps inside the canvas.
+pub(crate) const TRAFFIC_TREND_PLOT_INSET: f32 = 2.0;
 pub(crate) const TRAFFIC_DETAIL_SEARCH_WIDTH: f32 = 240.0;
 pub(crate) const TRAFFIC_DETAIL_FILTER_WIDTH: f32 = 150.0;
 pub(crate) const TRAFFIC_DETAIL_SORT_WIDTH: f32 = 150.0;

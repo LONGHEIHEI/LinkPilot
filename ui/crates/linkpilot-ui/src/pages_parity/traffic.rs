@@ -2,7 +2,7 @@
 //! filterable closed-connection details and the traffic export dialog.
 
 use cpui::{
-    Color, ColorStop, FillRule, GradientShape, IconName, LineCap, LineJoin, Path, Rect,
+    Color, ColorStop, FillRule, GradientShape, IconName, LineCap, LineJoin, Path, Rect, Sizing,
     StrokeStyle, Tone, Ui,
 };
 use linkpilot_ipc::{Outbound, TrafficRatePoint, TrafficStatsSnapshot};
@@ -157,22 +157,24 @@ fn traffic_trend_chart_view(ui: &mut Ui<'_>, lang: Lang, chart: &TrafficTrendCha
     let t = ui.theme();
     let up_color = traffic_up_color(&t);
     let down_color = traffic_down_color(&t);
-    let width = ui.available_width().max(1.0);
     let height = TRAFFIC_TREND_CHART_HEIGHT;
     let response = ui
-        .canvas(width, height)
+        .canvas(Sizing::FILL, height)
         .aria_label(tr(lang, "流量趋势曲线", "Traffic trend curve"))
         .paint(|p| {
             let (width, height) = p.size();
-            if width <= 0.0 || height <= 0.0 {
+            let plot_left = TRAFFIC_TREND_PLOT_INSET;
+            let plot_right = width - TRAFFIC_TREND_PLOT_INSET;
+            if plot_right <= plot_left || height <= 0.0 {
                 return;
             }
+            let plot_width = plot_right - plot_left;
             let plot_top = 3.0_f32;
             let baseline_y = (height - 3.0).max(plot_top);
             let plot_height = (baseline_y - plot_top).max(1.0);
             p.line(
-                (0.0, baseline_y),
-                (width, baseline_y),
+                (plot_left, baseline_y),
+                (plot_right, baseline_y),
                 1.0,
                 t.border.alpha(0.5),
             );
@@ -189,7 +191,7 @@ fn traffic_trend_chart_view(ui: &mut Ui<'_>, lang: Lang, chart: &TrafficTrendCha
                     .iter()
                     .map(|(x, y)| {
                         (
-                            x.clamp(0.0, 1.0) * width,
+                            plot_left + x.clamp(0.0, 1.0) * plot_width,
                             baseline_y - y.clamp(0.0, 1.0) * plot_height,
                         )
                     })
@@ -216,7 +218,7 @@ fn traffic_trend_chart_view(ui: &mut Ui<'_>, lang: Lang, chart: &TrafficTrendCha
                     FillRule::NonZero,
                     GradientShape::Linear(180.0),
                     &stops,
-                    Rect::new(0.0, 0.0, width, height),
+                    Rect::new(plot_left, 0.0, plot_width, height),
                 );
                 p.stroke_path(
                     &line,
