@@ -232,3 +232,82 @@ func TestResolverRecordsRingBoundAndConcurrency(t *testing.T) {
 		}
 	}
 }
+
+func TestResolverRecordsPageFiltersAndPaginatesNewestFirst(t *testing.T) {
+	resolver, err := New(context.Background(), Config{
+		Policy:        PolicyOff,
+		LegacyServers: []string{"192.0.2.53"},
+	}, func(context.Context, string, string, Binding) (net.Conn, error) {
+		return nil, errors.New("unused")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, record := range []Record{
+		{Domain: "example.com", RecordType: RecordA, Success: true, Addresses: []string{"192.0.2.1"}},
+		{Domain: "api.example.com", RecordType: RecordAAAA, Success: true, Cached: true, Addresses: []string{"2001:db8::1"}},
+		{Domain: "fail.test", RecordType: RecordA, Success: false, Error: "timeout"},
+		{Domain: "Mail.Example.com", RecordType: RecordType("TXT"), Success: true},
+	} {
+		resolver.recordResolution(record)
+	}
+
+	page := resolver.RecordsPage(RecordQuery{Limit: 2, Offset: 0})
+	if page.Total != 4 || page.FilteredTotal != 4 || page.Limit != 2 || page.Offset != 0 ||
+		len(page.Records) != 2 {
+		t.Fatalf("first page = %+v", page)
+	}
+	if page.Records[0].Domain != "Mail.Example.com" || page.Records[1].Domain != "fail.test" {
+		t.Fatalf("first page order = %+v", page.Records)
+	}
+	if len(page.Records[0].Addresses) != 0 || page.Records[0].Addresses != nil {
+		t.Fatalf("copied addresses = %#v", page.Records[0].Addresses)
+	}
+
+	second := resolver.RecordsPage(RecordQuery{Limit: 2, Offset: 2})
+	if second.Total != 4 || second.FilteredTotal != 4 || second.Offset != 2 ||
+		len(second.Records) != 2 || second.Records[0].Domain != "api.example.com" ||
+		second.Records[1].Domain != "example.com" {
+		t.Fatalf("second page = %+v", second)
+	}
+	if second.Records[0].Addresses[0] != "2001:db8::1" {
+		t.Fatalf("second page addresses = %+v", second.Records[0])
+	}
+
+	legacy := resolver.RecordsPage(RecordQuery{})
+	if legacy.Total != 4 || legacy.FilteredTotal != 4 || legacy.Limit != 0 ||
+		len(legacy.Records) != 4 {
+		t.Fatalf("legacy all page = %+v", legacy)
+	}
+
+	filtered := resolver.RecordsPage(RecordQuery{
+		Query:      " EXAMPLE ",
+		RecordType: "a",
+		Outcome:    "success",
+		Limit:      1,
+	})
+	if filtered.Total != 4 || filtered.FilteredTotal != 1 || filtered.Limit != 1 ||
+		len(filtered.Records) != 1 || filtered.Records[0].Domain != "example.com" {
+		t.Fatalf("filtered page = %+v", filtered)
+	}
+	other := resolver.RecordsPage(RecordQuery{RecordType: "other"})
+	if other.FilteredTotal != 1 || other.Records[0].Domain != "Mail.Example.com" {
+		t.Fatalf("other type page = %+v", other)
+	}
+	cached := resolver.RecordsPage(RecordQuery{Outcome: "cached"})
+	if cached.FilteredTotal != 1 || cached.Records[0].Domain != "api.example.com" {
+		t.Fatalf("cached page = %+v", cached)
+	}
+	failed := resolver.RecordsPage(RecordQuery{Outcome: "failed"})
+	if failed.FilteredTotal != 1 || failed.Records[0].Domain != "fail.test" {
+		t.Fatalf("failed page = %+v", failed)
+	}
+	empty := resolver.RecordsPage(RecordQuery{Query: "missing", Limit: 5})
+	if empty.Total != 4 || empty.FilteredTotal != 0 || len(empty.Records) != 0 {
+		t.Fatalf("empty filtered page = %+v", empty)
+	}
+	beyond := resolver.RecordsPage(RecordQuery{Offset: 10, Limit: 5})
+	if beyond.Total != 4 || beyond.FilteredTotal != 4 || len(beyond.Records) != 0 {
+		t.Fatalf("offset beyond page = %+v", beyond)
+	}
+}

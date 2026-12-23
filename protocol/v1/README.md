@@ -129,6 +129,19 @@ and the additive `matched_rule`, `address_family` (`auto` when unmatched) and
 `blocked` fields. `dns.records` entries carry the same additive fields. A
 stopped engine returns `invalid_state`.
 
+`dns.records` accepts an additive optional params object for server-side
+filtering and pagination: `{limit?, offset?, query?, record_type?, outcome?}`
+(`max` is accepted as a legacy alias for `limit`; omitted/non-positive limit
+requesting no limit keeps the legacy full-list behavior, bounded to the latest
+300 retained records). `limit` is capped at 300 and `offset` is 0-based over the
+newest-first filtered list. `query` is a trimmed, case-insensitive domain
+substring (max 256 bytes); `record_type` is `all`/`a`/`aaaa`/`other`;
+`outcome` is `all`/`success`/`cached`/`failed`. Negative or unknown filter
+values return `invalid_params`. The result keeps `records` and adds `total`
+(all retained records), `filtered_total` (matching records), `offset`, and the
+effective `limit` (`0` when unbounded), so clients can page without receiving
+every record.
+
 Per-domain DNS rules accept an optional `address_family` of `auto` (default and
 the canonical value for missing/empty input), `ipv4`, `ipv6`, `prefer_ipv4` or
 `prefer_ipv6`. `ipv4`/`ipv6` are strict: the other family is blocked before

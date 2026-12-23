@@ -493,12 +493,16 @@ impl UiApp {
         if !self.inflight.insert(kind) {
             return;
         }
+        let dns_query = (kind == LoadKind::DnsRecords).then(|| self.dns_records_query());
         let tx = self.tx.clone();
         let _ = thread::Builder::new()
             .name(format!("linkpilot-ipc-{}", kind.label()))
             .spawn(move || {
                 let started = Instant::now();
-                let result = fetch(&client, kind);
+                let result = match dns_query.as_ref() {
+                    Some(query) => fetch_dns_records_page(&client, query),
+                    None => fetch(&client, kind),
+                };
                 let elapsed_ms = started.elapsed().as_millis() as u64;
                 let _ = tx.send(Msg::Reply {
                     kind,

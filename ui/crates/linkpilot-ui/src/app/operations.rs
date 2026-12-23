@@ -388,6 +388,11 @@ impl UiApp {
                     Ok(cleared) => {
                         self.dns_records_ui.clear_error = None;
                         self.dns_records_ui.snapshot.records.clear();
+                        self.dns_records_ui.snapshot.total = 0;
+                        self.dns_records_ui.snapshot.filtered_total = 0;
+                        self.dns_records_ui.snapshot.offset = 0;
+                        self.dns_records_ui.snapshot.limit = 0;
+                        self.dns_records_ui.page = 0;
                         if self.inflight.contains(&LoadKind::DnsRecords) {
                             self.dns_records_ui.discard_next_reply = true;
                         } else {
@@ -418,7 +423,7 @@ impl UiApp {
             OpTag::DnsDeleteCacheEntry { id, request } => {
                 self.dns_delete_cache_entry_done(&id, request, result)
             }
-            OpTag::DnsExportRecords { .. } => {
+            OpTag::DnsExportRecords { .. } | OpTag::DnsExportRecordsPage { .. } => {
                 self.dns_export_ui.pending = false;
                 match decode_reply::<String>(result) {
                     Ok(path) => {

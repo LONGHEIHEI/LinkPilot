@@ -225,6 +225,11 @@ func decodeRequestParams(t *testing.T, request protocol.Request) {
 		target = &DNSDoHRelayParams{}
 	case MethodDNSDeleteCacheEntry:
 		target = &DNSDeleteCacheEntryParams{}
+	case MethodDNSRecords:
+		if len(request.Params) == 0 {
+			return
+		}
+		target = &DNSRecordsParams{}
 	case MethodMTUSet:
 		target = &platform.MTUChange{}
 	case MethodDiagnosticRun:
@@ -238,7 +243,6 @@ func decodeRequestParams(t *testing.T, request protocol.Request) {
 		MethodTunDeactivate,
 		MethodDNSStatus,
 		MethodDNSClearCache,
-		MethodDNSRecords,
 		MethodDNSClearRecords,
 		MethodHealthCheck,
 		MethodHotspotInspect,

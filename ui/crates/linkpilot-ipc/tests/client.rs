@@ -646,6 +646,130 @@ fn dns_records_and_clear_round_trip_against_mock() {
 }
 
 #[test]
+fn dns_records_page_filters_paginates_and_validates_queries() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    client.handshake();
+
+    let legacy = client.dns_records().expect("legacy dns.records");
+    assert_eq!(legacy.records.len(), 1);
+    assert_eq!(legacy.total, 0);
+    assert_eq!(legacy.filtered_total, 0);
+
+    let page = client
+        .dns_records_page(&linkpilot_ipc::DNSRecordsQuery {
+            limit: 2,
+            offset: 1,
+            query: "  Example  ".into(),
+            record_type: " A ".into(),
+            outcome: "all".into(),
+        })
+        .expect("paged dns.records");
+    assert_eq!(page.total, 5);
+    assert_eq!(page.filtered_total, 2);
+    assert_eq!(page.offset, 1);
+    assert_eq!(page.limit, 2);
+    assert_eq!(page.records.len(), 1);
+    assert_eq!(page.records[0].domain, "example.com");
+    assert_eq!(page.records[0].id, 3);
+
+    let cached = client
+        .dns_records_page(&linkpilot_ipc::DNSRecordsQuery {
+            limit: 1,
+            query: "example".into(),
+            record_type: "a".into(),
+            outcome: "cached".into(),
+            ..Default::default()
+        })
+        .expect("cached filtered page");
+    assert_eq!(cached.filtered_total, 1);
+    assert_eq!(cached.records.len(), 1);
+    assert_eq!(cached.records[0].domain, "api.example.com");
+    assert!(cached.records[0].success && cached.records[0].cached);
+
+    let other = client
+        .dns_records_page(&linkpilot_ipc::DNSRecordsQuery {
+            limit: 20,
+            record_type: "other".into(),
+            ..Default::default()
+        })
+        .expect("other type page");
+    assert_eq!(other.filtered_total, 1);
+    assert_eq!(other.records[0].domain, "mail.test");
+
+    let failed = client
+        .dns_records_page(&linkpilot_ipc::DNSRecordsQuery {
+            limit: 20,
+            outcome: "failed".into(),
+            ..Default::default()
+        })
+        .expect("failed outcome page");
+    assert_eq!(failed.filtered_total, 1);
+    assert_eq!(failed.records[0].domain, "fail.example.com");
+
+    let all = client
+        .dns_records_page(&linkpilot_ipc::DNSRecordsQuery {
+            limit: 2,
+            ..Default::default()
+        })
+        .expect("first page");
+    assert_eq!(all.total, 5);
+    assert_eq!(all.filtered_total, 5);
+    assert_eq!(all.records.len(), 2);
+    assert_eq!(all.records[0].id, 5);
+
+    let bad_queries = [
+        linkpilot_ipc::DNSRecordsQuery {
+            limit: 301,
+            ..Default::default()
+        },
+        linkpilot_ipc::DNSRecordsQuery {
+            limit: 20,
+            record_type: "mx".into(),
+            ..Default::default()
+        },
+        linkpilot_ipc::DNSRecordsQuery {
+            limit: 20,
+            outcome: "blocked".into(),
+            ..Default::default()
+        },
+        linkpilot_ipc::DNSRecordsQuery {
+            limit: 20,
+            query: "bad\0term".into(),
+            ..Default::default()
+        },
+        linkpilot_ipc::DNSRecordsQuery {
+            limit: 20,
+            query: "a".repeat(linkpilot_ipc::MAX_DNS_RECORDS_QUERY_LEN + 1),
+            ..Default::default()
+        },
+    ];
+    for query in bad_queries {
+        assert!(
+            matches!(
+                client.dns_records_page(&query),
+                Err(IpcError::Validation(_))
+            ),
+            "expected validation error for {query:?}"
+        );
+    }
+    let paged_snapshot: linkpilot_ipc::DNSRecordsSnapshot = serde_json::from_value(json!({
+        "phase": "running",
+        "mode": "rule",
+        "records": [{
+            "domain": "legacy.example",
+            "record_type": "A",
+            "success": true
+        }]
+    }))
+    .expect("legacy snapshot without pagination metadata");
+    assert_eq!(paged_snapshot.total, 0);
+    assert_eq!(paged_snapshot.filtered_total, 0);
+    assert_eq!(paged_snapshot.offset, 0);
+    assert_eq!(paged_snapshot.limit, 0);
+    client.shutdown();
+}
+
+#[test]
 fn dns_test_resolve_round_trips_and_validates_domain() {
     let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
     client.handshake();

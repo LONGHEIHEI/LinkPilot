@@ -104,12 +104,53 @@ impl UiApp {
 
     // ---- DNS resolution history -----------------------------------------
 
+    pub(crate) fn dns_records_query(&self) -> DNSRecordsQuery {
+        DNSRecordsQuery {
+            limit: design::DNS_RECORDS_PAGE_SIZE,
+            offset: self
+                .dns_records_ui
+                .page
+                .saturating_mul(design::DNS_RECORDS_PAGE_SIZE),
+            query: self.dns_history_query.trim().to_string(),
+            record_type: dns_record_type_filter_param(self.dns_history_type).to_string(),
+            outcome: dns_outcome_filter_param(self.dns_history_outcome).to_string(),
+        }
+    }
+
+    pub(crate) fn dns_export_query_for_scope(&self) -> DNSRecordsQuery {
+        let all = self.dns_export_ui.scope == "all";
+        DNSRecordsQuery {
+            limit: linkpilot_ipc::MAX_DNS_EXPORT_RECORDS,
+            offset: 0,
+            query: if all {
+                String::new()
+            } else {
+                self.dns_history_query.trim().to_string()
+            },
+            record_type: if all {
+                "all".to_string()
+            } else {
+                dns_record_type_filter_param(self.dns_history_type).to_string()
+            },
+            outcome: if all {
+                "all".to_string()
+            } else {
+                dns_outcome_filter_param(self.dns_history_outcome).to_string()
+            },
+        }
+    }
+
     pub(crate) fn load_dns_records(&mut self, manual: bool) {
-        if !self.connected()
-            || self.dns_records_ui.request_active
-            || self.dns_records_ui.clearing
-            || self.inflight.contains(&LoadKind::DnsRecords)
-        {
+        if manual {
+            self.dns_records_ui.page = 0;
+        }
+        if !self.connected() || self.dns_records_ui.clearing {
+            return;
+        }
+        if self.dns_records_ui.request_active || self.inflight.contains(&LoadKind::DnsRecords) {
+            if manual {
+                self.dns_records_ui.discard_next_reply = true;
+            }
             return;
         }
         self.dns_records_ui.request_active = true;
@@ -119,6 +160,30 @@ impl UiApp {
             self.dns_records_ui.loading = true;
         }
         self.start_load(LoadKind::DnsRecords);
+    }
+
+    fn dns_records_reload_with_current_query(&mut self) {
+        if !self.connected() || self.dns_records_ui.clearing {
+            return;
+        }
+        if self.dns_records_ui.request_active || self.inflight.contains(&LoadKind::DnsRecords) {
+            self.dns_records_ui.discard_next_reply = true;
+        } else {
+            self.load_dns_records(false);
+        }
+    }
+
+    pub(crate) fn dns_records_set_page(&mut self, page: usize) {
+        if page == self.dns_records_ui.page {
+            return;
+        }
+        self.dns_records_ui.page = page;
+        self.dns_records_reload_with_current_query();
+    }
+
+    pub(crate) fn dns_records_filters_changed(&mut self) {
+        self.dns_records_ui.page = 0;
+        self.dns_records_reload_with_current_query();
     }
 
     pub(crate) fn dns_records_schedule_poll(&mut self) {
@@ -353,9 +418,27 @@ impl UiApp {
         }
         let path = self.dns_export_ui.path.trim().to_string();
         let format = self.dns_export_ui.format.trim().to_ascii_lowercase();
+        let paged = dns_snapshot_has_page_metadata(&self.dns_records_ui.snapshot);
         let records = self.dns_export_records_for_scope();
+        let count = if paged {
+            let info = dns_records_page_info(
+                &self.dns_records_ui.snapshot,
+                self.dns_records_ui.page,
+                design::DNS_RECORDS_PAGE_SIZE,
+                &self.dns_history_query,
+                self.dns_history_type,
+                self.dns_history_outcome,
+            );
+            if self.dns_export_ui.scope == "all" {
+                info.total
+            } else {
+                info.filtered_total
+            }
+        } else {
+            records.len()
+        };
         let validation = linkpilot_ipc::validate_path(&path)
-            .and_then(|_| linkpilot_ipc::validate_dns_export(&format, records.len()));
+            .and_then(|_| linkpilot_ipc::validate_dns_export(&format, count));
         if let Err(error) = validation {
             self.dns_export_ui.error = Some(error.clone());
             let lang = self.lang;
@@ -369,11 +452,20 @@ impl UiApp {
         self.dns_export_ui.format = format.clone();
         self.dns_export_ui.pending = true;
         self.dns_export_ui.error = None;
-        self.start_op(OpTag::DnsExportRecords {
-            path,
-            format,
-            records,
-        });
+        if paged {
+            let query = self.dns_export_query_for_scope();
+            self.start_op(OpTag::DnsExportRecordsPage {
+                path,
+                format,
+                query,
+            });
+        } else {
+            self.start_op(OpTag::DnsExportRecords {
+                path,
+                format,
+                records,
+            });
+        }
     }
 
     /// Starts one resolver test lookup with the same client-side domain

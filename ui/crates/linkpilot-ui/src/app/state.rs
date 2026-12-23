@@ -511,6 +511,7 @@ pub(crate) struct DnsRecordsUi {
     pub request_active: bool,
     pub poll_generation: u64,
     pub discard_next_reply: bool,
+    pub page: usize,
 }
 
 impl Default for DnsRecordsUi {
@@ -527,6 +528,7 @@ impl Default for DnsRecordsUi {
             request_active: false,
             poll_generation: 0,
             discard_next_reply: false,
+            page: 0,
         }
     }
 }
@@ -772,6 +774,11 @@ pub(crate) enum OpTag {
         format: String,
         records: Vec<DNSRecord>,
     },
+    DnsExportRecordsPage {
+        path: String,
+        format: String,
+        query: DNSRecordsQuery,
+    },
     DnsTestResolve {
         domain: String,
     },
@@ -861,7 +868,9 @@ impl OpTag {
             OpTag::DnsClearCache => "dns.clearCache",
             OpTag::DnsCacheEntries { .. } => "dns.cacheEntries",
             OpTag::DnsDeleteCacheEntry { .. } => "dns.deleteCacheEntry",
-            OpTag::DnsExportRecords { .. } => "dns.exportRecords",
+            OpTag::DnsExportRecords { .. } | OpTag::DnsExportRecordsPage { .. } => {
+                "dns.exportRecords"
+            }
             OpTag::DnsTestResolve { .. } => "dns.testResolve",
             OpTag::DnsClearRecords => "dns.clearRecords",
             OpTag::AppearanceUpdate { .. } => "appearance.update",

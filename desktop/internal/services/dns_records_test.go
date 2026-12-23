@@ -127,3 +127,87 @@ func TestDNSRecordsCoreUnavailableReturnsError(t *testing.T) {
 		t.Fatal("ClearDNSRecords succeeded with an unavailable Core")
 	}
 }
+
+func TestReadDNSRecordsPageFlowForwardsFiltersAndPagination(t *testing.T) {
+	var methods []string
+	var got engineDNSRecordsParams
+	now := time.Date(2026, 12, 22, 1, 2, 3, 0, time.UTC)
+	request := func(_ context.Context, method string, params any, target any) error {
+		methods = append(methods, method)
+		switch method {
+		case "engine.status":
+			*target.(*engineStatusResult) = engineStatusResult{Engine: engineState{State: "running"}}
+			return nil
+		case "dns.records":
+			value, ok := params.(engineDNSRecordsParams)
+			if !ok {
+				t.Fatalf("params = %#v", params)
+			}
+			got = value
+			*target.(*engineDNSRecordsResult) = engineDNSRecordsResult{
+				Records: []DNSRecord{
+					{ID: 7, Timestamp: now, Domain: "api.example.com", RecordType: "A",
+						Address: "192.0.2.7", Addresses: []string{"192.0.2.7"}, Success: true},
+				},
+				Total:         57,
+				FilteredTotal: 23,
+				Offset:        20,
+				Limit:         20,
+			}
+			return nil
+		default:
+			return errors.New("unexpected method " + method)
+		}
+	}
+	snapshot, err := readDNSRecordsPageFlow(context.Background(), request, "proxy", DNSRecordsQuery{
+		Limit:      20,
+		Offset:     20,
+		Query:      "  Example  ",
+		RecordType: " A ",
+		Outcome:    " Success ",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Limit != 20 || got.Offset != 20 || got.Query != "Example" ||
+		got.RecordType != "a" || got.Outcome != "success" || got.Max != 0 {
+		t.Fatalf("forwarded params = %+v", got)
+	}
+	if snapshot.Total != 57 || snapshot.FilteredTotal != 23 || snapshot.Offset != 20 ||
+		snapshot.Limit != 20 || len(snapshot.Records) != 1 ||
+		snapshot.Records[0].Domain != "api.example.com" {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+	if len(methods) != 2 || methods[0] != "engine.status" || methods[1] != "dns.records" {
+		t.Fatalf("methods = %v", methods)
+	}
+}
+
+func TestNormalizeDNSRecordsQueryValidatesAndCaps(t *testing.T) {
+	query, err := NormalizeDNSRecordsQuery(DNSRecordsQuery{
+		Limit:      999,
+		Offset:     40,
+		Query:      "  EXAMPLE  ",
+		RecordType: " AAAA ",
+		Outcome:    " Cached ",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if query.Limit != dnsRecordsSnapshotMax || query.Offset != 40 || query.Query != "EXAMPLE" ||
+		query.RecordType != "aaaa" || query.Outcome != "cached" {
+		t.Fatalf("normalized = %+v", query)
+	}
+	for _, bad := range []DNSRecordsQuery{
+		{Limit: -1},
+		{Offset: -1},
+		{RecordType: "mx"},
+		{Outcome: "blocked"},
+		{Query: "bad\x00term"},
+		{Query: string(make([]byte, 257))},
+	} {
+		if _, err := NormalizeDNSRecordsQuery(bad); !errors.Is(err, ErrInvalidDNSRecordsQuery) {
+			t.Fatalf("NormalizeDNSRecordsQuery(%+v) error = %v", bad, err)
+		}
+	}
+}

@@ -706,6 +706,18 @@ impl Default for DNSRecord {
     }
 }
 
+/// Optional filtering/pagination params for `dns.records`. A zero `limit`
+/// requests all retained records (legacy behavior).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct DNSRecordsQuery {
+    pub limit: usize,
+    pub offset: usize,
+    pub query: String,
+    pub record_type: String,
+    pub outcome: String,
+}
+
 /// `dns.records` snapshot of the engine resolver history.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -715,6 +727,10 @@ pub struct DNSRecordsSnapshot {
     pub sampled_at: String,
     #[serde(deserialize_with = "null_as_default")]
     pub records: Vec<DNSRecord>,
+    pub total: usize,
+    pub filtered_total: usize,
+    pub offset: usize,
+    pub limit: usize,
 }
 
 /// `dns.clearRecords` result.

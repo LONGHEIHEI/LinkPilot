@@ -551,6 +551,31 @@ func TestPhase1DNSRecordsHandlersRejectUnavailableCore(t *testing.T) {
 	}
 }
 
+func TestPhase1DNSRecordsQueryValidation(t *testing.T) {
+	srv, _ := newTestServices(t)
+	session := startSession(t, NewServer(srv, nil))
+	session.handshake()
+	for _, params := range []map[string]any{
+		{"limit": -1},
+		{"max": -1},
+		{"offset": -1},
+		{"record_type": "mx"},
+		{"outcome": "blocked"},
+		{"query": strings.Repeat("x", 257)},
+	} {
+		msg := session.call(2, "dns.records", params, 0)
+		expectRPCError(t, msg, CodeInvalidParams, "invalid_params")
+	}
+	for _, params := range []map[string]any{
+		{"limit": 20, "offset": 0},
+		{"record_type": "a", "outcome": "cached", "query": "example"},
+		{"max": 300},
+	} {
+		msg := session.call(3, "dns.records", params, 0)
+		expectRPCError(t, msg, CodeServiceError, "service_error")
+	}
+}
+
 func TestHostQuitEndsServe(t *testing.T) {
 	srv, _ := newTestServices(t)
 	session := startSession(t, NewServer(srv, nil))

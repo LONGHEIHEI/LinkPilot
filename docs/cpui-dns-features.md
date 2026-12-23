@@ -129,11 +129,24 @@ Settings no longer contains DNS controls.
   16 bytes of the SHA-256 over cache-key fields as hex (16-byte IDs), expired
   entries are pruned before listing/deleting, and the snapshot default limit is
   500 (max 1000).
-- **DNS history filters and export** — lookup records can be filtered by domain
-  substring, record type (All/A/AAAA/Other) and success/cache-hit state, with a
-  friendly no-match state. Export uses the same shared wide modal width and
-  writes the filtered or full list as JSON or CSV through a validated absolute
-  path with a timestamped default filename, bounded to 300 records. JSON format is
+- **DNS history filters, pagination and export** — lookup records can be
+  filtered by domain substring, record type (All/A/AAAA/Other) and
+  success/cache-hit state, with a friendly no-match state. `dns.records` accepts
+  additive filtering/pagination params (`limit`, `offset`, `query`,
+  `record_type`, `outcome`; `max` remains the legacy limit alias) and returns
+  the `records` window plus `total`, `filtered_total`, `offset` and effective
+  `limit`; omitted/non-positive limits keep the legacy all-retained behavior
+  (bounded to 300). The History tab requests 20 records per page from the
+  backend, shows the filtered range and page count, and uses the shared CPUI
+  pagination control (prev/next, numbered pages, first/last) so the page stays
+  compact; changing the domain/type/outcome filter resets to page 1, manual
+  refresh/clear resets to page 1, live polling preserves the current page, and
+  stale replies or a shrunken filtered range are discarded/reloaded with the
+  clamped page. Export uses the same shared wide modal width and writes the
+  filtered or full list as JSON or CSV through a validated absolute path with a
+  timestamped default filename, bounded to 300 records. With server pagination
+  the export action fetches the full filtered/all window before writing (while
+  legacy snapshots keep their synchronous sample export path). JSON format is
   `{format:"linkpilot-dns-records", exported_at, count, records}`; CSV has 18
   columns (including `rewrite_rule`, `rewrite_mode`, `rewrite_targets`).
   Success/failure toasts are bilingual and reuse the diagnostics export pattern.

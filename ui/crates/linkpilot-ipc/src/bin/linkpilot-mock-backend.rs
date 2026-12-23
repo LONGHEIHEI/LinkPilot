@@ -521,31 +521,165 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
             "persistent_pending": false,
             "tun_running": false
         })),
-        "dns.records" => Ok(json!({
-            "phase": "running",
-            "mode": "rule",
-            "sampled_at": "2026-01-01T00:00:00Z",
-            "records": [{
-                "id": 1,
-                "timestamp": "2026-01-01T00:00:00Z",
-                "domain": "example.com",
-                "record_type": "A",
-                "address": "203.0.113.7",
-                "addresses": ["203.0.113.7"],
-                "adapter": "Ethernet",
-                "policy": "auto",
-                "transport": "doh",
-                "provider": "AliDNS DoH",
-                "server": "dns.alidns.com@223.5.5.5:443",
-                "doh_path": "/dns-query",
-                "matched_rule": "example.com",
-                "address_family": "prefer_ipv4",
-                "blocked": false,
-                "cached": false,
-                "duration_ms": 12.5,
-                "success": true
-            }]
-        })),
+        "dns.records" => {
+            let paged = ["limit", "offset", "query", "record_type", "outcome"]
+                .iter()
+                .any(|key| params.get(*key).is_some());
+            if !paged {
+                return Ok(json!({
+                    "phase": "running",
+                    "mode": "rule",
+                    "sampled_at": "2026-01-01T00:00:00Z",
+                    "records": [{
+                        "id": 1,
+                        "timestamp": "2026-01-01T00:00:00Z",
+                        "domain": "example.com",
+                        "record_type": "A",
+                        "address": "203.0.113.7",
+                        "addresses": ["203.0.113.7"],
+                        "adapter": "Ethernet",
+                        "policy": "auto",
+                        "transport": "doh",
+                        "provider": "AliDNS DoH",
+                        "server": "dns.alidns.com@223.5.5.5:443",
+                        "doh_path": "/dns-query",
+                        "matched_rule": "example.com",
+                        "address_family": "prefer_ipv4",
+                        "blocked": false,
+                        "cached": false,
+                        "duration_ms": 12.5,
+                        "success": true
+                    }]
+                }));
+            }
+            let limit = match params.get("limit") {
+                Some(value) => value.as_u64().ok_or(bad)?,
+                None => 0,
+            };
+            if limit > 300 {
+                return Err(bad);
+            }
+            let offset = match params.get("offset") {
+                Some(value) => value.as_u64().ok_or(bad)?,
+                None => 0,
+            };
+            let query = params
+                .get("query")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if query.len() > 256 || query.contains('\0') {
+                return Err(bad);
+            }
+            let record_type = params
+                .get("record_type")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if !matches!(record_type.as_str(), "" | "all" | "a" | "aaaa" | "other") {
+                return Err(bad);
+            }
+            let outcome = params
+                .get("outcome")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if !matches!(
+                outcome.as_str(),
+                "" | "all" | "success" | "cached" | "failed"
+            ) {
+                return Err(bad);
+            }
+            let records = vec![
+                json!({
+                    "id": 5, "timestamp": "2026-01-01T00:00:04Z",
+                    "domain": "api.example.com", "record_type": "A",
+                    "address": "203.0.113.9", "addresses": ["203.0.113.9"],
+                    "transport": "doh", "provider": "AliDNS DoH", "success": true, "cached": true
+                }),
+                json!({
+                    "id": 4, "timestamp": "2026-01-01T00:00:03Z",
+                    "domain": "fail.example.com", "record_type": "AAAA",
+                    "transport": "doh", "provider": "AliDNS DoH",
+                    "success": false, "cached": false, "error": "timeout"
+                }),
+                json!({
+                    "id": 3, "timestamp": "2026-01-01T00:00:02Z",
+                    "domain": "example.com", "record_type": "A",
+                    "address": "203.0.113.7", "addresses": ["203.0.113.7"],
+                    "transport": "doh", "provider": "AliDNS DoH", "success": true, "cached": false
+                }),
+                json!({
+                    "id": 2, "timestamp": "2026-01-01T00:00:01Z",
+                    "domain": "mail.test", "record_type": "TXT",
+                    "transport": "rule", "provider": "Domain rule",
+                    "success": true, "cached": false
+                }),
+                json!({
+                    "id": 1, "timestamp": "2026-01-01T00:00:00Z",
+                    "domain": "old.example.com", "record_type": "AAAA",
+                    "address": "2001:db8::1", "addresses": ["2001:db8::1"],
+                    "transport": "hosts", "provider": "Hosts",
+                    "success": true, "cached": false
+                }),
+            ];
+            let total = records.len();
+            let filtered: Vec<Value> = records
+                .into_iter()
+                .filter(|record| {
+                    let domain = record["domain"]
+                        .as_str()
+                        .unwrap_or("")
+                        .trim()
+                        .to_ascii_lowercase();
+                    let rtype = record["record_type"]
+                        .as_str()
+                        .unwrap_or("")
+                        .trim()
+                        .to_ascii_uppercase();
+                    let success = record["success"].as_bool().unwrap_or(false);
+                    let cached = record["cached"].as_bool().unwrap_or(false);
+                    let type_ok = match record_type.as_str() {
+                        "" | "all" => true,
+                        "a" => rtype == "A",
+                        "aaaa" => rtype == "AAAA",
+                        "other" => rtype != "A" && rtype != "AAAA",
+                        _ => false,
+                    };
+                    let outcome_ok = match outcome.as_str() {
+                        "" | "all" => true,
+                        "success" => success,
+                        "cached" => success && cached,
+                        "failed" => !success,
+                        _ => false,
+                    };
+                    (query.is_empty() || domain.contains(&query)) && type_ok && outcome_ok
+                })
+                .collect();
+            let filtered_total = filtered.len();
+            let page: Vec<Value> = filtered
+                .into_iter()
+                .skip(offset as usize)
+                .take(if limit == 0 {
+                    usize::MAX
+                } else {
+                    limit as usize
+                })
+                .collect();
+            Ok(json!({
+                "phase": "running",
+                "mode": "rule",
+                "sampled_at": "2026-01-01T00:00:00Z",
+                "records": page,
+                "total": total,
+                "filtered_total": filtered_total,
+                "offset": offset,
+                "limit": limit
+            }))
+        }
         "dns.cacheEntries" => Ok(json!({
             "phase": "running",
             "mode": "rule",

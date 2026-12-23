@@ -824,15 +824,17 @@ impl UiApp {
         let mut scope = self.dns_export_ui.scope.clone();
         let mut path = self.dns_export_ui.path.clone();
         let error = self.dns_export_ui.error.clone();
-        let total = self.dns_records_ui.snapshot.records.len();
+        let page_info = dns_records_page_info(
+            &self.dns_records_ui.snapshot,
+            self.dns_records_ui.page,
+            DNS_RECORDS_PAGE_SIZE,
+            &self.dns_history_query,
+            self.dns_history_type,
+            self.dns_history_outcome,
+        );
+        let total = page_info.total;
         let filtered_count = if scope == "filtered" {
-            filter_dns_records(
-                &self.dns_records_ui.snapshot.records,
-                &self.dns_history_query,
-                self.dns_history_type,
-                self.dns_history_outcome,
-            )
-            .len()
+            page_info.filtered_total
         } else {
             total
         };
@@ -2065,6 +2067,7 @@ impl UiApp {
                 let mut history_query = self.dns_history_query.clone();
                 let mut history_type = self.dns_history_type;
                 let mut history_outcome = self.dns_history_outcome;
+                let history_page = self.dns_records_ui.page;
                 let records_snapshot = self.dns_records_ui.snapshot.clone();
                 let records_has_snapshot = self.dns_records_ui.has_snapshot;
                 let records_loading = self.dns_records_ui.loading;
@@ -2072,25 +2075,46 @@ impl UiApp {
                 let records_clearing = self.dns_records_ui.clearing;
                 let records_load_error = self.dns_records_ui.load_error.clone();
                 let records_clear_error = self.dns_records_ui.clear_error.clone();
+                let mut page_request: Option<usize> = None;
 
                 section_header(ui, tr(lang, "解析记录", "DNS resolution history"));
                 group_surface(ui, |ui| {
-                    let record_count = records_snapshot.records.len();
-                    let filtered_records = if record_count == 0 {
-                        Vec::new()
-                    } else {
-                        filter_dns_records(
-                            &records_snapshot.records,
-                            &history_query,
-                            history_type,
-                            history_outcome,
-                        )
-                    };
+                    let page_info = dns_records_page_info(
+                        &records_snapshot,
+                        history_page,
+                        DNS_RECORDS_PAGE_SIZE,
+                        &history_query,
+                        history_type,
+                        history_outcome,
+                    );
+                    let total_count = page_info.total;
+                    let filtered_count = page_info.filtered_total;
+                    let filtered_records =
+                        if records_snapshot.records.is_empty() || filtered_count == 0 {
+                            Vec::new()
+                        } else {
+                            let matched = filter_dns_records(
+                                &records_snapshot.records,
+                                &history_query,
+                                history_type,
+                                history_outcome,
+                            );
+                            if page_info.server_paged {
+                                matched
+                            } else {
+                                matched
+                                    .into_iter()
+                                    .skip(page_info.start)
+                                    .take(DNS_RECORDS_PAGE_SIZE)
+                                    .collect()
+                            }
+                        };
+                    let record_count = filtered_records.len();
                     let count_label = match lang {
-                        Lang::Zh => format!("{record_count} 条记录"),
+                        Lang::Zh => format!("{total_count} 条记录"),
                         Lang::En => format!(
-                            "{record_count} {}",
-                            if record_count == 1 {
+                            "{total_count} {}",
+                            if total_count == 1 {
                                 "record"
                             } else {
                                 "records"
@@ -2142,7 +2166,7 @@ impl UiApp {
                     if refresh_clicked {
                         actions.push(DnsAction::RefreshRecords);
                     }
-                    let clear_disabled = records_clearing || record_count == 0;
+                    let clear_disabled = records_clearing || total_count == 0;
                     let clear_clicked = if clear_disabled {
                         ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
                             ui.button(tr(lang, "清空记录", "Clear records"))
@@ -2162,7 +2186,7 @@ impl UiApp {
                     if clear_clicked {
                         actions.push(DnsAction::ClearRecords);
                     }
-                    let export_disabled = record_count == 0;
+                    let export_disabled = total_count == 0;
                     let export_clicked = if export_disabled {
                         ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
                             ui.button(tr(lang, "导出记录", "Export records"))
@@ -2212,19 +2236,19 @@ impl UiApp {
                             );
                         }
                     }
-                    if record_count > 0 {
+                    if total_count > 0 {
+                        let (range_start, range_end) = if filtered_count == 0 {
+                            (0, 0)
+                        } else {
+                            (page_info.start + 1, page_info.end)
+                        };
                         let matched_label = match lang {
-                            Lang::Zh => {
-                                "显示 ".to_string()
-                                    + &filtered_records.len().to_string()
-                                    + " / "
-                                    + &record_count.to_string()
-                                    + " 条"
-                            }
+                            Lang::Zh => format!(
+                                "显示 {}–{} / {} 条",
+                                range_start, range_end, filtered_count
+                            ),
                             Lang::En => {
-                                filtered_records.len().to_string()
-                                    + " of "
-                                    + &record_count.to_string()
+                                format!("{}–{} of {}", range_start, range_end, filtered_count)
                             }
                         };
                         ui.row()
@@ -2275,7 +2299,7 @@ impl UiApp {
                                 .muted()
                                 .selectable();
                         });
-                    } else if record_count == 0 {
+                    } else if total_count == 0 {
                         if records_load_error.is_empty() {
                             let stopped =
                                 records_has_snapshot && records_snapshot.phase != "running";
@@ -2299,7 +2323,7 @@ impl UiApp {
                             };
                             empty_state(ui, IconName::Globe, title, description);
                         }
-                    } else if filtered_records.is_empty() {
+                    } else if filtered_count == 0 {
                         empty_state(
                             ui,
                             IconName::Search,
@@ -2310,6 +2334,14 @@ impl UiApp {
                                 "Adjust the domain keyword, record type or outcome filter.",
                             ),
                         );
+                    } else if record_count == 0 {
+                        ui.row().w_fill().items_center().gap(8).p(8).children(|ui| {
+                            loading_spinner(ui, self.animations_enabled());
+                            ui.text(tr(lang, "正在读取解析记录…", "Loading resolution history…"))
+                                .text_sm()
+                                .muted()
+                                .selectable();
+                        });
                     } else {
                         ui.row()
                             .w_fill()
@@ -2353,11 +2385,50 @@ impl UiApp {
                         for record in &filtered_records {
                             dns_record_row(ui, lang, record);
                         }
+                        if total_count > 0 && filtered_count > 0 {
+                            let page_label = match lang {
+                                Lang::Zh => format!(
+                                    "第 {} / {} 页",
+                                    page_info.page + 1,
+                                    page_info.pages.max(1)
+                                ),
+                                Lang::En => format!(
+                                    "Page {} of {}",
+                                    page_info.page + 1,
+                                    page_info.pages.max(1)
+                                ),
+                            };
+                            let mut page_bound = history_page;
+                            ui.row()
+                                .w_fill()
+                                .items_center()
+                                .gap(8)
+                                .flex_wrap()
+                                .pt(6)
+                                .children(|ui| {
+                                    ui.text(page_label).text_sm().muted().selectable();
+                                    ui.spacer();
+                                    if page_info.pages > 1 {
+                                        ui.pagination(&mut page_bound, page_info.pages).siblings(2);
+                                    }
+                                });
+                            if page_bound != history_page {
+                                page_request = Some(page_bound);
+                            }
+                        }
                     }
                 });
+                let filters_changed = history_query != self.dns_history_query
+                    || history_type != self.dns_history_type
+                    || history_outcome != self.dns_history_outcome;
                 self.dns_history_query = history_query;
                 self.dns_history_type = history_type;
                 self.dns_history_outcome = history_outcome;
+                if filters_changed {
+                    self.dns_records_filters_changed();
+                } else if let Some(page) = page_request {
+                    self.dns_records_set_page(page);
+                }
             }
         }
 

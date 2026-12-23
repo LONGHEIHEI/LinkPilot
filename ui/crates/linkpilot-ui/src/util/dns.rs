@@ -1,6 +1,8 @@
 //! Connection and DNS history formatting helpers.
 
-use linkpilot_ipc::{AdapterView, AppSettings, DNSCacheEntry, DNSRecord, DNSTestResolveResult};
+use linkpilot_ipc::{
+    AdapterView, AppSettings, DNSCacheEntry, DNSRecord, DNSRecordsSnapshot, DNSTestResolveResult,
+};
 
 use super::{
     format_duration_seconds, format_local_time_ms, format_timestamp, parse_rfc3339_seconds, tr,
@@ -627,6 +629,89 @@ pub fn filter_dns_records(
         })
         .cloned()
         .collect()
+}
+
+/// API parameter value for the DNS history record type filter.
+pub fn dns_record_type_filter_param(filter: DnsRecordTypeFilter) -> &'static str {
+    match filter {
+        DnsRecordTypeFilter::All => "all",
+        DnsRecordTypeFilter::A => "a",
+        DnsRecordTypeFilter::Aaaa => "aaaa",
+        DnsRecordTypeFilter::Other => "other",
+    }
+}
+
+/// API parameter value for the DNS history outcome filter.
+pub fn dns_outcome_filter_param(filter: DnsOutcomeFilter) -> &'static str {
+    match filter {
+        DnsOutcomeFilter::All => "all",
+        DnsOutcomeFilter::Success => "success",
+        DnsOutcomeFilter::Cached => "cached",
+        DnsOutcomeFilter::Failed => "failed",
+    }
+}
+
+/// True when a snapshot records are a server-side page window. Legacy
+/// snapshots and synthesized legacy metadata (no offset/limit) fall back to
+/// client-side slicing over the full record list.
+pub fn dns_snapshot_has_page_metadata(snapshot: &DNSRecordsSnapshot) -> bool {
+    snapshot.offset > 0 || snapshot.limit > 0
+}
+
+/// Clamped pagination summary for the DNS history list, with legacy fallback.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DnsRecordsPageInfo {
+    pub total: usize,
+    pub filtered_total: usize,
+    pub page: usize,
+    pub pages: usize,
+    pub start: usize,
+    pub end: usize,
+    pub server_paged: bool,
+}
+
+pub fn dns_records_page_info(
+    snapshot: &DNSRecordsSnapshot,
+    requested_page: usize,
+    page_size: usize,
+    query: &str,
+    type_filter: DnsRecordTypeFilter,
+    outcome_filter: DnsOutcomeFilter,
+) -> DnsRecordsPageInfo {
+    let page_size = page_size.max(1);
+    let server_paged = dns_snapshot_has_page_metadata(snapshot);
+    let (total, filtered_total) = if server_paged {
+        (snapshot.total, snapshot.filtered_total)
+    } else {
+        let records = &snapshot.records;
+        (
+            records.len(),
+            filter_dns_records(records, query, type_filter, outcome_filter).len(),
+        )
+    };
+    let pages = filtered_total.div_ceil(page_size);
+    let page = if pages == 0 {
+        0
+    } else {
+        requested_page.min(pages - 1)
+    };
+    let start = page.saturating_mul(page_size);
+    let end = if server_paged {
+        start
+            .saturating_add(snapshot.records.len())
+            .min(filtered_total)
+    } else {
+        start.saturating_add(page_size).min(filtered_total)
+    };
+    DnsRecordsPageInfo {
+        total,
+        filtered_total,
+        page,
+        pages,
+        start,
+        end,
+        server_paged,
+    }
 }
 
 /// Resolved addresses for one cache entry, falling back to the primary field.

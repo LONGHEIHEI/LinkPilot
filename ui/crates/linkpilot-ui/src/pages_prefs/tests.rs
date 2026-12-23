@@ -1647,6 +1647,48 @@ fn dns_page_uses_line_tabs_and_keeps_each_group_in_its_tab() {
 }
 
 #[test]
+fn dns_history_uses_server_pagination_and_preserves_filter_markers() {
+    let src = crate::test_sources::pages_prefs_source();
+    let dns_start = src.find("// DNS page").unwrap();
+    let dns_end = src.find("pub(crate) fn page_appearance").unwrap();
+    let dns = &src[dns_start..dns_end];
+    for marker in [
+        "dns_records_page_info",
+        "DNS_RECORDS_PAGE_SIZE",
+        "filter_dns_records",
+        "ui.pagination(&mut page_bound, page_info.pages)",
+        ".siblings(2)",
+        "第 {} / {} 页",
+        "Page {} of {}",
+        "dns_records_filters_changed",
+        "dns_records_set_page",
+        "self.dns_history_query = history_query;",
+        "self.dns_history_type = history_type;",
+        "self.dns_history_outcome = history_outcome;",
+    ] {
+        assert!(
+            dns.contains(marker),
+            "DNS page is missing pagination marker {marker}"
+        );
+    }
+    let export = dns
+        .split("fn dns_export_dialog(")
+        .nth(1)
+        .expect("dns_export_dialog exists")
+        .split("pub(crate) fn page_dns(")
+        .next()
+        .expect("dns_export_dialog body");
+    assert!(export.contains("page_info.total"));
+    assert!(export.contains("page_info.filtered_total"));
+    let history = dns
+        .split("DnsTab::History => {")
+        .nth(1)
+        .expect("History tab exists");
+    assert!(history.contains("page_info.server_paged"));
+    assert!(history.contains("filtered_count == 0"));
+}
+
+#[test]
 fn dns_tabs_default_and_save_errors_switch_to_owning_tab() {
     assert_eq!(crate::DnsTab::default(), crate::DnsTab::General);
     assert_eq!(crate::DnsUi::default().active_tab, crate::DnsTab::General);

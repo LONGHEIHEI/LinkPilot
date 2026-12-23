@@ -1,9 +1,11 @@
 //! Unit tests for formatting, validation, DNS and environment helpers.
 
 use super::*;
+use crate::design::DNS_RECORDS_PAGE_SIZE;
 use linkpilot_ipc::{
-    AdapterView, AppSettings, BlockedDomainEntry, DNSCacheEntry, DNSRecord, DNSTestResolveResult,
-    DnsDomainRule, Outbound, RoutingRule, RoutingTestMatchResult, RoutingTestRuleSetIssue,
+    AdapterView, AppSettings, BlockedDomainEntry, DNSCacheEntry, DNSRecord, DNSRecordsSnapshot,
+    DNSTestResolveResult, DnsDomainRule, Outbound, RoutingRule, RoutingTestMatchResult,
+    RoutingTestRuleSetIssue,
 };
 
 #[test]
@@ -790,6 +792,123 @@ fn dns_history_filters_cover_domain_type_and_outcome() {
     .is_empty());
     assert!(!dns_record_type_filter_label(Lang::Zh, DnsRecordTypeFilter::Other).is_empty());
     assert!(!dns_outcome_filter_label(Lang::En, DnsOutcomeFilter::Cached).is_empty());
+    assert_eq!(
+        dns_record_type_filter_param(DnsRecordTypeFilter::All),
+        "all"
+    );
+    assert_eq!(
+        dns_record_type_filter_param(DnsRecordTypeFilter::Aaaa),
+        "aaaa"
+    );
+    assert_eq!(
+        dns_record_type_filter_param(DnsRecordTypeFilter::Other),
+        "other"
+    );
+    assert_eq!(dns_outcome_filter_param(DnsOutcomeFilter::All), "all");
+    assert_eq!(
+        dns_outcome_filter_param(DnsOutcomeFilter::Success),
+        "success"
+    );
+    assert_eq!(dns_outcome_filter_param(DnsOutcomeFilter::Cached), "cached");
+    assert_eq!(dns_outcome_filter_param(DnsOutcomeFilter::Failed), "failed");
+}
+
+#[test]
+fn dns_history_page_info_prefers_server_metadata_and_falls_back_legacy() {
+    let record = |id: u64, domain: &str| DNSRecord {
+        id,
+        domain: domain.into(),
+        record_type: "A".into(),
+        success: true,
+        ..Default::default()
+    };
+    let legacy = DNSRecordsSnapshot {
+        records: (1..=25).map(|id| record(id, "example.com")).collect(),
+        total: 25,
+        filtered_total: 25,
+        ..Default::default()
+    };
+    assert!(!dns_snapshot_has_page_metadata(&legacy));
+    let second = dns_records_page_info(
+        &legacy,
+        1,
+        DNS_RECORDS_PAGE_SIZE,
+        "example",
+        DnsRecordTypeFilter::A,
+        DnsOutcomeFilter::Success,
+    );
+    assert_eq!(second.total, 25);
+    assert_eq!(second.filtered_total, 25);
+    assert_eq!(second.page, 1);
+    assert_eq!(second.pages, 2);
+    assert_eq!((second.start, second.end), (20, 25));
+    assert!(!second.server_paged);
+
+    let clamped = dns_records_page_info(
+        &legacy,
+        9,
+        DNS_RECORDS_PAGE_SIZE,
+        "missing",
+        DnsRecordTypeFilter::All,
+        DnsOutcomeFilter::All,
+    );
+    assert_eq!(
+        (clamped.page, clamped.pages, clamped.filtered_total),
+        (0, 0, 0)
+    );
+    assert_eq!((clamped.start, clamped.end), (0, 0));
+
+    let paged = DNSRecordsSnapshot {
+        records: vec![record(31, "api.example.com")],
+        total: 57,
+        filtered_total: 23,
+        offset: 20,
+        limit: 20,
+        ..Default::default()
+    };
+    assert!(dns_snapshot_has_page_metadata(&paged));
+    let info = dns_records_page_info(
+        &paged,
+        1,
+        DNS_RECORDS_PAGE_SIZE,
+        "example",
+        DnsRecordTypeFilter::A,
+        DnsOutcomeFilter::All,
+    );
+    assert_eq!(info.total, 57);
+    assert_eq!(info.filtered_total, 23);
+    assert_eq!(info.page, 1);
+    assert_eq!(info.pages, 2);
+    assert_eq!((info.start, info.end), (20, 21));
+    assert!(info.server_paged);
+
+    let beyond = dns_records_page_info(
+        &paged,
+        4,
+        DNS_RECORDS_PAGE_SIZE,
+        "",
+        DnsRecordTypeFilter::All,
+        DnsOutcomeFilter::All,
+    );
+    assert_eq!(beyond.page, 1);
+    let empty_filtered = DNSRecordsSnapshot {
+        total: 57,
+        filtered_total: 0,
+        limit: 20,
+        ..Default::default()
+    };
+    let empty = dns_records_page_info(
+        &empty_filtered,
+        2,
+        DNS_RECORDS_PAGE_SIZE,
+        "missing",
+        DnsRecordTypeFilter::All,
+        DnsOutcomeFilter::All,
+    );
+    assert_eq!(
+        (empty.total, empty.filtered_total, empty.page, empty.pages),
+        (57, 0, 0, 0)
+    );
 }
 
 #[test]

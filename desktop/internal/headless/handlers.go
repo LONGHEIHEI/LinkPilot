@@ -509,11 +509,54 @@ func (s *Server) handleDNSExportRecords(ctx context.Context, params json.RawMess
 }
 
 func (s *Server) handleDNSRecords(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
-	var ignored struct{}
-	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
+	var payload struct {
+		Max        *int    `json:"max"`
+		Limit      *int    `json:"limit"`
+		Offset     *int    `json:"offset"`
+		Query      *string `json:"query"`
+		RecordType *string `json:"record_type"`
+		Outcome    *string `json:"outcome"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
 		return nil, rpcErr, nil
 	}
-	snapshot, err := awaitOp(ctx, s.services.Engine.DNSRecords)
+	paged := payload.Limit != nil || payload.Max != nil || payload.Offset != nil ||
+		payload.Query != nil || payload.RecordType != nil || payload.Outcome != nil
+	if !paged {
+		snapshot, err := awaitOp(ctx, s.services.Engine.DNSRecords)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, contextRPCError(ctx), nil
+			}
+			return nil, s.serviceError(ctx, err, "dns"), nil
+		}
+		return snapshot, nil, nil
+	}
+	query := services.DNSRecordsQuery{}
+	if payload.Limit != nil {
+		query.Limit = *payload.Limit
+	} else if payload.Max != nil {
+		query.Limit = *payload.Max
+	}
+	if payload.Offset != nil {
+		query.Offset = *payload.Offset
+	}
+	if payload.Query != nil {
+		query.Query = *payload.Query
+	}
+	if payload.RecordType != nil {
+		query.RecordType = *payload.RecordType
+	}
+	if payload.Outcome != nil {
+		query.Outcome = *payload.Outcome
+	}
+	normalized, err := services.NormalizeDNSRecordsQuery(query)
+	if err != nil {
+		return nil, rpcError(CodeInvalidParams, "invalid_params", err.Error(), nil), nil
+	}
+	snapshot, err := awaitOp(ctx, func() (services.DNSRecordsSnapshot, error) {
+		return s.services.Engine.DNSRecordsPage(normalized)
+	})
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, contextRPCError(ctx), nil

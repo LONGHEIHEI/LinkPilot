@@ -149,8 +149,43 @@ pub fn validate_required(field: &str, value: &str) -> Result<(), String> {
 
 /// Maximum DNS history records accepted by `dns.exportRecords`.
 pub const MAX_DNS_EXPORT_RECORDS: usize = 300;
+/// Maximum accepted DNS history filter substring length in bytes.
+pub const MAX_DNS_RECORDS_QUERY_LEN: usize = 256;
 /// Maximum accepted DNS cache entry id length.
 pub const MAX_DNS_CACHE_ENTRY_ID_LEN: usize = 128;
+
+/// Validates the optional `dns.records` filter/page values.
+pub fn validate_dns_records_query(
+    limit: usize,
+    query: &str,
+    record_type: &str,
+    outcome: &str,
+) -> Result<(), String> {
+    if limit > MAX_DNS_EXPORT_RECORDS {
+        return Err(format!("limit must be at most {MAX_DNS_EXPORT_RECORDS}"));
+    }
+    let query = query.trim();
+    if query.len() > MAX_DNS_RECORDS_QUERY_LEN {
+        return Err(format!(
+            "query is longer than {MAX_DNS_RECORDS_QUERY_LEN} bytes"
+        ));
+    }
+    if query.contains('\0') {
+        return Err("query must not contain NUL".into());
+    }
+    let record_type = record_type.trim().to_ascii_lowercase();
+    if !matches!(record_type.as_str(), "" | "all" | "a" | "aaaa" | "other") {
+        return Err("record_type must be all, a, aaaa or other".into());
+    }
+    let outcome = outcome.trim().to_ascii_lowercase();
+    if !matches!(
+        outcome.as_str(),
+        "" | "all" | "success" | "cached" | "failed"
+    ) {
+        return Err("outcome must be all, success, cached or failed".into());
+    }
+    Ok(())
+}
 
 /// Validates a DNS cache entry id for `dns.deleteCacheEntry`.
 pub fn validate_dns_cache_entry_id(id: &str) -> Result<(), String> {

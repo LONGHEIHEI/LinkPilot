@@ -10,6 +10,9 @@ import (
 // long-running engine never grows without limit.
 const maxResolutionRecords = 300
 
+// MaxHistoryRecords is the public upper bound for DNS history snapshots.
+const MaxHistoryRecords = maxResolutionRecords
+
 // Record describes one completed resolver-path lookup. Cached hits keep the
 // original transport/server attribution from the cached answer.
 type Record struct {
@@ -37,6 +40,29 @@ type Record struct {
 	Error          string     `json:"error,omitempty"`
 }
 
+// RecordQuery filters and pages the retained resolution history. Offset and
+// Limit apply to the newest-first filtered list; a non-positive Limit returns
+// every matching record. Query is a case-insensitive domain substring;
+// RecordType accepts all/a/aaaa/other; Outcome accepts all/success/cached/failed.
+type RecordQuery struct {
+	Offset     int
+	Limit      int
+	Query      string
+	RecordType string
+	Outcome    string
+}
+
+// RecordPage is one bounded view of the resolver history. Total counts every
+// retained record, FilteredTotal counts records matching the filters, and
+// Limit is 0 when the request was unbounded.
+type RecordPage struct {
+	Records       []Record
+	Total         int
+	FilteredTotal int
+	Offset        int
+	Limit         int
+}
+
 // Records returns captured resolutions newest first. The returned slice and
 // address slices are copies safe for callers to retain.
 func (r *Resolver) Records() []Record {
@@ -44,12 +70,93 @@ func (r *Resolver) Records() []Record {
 	defer r.historyMu.Unlock()
 	records := make([]Record, 0, len(r.history))
 	for index := len(r.history) - 1; index >= 0; index-- {
-		record := r.history[index]
-		record.Addresses = append([]string(nil), record.Addresses...)
-		record.RewriteTargets = append([]string(nil), record.RewriteTargets...)
-		records = append(records, record)
+		records = append(records, copyRecord(r.history[index]))
 	}
 	return records
+}
+
+// RecordsPage returns the newest-first filtered history window without
+// copying records outside the requested page.
+func (r *Resolver) RecordsPage(query RecordQuery) RecordPage {
+	offset := query.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	limit := query.Limit
+	if limit < 0 {
+		limit = 0
+	}
+	if limit > maxResolutionRecords {
+		limit = maxResolutionRecords
+	}
+	needle := strings.ToLower(strings.TrimSpace(query.Query))
+	recordType := strings.ToLower(strings.TrimSpace(query.RecordType))
+	outcome := strings.ToLower(strings.TrimSpace(query.Outcome))
+
+	r.historyMu.Lock()
+	defer r.historyMu.Unlock()
+	page := RecordPage{
+		Records: []Record{},
+		Total:   len(r.history),
+		Offset:  offset,
+		Limit:   limit,
+	}
+	for index := len(r.history) - 1; index >= 0; index-- {
+		record := r.history[index]
+		if !recordMatchesQuery(record, needle, recordType, outcome) {
+			continue
+		}
+		if page.FilteredTotal >= offset && (limit == 0 || len(page.Records) < limit) {
+			page.Records = append(page.Records, copyRecord(record))
+		}
+		page.FilteredTotal++
+	}
+	return page
+}
+
+func copyRecord(record Record) Record {
+	record.Addresses = append([]string(nil), record.Addresses...)
+	record.RewriteTargets = append([]string(nil), record.RewriteTargets...)
+	return record
+}
+
+func recordMatchesQuery(record Record, needle, recordType, outcome string) bool {
+	if needle != "" &&
+		!strings.Contains(strings.ToLower(strings.TrimSpace(record.Domain)), needle) {
+		return false
+	}
+	normalizedType := strings.ToUpper(strings.TrimSpace(string(record.RecordType)))
+	switch recordType {
+	case "", "all":
+	case "a":
+		if normalizedType != "A" {
+			return false
+		}
+	case "aaaa":
+		if normalizedType != "AAAA" {
+			return false
+		}
+	case "other":
+		if normalizedType == "A" || normalizedType == "AAAA" {
+			return false
+		}
+	}
+	switch outcome {
+	case "", "all":
+	case "success":
+		if !record.Success {
+			return false
+		}
+	case "cached":
+		if !record.Success || !record.Cached {
+			return false
+		}
+	case "failed":
+		if record.Success {
+			return false
+		}
+	}
+	return true
 }
 
 // ClearRecords drops the captured resolution history and returns how many

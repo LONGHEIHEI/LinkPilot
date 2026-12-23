@@ -313,7 +313,11 @@ impl UiApp {
             LoadKind::DnsRecords => {
                 let discard = self.dns_records_ui.discard_next_reply;
                 self.dns_records_ui.discard_next_reply = false;
+                let history_query = self.dns_history_query.clone();
+                let history_type = self.dns_history_type;
+                let history_outcome = self.dns_history_outcome;
                 let mut announce_error = None;
+                let mut clamped_reload = false;
                 {
                     let ui = &mut self.dns_records_ui;
                     ui.request_active = false;
@@ -322,6 +326,18 @@ impl UiApp {
                     if !discard {
                         match decode_reply::<DNSRecordsSnapshot>(result) {
                             Ok(snapshot) => {
+                                let page_info = dns_records_page_info(
+                                    &snapshot,
+                                    ui.page,
+                                    design::DNS_RECORDS_PAGE_SIZE,
+                                    &history_query,
+                                    history_type,
+                                    history_outcome,
+                                );
+                                if page_info.page != ui.page {
+                                    ui.page = page_info.page;
+                                    clamped_reload = true;
+                                }
                                 ui.snapshot = snapshot;
                                 ui.has_snapshot = true;
                                 ui.load_error.clear();
@@ -352,7 +368,7 @@ impl UiApp {
                         ToastKind::Error,
                     );
                 }
-                if discard {
+                if discard || clamped_reload {
                     self.load_dns_records(false);
                 } else {
                     self.dns_records_schedule_poll();

@@ -30,6 +30,13 @@ pub(crate) fn enc_unit(label: &str, result: Result<(), IpcError>) -> Result<Valu
     })
 }
 
+pub(crate) fn fetch_dns_records_page(
+    client: &BackendClient,
+    query: &DNSRecordsQuery,
+) -> Result<Value, IpcError> {
+    enc("dns.records", client.dns_records_page(query))
+}
+
 pub(crate) fn fetch(client: &BackendClient, kind: LoadKind) -> Result<Value, IpcError> {
     match kind {
         LoadKind::Settings => enc("settings.snapshot", client.settings_snapshot()),
@@ -320,6 +327,17 @@ pub(crate) fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcEr
             "dns.exportRecords",
             client.dns_export_records(path, format, records),
         ),
+        OpTag::DnsExportRecordsPage {
+            path,
+            format,
+            query,
+        } => {
+            let snapshot = client.dns_records_page(query)?;
+            enc(
+                "dns.exportRecords",
+                client.dns_export_records(path, format, &snapshot.records),
+            )
+        }
         OpTag::DnsTestResolve { domain } => enc("dns.testResolve", client.dns_test_resolve(domain)),
         OpTag::AppearanceUpdate { payload } => {
             enc("appearance.update", client.appearance_update(payload))

@@ -430,6 +430,18 @@ func (s *Server) DNSRecords() ([]dns.Record, bool) {
 	return resolver.Records(), true
 }
 
+// DNSRecordsPage returns one filtered/paginated resolver history window.
+func (s *Server) DNSRecordsPage(query dns.RecordQuery) (dns.RecordPage, bool) {
+	s.mu.RLock()
+	resolver := s.resolver
+	running := s.running
+	s.mu.RUnlock()
+	if resolver == nil || !running {
+		return dns.RecordPage{}, false
+	}
+	return resolver.RecordsPage(query), true
+}
+
 func (s *Server) ClearDNSRecords() (int, bool) {
 	s.mu.RLock()
 	resolver := s.resolver

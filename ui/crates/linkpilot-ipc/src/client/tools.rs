@@ -138,6 +138,32 @@ impl BackendClient {
         self.phase1("dns.records", json!({}), Some(Duration::from_secs(20)))
     }
 
+    /// Requests one filtered page of DNS resolution history. Use `limit: 0`
+    /// for the legacy unbounded read.
+    pub fn dns_records_page(
+        &self,
+        query: &DNSRecordsQuery,
+    ) -> Result<DNSRecordsSnapshot, IpcError> {
+        validate_dns_records_query(
+            query.limit,
+            &query.query,
+            &query.record_type,
+            &query.outcome,
+        )
+        .map_err(IpcError::Validation)?;
+        self.phase1(
+            "dns.records",
+            json!({
+                "limit": query.limit,
+                "offset": query.offset,
+                "query": query.query.trim(),
+                "record_type": query.record_type.trim().to_ascii_lowercase(),
+                "outcome": query.outcome.trim().to_ascii_lowercase(),
+            }),
+            Some(Duration::from_secs(20)),
+        )
+    }
+
     pub fn dns_clear_records(&self) -> Result<DNSClearRecordsResult, IpcError> {
         self.phase1("dns.clearRecords", json!({}), Some(Duration::from_secs(10)))
     }

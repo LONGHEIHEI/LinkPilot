@@ -1,6 +1,7 @@
 //! Unit tests for shell state, loading, operations and source guards.
 
 use super::*;
+use crate::design::DNS_RECORDS_PAGE_SIZE;
 use crate::pages::validate_routing_draft;
 
 fn settings_with(update: impl FnOnce(&mut AppSettings)) -> AppSettings {
@@ -838,6 +839,10 @@ fn dns_records_reply_poll_and_clear_state() {
         mode: "proxy".into(),
         sampled_at: "2026-12-22T01:02:03Z".into(),
         records: vec![record],
+        total: 0,
+        filtered_total: 0,
+        offset: 0,
+        limit: 0,
     };
     app.handle_reply(
         LoadKind::DnsRecords,
@@ -1878,6 +1883,103 @@ fn dns_export_dialog_scope_validation_and_reply_state() {
     assert!(app.dns_history_query.is_empty());
     assert_eq!(app.dns_history_type, DnsRecordTypeFilter::All);
     assert_eq!(app.dns_history_outcome, DnsOutcomeFilter::All);
+}
+
+#[test]
+fn dns_records_paged_query_page_reset_clamp_and_export() {
+    let mut app = UiApp::new(None, None);
+    app.dns_history_query = "  Example  ".into();
+    app.dns_history_type = DnsRecordTypeFilter::A;
+    app.dns_history_outcome = DnsOutcomeFilter::Failed;
+    app.dns_records_ui.page = 2;
+    let query = app.dns_records_query();
+    assert_eq!(query.limit, DNS_RECORDS_PAGE_SIZE);
+    assert_eq!(query.limit, 20);
+    assert_eq!(query.offset, 40);
+    assert_eq!(query.query, "Example");
+    assert_eq!(query.record_type, "a");
+    assert_eq!(query.outcome, "failed");
+
+    app.dns_records_filters_changed();
+    assert_eq!(app.dns_records_ui.page, 0);
+    app.dns_records_set_page(3);
+    assert_eq!(app.dns_records_ui.page, 3);
+    let query = app.dns_records_query();
+    assert_eq!(query.offset, 60);
+
+    app.inflight.insert(LoadKind::DnsRecords);
+    app.dns_records_ui.request_active = true;
+    app.handle_reply(
+        LoadKind::DnsRecords,
+        1,
+        Ok(json!({
+            "phase": "running",
+            "mode": "proxy",
+            "sampled_at": "2026-12-22T01:02:03Z",
+            "records": [{
+                "id": 21,
+                "timestamp": "2026-12-22T01:02:03Z",
+                "domain": "example.com",
+                "record_type": "A",
+                "address": "203.0.113.7",
+                "success": true
+            }],
+            "total": 57,
+            "filtered_total": 23,
+            "offset": 20,
+            "limit": 20
+        })),
+    );
+    assert_eq!(app.dns_records_ui.snapshot.total, 57);
+    assert_eq!(app.dns_records_ui.snapshot.filtered_total, 23);
+    assert_eq!(app.dns_records_ui.snapshot.offset, 20);
+    assert_eq!(app.dns_records_ui.snapshot.limit, 20);
+    assert_eq!(
+        app.dns_records_ui.page, 1,
+        "page clamps to the last matching page"
+    );
+    assert!(!app.dns_records_ui.discard_next_reply);
+
+    app.dns_records_ui.page = 1;
+    app.open_dns_export();
+    app.dns_export_ui.scope = "filtered".into();
+    app.dns_export_ui.path = "C:\\out\\records.json".into();
+    let export_query = app.dns_export_query_for_scope();
+    assert_eq!(export_query.limit, linkpilot_ipc::MAX_DNS_EXPORT_RECORDS);
+    assert_eq!(export_query.offset, 0);
+    assert_eq!(export_query.query, "Example");
+    assert_eq!(export_query.record_type, "a");
+    assert_eq!(export_query.outcome, "failed");
+    app.dns_export_ui.scope = "all".into();
+    let all_query = app.dns_export_query_for_scope();
+    assert_eq!(all_query.query, "");
+    assert_eq!(all_query.record_type, "all");
+    assert_eq!(all_query.outcome, "all");
+
+    app.dns_export_ui.scope = "filtered".into();
+    app.start_dns_export();
+    assert!(app.dns_export_ui.pending);
+    assert!(app.dns_export_ui.error.is_none());
+    let label = OpTag::DnsExportRecordsPage {
+        path: "C:\\out\\records.json".into(),
+        format: "json".into(),
+        query: app.dns_export_query_for_scope(),
+    }
+    .label();
+    assert_eq!(label, "dns.exportRecords");
+    app.handle_done(
+        OpTag::DnsExportRecordsPage {
+            path: "C:\\out\\records.json".into(),
+            format: "json".into(),
+            query: app.dns_export_query_for_scope(),
+        },
+        Ok(json!("C:\\out\\records.json")),
+    );
+    assert!(!app.dns_export_ui.pending);
+    assert!(!app.dns_export_ui.open);
+
+    app.reset_backend_state();
+    assert_eq!(app.dns_records_ui.page, 0);
 }
 
 #[test]

@@ -246,7 +246,7 @@ func (s *Server) handle(ctx context.Context, line []byte) (protocol.Response, bo
 	case api.MethodDNSDeleteCacheEntry:
 		return s.dnsDeleteCacheEntry(request), false
 	case api.MethodDNSRecords:
-		return s.dnsRecords(request.ID), false
+		return s.dnsRecords(request), false
 	case api.MethodDNSClearRecords:
 		return s.dnsClearRecords(request.ID), false
 	case api.MethodDNSDoHRelay:
@@ -767,20 +767,75 @@ func (s *Server) dnsDeleteCacheEntry(request protocol.Request) protocol.Response
 	return protocol.Result(request.ID, api.DNSDeleteCacheEntryResult{Deleted: deleted})
 }
 
-func (s *Server) dnsRecords(requestID string) protocol.Response {
+func (s *Server) dnsRecords(request protocol.Request) protocol.Response {
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
 	if s.proxy == nil {
-		return protocol.Failure(requestID, "invalid_state", "proxy engine is not running", nil)
+		return protocol.Failure(request.ID, "invalid_state", "proxy engine is not running", nil)
 	}
-	records, ok := s.proxy.DNSRecords()
+	var params api.DNSRecordsParams
+	if len(request.Params) > 0 {
+		if err := json.Unmarshal(request.Params, &params); err != nil {
+			return protocol.Failure(request.ID, "invalid_params", "invalid DNS records params", nil)
+		}
+	}
+	query, err := parseDNSRecordsQuery(params)
+	if err != nil {
+		return protocol.Failure(request.ID, "invalid_params", err.Error(), nil)
+	}
+	page, ok := s.proxy.DNSRecordsPage(query)
 	if !ok {
-		return protocol.Failure(requestID, "invalid_state", "proxy engine is not running", nil)
+		return protocol.Failure(request.ID, "invalid_state", "proxy engine is not running", nil)
 	}
-	if records == nil {
-		records = []dns.Record{}
+	if page.Records == nil {
+		page.Records = []dns.Record{}
 	}
-	return protocol.Result(requestID, api.DNSRecordsResult{Records: records})
+	return protocol.Result(request.ID, api.DNSRecordsResult{
+		Records:       page.Records,
+		Total:         page.Total,
+		FilteredTotal: page.FilteredTotal,
+		Offset:        page.Offset,
+		Limit:         page.Limit,
+	})
+}
+
+func parseDNSRecordsQuery(params api.DNSRecordsParams) (dns.RecordQuery, error) {
+	if params.Offset < 0 {
+		return dns.RecordQuery{}, fmt.Errorf("DNS records offset must not be negative")
+	}
+	if params.Limit < 0 || params.Max < 0 {
+		return dns.RecordQuery{}, fmt.Errorf("DNS records limit must not be negative")
+	}
+	limit := params.Limit
+	if limit == 0 {
+		limit = params.Max
+	}
+	if limit > dns.MaxHistoryRecords {
+		limit = dns.MaxHistoryRecords
+	}
+	query := strings.TrimSpace(params.Query)
+	if len(query) > 256 || strings.ContainsRune(query, 0) {
+		return dns.RecordQuery{}, fmt.Errorf("DNS records query is too long or invalid")
+	}
+	recordType := strings.ToLower(strings.TrimSpace(params.RecordType))
+	switch recordType {
+	case "", "all", "a", "aaaa", "other":
+	default:
+		return dns.RecordQuery{}, fmt.Errorf("DNS records record_type must be all, a, aaaa or other")
+	}
+	outcome := strings.ToLower(strings.TrimSpace(params.Outcome))
+	switch outcome {
+	case "", "all", "success", "cached", "failed":
+	default:
+		return dns.RecordQuery{}, fmt.Errorf("DNS records outcome must be all, success, cached or failed")
+	}
+	return dns.RecordQuery{
+		Offset:     params.Offset,
+		Limit:      limit,
+		Query:      query,
+		RecordType: recordType,
+		Outcome:    outcome,
+	}, nil
 }
 
 func (s *Server) dnsClearRecords(requestID string) protocol.Response {

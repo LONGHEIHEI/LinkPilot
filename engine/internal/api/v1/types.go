@@ -411,8 +411,23 @@ type DNSDeleteCacheEntryResult struct {
 	Deleted bool `json:"deleted"`
 }
 
+// DNSRecordsParams filters and pages resolver history. Max is the legacy alias
+// for Limit; an omitted/non-positive limit returns all retained records.
+type DNSRecordsParams struct {
+	Max        int    `json:"max,omitempty"`
+	Limit      int    `json:"limit,omitempty"`
+	Offset     int    `json:"offset,omitempty"`
+	Query      string `json:"query,omitempty"`
+	RecordType string `json:"record_type,omitempty"`
+	Outcome    string `json:"outcome,omitempty"`
+}
+
 type DNSRecordsResult struct {
-	Records []dns.Record `json:"records"`
+	Records       []dns.Record `json:"records"`
+	Total         int          `json:"total"`
+	FilteredTotal int          `json:"filtered_total"`
+	Offset        int          `json:"offset"`
+	Limit         int          `json:"limit"`
 }
 
 type DNSClearRecordsResult struct {
