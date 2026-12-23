@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
-  "version": "0.1.6",
-  "name": "LinkPilot 0.1.6",
-  "notes": "## LinkPilot 0.1.6\n\n本次更新修复了 GitHub 更新通道并轮换了更新清单签名密钥，客户端可以正常检查并安装后续更新。\n\n### 修复与改进\n\n- 修复 GitHub 更新通道：已发布带签名的更新清单与安装包镜像，仓库公开后客户端可正常检查更新\n- 轮换更新清单签名密钥，安装包与更新清单的签名校验保持严格一致\n- 重要提示：因更新签名密钥轮换，v0.1.5 及更早版本需要先手动下载并安装一次 v0.1.6，之后即可在应用内正常自动更新\n",
+  "version": "0.1.7",
+  "name": "LinkPilot 0.1.7",
+  "notes": "## LinkPilot 0.1.7\n\n本次更新带来了全新的 LinkPilot 主图标，并集中改进了界面交互与配置持久化体验。\n\n### 修复与改进\n\n- 全新主图标：更新 LinkPilot 主图标资源，并同步应用到 CPUI 窗口与系统托盘\n- 界面文字可选中复制：主要页面中的标签、摘要、诊断信息与日志等文本支持选中复制\n- 弹窗与对话框背景改为完全不透明，提升内容可读性\n- 隐藏虚拟网卡开关生效：CPUI 网卡列表会过滤隐藏的虚拟网卡，并补齐虚拟网卡分类\n- DNS 规则修改后提示需要重启 TUN 并可直接重启；修复带路径 DoH 相关问题并补充回归测试\n- 修复配置持久化：保存设置后回填规范化值，开机自启正确指向 UI 可执行文件\n",
   "installer": {
-    "name": "LinkPilot-Setup-0.1.6.exe",
-    "size": 42719102,
-    "sha256": "5aabf484800a27496237242948d57ed9b53d15735ac1230b97beda5389fec82a",
+    "name": "LinkPilot-Setup-0.1.7.exe",
+    "size": 42920368,
+    "sha256": "f3d863cef3d6049581c5b6222136b30b0df141f07761f08be3c410d044777a6c",
     "urls": [
-      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.6/LinkPilot-Setup-0.1.6.exe"
+      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.7/LinkPilot-Setup-0.1.7.exe"
     ]
   }
 }
