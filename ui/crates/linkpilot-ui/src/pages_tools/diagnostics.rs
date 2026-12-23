@@ -50,7 +50,8 @@ impl UiApp {
                                 truncate_chars(&snapshot.started_at, 24)
                             ))
                             .text_sm()
-                            .muted();
+                            .muted()
+                            .selectable();
                         }
                         if !snapshot.target_ip.is_empty() {
                             ui.text(format!(
@@ -60,7 +61,8 @@ impl UiApp {
                             ))
                             .text_sm()
                             .mono()
-                            .muted();
+                            .muted()
+                            .selectable();
                         }
                     }
                 });
@@ -178,7 +180,8 @@ impl UiApp {
                         selected_count
                     ))
                     .text_sm()
-                    .muted();
+                    .muted()
+                    .selectable();
                 });
             if let Some(snapshot) = self.diagnostics.clone() {
                 if snapshot.total > 0 {
@@ -193,7 +196,8 @@ impl UiApp {
                     ))
                     .text_sm()
                     .tabular_nums(true)
-                    .muted();
+                    .muted()
+                    .selectable();
                 }
                 if !snapshot.error.is_empty() {
                     alert_error(ui, lang, "诊断失败", "Diagnostics error", &snapshot.error);
@@ -255,9 +259,14 @@ impl UiApp {
                             ui.text(format!("#{}", result.adapter_id))
                                 .text_sm()
                                 .mono()
-                                .muted();
+                                .muted()
+                                .selectable();
                             if !result.address.is_empty() {
-                                ui.text(result.address.clone()).text_sm().mono().muted();
+                                ui.text(result.address.clone())
+                                    .text_sm()
+                                    .mono()
+                                    .muted()
+                                    .selectable();
                             }
                         });
                     ui.row()
@@ -275,7 +284,8 @@ impl UiApp {
                             } else {
                                 ui.text(tr(lang, "无 ICMP 测量", "No ICMP measurement"))
                                     .text_sm()
-                                    .muted();
+                                    .muted()
+                                    .selectable();
                             }
                             if result.avg_latency_ms >= 0 {
                                 meta_pair(
@@ -323,7 +333,8 @@ impl UiApp {
                                 ))
                                 .text_sm()
                                 .mono()
-                                .muted();
+                                .muted()
+                                .selectable();
                             }
                             if has_timestamp(&result.completed_at) {
                                 ui.text(format!(
@@ -332,7 +343,8 @@ impl UiApp {
                                     truncate_chars(&result.completed_at, 24)
                                 ))
                                 .text_sm()
-                                .muted();
+                                .muted()
+                                .selectable();
                             }
                         });
                     if !result.note.is_empty() || !result.bound_tcp_detail.is_empty() {
@@ -362,7 +374,7 @@ impl UiApp {
                             .h(height)
                             .show(|row, index| {
                                 let check = &result.checks[index];
-                                row.text(check.key.clone()).mono();
+                                row.text(check.key.clone()).mono().selectable();
                                 row.cell(|ui| {
                                     status_text(
                                         ui,
@@ -377,7 +389,7 @@ impl UiApp {
                                 row.text(excerpt(&check.detail, 120))
                                     .tooltip(check.detail.clone())
                                     .selectable();
-                                row.text(check.mode.clone());
+                                row.text(check.mode.clone()).selectable();
                             });
                     }
                 }
@@ -460,7 +472,8 @@ impl UiApp {
                         .text_sm()
                         .mono()
                         .muted()
-                        .tooltip(logs.path.clone());
+                        .tooltip(logs.path.clone())
+                        .selectable();
                         meta_pair(
                             ui,
                             tr(lang, "会话上限", "Max sessions"),
@@ -499,23 +512,29 @@ impl UiApp {
                         .h(height)
                         .show(|row, index| {
                             let session = &sessions[index];
-                            row.text(truncate_chars(&session.id, 20)).mono();
+                            row.text(truncate_chars(&session.id, 20))
+                                .mono()
+                                .selectable();
                             row.text(if session.mode.is_empty() {
                                 "—".to_string()
                             } else {
                                 session.mode.clone()
-                            });
+                            })
+                            .selectable();
                             row.text(format_local_clock_time(&session.started_at, lang))
-                                .tooltip(session.started_at.clone());
+                                .tooltip(session.started_at.clone())
+                                .selectable();
                             row.text(format_local_clock_time(&session.ended_at, lang))
-                                .tooltip(session.ended_at.clone());
+                                .tooltip(session.ended_at.clone())
+                                .selectable();
                             row.text(if session.adapters.is_empty() {
                                 "—".to_string()
                             } else {
                                 session.adapters.join(", ")
-                            });
-                            row.text(format_bytes(session.bytes));
-                            row.text(truncate_chars(&session.reason, 36));
+                            })
+                            .selectable();
+                            row.text(format_bytes(session.bytes)).selectable();
+                            row.text(truncate_chars(&session.reason, 36)).selectable();
                         });
                     if let Some(latest) = sessions.last() {
                         let tail_start = latest
@@ -531,7 +550,8 @@ impl UiApp {
                                 if excerpt.trim().is_empty() {
                                     ui.text(tr(lang, "日志为空", "Log is empty"))
                                         .text_sm()
-                                        .muted();
+                                        .muted()
+                                        .selectable();
                                 } else {
                                     let t = ui.theme();
                                     ui.row().w_fill().items_start().gap(8).children(|ui| {
@@ -557,7 +577,8 @@ impl UiApp {
                 ui.text(format!("{} / 100", self.events.len()))
                     .text_sm()
                     .tabular_nums(true)
-                    .muted();
+                    .muted()
+                    .selectable();
                 ui.spacer();
                 let cleared = if self.events.is_empty() {
                     ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
@@ -582,27 +603,35 @@ impl UiApp {
                     "No backend events received yet.",
                 ))
                 .text_sm()
-                .muted();
+                .muted()
+                .selectable();
             } else {
                 for entry in self.events.iter() {
                     ui.row().w_fill().gap(8).items_start().children(|ui| {
-                        ui.text(format!("#{}", entry.seq)).text_sm().mono().muted();
+                        ui.text(format!("#{}", entry.seq))
+                            .text_sm()
+                            .mono()
+                            .muted()
+                            .selectable();
                         ui.column().gap(1).w_fill().children(|ui| {
                             ui.row().gap(8).items_center().children(|ui| {
                                 ui.text(entry.topic.clone())
                                     .mono()
                                     .text_sm()
-                                    .font_semibold();
+                                    .font_semibold()
+                                    .selectable();
                                 ui.text(truncate_chars(&entry.emitted_at, 24))
                                     .text_sm()
-                                    .muted();
+                                    .muted()
+                                    .selectable();
                             });
                             if !entry.summary.is_empty() {
                                 ui.text(truncate_chars(&entry.summary, 160))
                                     .text_sm()
                                     .muted()
                                     .mono()
-                                    .tooltip(entry.summary.clone());
+                                    .tooltip(entry.summary.clone())
+                                    .selectable();
                             }
                         });
                     });

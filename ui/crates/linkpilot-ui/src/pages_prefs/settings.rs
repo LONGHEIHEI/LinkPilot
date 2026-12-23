@@ -212,7 +212,8 @@ impl UiApp {
                             ui.text(format!("v{}", doc.version))
                                 .text_sm()
                                 .mono()
-                                .muted();
+                                .muted()
+                                .selectable();
                             if let Some(file) = &doc.background_file {
                                 if !file.is_empty() {
                                     ui.text(format!(
@@ -223,7 +224,8 @@ impl UiApp {
                                     .text_sm()
                                     .mono()
                                     .muted()
-                                    .tooltip(file.clone());
+                                    .tooltip(file.clone())
+                                    .selectable();
                                 }
                             }
                         }

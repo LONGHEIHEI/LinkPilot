@@ -380,7 +380,8 @@ impl UiApp {
                                     ui.text(excerpt(&error, 64))
                                         .text_sm()
                                         .muted()
-                                        .tooltip(error);
+                                        .tooltip(error)
+                                        .selectable();
                                 }
                             }
                         }
@@ -395,7 +396,8 @@ impl UiApp {
                         ui.text(format!("{panel_opacity:.0}%"))
                             .text_sm()
                             .muted()
-                            .tabular_nums(true);
+                            .tabular_nums(true)
+                            .selectable();
                         if changed {
                             set_appearance_number(
                                 &mut base,
@@ -419,7 +421,8 @@ impl UiApp {
                         ui.text(format!("{panel_blur:.0}px"))
                             .text_sm()
                             .muted()
-                            .tabular_nums(true);
+                            .tabular_nums(true)
+                            .selectable();
                         if changed {
                             set_appearance_number(
                                 &mut base,
@@ -521,7 +524,8 @@ impl UiApp {
                         .children(|ui| {
                             ui.row().items_center().gap(6).children(|ui| {
                                 ui.text(tr(lang, "壁纸预览占位", "Wallpaper preview placeholder"))
-                                    .font_semibold();
+                                    .font_semibold()
+                                    .selectable();
                                 info_tip(
                                     ui,
                                     tr(lang, "预览范围", "Preview scope"),
@@ -681,7 +685,8 @@ impl UiApp {
                 if let Some(report) = &dwm_report {
                     ui.text(format!("DWM: {}", report.summary()))
                         .text_sm()
-                        .font_semibold();
+                        .font_semibold()
+                        .selectable();
                     for line in report.lines() {
                         ui.text(line).text_sm().mono().muted().selectable();
                     }
@@ -692,7 +697,8 @@ impl UiApp {
                         "DWM has not been applied to the window yet.",
                     ))
                     .text_sm()
-                    .muted();
+                    .muted()
+                    .selectable();
                 }
                 ui.text(tr(
                     lang,
@@ -700,7 +706,8 @@ impl UiApp {
                     "Visual acceptance of DWM materials and wallpaper is pending on a local desktop; RDP/remote sessions may not composite Mica/Acrylic, which is expected.",
                 ))
                 .text_sm()
-                .muted();
+                .muted()
+                .selectable();
             });
         });
 

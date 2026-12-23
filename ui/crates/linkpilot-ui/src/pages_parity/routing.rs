@@ -93,7 +93,10 @@ impl UiApp {
                 {
                     reload_clicked = true;
                 }
-                ui.text(status_text_value.clone()).text_sm().muted();
+                ui.text(status_text_value.clone())
+                    .text_sm()
+                    .muted()
+                    .selectable();
                 let save_label = tr(lang, "保存更改", "Save changes");
                 let save_disabled = saving || !pending_save;
                 if pending_save {
@@ -369,7 +372,8 @@ impl UiApp {
                     format!("{} shown · {} total", shown_count, active_total)
                 })
                 .text_sm()
-                .muted();
+                .muted()
+                .selectable();
                 ui.spacer();
                 if ui
                     .button(if checking {
@@ -443,7 +447,8 @@ impl UiApp {
                         "Loading routing configuration",
                     ))
                     .text_sm()
-                    .muted();
+                    .muted()
+                    .selectable();
                 });
         } else if active_rules.is_empty() {
             if !filter.trim().is_empty() {
@@ -592,7 +597,10 @@ impl UiApp {
                             if draft.validating {
                                 ui.row().items_center().gap(6).children(|ui| {
                                     loading_spinner(ui, self.animations_enabled());
-                                    ui.text(tr(lang, "校验中", "Validating")).text_sm().muted();
+                                    ui.text(tr(lang, "校验中", "Validating"))
+                                        .text_sm()
+                                        .muted()
+                                        .selectable();
                                 });
                             } else if let Some(error) = &draft.error {
                                 let t = ui.theme();
@@ -602,7 +610,8 @@ impl UiApp {
                                         .text_sm()
                                         .text_color(t.danger)
                                         .truncate()
-                                        .tooltip(error.clone());
+                                        .tooltip(error.clone())
+                                        .selectable();
                                 });
                             } else if draft.rule.disabled {
                                 status_text(ui, Tone::Neutral, tr(lang, "已禁用", "Disabled"));
@@ -610,7 +619,7 @@ impl UiApp {
                                 let success = crate::design::tone_color(&ui.theme(), Tone::Success);
                                 ui.row().items_center().gap(4).children(|ui| {
                                     ui.icon(IconName::Check).size(13).text_color(success);
-                                    ui.text(tr(lang, "有效", "Valid")).text_sm();
+                                    ui.text(tr(lang, "有效", "Valid")).text_sm().selectable();
                                 });
                             }
                         });

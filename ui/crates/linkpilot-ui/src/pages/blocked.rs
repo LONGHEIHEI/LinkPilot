@@ -140,7 +140,8 @@ impl UiApp {
                     if adapter_choices.is_empty() {
                         ui.text(tr(lang, "无可用网卡", "No adapters"))
                             .muted()
-                            .w(220.0);
+                            .w(220.0)
+                            .selectable();
                     } else {
                         let options: Vec<(String, String)> = adapter_choices
                             .iter()
@@ -254,10 +255,10 @@ impl UiApp {
                 .h(430)
                 .show(|row, index| {
                     let entry = &rows[index];
-                    row.text(entry.adapter.clone());
+                    row.text(entry.adapter.clone()).selectable();
                     row.text(entry.domain.clone()).selectable();
-                    row.text(format_remaining(entry, lang));
-                    row.text(entry.expires_at.clone());
+                    row.text(format_remaining(entry, lang)).selectable();
+                    row.text(entry.expires_at.clone()).selectable();
                     row.cell(|ui| {
                         if ui.with_theme(danger_button_theme(&ui.theme()), |ui| {
                             ui.button(tr(lang, "移除", "Remove"))

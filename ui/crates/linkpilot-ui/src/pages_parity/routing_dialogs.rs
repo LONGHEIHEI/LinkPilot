@@ -105,7 +105,8 @@ impl UiApp {
                 ))
                 .text_sm()
                 .muted()
-                .w_fill();
+                .w_fill()
+                .selectable();
                 ui.grid_cols(2).w_fill().gap(8).children(|ui| {
                     ui.column().gap(4).children(|ui| {
                         field_label(ui, tr(lang, "域名（可选）", "Domain (optional)"));
@@ -150,13 +151,15 @@ impl UiApp {
                     "Enter at least one of domain, IP or process name.",
                 ))
                 .text_sm()
-                .muted();
+                .muted()
+                .selectable();
                 if loading {
                     ui.row().items_center().gap(8).children(|ui| {
                         loading_spinner(ui, self.animations_enabled());
                         ui.text(tr(lang, "正在匹配...", "Matching..."))
                             .text_sm()
-                            .muted();
+                            .muted()
+                            .selectable();
                     });
                 } else if let Some(result) = result.as_ref() {
                     routing_test_match_result_view(ui, lang, result, &outbounds);
@@ -240,7 +243,8 @@ impl UiApp {
                         loading_spinner(ui, self.animations_enabled());
                         ui.text(tr(lang, "正在读取进程...", "Loading processes..."))
                             .text_sm()
-                            .muted();
+                            .muted()
+                            .selectable();
                     });
                 } else {
                     let needle = search.trim().to_lowercase();
@@ -253,7 +257,8 @@ impl UiApp {
                     if filtered.is_empty() {
                         ui.text(tr(lang, "没有匹配的进程", "No matching processes"))
                             .text_sm()
-                            .muted();
+                            .muted()
+                            .selectable();
                     } else {
                         let t = ui.theme();
                         ui.column().w_fill().gap(2).max_h(280.0).children(|ui| {
@@ -407,11 +412,12 @@ impl UiApp {
                         format!("{count} values")
                     })
                     .text_sm()
-                    .muted();
+                    .muted()
+                    .selectable();
                 });
                 if let Some(preview) = &preview {
                     ui.row().w_fill().items_center().gap(6).flex_wrap().children(|ui| {
-                        tag(
+                        tag_selectable(
                             ui,
                             &if lang == Lang::Zh {
                                 format!("新增 {}", preview.add_count)
@@ -420,7 +426,7 @@ impl UiApp {
                             },
                             Tone::Success,
                         );
-                        tag(
+                        tag_selectable(
                             ui,
                             &if lang == Lang::Zh {
                                 format!("重复 {}", preview.duplicate_count)
@@ -429,7 +435,7 @@ impl UiApp {
                             },
                             Tone::Accent,
                         );
-                        tag(
+                        tag_selectable(
                             ui,
                             &if lang == Lang::Zh {
                                 format!("冲突 {}", preview.conflict_count)
@@ -439,7 +445,7 @@ impl UiApp {
                             Tone::Warning,
                         );
                         if preview.invalid_count > 0 {
-                            tag(
+                            tag_selectable(
                                 ui,
                                 &if lang == Lang::Zh {
                                     format!("无效 {}", preview.invalid_count)
@@ -449,7 +455,7 @@ impl UiApp {
                                 Tone::Danger,
                             );
                         } else {
-                            tag(
+                            tag_selectable(
                                 ui,
                                 &if lang == Lang::Zh {
                                     "无效 0".to_string()
@@ -490,7 +496,10 @@ impl UiApp {
                         ui.column().w_fill().gap(4).children(|ui| {
                             for item in issues {
                                 ui.row().items_center().gap(6).children(|ui| {
-                                    ui.text(item.input.clone()).mono().font_medium();
+                                    ui.text(item.input.clone())
+                                        .mono()
+                                        .font_medium()
+                                        .selectable();
                                     let detail = if item.status == "conflict" {
                                         if lang == Lang::Zh {
                                             format!(
@@ -514,7 +523,7 @@ impl UiApp {
                                     } else {
                                         item.message.clone()
                                     };
-                                    ui.text(detail).text_sm().muted();
+                                    ui.text(detail).text_sm().muted().selectable();
                                 });
                             }
                         });
@@ -629,7 +638,8 @@ impl UiApp {
                         "The file passed format, version, and rule validation. Confirm to atomically replace the current {current} rules with {imported} imported rules."
                     )
                 })
-                .text_sm();
+                .text_sm()
+                .selectable();
                 ui.row().w_fill().justify_end().gap(8).pt(6).children(|ui| {
                     if ui
                         .button(tr(lang, "取消", "Cancel"))
@@ -787,18 +797,21 @@ fn routing_test_match_result_view(
             } else {
                 t.muted_foreground
             });
-            ui.text(outbound.clone()).font_semibold().truncate();
+            ui.text(outbound.clone())
+                .font_semibold()
+                .truncate()
+                .selectable();
             if result.matched {
-                tag(ui, tr(lang, "已命中规则", "Rule matched"), Tone::Accent);
+                tag_selectable(ui, tr(lang, "已命中规则", "Rule matched"), Tone::Accent);
             } else {
-                tag(
+                tag_selectable(
                     ui,
                     tr(lang, "使用默认出站", "Default fallback"),
                     Tone::Neutral,
                 );
             }
             if result.port_ignored {
-                tag(
+                tag_selectable(
                     ui,
                     tr(lang, "端口不参与匹配", "Port ignored"),
                     Tone::Neutral,
@@ -831,7 +844,8 @@ fn routing_test_match_result_view(
         .text_sm()
         .muted()
         .w_fill()
-        .tooltip(reason_tooltip);
+        .tooltip(reason_tooltip)
+        .selectable();
     if !result.unavailable_rule_sets.is_empty() {
         let lines: Vec<String> = result
             .unavailable_rule_sets

@@ -137,7 +137,7 @@ pub fn render_markdown_blocks(ui: &mut Ui<'_>, blocks: &[MdBlock]) {
                     .bg_muted()
                     .children(|ui| {
                         if let Some(lang) = lang {
-                            ui.text(lang).text_sm().mono().muted();
+                            ui.text(lang).text_sm().mono().muted().selectable();
                         }
                         ui.text(code).mono().text_sm().selectable().w_fill();
                     });
@@ -155,7 +155,7 @@ pub fn render_markdown_blocks(ui: &mut Ui<'_>, blocks: &[MdBlock]) {
                             "•".to_string()
                         };
                         ui.row().w_fill().gap(8).items_start().children(|ui| {
-                            ui.text(marker).muted().w(26);
+                            ui.text(marker).muted().w(26).selectable();
                             ui.column()
                                 .w_fill()
                                 .gap(4)

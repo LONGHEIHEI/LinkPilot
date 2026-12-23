@@ -638,9 +638,14 @@ fn connections_rank_group(
     ui.text(title.to_string())
         .text_size(CONNECTIONS_STATS_GROUP_TITLE_SIZE)
         .font_semibold()
-        .text_color(t.foreground);
+        .text_color(t.foreground)
+        .selectable();
     ui.row().w_fill().items_center().gap(8).children(|ui| {
-        ui.text(tr(lang, "项目", "Item")).w_fill().text_sm().muted();
+        ui.text(tr(lang, "项目", "Item"))
+            .w_fill()
+            .text_sm()
+            .muted()
+            .selectable();
         for label in [
             tr(lang, "上行", "Up"),
             tr(lang, "下行", "Down"),
@@ -651,11 +656,15 @@ fn connections_rank_group(
                 .text_sm()
                 .muted()
                 .text_align(Align::End)
-                .truncate();
+                .truncate()
+                .selectable();
         }
     });
     if items.is_empty() {
-        ui.text(tr(lang, "暂无数据", "No data")).text_sm().muted();
+        ui.text(tr(lang, "暂无数据", "No data"))
+            .text_sm()
+            .muted()
+            .selectable();
         return;
     }
     for item in items {
@@ -718,7 +727,11 @@ fn connections_rule_group(
     let up_color = traffic_up_color(&t);
     let down_color = traffic_down_color(&t);
     ui.row().w_fill().items_center().gap(8).children(|ui| {
-        ui.text(tr(lang, "项目", "Item")).w_fill().text_sm().muted();
+        ui.text(tr(lang, "项目", "Item"))
+            .w_fill()
+            .text_sm()
+            .muted()
+            .selectable();
         for label in [
             tr(lang, "命中", "Hits"),
             tr(lang, "上行", "Up"),
@@ -730,13 +743,15 @@ fn connections_rule_group(
                 .text_sm()
                 .muted()
                 .text_align(Align::End)
-                .truncate();
+                .truncate()
+                .selectable();
         }
     });
     if stats.is_empty() {
         ui.text(tr(lang, "暂无规则", "No rules configured"))
             .text_sm()
-            .muted();
+            .muted()
+            .selectable();
         return;
     }
     for index in traffic_rule_stat_order(stats, scope, sort) {
@@ -1051,13 +1066,17 @@ impl UiApp {
                 .gap(12)
                 .flex_wrap()
                 .children(|ui| {
-                    tag(ui, phase_label, phase_tone);
+                    tag_selectable(ui, phase_label, phase_tone);
                     ui.row().items_center().gap(6).children(|ui| {
                         ui.icon(IconName::Plug).size(14);
                         ui.text(snapshot.active_connections.max(0).to_string())
                             .font_semibold()
-                            .tabular_nums(true);
-                        ui.text(tr(lang, "条活动连接", "active")).text_sm().muted();
+                            .tabular_nums(true)
+                            .selectable();
+                        ui.text(tr(lang, "条活动连接", "active"))
+                            .text_sm()
+                            .muted()
+                            .selectable();
                     });
                     ui.text(if snapshot.sampled_at.trim().is_empty() {
                         tr(lang, "等待 Core 遥测", "Waiting for Core telemetry").to_string()
@@ -1069,7 +1088,8 @@ impl UiApp {
                         )
                     })
                     .text_sm()
-                    .muted();
+                    .muted()
+                    .selectable();
                 });
             ui.grid_cols(2).w_fill().gap(14).children(|ui| {
                 connections_totals_block(
@@ -1100,7 +1120,8 @@ impl UiApp {
                         ui.text(tr(lang, "规则命中", "Rule hits"))
                             .text_size(CONNECTIONS_STATS_GROUP_TITLE_SIZE)
                             .font_semibold()
-                            .text_color(t.foreground);
+                            .text_color(t.foreground)
+                            .selectable();
                     });
                     ui.row().items_center().gap(8).flex_wrap().children(|ui| {
                         ui.segmented(&mut new_rule_scope)
@@ -1179,7 +1200,8 @@ impl UiApp {
                 ui.text(tr(lang, "最近关闭的连接", "Recent closed connections"))
                     .text_size(CONNECTIONS_STATS_GROUP_TITLE_SIZE)
                     .font_semibold()
-                    .text_color(t.foreground);
+                    .text_color(t.foreground)
+                    .selectable();
                 ui.spacer();
                 ui.text(format!(
                     "{} {}",
@@ -1187,12 +1209,14 @@ impl UiApp {
                     tr(lang, "条记录", "records")
                 ))
                 .text_sm()
-                .muted();
+                .muted()
+                .selectable();
             });
             if snapshot.recent_closed.is_empty() {
                 ui.text(tr(lang, "暂无已关闭连接", "No closed connections yet"))
                     .text_sm()
-                    .muted();
+                    .muted()
+                    .selectable();
             } else {
                 for connection in &snapshot.recent_closed[bounds.start..bounds.end] {
                     connections_closed_row(ui, lang, connection, &outbounds, up_color, down_color);

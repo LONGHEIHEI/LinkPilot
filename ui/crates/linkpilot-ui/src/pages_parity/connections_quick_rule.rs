@@ -33,12 +33,14 @@ impl UiApp {
                     notice(ui, Tone::Danger, None, &quick.save_error);
                 }
                 ui.row().items_center().gap(8).children(|ui| {
-                    tag(
+                    tag_selectable(
                         ui,
                         connection_match_type_label(lang, &quick.selection.match_type),
                         Tone::Accent,
                     );
-                    ui.text(quick.selection.value.clone()).font_semibold();
+                    ui.text(quick.selection.value.clone())
+                        .font_semibold()
+                        .selectable();
                 });
                 field_label(ui, tr(lang, "出口策略", "Egress policy"));
                 let mut options: Vec<(String, String)> = outbounds
@@ -81,7 +83,8 @@ impl UiApp {
                         loading_spinner(ui, self.animations_enabled());
                         ui.text(tr(lang, "正在检查规则", "Checking rule"))
                             .text_sm()
-                            .muted();
+                            .muted()
+                            .selectable();
                     });
                 } else if let Some(preview) = &quick.preview {
                     if preview.conflict_count > 0 {

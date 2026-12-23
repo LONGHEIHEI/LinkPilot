@@ -194,7 +194,8 @@ impl UiApp {
                                 truncate_chars(&result.tested_at, 24)
                             ))
                             .text_sm()
-                            .muted();
+                            .muted()
+                            .selectable();
                         }
                     });
                 kv(ui, tr(lang, "目标", "Target"), result.target.clone());

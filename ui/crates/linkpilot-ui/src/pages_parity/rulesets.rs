@@ -78,7 +78,8 @@ impl UiApp {
             ui.row().items_center().gap(6).children(|ui| {
                 ui.text(tr(lang, "添加订阅", "Add subscription"))
                     .text_size(14.0)
-                    .font_semibold();
+                    .font_semibold()
+                    .selectable();
                 info_tip(
                     ui,
                     tr(lang, "规则集说明", "Rule set info"),
@@ -135,7 +136,8 @@ impl UiApp {
                             "Enter an integer from 0 to 999",
                         ))
                         .text_sm()
-                        .text_color(danger);
+                        .text_color(danger)
+                        .selectable();
                     }
                 });
                 button_group(ui, |ui| {
@@ -165,14 +167,16 @@ impl UiApp {
         ui.row().w_fill().items_center().gap(8).children(|ui| {
             ui.text(tr(lang, "已添加的订阅", "Your subscriptions"))
                 .text_size(14.0)
-                .font_semibold();
+                .font_semibold()
+                .selectable();
             ui.text(if lang == Lang::Zh {
                 format!("{} 个订阅", sets.len())
             } else {
                 format!("{} subscriptions", sets.len())
             })
             .text_sm()
-            .muted();
+            .muted()
+            .selectable();
         });
 
         if loading {
@@ -180,7 +184,8 @@ impl UiApp {
                 loading_spinner(ui, self.animations_enabled());
                 ui.text(tr(lang, "正在读取规则集...", "Loading rule sets..."))
                     .text_sm()
-                    .muted();
+                    .muted()
+                    .selectable();
             });
         } else if load_failed {
             notice(ui, Tone::Danger, None, &load_error);
@@ -208,11 +213,19 @@ impl UiApp {
                             .children(|ui| {
                                 ui.column().w_fill().min_w(220.0).gap(2).children(|ui| {
                                     ui.row().items_center().gap(6).flex_wrap().children(|ui| {
-                                        ui.text(set.name.clone()).font_semibold();
+                                        ui.text(set.name.clone()).font_semibold().selectable();
                                         if set.disabled {
-                                            tag(ui, tr(lang, "已禁用", "Disabled"), Tone::Neutral);
+                                            tag_selectable(
+                                                ui,
+                                                tr(lang, "已禁用", "Disabled"),
+                                                Tone::Neutral,
+                                            );
                                         } else {
-                                            tag(ui, tr(lang, "已启用", "Enabled"), Tone::Success);
+                                            tag_selectable(
+                                                ui,
+                                                tr(lang, "已启用", "Enabled"),
+                                                Tone::Success,
+                                            );
                                         }
                                     });
                                     ui.text(set.url.clone())
@@ -220,7 +233,8 @@ impl UiApp {
                                         .mono()
                                         .muted()
                                         .truncate()
-                                        .tooltip(set.url.clone());
+                                        .tooltip(set.url.clone())
+                                        .selectable();
                                     let mut meta = if lang == Lang::Zh {
                                         format!(
                                             "{} · 优先级 {}",
@@ -282,13 +296,14 @@ impl UiApp {
                                             format_ruleset_time(set.updated_at, lang)
                                         ));
                                     }
-                                    ui.text(meta).text_sm().muted();
+                                    ui.text(meta).text_sm().muted().selectable();
                                     if !set.last_error.trim().is_empty() {
                                         let danger = ui.theme().danger;
                                         ui.text(truncate_chars(&set.last_error, 96))
                                             .text_sm()
                                             .text_color(danger)
-                                            .tooltip(set.last_error.clone());
+                                            .tooltip(set.last_error.clone())
+                                            .selectable();
                                     }
                                 });
                                 button_group(ui, |ui| {
@@ -349,7 +364,7 @@ impl UiApp {
                                 .gap(8)
                                 .flex_wrap()
                                 .children(|ui| {
-                                    tag(
+                                    tag_selectable(
                                         ui,
                                         if set.disabled {
                                             tr(lang, "已禁用", "Disabled")
@@ -388,7 +403,8 @@ impl UiApp {
                                             format!("{} matches", content.total)
                                         })
                                         .text_sm()
-                                        .muted();
+                                        .muted()
+                                        .selectable();
                                     }
                                 });
                             if content_loading {
@@ -396,7 +412,8 @@ impl UiApp {
                                     loading_spinner(ui, self.animations_enabled());
                                     ui.text(tr(lang, "正在读取规则内容", "Loading rule contents"))
                                         .text_sm()
-                                        .muted();
+                                        .muted()
+                                        .selectable();
                                 });
                             } else if !content_error.is_empty() {
                                 notice(ui, Tone::Danger, None, &content_error);
@@ -412,12 +429,14 @@ impl UiApp {
                                         lang,
                                         "点击「立即更新」下载规则内容后即可查看。",
                                         "Choose Update now to download and view the rules.",
-                                    ));
+                                    ))
+                                    .selectable();
                             } else if let Some(content) = &content {
                                 if content.entries.is_empty() {
                                     ui.text(tr(lang, "没有匹配的规则。", "No matching rules."))
                                         .text_sm()
-                                        .muted();
+                                        .muted()
+                                        .selectable();
                                 } else {
                                     let columns = [
                                         TableColumn::new(tr(lang, "匹配类型", "Match type"))
@@ -432,7 +451,8 @@ impl UiApp {
                                         .h(height)
                                         .show(|row, index| {
                                             let entry = &content.entries[index];
-                                            row.text(ruleset_kind_label(lang, &entry.kind));
+                                            row.text(ruleset_kind_label(lang, &entry.kind))
+                                                .selectable();
                                             row.text(entry.value.clone()).mono().selectable();
                                         });
                                     if content.total > 100 {
@@ -460,7 +480,8 @@ impl UiApp {
                                                     total_pages
                                                 ))
                                                 .text_sm()
-                                                .muted();
+                                                .muted()
+                                                .selectable();
                                                 if ui
                                                     .button(tr(lang, "下一页", "Next"))
                                                     .outline()
@@ -560,7 +581,7 @@ impl UiApp {
             .dialog(KEY)
             .title(tr(lang, "删除规则集？", "Delete rule set?"))
             .children(|ui| {
-                ui.text(body).text_sm();
+                ui.text(body).text_sm().selectable();
                 if !delete_error.is_empty() {
                     notice(ui, Tone::Danger, None, delete_error);
                 }

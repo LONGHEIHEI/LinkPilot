@@ -30,7 +30,8 @@ pub(crate) fn page_header_with(
                     .text_size(PAGE_HEADER_TITLE)
                     .font_semibold()
                     .line_height(34.0)
-                    .text_color(t.foreground);
+                    .text_color(t.foreground)
+                    .selectable();
             });
             ui.row()
                 .min_h(CONTROL_HEIGHT)
@@ -38,6 +39,27 @@ pub(crate) fn page_header_with(
                 .gap(8)
                 .flex_wrap()
                 .children(actions);
+        });
+}
+
+/// Quiet text badge: muted capsule with secondary text (never a coloured pill
+/// alert). Used for status/type/egress tags in non-interactive summaries.
+pub(crate) fn tag_selectable(ui: &mut Ui<'_>, label: &str, tone: Tone) {
+    let t = ui.theme();
+    let color = tone_color(&t, tone);
+    ui.row()
+        .items_center()
+        .gap(4)
+        .px(7)
+        .py(2)
+        .rounded_full()
+        .bg(color.alpha(if t.is_dark() { 0.18 } else { 0.12 }))
+        .children(|ui| {
+            ui.text(label.to_string())
+                .text_size(11.0)
+                .font_medium()
+                .text_color(color)
+                .selectable();
         });
 }
 
@@ -149,7 +171,8 @@ pub(crate) fn section_header(ui: &mut Ui<'_>, title: &str) {
         .text_size(12.0)
         .font_semibold()
         .letter_spacing(0.3)
-        .text_color(t.muted_foreground);
+        .text_color(t.muted_foreground)
+        .selectable();
 }
 
 /// Grouped inset radius derived from the user's control radius, restrained to
@@ -234,7 +257,8 @@ pub(crate) fn status_text(ui: &mut Ui<'_>, tone: Tone, text: &str) {
         status_dot(ui, tone);
         ui.text(text.to_string())
             .text_sm()
-            .text_color(t.muted_foreground);
+            .text_color(t.muted_foreground)
+            .selectable();
     });
 }
 
@@ -247,7 +271,8 @@ pub(crate) fn status_text_tip(ui: &mut Ui<'_>, tone: Tone, text: &str, raw: &str
         ui.text(text.to_string())
             .text_sm()
             .text_color(t.muted_foreground)
-            .tooltip(raw.to_string());
+            .tooltip(raw.to_string())
+            .selectable();
     });
 }
 
@@ -255,12 +280,13 @@ pub(crate) fn status_text_tip(ui: &mut Ui<'_>, tone: Tone, text: &str, raw: &str
 pub(crate) fn meta_pair(ui: &mut Ui<'_>, label: &str, value: &str) {
     let t = ui.theme();
     ui.row().items_center().gap(4).children(|ui| {
-        ui.text(label.to_string()).text_sm().muted();
+        ui.text(label.to_string()).text_sm().muted().selectable();
         ui.text(value.to_string())
             .text_sm()
             .font_medium()
             .tabular_nums(true)
-            .text_color(t.muted_foreground);
+            .text_color(t.muted_foreground)
+            .selectable();
     });
 }
 
@@ -302,7 +328,8 @@ pub(crate) fn stat_tile(ui: &mut Ui<'_>, label: &str, value: String) {
                 .font_medium()
                 .text_color(t.muted_foreground)
                 .line_height(OVERVIEW_METRIC_LABEL_LINE_HEIGHT)
-                .truncate();
+                .truncate()
+                .selectable();
             ui.row().w_fill().items_baseline().gap(3).children(|ui| {
                 ui.text(number.to_string())
                     .text_size(OVERVIEW_METRIC_VALUE_SIZE)
@@ -310,7 +337,8 @@ pub(crate) fn stat_tile(ui: &mut Ui<'_>, label: &str, value: String) {
                     .tabular_nums(true)
                     .text_color(t.foreground)
                     .line_height(OVERVIEW_METRIC_VALUE_LINE_HEIGHT)
-                    .truncate();
+                    .truncate()
+                    .selectable();
                 if let Some(suffix) = suffix {
                     ui.text(suffix)
                         .text_size(OVERVIEW_METRIC_SUFFIX_SIZE)
@@ -363,13 +391,15 @@ pub(crate) fn metric_cell(ui: &mut Ui<'_>, cell: MetricCell<'_>) {
             ui.text(label.to_string())
                 .text_sm()
                 .font_medium()
-                .text_color(color);
+                .text_color(color)
+                .selectable();
         });
         ui.text(value.to_string())
             .text_size(value_size)
             .font_semibold()
             .tabular_nums(true)
-            .text_color(color);
+            .text_color(color)
+            .selectable();
     });
 }
 
@@ -394,7 +424,8 @@ pub(crate) fn notice(ui: &mut Ui<'_>, tone: Tone, title: Option<&str>, message: 
                     ui.text(title.to_string())
                         .text_sm()
                         .font_semibold()
-                        .text_color(t.foreground);
+                        .text_color(t.foreground)
+                        .selectable();
                 }
                 ui.text(message.to_string())
                     .text_sm()
@@ -402,7 +433,8 @@ pub(crate) fn notice(ui: &mut Ui<'_>, tone: Tone, title: Option<&str>, message: 
                         t.muted_foreground
                     } else {
                         t.foreground
-                    });
+                    })
+                    .selectable();
             });
         });
 }
@@ -437,7 +469,8 @@ pub(crate) fn notice_with_detail(
                     ui.text(title.to_string())
                         .text_sm()
                         .font_semibold()
-                        .text_color(t.foreground);
+                        .text_color(t.foreground)
+                        .selectable();
                 }
                 ui.text(summary.to_string())
                     .text_sm()
@@ -445,7 +478,8 @@ pub(crate) fn notice_with_detail(
                         t.muted_foreground
                     } else {
                         t.foreground
-                    });
+                    })
+                    .selectable();
             });
             let trigger = ui
                 .button(details_label)
@@ -454,7 +488,7 @@ pub(crate) fn notice_with_detail(
                 .aria_label(details_tip)
                 .response();
             ui.popover(&trigger).w(DETAIL_POPOVER_WIDTH).children(|ui| {
-                ui.text(details_tip).text_sm().font_semibold();
+                ui.text(details_tip).text_sm().font_semibold().selectable();
                 ui.text(detail.to_string()).text_sm().selectable();
             });
         });
@@ -526,7 +560,10 @@ pub(crate) fn static_loading_spinner(ui: &mut Ui<'_>, color: Color) {
 pub(crate) fn loading_row(ui: &mut Ui<'_>, lang: Lang, animate: bool) {
     ui.row().w_fill().gap(8).items_center().p(4).children(|ui| {
         loading_spinner(ui, animate);
-        ui.text(tr(lang, "正在加载…", "Loading…")).text_sm().muted();
+        ui.text(tr(lang, "正在加载…", "Loading…"))
+            .text_sm()
+            .muted()
+            .selectable();
     });
 }
 
@@ -535,18 +572,20 @@ pub(crate) fn field_label(ui: &mut Ui<'_>, text: &str) {
         .text_sm()
         .muted()
         .font_medium()
-        .line_height(16.0);
+        .line_height(16.0)
+        .selectable();
 }
 
 /// Quiet label/value cell for read-only summaries (DNS overview, match test
 /// results). Long values truncate with the full detail behind a tooltip.
 pub(crate) fn summary_cell(ui: &mut Ui<'_>, label: &str, value: &str, detail: &str) {
     ui.column().gap(2).w_fill().children(|ui| {
-        ui.text(label.to_string()).text_sm().muted();
+        ui.text(label.to_string()).text_sm().muted().selectable();
         ui.text(value.to_string())
             .font_medium()
             .truncate()
-            .tooltip(detail.to_string());
+            .tooltip(detail.to_string())
+            .selectable();
     });
 }
 
@@ -569,7 +608,8 @@ pub(crate) fn empty_state(ui: &mut Ui<'_>, icon: IconName, title: &str, descript
                 .text_size(14.0)
                 .font_semibold()
                 .text_color(t.foreground)
-                .tooltip(description.to_string());
+                .tooltip(description.to_string())
+                .selectable();
         });
 }
 
@@ -623,7 +663,8 @@ pub(crate) fn wide_dialog<R>(
                                 .text_size((t.font_size + t.font_size_heading) / 2.0)
                                 .font_semibold()
                                 .w_fill()
-                                .truncate();
+                                .truncate()
+                                .selectable();
                             let close = ui
                                 .button("")
                                 .icon(IconName::Close)
@@ -670,7 +711,8 @@ fn swatch(ui: &mut Ui<'_>, label: &str, color: Color, selected: bool) {
             });
         ui.text(label.to_string())
             .text_size(11.0)
-            .text_color(t.muted_foreground);
+            .text_color(t.muted_foreground)
+            .selectable();
     });
 }
 
@@ -704,7 +746,8 @@ pub(crate) fn appearance_preview_card(
                 ui.text(preview_label)
                     .text_size(15.0)
                     .font_semibold()
-                    .text_color(t.foreground);
+                    .text_color(t.foreground)
+                    .selectable();
                 ui.text(format!(
                     "{} · {}",
                     if dark {
@@ -716,7 +759,8 @@ pub(crate) fn appearance_preview_card(
                 ))
                 .text_sm()
                 .mono()
-                .muted();
+                .muted()
+                .selectable();
                 info_tip(ui, preview_label, preview_note);
             });
         // Single-layer strip: control samples sit directly on the group surface.
@@ -735,7 +779,8 @@ pub(crate) fn appearance_preview_card(
                         ui.text(primary_label)
                             .text_size(12.0)
                             .font_medium()
-                            .text_color(t.accent_foreground);
+                            .text_color(t.accent_foreground)
+                            .selectable();
                     });
                 ui.row()
                     .px(11)
@@ -745,7 +790,8 @@ pub(crate) fn appearance_preview_card(
                     .children(|ui| {
                         ui.text(secondary_label)
                             .text_size(12.0)
-                            .text_color(t.secondary_foreground);
+                            .text_color(t.secondary_foreground)
+                            .selectable();
                     });
                 status_text(ui, Tone::Success, tr(lang, "运行中", "Running"));
                 status_text(ui, Tone::Warning, tr(lang, "注意", "Warning"));

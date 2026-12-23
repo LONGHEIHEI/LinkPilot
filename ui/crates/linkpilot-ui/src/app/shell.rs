@@ -278,7 +278,7 @@ impl UiApp {
                                 .accent
                                 .mix(t.surface, if t.is_dark() { 0.72 } else { 0.84 }))
                             .children(|ui| {
-                                ui.text("L").font_bold().text_color(t.accent);
+                                ui.text("L").font_bold().text_color(t.accent).selectable();
                             });
                     } else {
                         let phase = self.engine_phase().to_string();
@@ -293,17 +293,20 @@ impl UiApp {
                                     .text_sm()
                                     .font_semibold()
                                     .text_color(phase_color)
-                                    .truncate();
+                                    .truncate()
+                                    .selectable();
                             });
                             if let Some(handshake) = &self.handshake {
                                 ui.text(format!("PID {}", handshake.pid))
                                     .text_sm()
                                     .mono()
-                                    .muted();
+                                    .muted()
+                                    .selectable();
                             } else {
                                 ui.text(tr(lang, "等待后端…", "Waiting for backend…"))
                                     .text_sm()
-                                    .muted();
+                                    .muted()
+                                    .selectable();
                             }
                         });
                     }
@@ -370,7 +373,8 @@ impl UiApp {
                 design::loading_spinner(ui, animate);
                 ui.text(tr(lang, "正在连接后端…", "Connecting to backend…"))
                     .text_sm()
-                    .muted();
+                    .muted()
+                    .selectable();
             });
             return;
         }

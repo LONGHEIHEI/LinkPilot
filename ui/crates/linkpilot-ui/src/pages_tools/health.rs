@@ -66,7 +66,8 @@ impl UiApp {
                                 truncate_chars(&tun.checked_at, 24)
                             ))
                             .text_sm()
-                            .muted();
+                            .muted()
+                            .selectable();
                         }
                     });
                 ui.separator();
@@ -113,14 +114,15 @@ impl UiApp {
                                 })
                                 .size(14)
                                 .text_color(color);
-                                ui.text(label.to_string()).text_sm();
+                                ui.text(label.to_string()).text_sm().selectable();
                                 ui.text(if ok {
                                     tr(lang, "是", "yes")
                                 } else {
                                     tr(lang, "否", "no")
                                 })
                                 .text_sm()
-                                .muted();
+                                .muted()
+                                .selectable();
                             });
                     }
                 });
@@ -135,7 +137,8 @@ impl UiApp {
                             ui.text(tun.selected_adapter_ids.join(", "))
                                 .text_sm()
                                 .mono()
-                                .muted();
+                                .muted()
+                                .selectable();
                         });
                 }
                 if !tun.wfp_detail.is_empty() {
@@ -207,8 +210,8 @@ impl UiApp {
                                     },
                                 );
                             });
-                            row.text(issue.code.clone()).mono();
-                            row.text(issue.title.clone());
+                            row.text(issue.code.clone()).mono().selectable();
+                            row.text(issue.title.clone()).selectable();
                             row.text(excerpt(&issue.detail, 120))
                                 .tooltip(issue.detail.clone())
                                 .selectable();
@@ -228,10 +231,12 @@ impl UiApp {
                     ui.text(tr(lang, "WFP 修复", "WFP repair"))
                         .text_sm()
                         .font_semibold()
-                        .text_color(t.foreground);
+                        .text_color(t.foreground)
+                        .selectable();
                     ui.text(tr(lang, "需要管理员权限", "Requires administrator rights"))
                         .text_sm()
-                        .muted();
+                        .muted()
+                        .selectable();
                     info_tip(
                         ui,
                         tr(lang, "修复说明", "Repair details"),

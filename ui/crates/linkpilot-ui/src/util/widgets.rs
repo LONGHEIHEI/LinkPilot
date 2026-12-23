@@ -5,14 +5,20 @@ use cpui::{IconName, Ui};
 /// Formats bytes-per-second with two significant units, kept next to util helpers.
 pub fn kv(ui: &mut Ui<'_>, label: &str, value: impl std::fmt::Display) {
     ui.row().w_fill().gap(12).items_start().children(|ui| {
-        ui.text(label).muted().w(crate::design::KV_LABEL_WIDTH);
+        ui.text(label)
+            .muted()
+            .w(crate::design::KV_LABEL_WIDTH)
+            .selectable();
         ui.text(value).w_fill().selectable();
     });
 }
 
 pub fn kv_mono(ui: &mut Ui<'_>, label: &str, value: impl std::fmt::Display) {
     ui.row().w_fill().gap(12).items_start().children(|ui| {
-        ui.text(label).muted().w(crate::design::KV_LABEL_WIDTH);
+        ui.text(label)
+            .muted()
+            .w(crate::design::KV_LABEL_WIDTH)
+            .selectable();
         ui.text(value).mono().text_sm().w_fill().selectable();
     });
 }

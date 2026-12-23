@@ -133,7 +133,8 @@ impl UiApp {
                                                     ui.text(excerpt(&error, 64))
                                                         .text_sm()
                                                         .muted()
-                                                        .tooltip(error);
+                                                        .tooltip(error)
+                                                        .selectable();
                                                 }
                                             },
                                         );
@@ -184,7 +185,8 @@ impl UiApp {
                         ))
                         .text_sm()
                         .mono()
-                        .muted();
+                        .muted()
+                        .selectable();
                     }
                 });
             if let Some(error) = update_err.clone() {
@@ -318,13 +320,15 @@ impl UiApp {
                                     format_bytes(progress.total)
                                 ))
                                 .text_sm()
-                                .muted();
+                                .muted()
+                                .selectable();
                             }
                             if !progress.message.is_empty() {
                                 ui.text(excerpt(&progress.message, SUMMARY_MAX_CHARS))
                                     .text_sm()
                                     .muted()
-                                    .tooltip(progress.message.clone());
+                                    .tooltip(progress.message.clone())
+                                    .selectable();
                             }
                             if progress.state == "downloading" || progress.state == "verifying" {
                                 status_text(

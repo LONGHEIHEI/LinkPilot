@@ -180,15 +180,15 @@ impl UiApp {
                 .flex_wrap()
                 .children(|ui| {
                     if !has_snapshot {
-                        tag(
+                        tag_selectable(
                             ui,
                             tr(lang, "引擎状态未知", "Engine status unknown"),
                             Tone::Neutral,
                         );
                     } else if engine_running {
-                        tag(ui, tr(lang, "聚合运行中", "Engine running"), Tone::Success);
+                        tag_selectable(ui, tr(lang, "聚合运行中", "Engine running"), Tone::Success);
                     } else {
-                        tag(ui, tr(lang, "聚合未运行", "Engine stopped"), Tone::Accent);
+                        tag_selectable(ui, tr(lang, "聚合未运行", "Engine stopped"), Tone::Accent);
                     }
                     ui.row().items_center().gap(6).children(|ui| {
                         ui.icon(IconName::Plug).size(14);
@@ -198,28 +198,36 @@ impl UiApp {
                             "—".to_string()
                         })
                         .font_semibold()
-                        .tabular_nums(true);
-                        ui.text(tr(lang, "条活动连接", "active")).text_sm().muted();
+                        .tabular_nums(true)
+                        .selectable();
+                        ui.text(tr(lang, "条活动连接", "active"))
+                            .text_sm()
+                            .muted()
+                            .selectable();
                     });
                     ui.row().items_center().gap(6).children(|ui| {
                         ui.icon(IconName::ArrowUp).size(14).text_color(up_color);
                         ui.text(format_connection_bytes(total_up))
                             .font_semibold()
                             .tabular_nums(true)
-                            .text_color(up_color);
+                            .text_color(up_color)
+                            .selectable();
                         ui.text(tr(lang, "上行", "Up"))
                             .text_sm()
-                            .text_color(up_color);
+                            .text_color(up_color)
+                            .selectable();
                     });
                     ui.row().items_center().gap(6).children(|ui| {
                         ui.icon(IconName::ArrowDown).size(14).text_color(down_color);
                         ui.text(format_connection_bytes(total_down))
                             .font_semibold()
                             .tabular_nums(true)
-                            .text_color(down_color);
+                            .text_color(down_color)
+                            .selectable();
                         ui.text(tr(lang, "下行", "Down"))
                             .text_sm()
-                            .text_color(down_color);
+                            .text_color(down_color)
+                            .selectable();
                     });
                     ui.text(if has_snapshot {
                         format!(
@@ -231,7 +239,8 @@ impl UiApp {
                         tr(lang, "等待 Core 遥测", "Waiting for Core telemetry").to_string()
                     })
                     .text_sm()
-                    .muted();
+                    .muted()
+                    .selectable();
                 });
         });
 
@@ -284,8 +293,9 @@ impl UiApp {
                             total
                         ))
                         .text_sm()
-                        .font_medium();
-                        ui.text(sort_summary.clone()).text_sm().muted();
+                        .font_medium()
+                        .selectable();
+                        ui.text(sort_summary.clone()).text_sm().muted().selectable();
                     });
                     ui.switch(
                         &mut new_group_processes,
@@ -303,7 +313,7 @@ impl UiApp {
                     if grouped_by_adapter {
                         ui.row().items_center().gap(6).children(|ui| {
                             field_label(ui, tr(lang, "适配器", "Adapter"));
-                            tag(ui, adapter_filter.trim(), Tone::Accent);
+                            tag_selectable(ui, adapter_filter.trim(), Tone::Accent);
                             if ui
                                 .button(tr(lang, "清除", "Clear"))
                                 .ghost()
@@ -362,7 +372,8 @@ impl UiApp {
                     loading_spinner(ui, self.animations_enabled());
                     ui.text(tr(lang, "正在读取实时连接", "Loading live connections"))
                         .text_sm()
-                        .muted();
+                        .muted()
+                        .selectable();
                 });
         } else if !has_snapshot {
             empty_state(
@@ -501,14 +512,15 @@ impl UiApp {
                             .children(|ui| {
                                 ui.row().items_center().gap(6).children(|ui| {
                                     ui.icon(IconName::Plug).size(14);
-                                    ui.text(adapter_name.clone()).font_semibold();
+                                    ui.text(adapter_name.clone()).font_semibold().selectable();
                                     ui.text(format!(
                                         "{} {}",
                                         group.connections.len(),
                                         tr(lang, "条连接", "connections")
                                     ))
                                     .text_sm()
-                                    .muted();
+                                    .muted()
+                                    .selectable();
                                 });
                                 ui.row().items_center().gap(10).children(|ui| {
                                     let t = ui.theme();
@@ -526,7 +538,8 @@ impl UiApp {
                                         ))
                                         .text_sm()
                                         .tabular_nums(true)
-                                        .text_color(down_color);
+                                        .text_color(down_color)
+                                        .selectable();
                                     });
                                     ui.row().items_center().gap(4).children(|ui| {
                                         ui.icon(IconName::ArrowUp).size(13).text_color(up_color);
@@ -536,7 +549,8 @@ impl UiApp {
                                         ))
                                         .text_sm()
                                         .tabular_nums(true)
-                                        .text_color(up_color);
+                                        .text_color(up_color)
+                                        .selectable();
                                     });
                                 });
                             });

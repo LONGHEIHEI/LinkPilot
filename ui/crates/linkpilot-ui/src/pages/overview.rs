@@ -360,15 +360,18 @@ fn overview_speed_cell(ui: &mut Ui<'_>, cell: OverviewSpeedCell<'_>) {
             ui.text(cell.label.to_string())
                 .text_size(OVERVIEW_SPEED_LABEL_SIZE)
                 .font_medium()
-                .text_color(label_color);
+                .text_color(label_color)
+                .selectable();
         });
         ui.row().items_baseline().gap(3).children(|ui| {
-            ui.text(number.to_string())
+            #[rustfmt::skip]
+            let number_text = ui.text(number.to_string())
                 .text_size(cell.value_size)
                 .font_semibold()
                 .tabular_nums(true)
                 .line_height(value_line_height)
                 .text_color(value_color);
+            number_text.selectable();
             if let Some(unit) = unit {
                 ui.text(unit.to_string())
                     .text_size(OVERVIEW_SPEED_UNIT_SIZE)
@@ -447,7 +450,8 @@ fn overview_meta_warning(ui: &mut Ui<'_>, text: &str) {
         ui.text(text.to_string())
             .text_size(OVERVIEW_CHIP_VALUE_SIZE)
             .font_medium()
-            .text_color(t.warning);
+            .text_color(t.warning)
+            .selectable();
     });
 }
 
@@ -519,7 +523,8 @@ fn overview_adapter_empty(ui: &mut Ui<'_>, lang: Lang, wide: bool) {
                 .text_size(OVERVIEW_EMPTY_TITLE_SIZE)
                 .font_semibold()
                 .text_color(t.foreground)
-                .tooltip(description.to_string());
+                .tooltip(description.to_string())
+                .selectable();
         });
 }
 
@@ -920,17 +925,20 @@ impl UiApp {
                 .text_color(color)
                 .when(!loading && !phase.trim().is_empty(), |title| {
                     title.tooltip(phase.to_string())
-                });
+                })
+                .selectable();
             ui.text(mode_copy.to_string())
                 .text_size(OVERVIEW_STATUS_MODE_SIZE)
                 .font_medium()
-                .text_color(t.muted_foreground);
+                .text_color(t.muted_foreground)
+                .selectable();
         });
     }
 
     fn overview_engine_subinfo(&self, ui: &mut Ui<'_>, lang: Lang) {
         if self.engine.is_none() && self.engine_err.is_none() {
-            ui.text("—").text_sm().muted();
+            let placeholder = ui.text("—").text_sm().muted();
+            placeholder.selectable();
             return;
         }
         if let Some(engine) = &self.engine {
@@ -954,10 +962,12 @@ impl UiApp {
                     ui.text(tr(lang, "管理员", "Administrator"))
                         .text_sm()
                         .font_medium()
-                        .text_color(t.accent);
+                        .text_color(t.accent)
+                        .selectable();
                 }
                 if let Some(version) = &engine.core_version {
-                    ui.text(version.clone()).text_sm().mono().muted();
+                    let version_text = ui.text(version.clone()).text_sm().mono().muted();
+                    version_text.selectable();
                 }
             });
         }
@@ -1215,7 +1225,8 @@ impl UiApp {
                             .text_size(OVERVIEW_CARD_TITLE_SIZE)
                             .font_semibold()
                             .line_height(OVERVIEW_CARD_TITLE_LINE_HEIGHT)
-                            .text_color(t.foreground);
+                            .text_color(t.foreground)
+                            .selectable();
                         info_tip(
                             ui,
                             tr(lang, "调度说明", "Scheduling details"),
@@ -1322,6 +1333,7 @@ impl UiApp {
                                             .font_medium()
                                             .line_height(OVERVIEW_ADAPTER_NAME_LINE_HEIGHT)
                                             .truncate()
+                                            .selectable()
                                             .layout_priority(2.0);
                                         if adapter.is_virtual {
                                             tag(ui, tr(lang, "虚拟", "virtual"), Tone::Neutral);
@@ -1341,14 +1353,16 @@ impl UiApp {
                                         .text_color(t.muted_foreground)
                                         .line_height(OVERVIEW_ADAPTER_META_LINE_HEIGHT)
                                         .truncate()
-                                        .tooltip(ip_tooltip);
+                                        .tooltip(ip_tooltip)
+                                        .selectable();
                                     ui.text(meta_line.clone())
                                         .w_fill()
                                         .text_size(OVERVIEW_ADAPTER_META_SIZE)
                                         .text_color(t.muted_foreground)
                                         .line_height(OVERVIEW_ADAPTER_META_LINE_HEIGHT)
                                         .truncate()
-                                        .tooltip(meta_line);
+                                        .tooltip(meta_line)
+                                        .selectable();
                                 });
                                 let mut weight = adapter.weight.clamp(1, 100);
                                 ui.row().items_center().gap(8).children(|ui| {

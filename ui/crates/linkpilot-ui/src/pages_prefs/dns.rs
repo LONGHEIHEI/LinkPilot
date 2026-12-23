@@ -123,25 +123,28 @@ fn dns_test_result_view(ui: &mut Ui<'_>, lang: Lang, result: &DNSTestResolveResu
         .gap(8)
         .flex_wrap()
         .children(|ui| {
-            ui.text(domain.to_string()).font_semibold().truncate();
+            ui.text(domain.to_string())
+                .font_semibold()
+                .truncate()
+                .selectable();
             if !record_type.is_empty() {
-                tag(ui, record_type, Tone::Neutral);
+                tag_selectable(ui, record_type, Tone::Neutral);
             }
             if !result.rewrite_rule.trim().is_empty() {
-                tag(ui, tr(lang, "DNS 重写", "DNS rewrite"), Tone::Accent);
+                tag_selectable(ui, tr(lang, "DNS 重写", "DNS rewrite"), Tone::Accent);
             }
             if result.blocked {
-                tag(ui, tr(lang, "已拦截", "Blocked"), Tone::Warning);
+                tag_selectable(ui, tr(lang, "已拦截", "Blocked"), Tone::Warning);
             } else if result.success {
                 if nodata {
-                    tag(
+                    tag_selectable(
                         ui,
                         tr(lang, "无数据 (NODATA)", "No data (NODATA)"),
                         Tone::Neutral,
                     );
                 } else {
-                    tag(ui, tr(lang, "解析成功", "Resolved"), Tone::Success);
-                    tag(
+                    tag_selectable(ui, tr(lang, "解析成功", "Resolved"), Tone::Success);
+                    tag_selectable(
                         ui,
                         if result.cached {
                             tr(lang, "缓存命中", "Cache hit")
@@ -152,9 +155,9 @@ fn dns_test_result_view(ui: &mut Ui<'_>, lang: Lang, result: &DNSTestResolveResu
                     );
                 }
             } else {
-                tag(ui, tr(lang, "解析失败", "Resolution failed"), Tone::Danger);
+                tag_selectable(ui, tr(lang, "解析失败", "Resolution failed"), Tone::Danger);
             }
-            tag(
+            tag_selectable(
                 ui,
                 if result.recorded {
                     tr(lang, "已写入解析记录", "Added to history")
@@ -171,7 +174,8 @@ fn dns_test_result_view(ui: &mut Ui<'_>, lang: Lang, result: &DNSTestResolveResu
             ui.text(format_dns_latency(result.duration_ms))
                 .text_sm()
                 .muted()
-                .tabular_nums(true);
+                .tabular_nums(true)
+                .selectable();
         });
     if !result.success {
         let message = if result.error.trim().is_empty() {
@@ -404,7 +408,8 @@ impl UiApp {
                 ))
                 .text_sm()
                 .muted()
-                .w_fill();
+                .w_fill()
+                .selectable();
                 field_label(ui, tr(lang, "域名", "Domain"));
                 let submitted = ui
                     .text_input(&mut domain)
@@ -420,7 +425,8 @@ impl UiApp {
                         loading_spinner(ui, self.animations_enabled());
                         ui.text(tr(lang, "正在解析…", "Resolving…"))
                             .text_sm()
-                            .muted();
+                            .muted()
+                            .selectable();
                     });
                 } else if let Some(result) = result.as_ref() {
                     dns_test_result_view(ui, lang, result);
@@ -515,9 +521,13 @@ impl UiApp {
                     .gap(8)
                     .flex_wrap()
                     .children(|ui| {
-                        ui.text(count_label.clone()).text_sm().muted();
+                        ui.text(count_label.clone()).text_sm().muted().selectable();
                         if has_snapshot && engine_stopped {
-                            tag(ui, tr(lang, "引擎未运行", "Engine stopped"), Tone::Neutral);
+                            tag_selectable(
+                                ui,
+                                tr(lang, "引擎未运行", "Engine stopped"),
+                                Tone::Neutral,
+                            );
                         }
                         ui.spacer();
                         let refresh_clicked = if loading || refreshing {
@@ -567,14 +577,15 @@ impl UiApp {
                 }
                 if let Some(message) = delete_error.clone() {
                     let danger = ui.theme().danger;
-                    ui.text(message).text_sm().text_color(danger);
+                    ui.text(message).text_sm().text_color(danger).selectable();
                 }
                 if !has_snapshot && loading {
                     ui.row().w_fill().items_center().gap(8).p(8).children(|ui| {
                         loading_spinner(ui, self.animations_enabled());
                         ui.text(tr(lang, "正在读取 DNS 缓存…", "Loading DNS cache…"))
                             .text_sm()
-                            .muted();
+                            .muted()
+                            .selectable();
                     });
                 } else if has_snapshot && snapshot.entries.is_empty() {
                     if engine_stopped {
@@ -832,7 +843,8 @@ impl UiApp {
                     "Exports up to 300 records at once; a missing extension follows the chosen format.",
                 ))
                 .text_sm()
-                .muted();
+                .muted()
+                .selectable();
                 if let Some(message) = error.clone() {
                     alert_error(
                         ui,
@@ -1097,8 +1109,8 @@ impl UiApp {
                         .gap(8)
                         .flex_wrap()
                         .children(|ui| {
-                            ui.text(summary_headline).font_semibold();
-                            tag(ui, summary_tag, state_tone);
+                            ui.text(summary_headline).font_semibold().selectable();
+                            tag_selectable(ui, summary_tag, state_tone);
                         });
                     let t = ui.theme();
                     ui.row().w_fill().items_start().gap(6).children(|ui| {
@@ -1112,7 +1124,8 @@ impl UiApp {
                 ))
                 .text_sm()
                 .text_color(t.muted_foreground)
-                .w_fill();
+                .w_fill()
+                .selectable();
             });
                     let default_label = if summary.default_server.is_empty() {
                         "—".to_string()
@@ -1348,7 +1361,9 @@ impl UiApp {
                 .gap(8)
                 .flex_wrap()
                 .children(|ui| {
-                    ui.text(tr(lang, "规则列表", "Rule list")).font_semibold();
+                    ui.text(tr(lang, "规则列表", "Rule list"))
+                        .font_semibold()
+                        .selectable();
                     info_tip(
                         ui,
                         tr(lang, "匹配顺序", "Match order"),
@@ -1373,8 +1388,9 @@ impl UiApp {
                                 .text_sm()
                                 .w_fill()
                                 .truncate()
-                                .tooltip(domain.clone());
-                            ui.text("→").text_sm().muted();
+                                .tooltip(domain.clone())
+                                .selectable();
+                            ui.text("→").text_sm().muted().selectable();
                             if server.is_empty() {
                                 ui.text(tr(lang, "默认上游", "Default upstream"))
                                     .text_sm()
@@ -1385,14 +1401,16 @@ impl UiApp {
                                         lang,
                                         "上游留空：按全局 DNS 上游解析。",
                                         "Blank upstream: resolve through global DNS upstreams.",
-                                    ));
+                                    ))
+                                    .selectable();
                             } else {
                                 ui.text(server.clone())
                                     .mono()
                                     .text_sm()
                                     .w_fill()
                                     .truncate()
-                                    .tooltip(server.clone());
+                                    .tooltip(server.clone())
+                                    .selectable();
                             }
                             if ui
                                 .select(&mut family_value, &address_family_options)
@@ -1504,7 +1522,7 @@ impl UiApp {
                     });
                     if let Some(error) = domain_rule_err.clone() {
                         let danger = ui.theme().danger;
-                        ui.text(error).text_sm().text_color(danger);
+                        ui.text(error).text_sm().text_color(danger).selectable();
                     }
                 });
                 draft.dns_domain_rules = domain_rules;
@@ -1552,7 +1570,9 @@ impl UiApp {
                 .gap(8)
                 .flex_wrap()
                 .children(|ui| {
-                    ui.text(tr(lang, "重写规则", "Rewrite rules")).font_semibold();
+                    ui.text(tr(lang, "重写规则", "Rewrite rules"))
+                        .font_semibold()
+                        .selectable();
                     info_tip(
                         ui,
                         tr(lang, "DNS 重写规则说明", "DNS rewrite rule help"),
@@ -1581,7 +1601,7 @@ impl UiApp {
                                 )
                             }
                         };
-                        ui.text(count_label).text_sm().muted();
+                        ui.text(count_label).text_sm().muted().selectable();
                     }
                 });
                     if dns_policy == "system" {
@@ -1603,7 +1623,8 @@ impl UiApp {
                     "No rewrite rules yet; legacy Hosts mappings are shown automatically as exact rules.",
                 ))
                 .text_sm()
-                .muted();
+                .muted()
+                .selectable();
                     }
                     for (index, rule) in rules.iter().enumerate() {
                         let pattern = rule.pattern.clone();
@@ -1641,8 +1662,9 @@ impl UiApp {
                                 .text_sm()
                                 .font_medium()
                                 .truncate()
-                                .tooltip(pattern.clone());
-                            tag(
+                                .tooltip(pattern.clone())
+                                .selectable();
+                            tag_selectable(
                                 ui,
                                 &mode_label,
                                 if wildcard {
@@ -1685,7 +1707,10 @@ impl UiApp {
                                     .rounded_full()
                                     .bg(chip_bg)
                                     .children(|ui| {
-                                        ui.text(target.clone()).mono().text_sm();
+                                        ui.text(target.clone())
+                                            .mono()
+                                            .text_sm()
+                                            .selectable();
                                         if ui
                                             .button("")
                                             .ghost()
@@ -1928,7 +1953,7 @@ impl UiApp {
                     });
                     if let Some(error) = rewrite_err.clone() {
                         let danger = ui.theme().danger;
-                        ui.text(error).text_sm().text_color(danger);
+                        ui.text(error).text_sm().text_color(danger).selectable();
                     }
                     status_text(
                         ui,
@@ -1985,7 +2010,9 @@ impl UiApp {
                 .gap(8)
                 .flex_wrap()
                 .children(|ui| {
-                    ui.text(tr(lang, "最近解析", "Recent lookups")).font_semibold();
+                    ui.text(tr(lang, "最近解析", "Recent lookups"))
+                        .font_semibold()
+                        .selectable();
                     info_tip(
                         ui,
                         tr(lang, "解析记录说明", "Resolution history details"),
@@ -1996,9 +2023,9 @@ impl UiApp {
                         ),
                     );
                     if records_has_snapshot {
-                        ui.text(count_label).text_sm().muted();
+                        ui.text(count_label).text_sm().muted().selectable();
                         if records_snapshot.phase != "running" {
-                            tag(
+                            tag_selectable(
                                 ui,
                                 tr(lang, "引擎未运行", "Engine stopped"),
                                 Tone::Neutral,
@@ -2144,7 +2171,7 @@ impl UiApp {
                                         }
                                     });
                                 ui.spacer();
-                                ui.text(matched_label).text_sm().muted();
+                                ui.text(matched_label).text_sm().muted().selectable();
                             });
                     }
                     if !records_has_snapshot && records_loading {
@@ -2152,7 +2179,8 @@ impl UiApp {
                             loading_spinner(ui, self.animations_enabled());
                             ui.text(tr(lang, "正在读取解析记录…", "Loading resolution history…"))
                                 .text_sm()
-                                .muted();
+                                .muted()
+                                .selectable();
                         });
                     } else if record_count == 0 {
                         if records_load_error.is_empty() {
@@ -2199,25 +2227,34 @@ impl UiApp {
                             .pb(2)
                             .children(|ui| {
                                 ui.column().w(86.0).children(|ui| {
-                                    ui.text(tr(lang, "时间", "Time")).text_sm().muted();
+                                    ui.text(tr(lang, "时间", "Time"))
+                                        .text_sm()
+                                        .muted()
+                                        .selectable();
                                 });
                                 ui.column().w_fill().children(|ui| {
-                                    ui.text(tr(lang, "域名", "Domain")).text_sm().muted();
+                                    ui.text(tr(lang, "域名", "Domain"))
+                                        .text_sm()
+                                        .muted()
+                                        .selectable();
                                 });
                                 ui.column().w_fill().children(|ui| {
                                     ui.text(tr(lang, "解析结果", "Resolved IPs"))
                                         .text_sm()
-                                        .muted();
+                                        .muted()
+                                        .selectable();
                                 });
                                 ui.column().w(240.0).children(|ui| {
                                     ui.text(tr(lang, "DNS 来源", "DNS source"))
                                         .text_sm()
-                                        .muted();
+                                        .muted()
+                                        .selectable();
                                 });
                                 ui.column().w(110.0).children(|ui| {
                                     ui.text(tr(lang, "耗时/状态", "Latency / status"))
                                         .text_sm()
-                                        .muted();
+                                        .muted()
+                                        .selectable();
                                 });
                             });
                         for record in &filtered_records {
