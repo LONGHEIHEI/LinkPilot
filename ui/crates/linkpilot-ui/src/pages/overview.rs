@@ -1547,83 +1547,87 @@ impl UiApp {
         };
         let mut open_traffic = false;
         let t = ui.theme();
-        group_surface(ui, |ui| {
-            ui.row()
-                .w_fill()
-                .items_center()
-                .gap(8)
-                .flex_wrap()
-                .children(|ui| {
-                    ui.icon(IconName::History)
-                        .size(15)
-                        .text_color(t.muted_foreground);
-                    ui.text(tr(lang, "流量概览", "Traffic summary"))
-                        .text_size(OVERVIEW_CARD_TITLE_SIZE)
-                        .font_semibold()
-                        .line_height(OVERVIEW_CARD_TITLE_LINE_HEIGHT)
-                        .text_color(t.foreground)
-                        .selectable();
-                    ui.spacer();
-                    if ui
-                        .button(tr(lang, "查看流量统计", "View traffic"))
-                        .outline()
-                        .icon(IconName::ChevronRight)
-                        .aria_label(tr(lang, "打开流量统计页面", "Open Traffic page"))
-                        .clicked()
-                    {
-                        open_traffic = true;
-                    }
-                });
-            ui.row()
-                .w_fill()
-                .items_end()
-                .gap(20)
-                .flex_wrap()
-                .children(|ui| {
-                    ui.column().gap(6).children(|ui| {
-                        ui.text(tr(lang, "当前速率", "Current speed"))
-                            .text_sm()
-                            .font_medium()
-                            .text_color(t.muted_foreground)
+        group_surface_with(
+            ui,
+            |style| style.p(OVERVIEW_TRAFFIC_PADDING),
+            |ui| {
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .gap(8)
+                    .flex_wrap()
+                    .children(|ui| {
+                        ui.icon(IconName::History)
+                            .size(15)
+                            .text_color(t.muted_foreground);
+                        ui.text(tr(lang, "流量概览", "Traffic summary"))
+                            .text_size(OVERVIEW_CARD_TITLE_SIZE)
+                            .font_semibold()
+                            .line_height(OVERVIEW_CARD_TITLE_LINE_HEIGHT)
+                            .text_color(t.foreground)
                             .selectable();
-                        overview_speed_cells(
+                        ui.spacer();
+                        if ui
+                            .button(tr(lang, "查看流量统计", "View traffic"))
+                            .outline()
+                            .icon(IconName::ChevronRight)
+                            .aria_label(tr(lang, "打开流量统计页面", "Open Traffic page"))
+                            .clicked()
+                        {
+                            open_traffic = true;
+                        }
+                    });
+                ui.row()
+                    .w_fill()
+                    .items_end()
+                    .gap(20)
+                    .flex_wrap()
+                    .children(|ui| {
+                        ui.column().gap(6).children(|ui| {
+                            ui.text(tr(lang, "当前速率", "Current speed"))
+                                .text_sm()
+                                .font_medium()
+                                .text_color(t.muted_foreground)
+                                .selectable();
+                            overview_speed_cells(
+                                ui,
+                                lang,
+                                &speed,
+                                16.0,
+                                OVERVIEW_SPEED_VALUE_SIZE_COMPACT,
+                            );
+                        });
+                        ui.row().items_end().gap(20).flex_wrap().children(|ui| {
+                            overview_traffic_metric(
+                                ui,
+                                tr(lang, "本次会话", "Session"),
+                                &session,
+                                t.foreground,
+                            );
+                            overview_traffic_metric(
+                                ui,
+                                tr(lang, "今日累计", "Today"),
+                                &today,
+                                t.foreground,
+                            );
+                            overview_traffic_metric(
+                                ui,
+                                tr(lang, "活动连接", "Active connections"),
+                                &active,
+                                t.foreground,
+                            );
+                        });
+                        render_overview_speed_chart(
                             ui,
                             lang,
+                            &chart,
                             &speed,
-                            16.0,
-                            OVERVIEW_SPEED_VALUE_SIZE_COMPACT,
+                            OVERVIEW_SPEED_CHART_WIDTH,
+                            OVERVIEW_SPEED_CHART_HEIGHT,
                         );
                     });
-                    ui.row().items_end().gap(20).flex_wrap().children(|ui| {
-                        overview_traffic_metric(
-                            ui,
-                            tr(lang, "本次会话", "Session"),
-                            &session,
-                            t.foreground,
-                        );
-                        overview_traffic_metric(
-                            ui,
-                            tr(lang, "今日累计", "Today"),
-                            &today,
-                            t.foreground,
-                        );
-                        overview_traffic_metric(
-                            ui,
-                            tr(lang, "活动连接", "Active connections"),
-                            &active,
-                            t.foreground,
-                        );
-                    });
-                    render_overview_speed_chart(
-                        ui,
-                        lang,
-                        &chart,
-                        &speed,
-                        OVERVIEW_SPEED_CHART_WIDTH,
-                        OVERVIEW_SPEED_CHART_HEIGHT,
-                    );
-                });
-        });
+            },
+        );
         if open_traffic {
             self.page = Page::Traffic;
             self.last_loaded_page = None;

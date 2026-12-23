@@ -185,15 +185,15 @@ fn overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940() {
         engine < stats && stats < scheduling,
         "overview stack must be engine, quick stats, then scheduling with no removed cards"
     );
-    // Overview redesign v3 tokens keep their documented values. The hero
-    // uses an asymmetric padding: tighter top, original horizontal rhythm and
-    // a slightly lighter bottom so the status row sits close to the top edge.
-    assert_eq!(OVERVIEW_HERO_PADDING_TOP, 12.0);
-    assert_eq!(OVERVIEW_HERO_PADDING_X, 22.0);
-    assert_eq!(OVERVIEW_HERO_PADDING_BOTTOM, 16.0);
-    assert_eq!(OVERVIEW_HERO_PADDING_TOP_COMPACT, 12.0);
-    assert_eq!(OVERVIEW_HERO_PADDING_X_COMPACT, 16.0);
-    assert_eq!(OVERVIEW_HERO_PADDING_BOTTOM_COMPACT, 14.0);
+    // Overview redesign v3 tokens keep their documented values; card insets
+    // were stepped down slightly so content sits closer to card edges while
+    // keeping the asymmetric hero rhythm (tighter top, lighter bottom).
+    assert_eq!(OVERVIEW_HERO_PADDING_TOP, 10.0);
+    assert_eq!(OVERVIEW_HERO_PADDING_X, 18.0);
+    assert_eq!(OVERVIEW_HERO_PADDING_BOTTOM, 14.0);
+    assert_eq!(OVERVIEW_HERO_PADDING_TOP_COMPACT, 10.0);
+    assert_eq!(OVERVIEW_HERO_PADDING_X_COMPACT, 14.0);
+    assert_eq!(OVERVIEW_HERO_PADDING_BOTTOM_COMPACT, 12.0);
     assert_eq!(OVERVIEW_HERO_GAP, 16.0);
     assert_eq!(OVERVIEW_HERO_GAP_COMPACT, 12.0);
     assert_eq!(OVERVIEW_HERO_COLUMN_GAP, 28.0);
@@ -219,14 +219,14 @@ fn overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940() {
     assert_eq!(OVERVIEW_SPEED_CHART_WIDTH_COMPACT, 240.0);
     assert_eq!(OVERVIEW_SPEED_CHART_HEIGHT, 64.0);
     assert_eq!(OVERVIEW_SPEED_CHART_HEIGHT_COMPACT, 52.0);
-    assert_eq!(OVERVIEW_METRIC_PADDING_X, 22.0);
-    assert_eq!(OVERVIEW_METRIC_PADDING_Y, 20.0);
+    assert_eq!(OVERVIEW_METRIC_PADDING_X, 18.0);
+    assert_eq!(OVERVIEW_METRIC_PADDING_Y, 16.0);
     assert_eq!(OVERVIEW_METRIC_RADIUS, 14.0);
     assert_eq!(OVERVIEW_METRIC_VALUE_SIZE, 30.0);
     assert_eq!(OVERVIEW_METRIC_SUFFIX_SIZE, 14.0);
     assert_eq!(OVERVIEW_METRIC_DIVIDER_H, 40.0);
     assert_eq!(OVERVIEW_CARD_TITLE_SIZE, 16.0);
-    assert_eq!(OVERVIEW_SCHEDULING_PADDING, 22.0);
+    assert_eq!(OVERVIEW_SCHEDULING_PADDING, 18.0);
     assert_eq!(OVERVIEW_SCHEDULING_GAP, 12.0);
     assert_eq!(OVERVIEW_SCHEDULING_RADIUS, 16.0);
     assert_eq!(OVERVIEW_SCHEDULING_LIST_MIN_H, 196.0);
@@ -240,7 +240,8 @@ fn overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940() {
     assert_eq!(OVERVIEW_WEIGHT_VALUE_SIZE, 13.0);
     assert_eq!(OVERVIEW_CHIP_H, 24.0);
     assert_eq!(OVERVIEW_CHIP_RADIUS, 8.0);
-    assert_eq!(OVERVIEW_SURFACE_GAP, 16.0);
+    assert_eq!(OVERVIEW_SURFACE_GAP, 14.0);
+    assert_eq!(OVERVIEW_TRAFFIC_PADDING, 12.0);
     assert_eq!(OVERVIEW_STRATEGY_SELECT_WIDTH, 184.0);
     assert_eq!(OVERVIEW_EMPTY_ICON_TILE, 44.0);
 }
