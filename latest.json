@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
-  "version": "0.1.11",
-  "name": "LinkPilot 0.1.11",
-  "notes": "## LinkPilot 0.1.11\n\n本次更新新增 DNS 解析可观测能力与界面「DNS 观测」区块，并将常规 GitHub Actions CI 按改动路径分档为 quick / full；发布链路与版本元数据来源保持不变。\n\n### DNS 可观测性\n\n- headless 后端新增只读 `dns.status` RPC（加入握手方法白名单），复用引擎 `dns.status` 并输出 `{phase, mode, sampled_at, status}`：运行中返回策略与严格模式、Legacy/DoH/DoT 上游端点、缓存条目与进行中查询、查询总数/缓存命中、各协议成功/失败计数与自动回退次数；引擎停止或切换阶段返回对应状态与 `status: null`，不改变代理/TUN/DNS 状态\n- 域名解析页「常规」Tab 新增「DNS 观测」区块：展示运行状态与采样时间，总查询数、缓存命中率、缓存条目数、进行中查询与自动回退次数，以及 DoH/DoT/Legacy 成功/失败计数、当前策略与上游端点摘要（完整列表保留在悬停提示中）；最多展示 3 条最近失败并提供「查看解析记录」入口\n- 观测数据在进入 DNS 页面或切回「常规」Tab 时加载，不做后台轮询；停止或切换阶段显示明确提示与 `—` 占位，无快照时协议统计合并显示单个 `—`；读取失败保留上次成功样本并提供行内「重试」按钮，同时只弹出一次错误提示；英文界面统一使用 Success / Failed 术语\n\n### CI 分档\n\n- 常规 CI（`cpui.yml`）引入基于改动路径的 quick / full 分档：文档改动仅做轻量校验并跳过构建，受影响引擎、桌面 Go、Rust crate 与打包路径运行对应定向检查，避免每次触发完整工作区验证\n- 版本元数据、发布工作流与脚本、共享依赖清单及未匹配路径自动升级 full；PR 添加 `full-ci` 标签、每周定时任务与手动触发运行 full；新增 `.github/scripts/classify-ci-changes.ps1` 与 `docs/CI_TIERING.md`\n- 发布工作流 `Release LinkPilot Desktop` 与版本元数据唯一来源不变；遗留 Wails `build.yml` 不再随 push/PR 自动运行，保留每周定时校验与手动触发\n\n### 验证与边界\n\n- 补齐 DNS 观测的后端、IPC 协议与界面测试，以及 CI 分类脚本与工作流静态契约测试；本次版本元数据提交命中发布敏感路径，常规 CI 自动升级为 full，发布工作流仍独立执行\n- 真实 TUN/WFP、系统代理与 MTU 等系统级行为未在本轮实机验证；`dns.status` 仅做只读状态采集，不改变网络与 DNS 运行状态\n",
+  "version": "0.1.12",
+  "name": "LinkPilot 0.1.12",
+  "notes": "## LinkPilot 0.1.12\n\n本次更新增强了更新检查失败时的错误原因可见性，精简概览页并修复活动连接分组摘要的创建时间显示，同时让引擎与流量统计更准确地归属连接的客户端进程。\n\n### 更新检查与错误原因\n\n- 更新检查读取 manifest 与签名失败时，不再统一折叠为泛化错误，而是保留各来源请求 URL 以及底层网络/TLS/代理/超时/取消原因；下载安装包失败也保留底层错误链\n- headless RPC 错误转换保留上述诊断信息，便于界面与日志定位 CNB / GitHub 渠道各自的失败原因\n- 保留所有官方 tag URL owner 均为 `LONGHEIHEI` 的大小写守卫测试，并补充更新错误相关定向测试\n\n### 界面修复与精简\n\n- 概览页移除「流量概览 / Traffic summary」卡片及专用文案、函数、设计 token 与测试；首卡速度折线图上移，新增 `OVERVIEW_SPEED_CHART_TOP_GAP=8` 间距 token（宽屏速度行到图表由 10px 调整为 18px，窄屏由 0px 调整为 8px）\n- 修复活动连接按进程分组时摘要行的创建时间列：原来显示「最长连接 / Longest」，现显示本地化「创建于 HH:MM:SS / Created …」，并在悬停提示中说明为最长连接的创建时间，与单行显示保持一致\n- 同步更新 UI README 中概览与连接页面行为说明\n\n### 连接进程归属\n\n- 引擎新增客户端进程解析：在 Windows 上根据连接本地地址/端口解析所属 PID 与进程名，带缓存与回退；活跃连接与已关闭连接快照携带可选的 `pid` / `process` 字段，并通过 `engine.telemetry` 暴露\n- 桌面端调整进程归属优先级：Clash 元数据优先，其次引擎上报归属，最后查表回退；`traffic_stats` 的活跃与关闭连接合并快照保留进程信息，修复流量统计明细中大量连接显示「未知进程」的问题\n- 同步更新 `protocol/v1` 协议说明，补充引擎与桌面端定向测试及 Windows 进程解析测试\n\n### 验证与边界\n\n- 上述引擎、桌面端与 UI 侧改动已通过定向测试与界面复核（概览 4 张、活动连接分组 2 张截图通过）\n- 真实 TUN/WFP、系统代理与 MTU 等系统级行为未在本轮实机验证；本次变更不改变 DNS 解析策略、更新渠道校验与签名流程\n",
   "installer": {
-    "name": "LinkPilot-Setup-0.1.11.exe",
-    "size": 43148388,
-    "sha256": "c79095d6bf5ce0e4e1135f59b319fb3bf6c3cc06895a19a47d30bd80ec6d02f1",
+    "name": "LinkPilot-Setup-0.1.12.exe",
+    "size": 43143582,
+    "sha256": "0ac5a93d9c07dbdd099025bc99a2d6d59ff206e18c5dfaa4fb303c06b37f1f33",
     "urls": [
-      "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/v0.1.11/LinkPilot-Setup-0.1.11.exe",
-      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.11/LinkPilot-Setup-0.1.11.exe"
+      "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/v0.1.12/LinkPilot-Setup-0.1.12.exe",
+      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.12/LinkPilot-Setup-0.1.12.exe"
     ]
   }
 }
