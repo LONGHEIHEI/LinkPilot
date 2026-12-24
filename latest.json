@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
-  "version": "0.1.12",
-  "name": "LinkPilot 0.1.12",
-  "notes": "## LinkPilot 0.1.12\n\n本次更新增强了更新检查失败时的错误原因可见性，精简概览页并修复活动连接分组摘要的创建时间显示，同时让引擎与流量统计更准确地归属连接的客户端进程。\n\n### 更新检查与错误原因\n\n- 更新检查读取 manifest 与签名失败时，不再统一折叠为泛化错误，而是保留各来源请求 URL 以及底层网络/TLS/代理/超时/取消原因；下载安装包失败也保留底层错误链\n- headless RPC 错误转换保留上述诊断信息，便于界面与日志定位 CNB / GitHub 渠道各自的失败原因\n- 保留所有官方 tag URL owner 均为 `LONGHEIHEI` 的大小写守卫测试，并补充更新错误相关定向测试\n\n### 界面修复与精简\n\n- 概览页移除「流量概览 / Traffic summary」卡片及专用文案、函数、设计 token 与测试；首卡速度折线图上移，新增 `OVERVIEW_SPEED_CHART_TOP_GAP=8` 间距 token（宽屏速度行到图表由 10px 调整为 18px，窄屏由 0px 调整为 8px）\n- 修复活动连接按进程分组时摘要行的创建时间列：原来显示「最长连接 / Longest」，现显示本地化「创建于 HH:MM:SS / Created …」，并在悬停提示中说明为最长连接的创建时间，与单行显示保持一致\n- 同步更新 UI README 中概览与连接页面行为说明\n\n### 连接进程归属\n\n- 引擎新增客户端进程解析：在 Windows 上根据连接本地地址/端口解析所属 PID 与进程名，带缓存与回退；活跃连接与已关闭连接快照携带可选的 `pid` / `process` 字段，并通过 `engine.telemetry` 暴露\n- 桌面端调整进程归属优先级：Clash 元数据优先，其次引擎上报归属，最后查表回退；`traffic_stats` 的活跃与关闭连接合并快照保留进程信息，修复流量统计明细中大量连接显示「未知进程」的问题\n- 同步更新 `protocol/v1` 协议说明，补充引擎与桌面端定向测试及 Windows 进程解析测试\n\n### 验证与边界\n\n- 上述引擎、桌面端与 UI 侧改动已通过定向测试与界面复核（概览 4 张、活动连接分组 2 张截图通过）\n- 真实 TUN/WFP、系统代理与 MTU 等系统级行为未在本轮实机验证；本次变更不改变 DNS 解析策略、更新渠道校验与签名流程\n",
+  "version": "0.1.13",
+  "name": "LinkPilot 0.1.13",
+  "notes": "## LinkPilot 0.1.13\n\n本次更新修复官方更新安装包因未做 Authenticode 签名而被 Windows 更新器误拒的问题，使经过签名更新清单与 SHA-256 / 大小校验的官方未签名安装包可以正常进入安装流程，同时保持对已签名安装包的完整 Authenticode 校验。\n\n### 安装包校验修复\n\n- 修复未签名官方安装包被拒绝：若 WinVerifyTrust 返回 `TRUST_E_NOSIGNATURE` 且 PE 文件未声明证书表（security data directory），在已通过 Ed25519 更新清单签名及安装包 SHA-256 / 大小校验后放行安装\n- 带 Authenticode 签名的安装包仍必须通过 WinVerifyTrust、受信任发布者（`SignPath Foundation`）、吊销与完整性校验；其他信任失败（如摘要错误、证书不受信任、签名格式错误等）仍直接拒绝\n- 新增 PE 证书表检测：仅当文件确实没有嵌入签名数据时才按未签名官方包处理；已签名文件被篡改后即使 WinVerifyTrust 报告无有效签名也会失败关闭，避免误放行\n- 同步更新 updater、安装器与 CPUI 相关文档说明\n\n### 验证与边界\n\n- 定向 Go 测试通过，覆盖 `TRUST_E_NOSIGNATURE` 判定、PE 证书表检测、已签名但发布者不受信任或被篡改文件的拒绝，以及 CNB / GitHub 双镜像未签名安装包下载流程\n- 使用真实 v0.1.12 资产进行只读校验（更新检查 Check 与 CNB / GitHub 双镜像 Download）通过；未执行真实安装器\n- 本次变更未实机验证真实安装/升级流程，也不涉及 TUN/WFP、系统代理或 MTU 行为改动\n",
   "installer": {
-    "name": "LinkPilot-Setup-0.1.12.exe",
-    "size": 43143582,
-    "sha256": "0ac5a93d9c07dbdd099025bc99a2d6d59ff206e18c5dfaa4fb303c06b37f1f33",
+    "name": "LinkPilot-Setup-0.1.13.exe",
+    "size": 43147368,
+    "sha256": "00540d7fdfee4ca9fecc6471e933165f5be93af5371b683a94dcc29b542b7c7e",
     "urls": [
-      "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/v0.1.12/LinkPilot-Setup-0.1.12.exe",
-      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.12/LinkPilot-Setup-0.1.12.exe"
+      "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/v0.1.13/LinkPilot-Setup-0.1.13.exe",
+      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.13/LinkPilot-Setup-0.1.13.exe"
     ]
   }
 }
