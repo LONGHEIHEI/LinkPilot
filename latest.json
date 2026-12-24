@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
-  "version": "0.1.13",
-  "name": "LinkPilot 0.1.13",
-  "notes": "## LinkPilot 0.1.13\n\n本次更新修复官方更新安装包因未做 Authenticode 签名而被 Windows 更新器误拒的问题，使经过签名更新清单与 SHA-256 / 大小校验的官方未签名安装包可以正常进入安装流程，同时保持对已签名安装包的完整 Authenticode 校验。\n\n### 安装包校验修复\n\n- 修复未签名官方安装包被拒绝：若 WinVerifyTrust 返回 `TRUST_E_NOSIGNATURE` 且 PE 文件未声明证书表（security data directory），在已通过 Ed25519 更新清单签名及安装包 SHA-256 / 大小校验后放行安装\n- 带 Authenticode 签名的安装包仍必须通过 WinVerifyTrust、受信任发布者（`SignPath Foundation`）、吊销与完整性校验；其他信任失败（如摘要错误、证书不受信任、签名格式错误等）仍直接拒绝\n- 新增 PE 证书表检测：仅当文件确实没有嵌入签名数据时才按未签名官方包处理；已签名文件被篡改后即使 WinVerifyTrust 报告无有效签名也会失败关闭，避免误放行\n- 同步更新 updater、安装器与 CPUI 相关文档说明\n\n### 验证与边界\n\n- 定向 Go 测试通过，覆盖 `TRUST_E_NOSIGNATURE` 判定、PE 证书表检测、已签名但发布者不受信任或被篡改文件的拒绝，以及 CNB / GitHub 双镜像未签名安装包下载流程\n- 使用真实 v0.1.12 资产进行只读校验（更新检查 Check 与 CNB / GitHub 双镜像 Download）通过；未执行真实安装器\n- 本次变更未实机验证真实安装/升级流程，也不涉及 TUN/WFP、系统代理或 MTU 行为改动\n",
+  "version": "0.1.14",
+  "name": "LinkPilot 0.1.14",
+  "notes": "## LinkPilot 0.1.14\n\n本次更新为概览页「调度与网卡」带来两项改进：可实时查看每张网卡的上下行速度，并将调度策略、网卡选择与权重的修改改为自动保存并生效。\n\n### 调度与网卡：自动保存与更紧凑的权重滑条\n\n- 移除「保存网卡选择」「保存调度」按钮，策略下拉、网卡勾选、权重滑条的修改会立即保存并应用（复用既有 `engine.saveScheduling` 原子保存语义）\n- 保存中禁用控件并显示“正在保存并应用…”；重复修改合并请求；成功后显示“已生效”\n- 保存失败时回滚到最近确认状态并显示错误摘要、详情与重试；未连接后端时同样可重试并回滚\n- 来自 `settings.changed`、引擎与网卡列表的持久化快照仅在空闲且无未保存草稿时刷新基线\n- 权重滑条宽度收窄约 27%，在 940 宽窄窗口、深色模式与中英文下保持布局不挤压\n\n### 概览：每张网卡实时上下行速度\n\n- 复用 desktop 既有的 `telemetrySample.update` 采样器，无新增轮询；`engine.snapshot` 的 `adapters[]` 新增 `id`、`download_bps`、`upload_bps`、`rate_available`\n- 概览「调度与网卡」每张网卡显示实时上下行速度：运行中空闲显示 `0 B/s`，首次样本、计数器重置、引擎重启、停止或无匹配时显示 `—`\n- 上行使用蓝色、下行使用绿色，等宽数字展示，约每秒刷新\n- 同步更新 Go/Rust IPC 类型、mock backend、定向测试与相关文档\n\n### 验证与边界\n\n- Go 定向测试与真实回环（非 TUN）验证通过；Rust `fmt --check`、`cargo clippy -D warnings`、`cargo check` 通过；`linkpilot-ui` 214 项、`linkpilot-ipc` 35 项测试通过\n- 隔离预览完成 12 张界面截图验收，覆盖 940 窄窗、深色模式与中英文布局\n- 本次未实机验证真实 TUN/WFP、系统代理热更新或 MTU 行为；未配置签名钩子时安装包仍为未签名官方包，更新器沿用 v0.1.13 的校验逻辑（在通过 Ed25519 更新清单与安装包 SHA-256/大小校验，且确认文件无 Authenticode 签名后放行）\n",
   "installer": {
-    "name": "LinkPilot-Setup-0.1.13.exe",
-    "size": 43147368,
-    "sha256": "00540d7fdfee4ca9fecc6471e933165f5be93af5371b683a94dcc29b542b7c7e",
+    "name": "LinkPilot-Setup-0.1.14.exe",
+    "size": 43183565,
+    "sha256": "81ae7a3e0b8ba0d490dd26b7bb24ee3dd803cd80441a53b6b343522d39d338b7",
     "urls": [
-      "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/v0.1.13/LinkPilot-Setup-0.1.13.exe",
-      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.13/LinkPilot-Setup-0.1.13.exe"
+      "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/v0.1.14/LinkPilot-Setup-0.1.14.exe",
+      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.14/LinkPilot-Setup-0.1.14.exe"
     ]
   }
 }
