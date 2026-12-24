@@ -204,6 +204,63 @@ func TestTrafficStatsFlowAggregatesRankingsAndClosedHistory(t *testing.T) {
 	}
 }
 
+func TestTrafficStatsUsesEngineProcessForActiveAndClosedConnections(t *testing.T) {
+	settings := AppSettings{Mode: "proxy"}
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	startedAt := now.Add(-time.Hour)
+	telemetry := trafficTestTelemetry(now, startedAt, 130, 240)
+	telemetry.Connections = []connectionTelemetry{
+		{
+			ID: 1, Protocol: "socks5", Channel: "aggregation", Client: "127.0.0.1:51001",
+			Listener: "127.0.0.1:1080", Target: "api.example.com:443", Remote: "203.0.113.10:443",
+			Adapter: "Ethernet", PID: 4242, Process: "engine-client.exe",
+			StartedAt: now.Add(-30 * time.Second), BytesUp: 100, BytesDown: 200,
+		},
+	}
+	telemetry.ClosedConnections = []closedConnectionTelemetry{
+		{
+			ID: 2, Protocol: "socks5_udp", Channel: "aggregation", Client: "127.0.0.1:51002",
+			Target: "game.example.com:443", Remote: "203.0.113.11:443", Adapter: "Ethernet",
+			PID: 4343, Process: "game.exe", StartedAt: now.Add(-2 * time.Minute),
+			EndedAt: now.Add(-10 * time.Second), DurationMS: 110000, BytesUp: 30, BytesDown: 40,
+		},
+	}
+	request := func(_ context.Context, method string, _ any, target any) error {
+		switch method {
+		case "engine.status":
+			target.(*engineStatusResult).Engine.State = "running"
+			return nil
+		case "engine.telemetry":
+			*target.(*telemetryResult) = telemetry
+			return nil
+		default:
+			return errors.New("unexpected method " + method)
+		}
+	}
+	deps := trafficStatsDeps{
+		settings: settings, directory: t.TempDir(),
+		now: func() time.Time { return now },
+		resolveProcess: func(connections []connectionTelemetry) map[uint64]string {
+			return map[uint64]string{1: "resolver-stale.exe", 2: "resolver-stale.exe"}
+		},
+	}
+	service := &EngineService{}
+	snapshot, err := service.readTrafficStatsFlow(context.Background(), request, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.RecentClosed) != 1 {
+		t.Fatalf("recent closed = %+v", snapshot.RecentClosed)
+	}
+	if closed := snapshot.RecentClosed[0]; closed.ID != 2 || closed.Process != "game.exe" {
+		t.Fatalf("closed engine process = %+v, want game.exe", closed)
+	}
+	assertRankKeys(t, snapshot.TopProcesses, []string{"engine-client.exe", "game.exe"})
+	if cached := service.trafficCacheSnapshot(); cached[1].Process != "engine-client.exe" || cached[2].Process != "game.exe" {
+		t.Fatalf("traffic process cache = %+v", cached)
+	}
+}
+
 func assertRankKeys(t *testing.T, items []TrafficRankItem, want []string) {
 	t.Helper()
 	if len(items) != len(want) {

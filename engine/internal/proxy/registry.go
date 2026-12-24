@@ -47,6 +47,8 @@ type ConnectionSnapshot struct {
 	Target    string    `json:"target,omitempty"`
 	Remote    string    `json:"remote,omitempty"`
 	Adapter   string    `json:"adapter,omitempty"`
+	PID       uint32    `json:"pid,omitempty"`
+	Process   string    `json:"process,omitempty"`
 	StartedAt time.Time `json:"started_at"`
 	BytesUp   uint64    `json:"bytes_up"`
 	BytesDown uint64    `json:"bytes_down"`
@@ -63,6 +65,8 @@ type ClosedConnectionSnapshot struct {
 	Target     string    `json:"target,omitempty"`
 	Remote     string    `json:"remote,omitempty"`
 	Adapter    string    `json:"adapter,omitempty"`
+	PID        uint32    `json:"pid,omitempty"`
+	Process    string    `json:"process,omitempty"`
 	StartedAt  time.Time `json:"started_at"`
 	EndedAt    time.Time `json:"ended_at"`
 	DurationMS int64     `json:"duration_ms"`
@@ -122,6 +126,8 @@ type connection struct {
 	channel           string
 	client            string
 	listener          string
+	pid               uint32
+	process           string
 	startedAt         time.Time
 	clientConn        net.Conn
 
@@ -169,6 +175,8 @@ type registry struct {
 	lastRateUp    uint64
 	rateHistory   []RatePoint
 	closedHistory []ClosedConnectionSnapshot
+
+	lookupProcess func(protocol, clientAddress, listenerAddress string) clientProcessIdentity
 }
 
 func newRegistry(adapters []Adapter) *registry {
@@ -182,6 +190,8 @@ func newRegistry(adapters []Adapter) *registry {
 		result.adapters[adapter.Name] = &adapterCounters{adapter: adapter}
 		result.order = append(result.order, adapter.Name)
 	}
+	resolver := newClientProcessResolver(defaultProcessTableSource())
+	result.lookupProcess = resolver.lookup
 	return result
 }
 
@@ -221,6 +231,11 @@ func (r *registry) beginAddress(
 		listener:   listenerAddress,
 		startedAt:  time.Now().UTC(),
 		clientConn: client,
+	}
+	if r.lookupProcess != nil && clientAddress != "" {
+		identity := r.lookupProcess(protocol, clientAddress, listenerAddress)
+		session.pid = identity.PID
+		session.process = identity.Name
 	}
 	r.mu.Lock()
 	r.connections[session.id] = session
@@ -315,6 +330,8 @@ func (r *registry) Finish(session *connection) {
 		Target:     session.target,
 		Remote:     session.remote,
 		Adapter:    session.adapter,
+		PID:        session.pid,
+		Process:    session.process,
 		StartedAt:  session.startedAt,
 		EndedAt:    endedAt,
 		DurationMS: endedAt.Sub(session.startedAt).Milliseconds(),
@@ -480,6 +497,8 @@ func (r *registry) SnapshotWithOptions(options SnapshotOptions) TelemetrySnapsho
 			Target:    session.target,
 			Remote:    session.remote,
 			Adapter:   session.adapter,
+			PID:       session.pid,
+			Process:   session.process,
 			StartedAt: session.startedAt,
 			BytesUp:   session.bytesUp.Load(),
 			BytesDown: session.bytesDown.Load(),

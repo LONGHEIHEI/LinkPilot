@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,6 +96,23 @@ func TestManualProxyTelemetryIntegration(t *testing.T) {
 			}
 			if runtime.GOOS == "windows" && connections.Connections[0].Process == "" {
 				t.Fatalf("manual proxy client process was not resolved: %+v", connections)
+			}
+			var raw telemetryResult
+			if err := service.client.Request(ctx, "engine.telemetry", map[string]any{"include_connections": true}, &raw); err != nil {
+				t.Fatal(err)
+			}
+			activeWithTarget := 0
+			for _, item := range raw.Connections {
+				if strings.TrimSpace(item.Target) == "" {
+					continue
+				}
+				activeWithTarget++
+				if runtime.GOOS == "windows" && (item.PID == 0 || item.Process == "") {
+					t.Fatalf("engine active connection lost client process identity: %+v", item)
+				}
+			}
+			if activeWithTarget == 0 {
+				t.Fatalf("engine telemetry missing active connection: %+v", raw.Connections)
 			}
 		})
 	}

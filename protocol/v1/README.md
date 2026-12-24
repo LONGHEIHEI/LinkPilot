@@ -51,7 +51,10 @@ See [implementation plan and validation](../../docs/steam-cdn-optimization.md).
 `include_rate_history`. `include_closed_connections` returns up to the 500
 newest completed connections for the current engine run in
 `closed_connections`, including protocol/client/target/adapter attribution,
-start/end timestamps, duration and byte counters. `include_rate_history`
+optional `pid` and `process` (client process identity captured when the
+connection or UDP flow starts, omitted when unavailable), start/end timestamps,
+duration and byte counters. Active `active_connections` rows expose the same
+optional `pid`/`process` fields. `include_rate_history`
 returns up to 120 one-second aggregate `download_bps`/`upload_bps` samples in
 `rate_history` for the live Overview curve. Both history arrays are omitted or
 empty unless requested so frequent status polls stay small, and they reset

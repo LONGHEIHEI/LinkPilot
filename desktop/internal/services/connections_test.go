@@ -66,6 +66,23 @@ func TestSplitConnectionEndpoint(t *testing.T) {
 	}
 }
 
+func TestConnectionProcessCandidatePrefersClashThenEngineThenResolver(t *testing.T) {
+	item := connectionTelemetry{ID: 1, Process: "engine.exe"}
+	if got := connectionProcessCandidate(item, "resolver.exe", clashConnectionDetails{Process: "clash.exe"}); got != "clash.exe" {
+		t.Fatalf("clash candidate = %q, want clash.exe", got)
+	}
+	if got := connectionProcessCandidate(item, "resolver.exe", clashConnectionDetails{}); got != "engine.exe" {
+		t.Fatalf("engine candidate = %q, want engine.exe", got)
+	}
+	item.Process = ""
+	if got := connectionProcessCandidate(item, "resolver.exe", clashConnectionDetails{}); got != "resolver.exe" {
+		t.Fatalf("resolver candidate = %q, want resolver.exe", got)
+	}
+	if got := connectionProcessCandidate(item, "", clashConnectionDetails{}); got != "" {
+		t.Fatalf("empty candidate = %q, want empty", got)
+	}
+}
+
 func TestConnectionProcessLabelShowsChainedSingBoxOnly(t *testing.T) {
 	cases := []struct {
 		process, channel, want string

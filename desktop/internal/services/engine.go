@@ -79,6 +79,8 @@ type connectionTelemetry struct {
 	Target    string    `json:"target,omitempty"`
 	Remote    string    `json:"remote,omitempty"`
 	Adapter   string    `json:"adapter,omitempty"`
+	PID       uint32    `json:"pid,omitempty"`
+	Process   string    `json:"process,omitempty"`
 	StartedAt time.Time `json:"started_at"`
 	BytesUp   int64     `json:"bytes_up"`
 	BytesDown int64     `json:"bytes_down"`
@@ -93,6 +95,8 @@ type closedConnectionTelemetry struct {
 	Target     string    `json:"target,omitempty"`
 	Remote     string    `json:"remote,omitempty"`
 	Adapter    string    `json:"adapter,omitempty"`
+	PID        uint32    `json:"pid,omitempty"`
+	Process    string    `json:"process,omitempty"`
 	StartedAt  time.Time `json:"started_at"`
 	EndedAt    time.Time `json:"ended_at"`
 	DurationMS int64     `json:"duration_ms"`

@@ -242,7 +242,9 @@ func (s *EngineService) readTrafficStatsFlow(
 		if strings.TrimSpace(item.Target) == "" {
 			continue
 		}
-		activeViews = append(activeViews, connectionViewFromTelemetry(item, processes[item.ID], clashDetails[item.ID]))
+		clash := clashDetails[item.ID]
+		process := connectionProcessCandidate(item, processes[item.ID], clash)
+		activeViews = append(activeViews, connectionViewFromTelemetry(item, process, clash))
 	}
 	sortConnectionViews(activeViews)
 
@@ -287,9 +289,9 @@ func (s *EngineService) readTrafficStatsFlow(
 		view := connectionViewFromTelemetry(connectionTelemetry{
 			ID: item.ID, Protocol: item.Protocol, Channel: item.Channel,
 			Client: item.Client, Listener: item.Listener, Target: item.Target,
-			Remote: item.Remote, Adapter: item.Adapter, StartedAt: item.StartedAt,
-			BytesUp: item.BytesUp, BytesDown: item.BytesDown,
-		}, "", clashConnectionDetails{})
+			Remote: item.Remote, Adapter: item.Adapter, PID: item.PID, Process: item.Process,
+			StartedAt: item.StartedAt, BytesUp: item.BytesUp, BytesDown: item.BytesDown,
+		}, item.Process, clashConnectionDetails{})
 		enriched, changed := enrichTrafficConnection(
 			deps.settings, deps.directory, catalog, cache, item.ID, &view, clashConnectionDetails{}, false,
 		)

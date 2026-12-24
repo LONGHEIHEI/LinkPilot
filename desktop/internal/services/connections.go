@@ -92,7 +92,8 @@ func (s *EngineService) Connections() (ConnectionListSnapshot, error) {
 			continue
 		}
 		clash := clashDetails[item.ID]
-		view := connectionViewFromTelemetry(item, processes[item.ID], clash)
+		process := connectionProcessCandidate(item, processes[item.ID], clash)
+		view := connectionViewFromTelemetry(item, process, clash)
 		attribution := proxyAttribution
 		if catalog != nil {
 			attribution = catalog.attributionForActive(&view, clash)
@@ -102,6 +103,18 @@ func (s *EngineService) Connections() (ConnectionListSnapshot, error) {
 	}
 	sortConnectionViews(result.Connections)
 	return result, nil
+}
+
+// connectionProcessCandidate prefers engine-captured client ownership over
+// table lookups, while Clash metadata still wins for TUN traffic where the
+// engine only sees its own sing-box relay.
+func connectionProcessCandidate(item connectionTelemetry, resolved string, details clashConnectionDetails) string {
+	for _, candidate := range []string{details.Process, item.Process, resolved} {
+		if strings.TrimSpace(candidate) != "" {
+			return candidate
+		}
+	}
+	return ""
 }
 
 // connectionViewFromTelemetry converts one engine connection record into the
