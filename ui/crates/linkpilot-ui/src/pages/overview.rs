@@ -1281,7 +1281,7 @@ impl UiApp {
         &mut self,
         ui: &mut Ui<'_>,
         lang: Lang,
-        mode: &str,
+        _mode: &str,
         strategy: &str,
     ) {
         let columns = overview_columns(ui.available_width());
@@ -1292,6 +1292,18 @@ impl UiApp {
         let hidden_count = hidden_adapter_count(&self.adapters, hide_virtual);
         let hidden_selected_count = hidden_selected_adapter_count(&self.adapters, hide_virtual);
         let visible_indices = visible_adapter_indices(&self.adapters, hide_virtual);
+        let saving = self.scheduling.inflight.is_some();
+        let animate = self.animations_enabled();
+        let scheduling_error = self.scheduling.error.clone();
+        let scheduling_applied = self.scheduling.applied;
+        let strategy_override = self.scheduling.strategy.clone();
+        let mut selected_strategy =
+            overview_strategy_selection(strategy, strategy_override.as_deref()).to_string();
+        let mut strategy_changed = false;
+        let mut adapters_changed = false;
+        let mut weight_committed = false;
+        let mut retry_clicked = false;
+        let mut weight_updates: Vec<(usize, i32)> = Vec::new();
         ui.container(
             Style::column()
                 .w_fill()
@@ -1308,9 +1320,6 @@ impl UiApp {
                 ),
         )
         .children(|ui| {
-            let mut selected_strategy =
-                overview_strategy_selection(strategy, self.scheduling_strategy_draft.as_deref())
-                    .to_string();
             let mut strategy_index = overview_strategy_index(&selected_strategy);
             let strategy_options: Vec<(usize, &str)> = STRATEGIES
                 .iter()
@@ -1337,8 +1346,8 @@ impl UiApp {
                             tr(lang, "调度说明", "Scheduling details"),
                             tr(
                                 lang,
-                                "修改先保留为草稿，保存后写入后端。",
-                                "Edits stay in a local draft until saved.",
+                                "修改策略、网卡勾选或权重后立即保存并应用。",
+                                "Changes to strategy, adapter selection or weights save and apply immediately.",
                             ),
                         );
                         if hidden_count > 0 {
@@ -1384,6 +1393,7 @@ impl UiApp {
                                 if ui
                                     .select(&mut strategy_index, &strategy_options)
                                     .w(OVERVIEW_STRATEGY_SELECT_WIDTH)
+                                    .disabled(saving)
                                     .tooltip(tr(
                                         lang,
                                         "选择调度策略；加权策略按当前活跃网卡的权重分配流量。",
@@ -1392,13 +1402,15 @@ impl UiApp {
                                     .changed()
                                 {
                                     selected_strategy = STRATEGIES[strategy_index].0.to_string();
-                                    self.scheduling_strategy_draft = Some(selected_strategy.clone());
+                                    strategy_changed = true;
                                 }
-                                if ui
-                                    .button(tr(lang, "刷新网卡", "Refresh adapters"))
-                                    .ghost()
-                                    .icon(IconName::Refresh)
-                                    .clicked()
+                                if !saving
+                                    && ui
+                                        .button(tr(lang, "刷新网卡", "Refresh adapters"))
+                                        .ghost()
+                                        .icon(IconName::Refresh)
+                                        .disabled(saving)
+                                        .clicked()
                                 {
                                     self.start_op(OpTag::AdapterRefresh);
                                 }
@@ -1415,7 +1427,6 @@ impl UiApp {
                     overview_adapter_empty(ui, lang, wide, hidden_count);
                 }
             } else {
-                let mut weight_updates: Vec<(usize, i32)> = Vec::new();
                 ui.column()
                     .w_fill()
                     .gap(OVERVIEW_ADAPTER_ROW_GAP)
@@ -1446,8 +1457,13 @@ impl UiApp {
                             )
                             .children(|ui| {
                                 let mut selected = adapter.selected;
-                                if ui.checkbox(&mut selected, "").changed() {
+                                if ui
+                                    .checkbox(&mut selected, "")
+                                    .disabled(saving)
+                                    .changed()
+                                {
                                     adapter.selected = selected;
+                                    adapters_changed = true;
                                 }
                                 let ip_info = adapter_ip_display(lang, adapter);
                                 let ip_tooltip = ip_info.clone();
@@ -1535,17 +1551,28 @@ impl UiApp {
                                     ),
                                 );
                                 let mut weight = adapter.weight.clamp(1, 100);
+                                let slider_disabled = saving || !weighted || !adapter.selected;
+                                let weight_active = weighted && selected;
                                 ui.row().items_center().gap(8).children(|ui| {
-                                    let slider = ui
+                                    let slider_response = ui
                                         .slider(&mut weight, 1..=100)
                                         .w(adapter_slider_width)
-                                        .disabled(!weighted || !adapter.selected)
+                                        .disabled(slider_disabled)
                                         .tooltip(tr(
                                             lang,
                                             "权重 1–100，仅加权策略启用",
                                             "Weight 1–100, used by weighted strategy",
-                                        ));
-                                    if slider.changed() && weight != adapter.weight {
+                                        ))
+                                        .response();
+                                    if !slider_disabled && slider_response.changed() {
+                                        adapter.weight = weight;
+                                    }
+                                    if !slider_disabled
+                                        && ((slider_response.changed()
+                                            && !slider_response.pressed())
+                                            || slider_response.released())
+                                    {
+                                        weight_committed = true;
                                         weight_updates.push((index, weight));
                                     }
                                     ui.column()
@@ -1556,7 +1583,7 @@ impl UiApp {
                                                 .text_size(OVERVIEW_WEIGHT_VALUE_SIZE)
                                                 .font_semibold()
                                                 .tabular_nums(true)
-                                                .text_color(if weighted && adapter.selected {
+                                                .text_color(if weight_active {
                                                     t.accent
                                                 } else {
                                                     t.muted_foreground
@@ -1571,47 +1598,57 @@ impl UiApp {
                         adapter.weight = weight;
                     }
                 }
-                ui.separator();
-                action_row_end(ui, |ui| {
-                    if ui
-                        .button(tr(lang, "保存网卡选择", "Save adapter selection"))
-                        .variant(ButtonVariant::Secondary)
-                        .clicked()
-                    {
-                        let strategy_id = selected_strategy.clone();
-                        let weighted_flag = strategy_id == "weighted";
-                        let mut mode_value = mode.to_string();
-                        if mode_value != "proxy" && mode_value != "tun" {
-                            mode_value = "tun".into();
+            }
+            ui.separator();
+            if let Some(error) = scheduling_error {
+                let retry_label = tr(lang, "重试", "Retry");
+                if alert_error_action(
+                    ui,
+                    lang,
+                    "调度设置保存失败",
+                    "Scheduling save failed",
+                    &error,
+                    retry_label,
+                    saving,
+                ) {
+                    retry_clicked = true;
+                }
+            } else {
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .gap(8)
+                    .flex_wrap()
+                    .children(|ui| {
+                        if saving {
+                            loading_spinner(ui, animate);
+                            ui.text(tr(lang, "正在保存并应用…", "Saving and applying…"))
+                                .text_sm()
+                                .text_color(t.muted_foreground)
+                                .selectable();
+                        } else if scheduling_applied {
+                            status_text(ui, Tone::Success, tr(lang, "已生效", "Applied"));
+                        } else {
+                            ui.text(tr(
+                                lang,
+                                "修改立即保存并生效",
+                                "Changes save and apply immediately",
+                            ))
+                            .text_sm()
+                            .text_color(t.muted_foreground)
+                            .selectable();
                         }
-                        let adapters = self.adapters.clone();
-                        self.start_op(OpTag::AdapterSaveSelection {
-                            mode: mode_value,
-                            weighted: weighted_flag,
-                            strategy: Some(strategy_id),
-                            adapters,
-                        });
-                    }
-                    if ui
-                        .button(tr(lang, "保存调度", "Save scheduling"))
-                        .primary()
-                        .icon(IconName::Save)
-                        .clicked()
-                    {
-                        let strategy_id = selected_strategy.clone();
-                        let mut mode_value = mode.to_string();
-                        if mode_value != "proxy" && mode_value != "tun" {
-                            mode_value = "tun".into();
-                        }
-                        let adapters = self.adapters.clone();
-                        self.start_op(OpTag::EngineSaveScheduling {
-                            mode: mode_value,
-                            strategy: Some(strategy_id),
-                            adapters,
-                        });
-                    }
-                });
+                    });
             }
         });
+        if retry_clicked {
+            self.retry_scheduling_save();
+        } else if strategy_changed || adapters_changed || weight_committed {
+            self.clear_scheduling_feedback_for_edit();
+            if strategy_changed {
+                self.scheduling.strategy = Some(selected_strategy.clone());
+            }
+            self.request_scheduling_save();
+        }
     }
 }

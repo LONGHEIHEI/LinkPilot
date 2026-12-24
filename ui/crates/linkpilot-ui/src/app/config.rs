@@ -234,7 +234,7 @@ pub(crate) struct UiApp {
     pub(crate) engine: Option<EngineSnapshot>,
     pub(crate) engine_err: Option<String>,
     pub(crate) engine_unavailable: bool,
-    pub(crate) scheduling_strategy_draft: Option<String>,
+    pub(crate) scheduling: SchedulingState,
     pub(crate) engine_start_mode_draft: Option<String>,
     pub(crate) adapters: Vec<AdapterView>,
     pub(crate) adapters_err: Option<String>,

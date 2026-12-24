@@ -1,39 +1,46 @@
-# CPUI 概览页布局重设计
+# CPUI 概览页布局
 
-本轮仅调整 `linkpilot-ui` 概览页（`ui/crates/linkpilot-ui/src/pages.rs`、`design.rs`）的排版、分组、层级与响应式布局；不涉及 Go 后端、IPC 协议、依赖（`ui/Cargo.lock` 未改动）、旧 `desktop/frontend` 或真实引擎/代理/TUN/路由/网卡/DNS/WFP/系统设置操作。
+本文件描述现行 `linkpilot-ui` 概览页（`ui/crates/linkpilot-ui/src/pages/overview.rs` 与 `design/tokens.rs`）的布局与交互。概览只负责展示、输入校验和发起既有 IPC 调用；调度保存继续复用引擎/后端的 `engine.saveScheduling` 原子接口，不新增第二套调度语义，也不在 UI 内实现网络行为。`ui/Cargo.lock` 未变化。
 
-## 布局结构
+## 页面结构
 
-- **顶部全宽引擎主面板（Hero）**：引擎标题与阶段状态、核心连接/管理员/版本元信息；右侧为启动模式选择（TUN / 系统代理）与启动/停止按钮（停止仍先弹出确认对话框）。“启动模式 / Start mode”标签不再堆叠在选择框上方，而是内联在选择框左侧，与选择框、启动/停止按钮处于同一横向控件行并整体垂直居中于左侧标题摘要；窗口变窄时标签与选择框作为一个整体和按钮一起换行，不拆成上下两行。下方突出显示 30 px 半粗等宽数字的实时下载/上传速率（不可用时保留 `—` 与本地化不可用提示，不伪造 0 值），实时状态文字右对齐；再下方为紧凑的会话流量、连接数、策略、TCP 配置、采样时间元信息、IPv4-only 回退提示与可折叠“状态详情”。错误通知、停止确认对话框之后以分隔线隔开快捷指标网格。
-- **Hero 快捷指标响应式网格**：内容宽度 ≥ 760 px 为 5 列，≥ 480 px 为 3 列，否则 2 列；保留引擎阶段、运行模式、已选网卡、拦截域名、连接数及本地化标签。
-- **下方分区布局**：内容宽度 ≥ 900 px 时，“调度与网卡”独占 Hero 正下方的全宽一行（标题行左侧为“调度与网卡”标题与说明图标，右侧同一行内依次排布负载均衡策略标签、策略下拉框、加权说明与“刷新网卡”按钮，不再把负载均衡策略放到标题行下方；窗口变窄时标题与右侧控件组可换行而不重叠；网卡列表使用 1 px 分隔线和 6 px 上下行距减少纵向膨胀；每张网卡的身份信息收拢为单行：主标题名称在前，小号弱化元信息（类型 / if / metric）、虚拟/未连接标记与描述紧随其后，过长时按描述 → 元信息 → 名称的优先级依次省略号截断，不再把副标题堆叠在主标题下方；“保存调度 / 保存网卡选择”操作行紧随列表之后，不再用 `ui.spacer()` 撑开空白）；其下为“托盘与关闭行为”与“运行环境”并排的两列均衡行。窄窗（< 900 px）时两列收敛为单列，源码顺序保持 引擎主面板 → 调度与网卡 → 托盘 → 运行环境。
-- **托盘与运行环境卡片**：托盘标题、状态文字与“关闭到托盘”强调标签在同一可换行标题行；运行环境的 Ping 按钮、延迟与 RPC 计数移入标题行以节省纵向空间，配置路径截断保持 36 字符以适配半宽列。
-- **保留的控件与行为**：页头刷新（重新加载引擎/托盘/网卡快照）、启动/停止引擎与确认对话框、启动模式选择、负载均衡策略与加权说明、网卡复选框/权重滑杆（非加权或未选网卡时禁用）、刷新网卡、保存调度、保存网卡选择、托盘状态/错误/行为说明折叠、运行环境字段与 Ping、概览 1 s 轮询与实时速率显示、zh/en 本地化与既有无障碍/交互结构。
+页面内容从上到下为三块单层分组表面（无页头标题、无页面级图标）：
 
-### 新增设计常量与辅助函数（`design.rs`）
+1. **引擎主面板（Hero）**
+   - 左侧：引擎状态与运行模式（TUN / 系统代理）、内核连接/管理员/版本等次要信息、启动模式分段控件（TUN 模式 / 系统代理，仅切换草稿）、紧凑横向按钮组（启动 / 停止 / 重启，带图标与短标签，完整名称保留在 tooltip 与无障碍名称中）、策略 / TCP 配置 / IPv4-only 回退元信息。停止按钮先弹出确认对话框。
+   - 右侧（宽布局）：上行/下行实时速率（30 px 数值）、页面刷新图标按钮（quiet ghost，保留“刷新 / Refresh” tooltip 与 ARIA）以及最近 120 个采样点的速率曲线；窄布局下状态与刷新按钮同一行，速率与紧凑曲线成一条速率带，再依次排布启动控件与元信息。
+   - 引擎不可用时只显示一句短状态“引擎暂不可用。 / Engine unavailable.”与详情入口，不铺原始错误。
+2. **快速指标条**
+   - 单个全宽扁平轨道内横向排列 5 个指标：今日累计 / Today、本次会话 / Session、活动连接 / Active connections、拦截域名 / Blocked domains、已选网卡 / Selected adapters；数据缺失显示 `—`，各指标以细分隔线分开，不再有独立的流量摘要卡片。
+3. **调度与网卡**
+   - 标题行左侧为“调度与网卡 / Scheduling & adapters”与说明图标（tooltip：修改策略、网卡勾选或权重后立即保存并应用 / Changes to strategy, adapter selection or weights save and apply immediately），隐藏虚拟网卡时附带隐藏数量提示；右侧同一控制组内依次为“负载均衡策略 / Scheduling strategy”标签、策略下拉框（`round-robin` / `weighted` / `adaptive-throughput` / `latency-first`）与“刷新网卡 / Refresh adapters”按钮；窗口变窄时自动换行，不重叠、不溢出。
+   - 网卡列表：每张网卡一行圆角表面，依次为复选框、三行身份信息（名称 + 虚拟/未连接标记；IPv4/IPv6 摘要；类型 · if · metric · 描述，均带完整 tooltip 与截断）、固定 120 px 的两行实时速率列（↑ 上行 / ↓ 下行，等宽数字与上下行语义色；无采样窗口或引擎停止显示 `—`，运行中空闲显示 `0 B/s`，不显示“采样时间”标签）、紧凑权重滑条与权重值。
+   - 权重滑条宽度由 `OVERVIEW_SLIDER_TWO_COL_WIDTH = 88.0` / `OVERVIEW_SLIDER_SINGLE_COL_WIDTH = 132.0` 控制（较旧值 120/180 缩小约 27%），保持可拖拽、键盘可调、双语 tooltip 与无障碍可用；940 窄布局下不挤压名称、速率与权重数值。非加权策略、未选网卡或保存中时禁用滑条。
+   - 列表之后始终渲染分隔线与状态行：
+     - 保存中：spinner + “正在保存并应用… / Saving and applying…”；
+     - 刚保存成功：“已生效 / Applied”；
+     - 空闲：“修改立即保存并生效 / Changes save and apply immediately”；
+     - 失败：复用 `alert_error_action` 显示“调度设置保存失败 / Scheduling save failed”摘要、原始错误详情与“重试 / Retry”按钮。
+   - **不再有“保存网卡选择 / 保存调度”按钮、保存图标或底部操作行**；已移除 UI 侧 `OpTag::AdapterSaveSelection` 及其编码/标签分支，IPC 客户端既有方法仅作为兼容/测试表面保留。
 
-- 常量：`OVERVIEW_HERO_PADDING = 16`、`OVERVIEW_HERO_GAP = 12`、`OVERVIEW_SPEED_VALUE_SIZE = 30`、`OVERVIEW_STATS_FIVE_COLUMN_MIN_WIDTH = 760`、`OVERVIEW_STATS_THREE_COLUMN_MIN_WIDTH = 480`、`OVERVIEW_SIDE_COLUMNS = 2`。
-- 纯函数：`overview_side_columns`、`overview_stat_columns`；保留 `overview_columns`、`overview_adapter_slider_width` 等既有辅助。
+## 自动保存与状态机
 
-## 验证结果
+调度交互由 `ui/crates/linkpilot-ui/src/app/scheduling.rs` 中的 `SchedulingState` 统一驱动：
 
-均在 `ui/` 工作树使用 `C:/Users/longqiuyu/.cargo/bin/cargo.exe` 离线锁定模式执行：
+- 任何策略下拉、网卡复选框或权重滑条修改都会立即提交当前完整快照（mode、strategy、按 id 排序并 clamp 到 1–100 的 adapters）；权重在拖拽释放或键盘改动时提交，拖拽过程中先更新本地草稿与数值显示，让用户立即看到变化。
+- 保存请求统一复用 `engine.saveScheduling`：运行中要求 `mode` 与已保存模式一致，由后端原子校验/持久化/回滚；UI 成功后同步本地 `engine`、`settings`、`settings_draft` 与基线并刷新 Engine / Settings / Tray 快照，不弹成功 toast。
+- 保存期间禁用策略下拉、刷新网卡、复选框与滑条；重复或与在途快照相同的草稿被忽略，保存期间的新改动合并为单个 pending 快照，待当前请求结束后再提交。
+- 失败时回滚网卡勾选/权重与策略显示到最近确认的基线，保留可重试错误；重试重新提交失败或待提交的快照。未连接后端时返回本地化错误（“后端未连接，无法保存调度设置。” / “Backend is not connected; scheduling settings were not saved.”）并同样进入回滚/可重试状态。
+- 新编辑会清除旧的错误/“已生效”反馈；来自 `settings.changed`、Engine/Adapters 加载与启停操作的持久化快照只会在空闲且没有本地脏草稿时刷新基线，不覆盖在途保存或用户编辑。
 
-- `cargo fmt --manifest-path ui/Cargo.toml --all`：通过。
-- `cargo test -p linkpilot-ui -p linkpilot-ipc --locked --offline --manifest-path ui/Cargo.toml`：通过。
-  - `linkpilot-ipc` 单元测试：12 passed / 0 failed。
-  - `linkpilot-ipc` mock backend 单元测试：0 tests。
-  - `linkpilot-ipc` `tests/client.rs`：14 passed / 0 failed。
-  - `linkpilot-ui` 单元测试：96 passed / 0 failed（含新增的 `overview_scheduling_header_aligns_policy_and_refresh_on_right`、`overview_adapter_row_keeps_identity_on_one_line` 与更新的 `overview_wires_preserved_controls_and_actions` 等）。
-  - Doc-tests：0 tests。
-- `cargo build --workspace --release --locked --offline --manifest-path ui/Cargo.toml`：通过（release 构建成功，保留既有未使用项 warning）。
-- `git diff --check`：通过，无空白/冲突标记问题。
+## 响应式、主题与文案
 
-## 仍需本地桌面核验的视觉状态
+- 1280×820 与 940×620 下均保持 Hero → 快速指标 → 调度与网卡 顺序，无重叠、无不可读截断、无横向溢出；900 px 内容宽断点决定两列/单列控件宽度与滑条 token。
+- 浅色/深色主题均使用设计 token 与共享组件（`status_text`、`loading_spinner`、`alert_error_action`、`info_tip`、`form_control_theme` 等）。
+- 所有用户可见文案通过 `tr(lang, zh, en)` 提供中英双语；纯图标按钮与滑条保持 tooltip / 无障碍名称。已删除的标签（如“实时速率”“采样时间”“引擎”“启动模式”可见文字等）不再重新引入。
 
-- 1280×820 与更窄窗口下 Hero 标题/操作区、实时速率和快捷指标的换行与对齐。
-- 深色主题、英文以及自定义壁纸/磨砂外观下的层级与可读性。
-- 长网卡列表、长错误信息、长配置路径和“状态详情 / 托盘行为说明”展开后的高度平衡与滚动。
-- 真实引擎运行时数据（会话流量、连接数、策略、TCP 配置、采样时间、IPv4-only 回退、状态详情、实时下载/上传速率及 1 s 轮询刷新）与引擎不可用态的通知呈现。
-- 托盘已启用/未启用/错误状态、关闭到托盘标签、运行环境 Ping 延迟与 RPC 计数。
-- 斜线/高 DPI、输入法与键盘焦点顺序下的启动/停止/保存/刷新/折叠交互。
+## 验证
+
+- 定向检查：`cargo fmt --manifest-path ui/Cargo.toml --all -- --check`、`cargo clippy --manifest-path ui/Cargo.toml --workspace --all-targets --locked --offline -- -D warnings`、`cargo check --manifest-path ui/Cargo.toml --workspace --locked --offline`。
+- 受影响测试：`linkpilot-ui` 的调度状态机、概览布局/源码护栏、设计 token 测试；`linkpilot-ipc` `tests/client.rs` 的 mock 调度保存往返/校验/失败注入/事件测试（其余全量套件与截图矩阵不在每次小改时重复运行）。
+- 隔离预览：临时副本改独立 `APP_ID`，用独立临时 profile 与 mock 后端（支持 `LINKPILOT_MOCK_SAVE_SCHEDULING_DELAY_MS`、`LINKPILOT_MOCK_SAVE_SCHEDULING_FAIL` / `FAIL_ONCE`）截取 1280 中英文、940 窄屏、深色、保存中、失败重试、已生效以及加权滑条键盘调整后保存/生效状态；已确认保存按钮与底部操作行消失、每网卡实时速率仍在、滑条紧凑且 940 下不挤压标签/速率/权重、深色与双语正常。不触碰既有预览进程或真实用户数据目录。TUN/真实网卡调度热更新未在实机验证，仅通过 mock 与单元测试覆盖状态机与 IPC 往返。

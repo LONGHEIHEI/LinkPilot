@@ -42,6 +42,7 @@ pub(crate) fn main_source() -> String {
         include_str!("app/routing_actions.rs"),
         include_str!("app/rulesets.rs"),
         include_str!("app/connections.rs"),
+        include_str!("app/scheduling.rs"),
         include_str!("app/traffic.rs"),
         include_str!("app/appearance_ui.rs"),
         include_str!("app/messages.rs"),

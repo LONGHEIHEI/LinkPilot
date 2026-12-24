@@ -702,12 +702,6 @@ pub(crate) enum OpTag {
         adapters: Vec<AdapterView>,
     },
     AdapterRefresh,
-    AdapterSaveSelection {
-        mode: String,
-        weighted: bool,
-        strategy: Option<String>,
-        adapters: Vec<AdapterView>,
-    },
     BlockedAdd {
         adapter: String,
         domain: String,
@@ -893,7 +887,6 @@ impl OpTag {
             OpTag::EngineRestart => "engine.restart",
             OpTag::EngineSaveScheduling { .. } => "engine.saveScheduling",
             OpTag::AdapterRefresh => "adapter.refresh",
-            OpTag::AdapterSaveSelection { .. } => "adapter.saveSelection",
             OpTag::BlockedAdd { .. } => "blockedDomains.add",
             OpTag::BlockedRemove { .. } => "blockedDomains.remove",
             OpTag::BlockedClear => "blockedDomains.clear",

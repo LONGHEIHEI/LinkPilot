@@ -282,8 +282,8 @@ fn overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940() {
     assert_eq!(OVERVIEW_ADAPTER_ROW_PADDING_Y, 12.0);
     assert_eq!(OVERVIEW_ADAPTER_ROW_RADIUS, 12.0);
     assert_eq!(OVERVIEW_ADAPTER_ROW_GAP, 8.0);
-    assert_eq!(OVERVIEW_SLIDER_TWO_COL_WIDTH, 120.0);
-    assert_eq!(OVERVIEW_SLIDER_SINGLE_COL_WIDTH, 180.0);
+    assert_eq!(OVERVIEW_SLIDER_TWO_COL_WIDTH, 88.0);
+    assert_eq!(OVERVIEW_SLIDER_SINGLE_COL_WIDTH, 132.0);
     assert_eq!(OVERVIEW_WEIGHT_VALUE_WIDTH, 30.0);
     assert_eq!(OVERVIEW_WEIGHT_VALUE_SIZE, 13.0);
     assert_eq!(OVERVIEW_CHIP_H, 24.0);

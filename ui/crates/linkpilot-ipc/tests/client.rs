@@ -646,10 +646,196 @@ fn engine_snapshot_adapter_rates_round_trip_against_mock() {
     );
     assert_eq!(
         client
-            .adapter_save_selection("rule", false, None, &adapters)
+            .adapter_save_selection("tun", false, None, &adapters)
             .expect("adapter.saveSelection")
             .len(),
         adapters.len()
+    );
+    client.shutdown();
+}
+
+#[test]
+fn engine_save_scheduling_persists_and_emits_settings_changed() {
+    let (client, events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    client.handshake();
+    let mut adapters = client.adapter_list().expect("adapter.list");
+    adapters[0].weight = 7;
+    adapters[1].selected = false;
+    adapters[1].weight = 4;
+    let saved = client
+        .engine_save_scheduling("proxy", Some("weighted"), &adapters)
+        .expect("engine.saveScheduling");
+    assert_eq!(saved.len(), 2);
+    let ethernet = saved
+        .iter()
+        .find(|adapter| adapter.id == "Ethernet")
+        .expect("Ethernet adapter");
+    assert_eq!(ethernet.weight, 7);
+    assert!(ethernet.selected);
+    let wifi = saved
+        .iter()
+        .find(|adapter| adapter.id == "Wi-Fi")
+        .expect("Wi-Fi adapter");
+    assert_eq!(wifi.weight, 4);
+    assert!(!wifi.selected);
+
+    let settings = client.settings_snapshot().expect("settings.snapshot");
+    assert_eq!(settings.settings.mode, "proxy");
+    assert_eq!(settings.settings.strategy.as_deref(), Some("weighted"));
+    assert!(settings.settings.weighted);
+    assert_eq!(
+        settings.settings.selected_adapter_ids,
+        vec!["Ethernet".to_string()]
+    );
+    assert_eq!(settings.settings.adapter_weights.get("Ethernet"), Some(&7));
+    assert_eq!(settings.settings.adapter_weights.get("Wi-Fi"), Some(&4));
+
+    let snapshot = client.engine_snapshot().expect("engine.snapshot");
+    assert_eq!(snapshot.mode, "proxy");
+    assert_eq!(snapshot.strategy.as_deref(), Some("weighted"));
+    assert!(snapshot.weighted);
+
+    let refreshed = client.adapter_list().expect("adapter.list");
+    assert_eq!(
+        refreshed
+            .iter()
+            .find(|adapter| adapter.id == "Ethernet")
+            .expect("Ethernet refreshed")
+            .weight,
+        7
+    );
+    assert!(
+        !refreshed
+            .iter()
+            .find(|adapter| adapter.id == "Wi-Fi")
+            .expect("Wi-Fi refreshed")
+            .selected
+    );
+
+    let changed = next_event(
+        &events,
+        "no settings.changed event after engine.saveScheduling",
+    );
+    assert_eq!(changed.topic, "settings.changed");
+    assert_eq!(changed.data["settings"]["mode"], "proxy");
+    assert_eq!(changed.data["settings"]["strategy"], "weighted");
+    assert_eq!(changed.data["settings"]["weighted"], true);
+    client.shutdown();
+}
+
+#[test]
+fn engine_save_scheduling_validates_params_against_mock() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    client.handshake();
+    let adapters = client.adapter_list().expect("adapter.list");
+
+    for (mode, strategy) in [
+        ("", Some("round-robin")),
+        ("rule", Some("round-robin")),
+        ("tun", Some("bogus")),
+    ] {
+        let error = client
+            .engine_save_scheduling(mode, strategy, &adapters)
+            .expect_err("invalid scheduling params must fail");
+        assert_eq!(
+            error.code(),
+            Some(-32602),
+            "mode={mode} strategy={strategy:?}"
+        );
+    }
+    let mut low_weight = adapters.clone();
+    low_weight[0].weight = 0;
+    assert_eq!(
+        client
+            .engine_save_scheduling("tun", Some("weighted"), &low_weight)
+            .expect_err("weight 0 must fail")
+            .code(),
+        Some(-32602)
+    );
+    let mut high_weight = adapters.clone();
+    high_weight[0].weight = 101;
+    assert_eq!(
+        client
+            .engine_save_scheduling("tun", Some("weighted"), &high_weight)
+            .expect_err("weight 101 must fail")
+            .code(),
+        Some(-32602)
+    );
+    let mut none_selected = adapters.clone();
+    for adapter in &mut none_selected {
+        adapter.selected = false;
+    }
+    assert_eq!(
+        client
+            .engine_save_scheduling("tun", Some("weighted"), &none_selected)
+            .expect_err("no selected adapter must fail")
+            .code(),
+        Some(-32602)
+    );
+    // Failed validation never mutates persisted scheduling state.
+    assert_eq!(
+        client.engine_snapshot().expect("engine.snapshot").mode,
+        "rule"
+    );
+    assert_eq!(
+        client
+            .settings_snapshot()
+            .expect("settings.snapshot")
+            .settings
+            .mode,
+        "rule"
+    );
+
+    // Empty strategy defaults to round-robin with weighted=false.
+    let saved = client
+        .engine_save_scheduling("tun", None, &adapters)
+        .expect("empty strategy save");
+    assert_eq!(saved.len(), 2);
+    let settings = client.settings_snapshot().expect("settings.snapshot");
+    assert_eq!(settings.settings.strategy.as_deref(), Some("round-robin"));
+    assert!(!settings.settings.weighted);
+    client.shutdown();
+}
+
+#[test]
+fn engine_save_scheduling_failure_injection_keeps_state_and_retries() {
+    let (client, _events) =
+        BackendClient::spawn(mock_config().env("LINKPILOT_MOCK_SAVE_SCHEDULING_FAIL_ONCE", "1"))
+            .expect("spawn mock");
+    client.handshake();
+    let adapters = client.adapter_list().expect("adapter.list");
+    let first = client
+        .engine_save_scheduling("tun", Some("latency-first"), &adapters)
+        .expect_err("first save must fail");
+    assert_eq!(first.code(), Some(-32011));
+    let unchanged = client.engine_snapshot().expect("engine.snapshot");
+    assert_eq!(unchanged.mode, "rule");
+    assert_eq!(unchanged.strategy.as_deref(), Some("round-robin"));
+
+    let retried = client
+        .engine_save_scheduling("tun", Some("latency-first"), &adapters)
+        .expect("retry succeeds");
+    assert_eq!(retried.len(), 2);
+    let snapshot = client.engine_snapshot().expect("engine.snapshot");
+    assert_eq!(snapshot.mode, "tun");
+    assert_eq!(snapshot.strategy.as_deref(), Some("latency-first"));
+    assert!(!snapshot.weighted);
+    client.shutdown();
+
+    let (client, _events) =
+        BackendClient::spawn(mock_config().env("LINKPILOT_MOCK_SAVE_SCHEDULING_FAIL", "1"))
+            .expect("spawn mock");
+    client.handshake();
+    let adapters = client.adapter_list().expect("adapter.list");
+    assert!(client
+        .engine_save_scheduling("proxy", Some("weighted"), &adapters)
+        .is_err());
+    assert!(client
+        .engine_save_scheduling("proxy", Some("weighted"), &adapters)
+        .is_err());
+    assert_eq!(
+        client.engine_snapshot().expect("engine.snapshot").mode,
+        "rule"
     );
     client.shutdown();
 }
@@ -1406,13 +1592,23 @@ fn phase1_typed_helpers_round_trip_against_mock() {
     assert_eq!(stats.rule_stats[1].status, "enabled");
     assert_eq!(stats.rule_stats[1].session.hits, 0);
     assert!(client.engine_tray_status().is_ok());
-    assert!(client.engine_save_scheduling("rule", None, &[]).is_ok());
+    let scheduling_adapters = client.adapter_list().expect("adapter.list");
+    assert_eq!(
+        client
+            .engine_save_scheduling("proxy", Some("weighted"), &scheduling_adapters)
+            .expect("engine.saveScheduling")
+            .len(),
+        2
+    );
     assert!(client.engine_start(None).is_ok());
     assert!(client.adapter_refresh().is_ok());
-    assert!(client
-        .adapter_save_selection("rule", false, None, &[])
-        .expect("adapter.saveSelection")
-        .is_empty());
+    assert_eq!(
+        client
+            .adapter_save_selection("tun", false, None, &scheduling_adapters)
+            .expect("adapter.saveSelection")
+            .len(),
+        2
+    );
 
     // Blocked domains additions.
     client

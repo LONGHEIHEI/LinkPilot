@@ -1901,44 +1901,335 @@ fn engine_restart_op_clears_busy_and_reports_snapshot_or_error() {
     assert_eq!(app.engine_busy, None);
 }
 
-#[test]
-fn scheduling_strategy_draft_survives_errors_and_clears_on_success_and_reset() {
-    let mut app = UiApp::new(None, None);
-    app.scheduling_strategy_draft = Some("weighted".into());
-    let scheduling_op = || OpTag::EngineSaveScheduling {
-        mode: "proxy".into(),
-        strategy: Some("weighted".into()),
-        adapters: Vec::new(),
-    };
-    app.handle_done(
-        scheduling_op(),
-        Err(IpcError::Protocol("save scheduling failed".into())),
-    );
-    assert_eq!(app.scheduling_strategy_draft.as_deref(), Some("weighted"));
-    app.handle_done(scheduling_op(), Ok(json!([])));
-    assert!(app.scheduling_strategy_draft.is_none());
+fn scheduling_test_adapter(id: &str, selected: bool, weight: i32) -> AdapterView {
+    AdapterView {
+        id: id.into(),
+        name: id.into(),
+        selected,
+        weight,
+        operational: true,
+        kind: "ethernet".into(),
+        ..AdapterView::default()
+    }
+}
 
-    app.scheduling_strategy_draft = Some("latency-first".into());
-    let adapter_op = || OpTag::AdapterSaveSelection {
-        mode: "proxy".into(),
+fn scheduling_test_app(lang: Lang) -> UiApp {
+    let mut app = UiApp::new(None, None);
+    app.lang = lang;
+    let settings = AppSettings {
+        mode: "tun".into(),
+        strategy: Some("round-robin".into()),
         weighted: false,
-        strategy: Some("latency-first".into()),
-        adapters: Vec::new(),
+        selected_adapter_ids: vec!["Ethernet".into(), "Wi-Fi".into()],
+        adapter_weights: HashMap::from([("Ethernet".to_string(), 3), ("Wi-Fi".to_string(), 2)]),
+        ..AppSettings::default()
     };
-    app.handle_done(
-        adapter_op(),
-        Err(IpcError::Protocol("save adapters failed".into())),
+    app.settings = Some(SettingsSnapshot {
+        config_path: String::new(),
+        settings: settings.clone(),
+        hot_applied: false,
+        restart_required: false,
+        restart_reason: None,
+        applied_fields: Vec::new(),
+        startup_error: None,
+        startup_error_path: None,
+    });
+    app.settings_draft = Some(settings);
+    app.engine = Some(EngineSnapshot {
+        phase: "running".into(),
+        mode: "tun".into(),
+        strategy: Some("round-robin".into()),
+        weighted: false,
+        ..EngineSnapshot::default()
+    });
+    app.adapters = vec![
+        scheduling_test_adapter("Ethernet", true, 3),
+        scheduling_test_adapter("Wi-Fi", true, 2),
+    ];
+    app.scheduling.baseline = Some(app.current_scheduling_snapshot());
+    app
+}
+
+#[test]
+fn scheduling_snapshot_normalizes_mode_strategy_weights_and_order() {
+    let snapshot = SchedulingSnapshot {
+        mode: " rule ".into(),
+        strategy: "bogus".into(),
+        adapters: vec![
+            SchedulingAdapterSnapshot {
+                id: "Wi-Fi".into(),
+                selected: true,
+                weight: 0,
+            },
+            SchedulingAdapterSnapshot {
+                id: "Ethernet".into(),
+                selected: false,
+                weight: 250,
+            },
+        ],
+    }
+    .normalized();
+    assert_eq!(snapshot.mode, "tun");
+    assert_eq!(snapshot.strategy, "round-robin");
+    assert_eq!(
+        snapshot
+            .adapters
+            .iter()
+            .map(|adapter| adapter.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Ethernet", "Wi-Fi"]
+    );
+    assert_eq!(snapshot.adapters[0].weight, 100);
+    assert_eq!(snapshot.adapters[1].weight, 1);
+    assert_eq!(
+        crate::app::scheduling::normalize_scheduling_mode("proxy"),
+        "proxy"
     );
     assert_eq!(
-        app.scheduling_strategy_draft.as_deref(),
-        Some("latency-first")
+        crate::app::scheduling::normalize_scheduling_mode("tun"),
+        "tun"
     );
-    app.handle_done(adapter_op(), Ok(json!([])));
-    assert!(app.scheduling_strategy_draft.is_none());
+    assert_eq!(
+        crate::app::scheduling::normalize_scheduling_mode("bogus"),
+        "tun"
+    );
+}
 
-    app.scheduling_strategy_draft = Some("weighted".into());
+#[test]
+fn scheduling_persisted_mode_and_strategy_fallbacks() {
+    let mut app = scheduling_test_app(Lang::Zh);
+    assert_eq!(
+        app.persisted_scheduling_mode_strategy(),
+        ("tun".to_string(), "round-robin".to_string())
+    );
+    // An invalid engine mode falls back to the persisted settings mode.
+    app.engine.as_mut().unwrap().mode = "rule".into();
+    app.settings.as_mut().unwrap().settings.mode = "proxy".into();
+    assert_eq!(app.persisted_scheduling_mode_strategy().0, "proxy");
+    // An unknown strategy falls back to the weighted flag.
+    app.engine.as_mut().unwrap().strategy = Some("bogus".into());
+    app.settings.as_mut().unwrap().settings.strategy = None;
+    app.engine.as_mut().unwrap().weighted = true;
+    assert_eq!(app.persisted_scheduling_mode_strategy().1, "weighted");
+    // A known persisted settings strategy wins over the weighted flag when
+    // the engine has no strategy of its own.
+    app.engine.as_mut().unwrap().strategy = None;
+    app.settings.as_mut().unwrap().settings.strategy = Some("latency-first".into());
+    assert_eq!(app.persisted_scheduling_mode_strategy().1, "latency-first");
+    // Unknown modes everywhere normalize to tun.
+    app.engine.as_mut().unwrap().mode = "bad".into();
+    app.settings.as_mut().unwrap().settings.mode = "bad".into();
+    assert_eq!(app.persisted_scheduling_mode_strategy().0, "tun");
+}
+
+#[test]
+fn scheduling_save_success_updates_state_without_toast() {
+    let mut app = scheduling_test_app(Lang::Zh);
+    app.scheduling.strategy = Some("weighted".into());
+    app.adapters[0].weight = 12;
+    app.adapters[1].selected = false;
+    let submitted = app.current_scheduling_snapshot();
+    app.scheduling.inflight = Some(submitted.clone());
+    app.scheduling.pending = Some(submitted.clone());
+    let reply = app.adapters.clone();
+    app.finish_scheduling_save(Ok(reply));
+    assert!(app.scheduling.inflight.is_none());
+    assert!(app.scheduling.pending.is_none());
+    assert!(app.scheduling.error.is_none());
+    assert!(app.scheduling.failed.is_none());
+    assert!(app.scheduling.applied);
+    assert!(app.scheduling.strategy.is_none());
+    assert_eq!(app.scheduling.baseline.as_ref(), Some(&submitted));
+    let engine = app.engine.as_ref().unwrap();
+    assert_eq!(engine.mode, "tun");
+    assert_eq!(engine.strategy.as_deref(), Some("weighted"));
+    assert!(engine.weighted);
+    let settings = &app.settings.as_ref().unwrap().settings;
+    assert_eq!(settings.strategy.as_deref(), Some("weighted"));
+    assert!(settings.weighted);
+    assert_eq!(settings.selected_adapter_ids, vec!["Ethernet".to_string()]);
+    assert_eq!(settings.adapter_weights.get("Ethernet"), Some(&12));
+    assert_eq!(settings.adapter_weights.get("Wi-Fi"), Some(&2));
+    let draft = app.settings_draft.as_ref().unwrap();
+    assert_eq!(draft.strategy.as_deref(), Some("weighted"));
+    assert_eq!(draft.adapter_weights.get("Ethernet"), Some(&12));
+    assert_eq!(app.adapters[0].weight, 12);
+    assert!(!app.adapters[1].selected);
+    assert!(app.toasts.is_empty());
+}
+
+#[test]
+fn scheduling_save_failure_rolls_back_and_retry_uses_failed_snapshot() {
+    let mut app = scheduling_test_app(Lang::Zh);
+    app.scheduling.strategy = Some("weighted".into());
+    app.adapters[0].weight = 9;
+    app.adapters[1].selected = false;
+    let target = app.current_scheduling_snapshot();
+    app.request_scheduling_save();
+    assert!(app.scheduling.inflight.is_none());
+    assert!(app.scheduling.pending.is_none());
+    assert_eq!(app.scheduling.failed.as_ref(), Some(&target));
+    assert!(app
+        .scheduling
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("后端未连接"));
+    assert!(!app.scheduling.applied);
+    assert_eq!(app.scheduling.strategy.as_deref(), Some("round-robin"));
+    assert_eq!(app.adapters[0].weight, 3);
+    assert_eq!(app.adapters[1].weight, 2);
+    assert!(app.adapters[1].selected);
+
+    app.lang = Lang::En;
+    app.scheduling.strategy = Some("weighted".into());
+    app.adapters[0].weight = 9;
+    app.request_scheduling_save();
+    assert!(app
+        .scheduling
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("Backend is not connected"));
+
+    app.scheduling.failed = Some(target.clone());
+    app.scheduling.error = Some("previous".into());
+    app.retry_scheduling_save();
+    assert_eq!(app.scheduling.failed.as_ref(), Some(&target));
+    assert!(app.scheduling.error.is_some());
+    assert_eq!(app.adapters[0].weight, 3);
+    assert!(app.adapters[1].selected);
+
+    app.scheduling.applied = true;
+    app.clear_scheduling_feedback_for_edit();
+    assert!(app.scheduling.error.is_none());
+    assert!(app.scheduling.failed.is_none());
+    assert!(!app.scheduling.applied);
+}
+
+#[test]
+fn scheduling_failure_with_pending_rolls_back_and_targets_pending() {
+    let mut app = scheduling_test_app(Lang::Zh);
+    app.scheduling.strategy = Some("weighted".into());
+    app.adapters[0].weight = 10;
+    let inflight = app.current_scheduling_snapshot();
+    app.scheduling.inflight = Some(inflight);
+    app.adapters[0].weight = 20;
+    let pending = app.current_scheduling_snapshot();
+    app.scheduling.pending = Some(pending.clone());
+    app.finish_scheduling_save(Err("save failed".into()));
+    assert_eq!(app.scheduling.failed.as_ref(), Some(&pending));
+    assert!(app.scheduling.inflight.is_none());
+    assert!(app.scheduling.pending.is_none());
+    assert_eq!(app.scheduling.error.as_deref(), Some("save failed"));
+    assert_eq!(app.adapters[0].weight, 3);
+    assert_eq!(app.scheduling.strategy.as_deref(), Some("round-robin"));
+}
+
+#[test]
+fn scheduling_request_coalesces_inflight_and_ignores_unchanged_draft() {
+    let mut app = scheduling_test_app(Lang::Zh);
+    app.request_scheduling_save();
+    assert!(app.scheduling.inflight.is_none());
+    assert!(app.scheduling.pending.is_none());
+    assert!(app.scheduling.error.is_none());
+
+    app.scheduling.strategy = Some("weighted".into());
+    let inflight = app.current_scheduling_snapshot();
+    app.scheduling.inflight = Some(inflight.clone());
+    app.adapters[0].weight = 15;
+    app.request_scheduling_save();
+    let pending = app.scheduling.pending.clone().expect("pending snapshot");
+    assert_eq!(pending.adapters[0].weight, 15);
+    // Another edit replaces the pending snapshot instead of starting a save.
+    app.adapters[0].weight = 20;
+    app.request_scheduling_save();
+    assert_eq!(
+        app.scheduling.pending.as_ref().unwrap().adapters[0].weight,
+        20
+    );
+    assert_eq!(app.scheduling.inflight.as_ref(), Some(&inflight));
+    // Returning to the in-flight snapshot cancels the pending follow-up.
+    app.adapters[0].weight = 3;
+    app.request_scheduling_save();
+    assert!(app.scheduling.pending.is_none());
+    assert_eq!(app.scheduling.inflight.as_ref(), Some(&inflight));
+}
+
+#[test]
+fn scheduling_adopt_sync_and_errors_preserve_local_draft() {
+    let mut app = scheduling_test_app(Lang::Zh);
+    app.adapters[0].weight = 8;
+    let baseline_before = app.scheduling.baseline.clone();
+    let refreshed = vec![
+        scheduling_test_adapter("Ethernet", true, 4),
+        scheduling_test_adapter("Wi-Fi", false, 1),
+    ];
+    assert!(!app.adopt_adapters_snapshot(refreshed.clone()));
+    assert_eq!(app.adapters[0].weight, 8);
+    app.sync_scheduling_from_persisted();
+    assert_eq!(app.scheduling.baseline, baseline_before);
+
+    app.adapters[0].weight = 3;
+    app.scheduling.error = Some("old error".into());
+    app.scheduling.applied = true;
+    app.engine.as_mut().unwrap().mode = "rule".into();
+    app.settings.as_mut().unwrap().settings.mode = "proxy".into();
+    app.sync_scheduling_from_persisted();
+    assert_eq!(app.scheduling.baseline.as_ref().unwrap().mode, "proxy");
+    assert_eq!(app.scheduling.error.as_deref(), Some("old error"));
+    assert!(app.scheduling.applied);
+
+    assert!(app.adopt_adapters_snapshot(refreshed.clone()));
+    assert_eq!(app.adapters[0].weight, 4);
+    assert!(app.adapters_err.is_none());
+    assert_eq!(
+        app.scheduling.baseline.as_ref().unwrap().adapters[0].weight,
+        4
+    );
+
+    app.scheduling.inflight = Some(app.current_scheduling_snapshot());
+    let mut while_inflight = refreshed.clone();
+    while_inflight[0].weight = 33;
+    assert!(!app.adopt_adapters_snapshot(while_inflight));
+    assert_eq!(app.adapters[0].weight, 4);
+    app.scheduling.inflight = None;
+
+    app.adapters[0].weight = 9;
+    app.handle_adapters_load_error("boom".into());
+    assert_eq!(app.adapters[0].weight, 9);
+    app.adapters[0].weight = 4;
+    app.handle_adapters_load_error("boom".into());
+    assert!(app.adapters.is_empty());
+    assert_eq!(app.adapters_err.as_deref(), Some("boom"));
+    assert!(app.scheduling.baseline.is_none());
+    assert!(app.scheduling.strategy.is_none());
+
+    app.scheduling.strategy = Some("weighted".into());
+    app.scheduling.error = Some("x".into());
     app.reset_backend_state();
-    assert!(app.scheduling_strategy_draft.is_none());
+    assert!(app.scheduling.baseline.is_none());
+    assert!(app.scheduling.inflight.is_none());
+    assert!(app.scheduling.pending.is_none());
+    assert!(app.scheduling.error.is_none());
+    assert!(app.scheduling.failed.is_none());
+    assert!(!app.scheduling.applied);
+    assert!(app.scheduling.strategy.is_none());
+}
+
+#[test]
+fn scheduling_sync_preserves_valid_strategy_override_before_first_baseline() {
+    let mut app = scheduling_test_app(Lang::Zh);
+    app.scheduling.baseline = None;
+    app.scheduling.strategy = Some("weighted".into());
+    app.sync_scheduling_from_persisted();
+    assert_eq!(app.scheduling.strategy.as_deref(), Some("weighted"));
+    assert!(app.scheduling.baseline.is_some());
+
+    app.scheduling.baseline = None;
+    app.scheduling.strategy = Some("bogus".into());
+    app.sync_scheduling_from_persisted();
+    assert!(app.scheduling.strategy.is_none());
 }
 
 #[test]

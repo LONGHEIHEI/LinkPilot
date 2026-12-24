@@ -208,7 +208,7 @@ fn pages_filter_virtual_adapters_with_shared_visibility_helper() {
     assert!(overview.contains("hidden_selected_adapter_count(&self.adapters, hide_virtual)"));
     assert!(overview.contains("已隐藏 {hidden_count} 张虚拟网卡"));
     assert!(overview.contains("Turn off “Hide virtual adapters” in Settings"));
-    assert!(overview.contains("let adapters = self.adapters.clone();"));
+    assert!(overview.contains("visible_adapter_indices(&self.adapters, hide_virtual)"));
     let blocked = pages
         .split("fn page_blocked(")
         .nth(1)

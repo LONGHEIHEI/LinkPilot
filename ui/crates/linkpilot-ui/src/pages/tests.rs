@@ -546,7 +546,7 @@ fn overview_wires_preserved_controls_and_actions() {
     assert!(overview.contains("form_control_theme(&ui.theme())"));
     assert!(overview.contains("ButtonVariant::Primary"));
     assert!(overview.contains("ButtonVariant::Danger"));
-    assert_eq!(overview.matches("ButtonVariant::Secondary").count(), 3);
+    assert_eq!(overview.matches("ButtonVariant::Secondary").count(), 2);
     assert!(!overview.contains("ButtonVariant::Ghost"));
     assert!(overview.contains("danger_button_theme(&ui.theme())"));
     assert_eq!(
@@ -567,48 +567,70 @@ fn overview_wires_preserved_controls_and_actions() {
     assert!(overview.contains("ui.open_dialog(\"confirm-engine-stop\")"));
     assert!(overview.contains("alert_dialog("));
     assert!(overview.contains("self.start_op(OpTag::EngineStop);"));
-    // Scheduling strategy, weighted toggle, three-line adapter rows and
-    // slider tooltip/disabled rules.
+    // Scheduling strategy, adapter rows and compact weight sliders save
+    // immediately through the scheduling state machine; there are no save
+    // buttons left in the card.
     assert!(overview.contains("tr(lang, \"负载均衡策略\", \"Scheduling strategy\")"));
     assert!(overview_normalized.contains(
-        ".select(&mut strategy_index, &strategy_options) .w(OVERVIEW_STRATEGY_SELECT_WIDTH) .tooltip(tr("
+        ".select(&mut strategy_index, &strategy_options) .w(OVERVIEW_STRATEGY_SELECT_WIDTH) .disabled(saving) .tooltip(tr("
     ));
     assert!(overview.contains(".changed()"));
-    assert!(overview_normalized
-        .contains("self.scheduling_strategy_draft = Some(selected_strategy.clone());"));
+    assert!(overview.contains("let saving = self.scheduling.inflight.is_some();"));
     assert!(overview.contains("let weighted = selected_strategy == \"weighted\";"));
-    assert_eq!(
-        overview
-            .matches("let strategy_id = selected_strategy.clone();")
-            .count(),
-        2
-    );
-    assert_eq!(overview.matches("strategy: Some(strategy_id),").count(), 2);
-    assert!(overview.contains("ui.checkbox(&mut selected, \"\")"));
+    assert!(overview.contains(".checkbox(&mut selected, \"\")"));
+    assert!(overview.contains(".disabled(saving)"));
+    assert!(overview.contains("adapter.selected = selected;"));
+    assert!(overview.contains("adapters_changed = true;"));
     assert!(overview.contains(".slider(&mut weight, 1..=100)"));
     assert!(overview.contains(".w(adapter_slider_width)"));
-    assert!(overview.contains(".disabled(!weighted || !adapter.selected)"));
+    assert!(overview.contains("let slider_disabled = saving || !weighted || !adapter.selected;"));
+    assert!(overview.contains(".disabled(slider_disabled)"));
+    assert!(overview.contains("weight_committed = true;"));
+    assert!(overview.contains("weight_updates.push((index, weight));"));
+    assert!(overview.contains("for (index, weight) in weight_updates"));
     assert!(overview.contains("权重 1–100，仅加权策略启用"));
     assert!(overview.contains("Weight 1–100, used by weighted strategy"));
     assert!(overview.contains("OpTag::AdapterRefresh"));
-    assert!(overview.contains("OpTag::EngineSaveScheduling"));
-    assert!(overview.contains("OpTag::AdapterSaveSelection"));
-    // Footer keeps the neutral secondary save on the left and the primary
-    // save with save icon on the right.
-    let footer_start = overview
-        .find("action_row_end(ui, |ui| {")
-        .expect("footer action row");
-    let footer = &overview[footer_start..];
-    assert!(footer.contains("保存网卡选择"));
-    assert!(footer.contains(".variant(ButtonVariant::Secondary)"));
-    assert!(!footer.contains(".ghost()"));
-    assert!(footer.contains("保存调度"));
-    assert!(footer.contains(".primary()"));
-    assert!(footer.contains(".icon(IconName::Save)"));
+    assert!(overview.contains("if retry_clicked {"));
+    assert!(overview.contains("self.retry_scheduling_save();"));
     assert!(
-        footer.find("保存网卡选择").unwrap() < footer.find("保存调度").unwrap(),
-        "secondary save stays left of the primary save"
+        overview.contains("} else if strategy_changed || adapters_changed || weight_committed {")
     );
+    assert!(overview.contains("self.clear_scheduling_feedback_for_edit();"));
+    assert!(overview.contains("self.scheduling.strategy = Some(selected_strategy.clone());"));
+    assert!(overview.contains("self.request_scheduling_save();"));
+    // The status row communicates saving, applied and failure-with-retry
+    // states instead of relying on a save button or toast.
+    assert!(overview.contains("tr(lang, \"调度说明\", \"Scheduling details\")"));
+    assert!(overview.contains("修改策略、网卡勾选或权重后立即保存并应用。"));
+    assert!(overview
+        .contains("Changes to strategy, adapter selection or weights save and apply immediately."));
+    assert!(overview.contains("if let Some(error) = scheduling_error {"));
+    assert!(overview.contains("alert_error_action("));
+    assert!(overview.contains("tr(lang, \"重试\", \"Retry\")"));
+    assert!(overview.contains("调度设置保存失败"));
+    assert!(overview.contains("Scheduling save failed"));
+    assert!(overview.contains("loading_spinner(ui, animate);"));
+    assert!(overview.contains("正在保存并应用…"));
+    assert!(overview.contains("Saving and applying…"));
+    assert!(overview.contains("status_text(ui, Tone::Success, tr(lang, \"已生效\", \"Applied\"))"));
+    assert!(overview.contains("修改立即保存并生效"));
+    assert!(overview.contains("Changes save and apply immediately"));
+    // No legacy save buttons, footer action row or save icon remain.
+    for removed in [
+        "保存网卡选择",
+        "保存调度",
+        "action_row_end(ui, |ui| {",
+        "IconName::Save",
+        "OpTag::EngineSaveScheduling",
+        "OpTag::AdapterSaveSelection",
+        "scheduling_strategy_draft",
+    ] {
+        assert!(
+            !overview.contains(removed),
+            "removed scheduling save token: {removed}"
+        );
+    }
     // Tray/close-behavior and runtime Overview cards are removed entirely.
     for removed in [
         "托盘与关闭行为",
@@ -938,14 +960,21 @@ fn overview_scheduling_header_aligns_policy_and_refresh_on_right() {
     assert!(header.contains(".line_height(OVERVIEW_CARD_TITLE_LINE_HEIGHT)"));
     assert!(header.contains(".text_color(t.foreground)"));
     assert!(header.contains("tr(lang, \"调度说明\", \"Scheduling details\")"));
+    assert!(header.contains("info_tip("));
+    assert!(header.contains("修改策略、网卡勾选或权重后立即保存并应用。"));
+    assert!(header
+        .contains("Changes to strategy, adapter selection or weights save and apply immediately."));
     // The policy label, strategy selector and refresh action share that
     // header row's right-aligned control group, wrapped in the 32 px form
-    // control theme; the weighted explanation lives in the selector tooltip
-    // instead of a separate visible hint.
+    // control theme; both controls lock while a save is in flight, and the
+    // weighted explanation lives in the selector tooltip instead of a separate
+    // visible hint.
     assert!(header.contains("tr(lang, \"负载均衡策略\", \"Scheduling strategy\")"));
     assert!(header.contains("form_control_theme(&ui.theme())"));
     assert!(header.contains(".select(&mut strategy_index, &strategy_options)"));
     assert!(header.contains(".w(OVERVIEW_STRATEGY_SELECT_WIDTH)"));
+    assert!(header.contains(".disabled(saving)"));
+    assert!(header.contains("if !saving"));
     assert!(header.contains(".changed()"));
     assert!(header.contains(".tooltip(tr("));
     assert!(header.contains("加权策略按当前活跃网卡的权重分配流量。"));
@@ -1069,18 +1098,29 @@ fn overview_adapter_row_uses_three_line_hierarchy_and_weight_on_right() {
     assert!(!adapter_row.contains("tr(lang, \"采样时间\", \"Sampled at\")"));
     assert!(!adapter_row.contains("engine.sampled_at"));
     // Selection and weight controls stay in a trailing group after the text
-    // column, with the 30 px right-aligned 13 px weight readout accented only
-    // when weighted and selected, and the slider tooltip preserved.
-    assert!(adapter_row.contains("if ui.checkbox(&mut selected, \"\").changed()"));
+    // column, lock while saving, commit weights on drag release or keyboard
+    // change, and keep the 30 px right-aligned 13 px weight readout accented
+    // only when weighted and selected.
+    assert!(adapter_flat.contains(
+        "if ui .checkbox(&mut selected, \"\") .disabled(saving) .changed() { adapter.selected = selected; adapters_changed = true; }"
+    ));
     assert!(adapter_row.contains(".slider(&mut weight, 1..=100)"));
     assert!(adapter_row.contains(".w(adapter_slider_width)"));
-    assert!(adapter_row.contains(".disabled(!weighted || !adapter.selected)"));
+    assert!(adapter_row.contains("let slider_disabled = saving || !weighted || !adapter.selected;"));
+    assert!(adapter_row.contains(".disabled(slider_disabled)"));
+    assert!(adapter_row.contains(".response();"));
+    assert!(adapter_row.contains("if !slider_disabled && slider_response.changed() {"));
+    assert!(adapter_row.contains("adapter.weight = weight;"));
+    assert!(adapter_flat.contains(
+        "if !slider_disabled && ((slider_response.changed() && !slider_response.pressed()) || slider_response.released()) { weight_committed = true; weight_updates.push((index, weight)); }"
+    ));
+    assert!(adapter_row.contains("let weight_active = weighted && selected;"));
     assert!(adapter_row.contains("权重 1–100，仅加权策略启用"));
     assert!(adapter_row.contains("Weight 1–100, used by weighted strategy"));
     assert!(adapter_flat
         .contains("ui.column() .w(OVERVIEW_WEIGHT_VALUE_WIDTH) .items_end() .children(|ui| {"));
     assert!(adapter_flat.contains(
-        "ui.text(weight.to_string()) .text_size(OVERVIEW_WEIGHT_VALUE_SIZE) .font_semibold() .tabular_nums(true) .text_color(if weighted && adapter.selected { t.accent } else { t.muted_foreground });"
+        "ui.text(weight.to_string()) .text_size(OVERVIEW_WEIGHT_VALUE_SIZE) .font_semibold() .tabular_nums(true) .text_color(if weight_active { t.accent } else { t.muted_foreground });"
     ));
 }
 

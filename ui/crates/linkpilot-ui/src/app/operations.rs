@@ -73,6 +73,7 @@ impl UiApp {
                     self.engine_err = None;
                     self.engine_unavailable = false;
                     self.engine_start_mode_draft = None;
+                    self.sync_scheduling_from_persisted();
                     self.ok_toast("引擎启动请求已提交", "Engine start requested");
                     self.push_toast(format!("engine phase: {phase}"), ToastKind::Success);
                     self.start_load(LoadKind::Tray);
@@ -87,6 +88,7 @@ impl UiApp {
                     self.engine = Some(snapshot);
                     self.engine_err = None;
                     self.engine_unavailable = false;
+                    self.sync_scheduling_from_persisted();
                     self.ok_toast("引擎已停止", "Engine stopped");
                     self.push_toast(format!("engine phase: {phase}"), ToastKind::Success);
                     self.start_load(LoadKind::Tray);
@@ -100,6 +102,7 @@ impl UiApp {
                     self.engine = Some(snapshot);
                     self.engine_err = None;
                     self.engine_unavailable = false;
+                    self.sync_scheduling_from_persisted();
                     self.ok_toast("引擎已重启", "Engine restarted");
                     self.push_toast(format!("engine phase: {phase}"), ToastKind::Success);
                     self.start_load(LoadKind::Tray);
@@ -107,33 +110,14 @@ impl UiApp {
                 }
                 Err(error) => self.toast_error(error),
             },
-            OpTag::EngineSaveScheduling { .. } => match decode_reply::<Vec<AdapterView>>(result) {
-                Ok(adapters) => {
-                    self.adapters = adapters;
-                    self.adapters_err = None;
-                    self.scheduling_strategy_draft = None;
-                    self.ok_toast("调度设置已保存", "Scheduling settings saved");
-                    self.start_load(LoadKind::Engine);
-                    self.start_load(LoadKind::Settings);
-                    self.start_load(LoadKind::Tray);
-                }
-                Err(error) => self.toast_error(error),
-            },
+            OpTag::EngineSaveScheduling { .. } => {
+                self.finish_scheduling_save(decode_reply::<Vec<AdapterView>>(result));
+            }
             OpTag::AdapterRefresh => match decode_reply::<Vec<AdapterView>>(result) {
                 Ok(adapters) => {
-                    self.adapters = adapters;
-                    self.adapters_err = None;
-                    self.ok_toast("网卡列表已刷新", "Adapters refreshed");
-                }
-                Err(error) => self.toast_error(error),
-            },
-            OpTag::AdapterSaveSelection { .. } => match decode_reply::<Vec<AdapterView>>(result) {
-                Ok(adapters) => {
-                    self.adapters = adapters;
-                    self.adapters_err = None;
-                    self.scheduling_strategy_draft = None;
-                    self.ok_toast("网卡选择已保存", "Adapter selection saved");
-                    self.start_load(LoadKind::Settings);
+                    if self.adopt_adapters_snapshot(adapters) {
+                        self.ok_toast("网卡列表已刷新", "Adapters refreshed");
+                    }
                 }
                 Err(error) => self.toast_error(error),
             },

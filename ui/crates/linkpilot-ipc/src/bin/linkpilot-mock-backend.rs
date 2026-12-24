@@ -22,6 +22,72 @@ struct State {
     auto_events_started: Mutex<bool>,
     seq: AtomicU64,
     cancels: Mutex<HashMap<u64, CancelFlag>>,
+    scheduling: Mutex<MockScheduling>,
+    scheduling_save_calls: AtomicU64,
+}
+
+struct MockScheduling {
+    mode: String,
+    strategy: String,
+    weighted: bool,
+    adapters: Vec<Value>,
+}
+
+impl Default for MockScheduling {
+    fn default() -> Self {
+        Self {
+            // Keep the legacy default mode so existing engine/stop assertions
+            // stay unchanged until a scheduling save actually persists a mode.
+            mode: "rule".into(),
+            strategy: "round-robin".into(),
+            weighted: false,
+            adapters: mock_adapters(),
+        }
+    }
+}
+
+fn valid_scheduling_strategy(raw: &str) -> Option<&'static str> {
+    match raw.trim() {
+        "" => Some("round-robin"),
+        "round-robin" => Some("round-robin"),
+        "weighted" => Some("weighted"),
+        "adaptive-throughput" => Some("adaptive-throughput"),
+        "latency-first" => Some("latency-first"),
+        _ => None,
+    }
+}
+
+fn valid_scheduling_mode(raw: &str) -> Option<&'static str> {
+    match raw.trim() {
+        "proxy" => Some("proxy"),
+        "tun" => Some("tun"),
+        _ => None,
+    }
+}
+
+fn validate_scheduling_adapters(adapters: &[Value]) -> bool {
+    if adapters.is_empty() {
+        return false;
+    }
+    let mut selected = 0;
+    for adapter in adapters {
+        let Some(id) = adapter.get("id").and_then(Value::as_str) else {
+            return false;
+        };
+        if id.trim().is_empty() {
+            return false;
+        }
+        let weight = adapter.get("weight").and_then(Value::as_i64);
+        if !matches!(weight, Some(1..=100)) {
+            return false;
+        }
+        match adapter.get("selected").and_then(Value::as_bool) {
+            Some(true) => selected += 1,
+            Some(false) => {}
+            None => return false,
+        }
+    }
+    selected > 0
 }
 
 impl State {
@@ -341,9 +407,9 @@ fn rfc3339_ago(now: i64, seconds_ago: i64) -> String {
     format_rfc3339_utc(now - seconds_ago.max(0))
 }
 
-fn mock_adapters() -> Value {
-    json!([
-        {
+fn mock_adapters() -> Vec<Value> {
+    vec![
+        json!({
             "id": "Ethernet",
             "name": "Ethernet",
             "description": "Intel(R) Ethernet Controller",
@@ -360,8 +426,8 @@ fn mock_adapters() -> Value {
             "weight": 3,
             "kind": "ethernet",
             "operational": true
-        },
-        {
+        }),
+        json!({
             "id": "Wi-Fi",
             "name": "Wi-Fi",
             "description": "Wi-Fi 6 AX201",
@@ -378,16 +444,57 @@ fn mock_adapters() -> Value {
             "weight": 2,
             "kind": "wifi",
             "operational": true
-        }
-    ])
+        }),
+    ]
 }
 
-fn engine_snapshot() -> Value {
+fn mock_settings_snapshot(state: &State) -> Value {
+    let scheduling = state.scheduling.lock().unwrap();
+    let selected: Vec<Value> = scheduling
+        .adapters
+        .iter()
+        .filter(|adapter| adapter["selected"].as_bool().unwrap_or(false))
+        .filter_map(|adapter| adapter.get("id").cloned())
+        .collect();
+    let mut weights = serde_json::Map::new();
+    for adapter in &scheduling.adapters {
+        if let (Some(id), Some(weight)) = (
+            adapter.get("id").and_then(Value::as_str),
+            adapter.get("weight").and_then(Value::as_i64),
+        ) {
+            weights.insert(id.to_string(), json!(weight));
+        }
+    }
+    json!({
+        "config_path": "/mock/settings.json",
+        "settings": {
+            "language": "en",
+            "mode": scheduling.mode,
+            "strategy": scheduling.strategy,
+            "weighted": scheduling.weighted,
+            "selected_adapter_ids": selected,
+            "adapter_weights": weights,
+            "socks_port": 7890,
+            "http_port": 7891,
+            "dns_mode": "fakeip",
+            "dns_domain_rules": [],
+            "dns_hosts": [],
+            "dns_rewrites": []
+        },
+        "hot_applied": false,
+        "restart_required": false,
+        "applied_fields": []
+    })
+}
+
+fn engine_snapshot(state: &State) -> Value {
+    let scheduling = state.scheduling.lock().unwrap();
     let now = unix_now_seconds();
     json!({
         "phase": "running",
-        "mode": "rule",
-        "weighted": false,
+        "mode": scheduling.mode,
+        "strategy": scheduling.strategy,
+        "weighted": scheduling.weighted,
         "core_connected": true,
         "core_elevated": false,
         "download_bps": 4096.0,
@@ -536,15 +643,16 @@ fn mock_dns_status() -> Result<Value, (i32, &'static str, &'static str)> {
     }
 }
 
-fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static str, &'static str)> {
+fn phase1_result(
+    state: &State,
+    method: &str,
+    params: &Value,
+) -> Result<Value, (i32, &'static str, &'static str)> {
     let bad = (-32602, "invalid_params", "invalid params");
     let service = (-32011, "service_error", "mock service failure");
     let _ = service;
     match method {
-        "settings.snapshot" => Ok(json!({
-            "config_path": "/mock/settings.json",
-            "settings": {"language": "en", "mode": "rule", "socks_port": 7890, "http_port": 7891, "dns_mode": "fakeip", "dns_domain_rules": [], "dns_hosts": [], "dns_rewrites": []}
-        })),
+        "settings.snapshot" => Ok(mock_settings_snapshot(state)),
         "settings.update" => {
             let fields = params
                 .get("fields")
@@ -593,7 +701,7 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
             Ok(json!({"enabled": true, "configured": true, "auto_start_engine": false}))
         }
         "engine.snapshot" | "engine.start" | "engine.stop" | "engine.restart" => {
-            Ok(engine_snapshot())
+            Ok(engine_snapshot(state))
         }
         "engine.connections" => {
             let now = unix_now_seconds();
@@ -728,7 +836,6 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
             }))
         }
         "engine.trayStatus" => Ok(json!({"running": true, "mode": "rule"})),
-        "engine.saveScheduling" => Ok(json!({"adapters": []})),
         "engine.hotspot.adapters" => Ok(json!([])),
         "engine.hotspot.status" => Ok(json!({"running": false})),
         "engine.hotspot.preferences" => Ok(json!({})),
@@ -746,16 +853,8 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
             "config_path": "/mock/settings.json",
             "settings": {"language": "en", "mode": "rule", "steam_cdn_enabled": params.get("enabled")}
         })),
-        "adapter.list" | "adapter.refresh" => Ok(json!({"adapters": mock_adapters()})),
-        "adapter.saveSelection" => {
-            if !field_ok(params, "mode") {
-                return Err(bad);
-            }
-            let adapters = params
-                .get("adapters")
-                .cloned()
-                .filter(Value::is_array)
-                .unwrap_or_else(mock_adapters);
+        "adapter.list" | "adapter.refresh" => {
+            let adapters = state.scheduling.lock().unwrap().adapters.clone();
             Ok(json!({"adapters": adapters}))
         }
         "blockedDomains.list" => Ok(json!({"enabled": true, "use_expiry": false, "entries": []})),
@@ -1341,6 +1440,95 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
     }
 }
 
+fn mock_scheduling_delay() {
+    if let Ok(raw) = std::env::var("LINKPILOT_MOCK_SAVE_SCHEDULING_DELAY_MS") {
+        if let Ok(ms) = raw.trim().parse::<u64>() {
+            if ms > 0 {
+                std::thread::sleep(Duration::from_millis(ms));
+            }
+        }
+    }
+}
+
+fn mock_save_scheduling_failure(state: &State) -> bool {
+    let call = state.scheduling_save_calls.fetch_add(1, Ordering::SeqCst);
+    truthy_env("LINKPILOT_MOCK_SAVE_SCHEDULING_FAIL")
+        || (truthy_env("LINKPILOT_MOCK_SAVE_SCHEDULING_FAIL_ONCE") && call == 0)
+}
+
+fn save_scheduling(
+    state: &State,
+    params: &Value,
+) -> Result<(Value, Value), (i32, &'static str, &'static str)> {
+    let bad = (-32602, "invalid_params", "invalid params");
+    let mode = valid_scheduling_mode(params.get("mode").and_then(Value::as_str).unwrap_or(""))
+        .ok_or(bad)?;
+    let strategy =
+        valid_scheduling_strategy(params.get("strategy").and_then(Value::as_str).unwrap_or(""))
+            .ok_or(bad)?;
+    let adapters = params
+        .get("adapters")
+        .and_then(Value::as_array)
+        .cloned()
+        .ok_or(bad)?;
+    if !validate_scheduling_adapters(&adapters) {
+        return Err(bad);
+    }
+    mock_scheduling_delay();
+    if mock_save_scheduling_failure(state) {
+        return Err((-32011, "service_error", "mock scheduling save failure"));
+    }
+    {
+        let mut scheduling = state.scheduling.lock().unwrap();
+        scheduling.mode = mode.to_string();
+        scheduling.strategy = strategy.to_string();
+        scheduling.weighted = strategy == "weighted";
+        scheduling.adapters = adapters.clone();
+    }
+    let snapshot = mock_settings_snapshot(state);
+    Ok((json!({"adapters": adapters}), snapshot))
+}
+
+fn save_adapter_selection(
+    state: &State,
+    params: &Value,
+) -> Result<(Value, Value), (i32, &'static str, &'static str)> {
+    let bad = (-32602, "invalid_params", "invalid params");
+    let mode = valid_scheduling_mode(params.get("mode").and_then(Value::as_str).unwrap_or(""))
+        .ok_or(bad)?;
+    let adapters = params
+        .get("adapters")
+        .and_then(Value::as_array)
+        .cloned()
+        .ok_or(bad)?;
+    if !validate_scheduling_adapters(&adapters) {
+        return Err(bad);
+    }
+    let weighted = params
+        .get("weighted")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let raw_strategy = params.get("strategy").and_then(Value::as_str).unwrap_or("");
+    let strategy = if raw_strategy.trim().is_empty() {
+        if weighted {
+            "weighted"
+        } else {
+            "round-robin"
+        }
+    } else {
+        valid_scheduling_strategy(raw_strategy).ok_or(bad)?
+    };
+    {
+        let mut scheduling = state.scheduling.lock().unwrap();
+        scheduling.mode = mode.to_string();
+        scheduling.strategy = strategy.to_string();
+        scheduling.weighted = strategy == "weighted";
+        scheduling.adapters = adapters.clone();
+    }
+    let snapshot = mock_settings_snapshot(state);
+    Ok((json!({"adapters": adapters}), snapshot))
+}
+
 fn handle(
     state: &Arc<State>,
     out: &Arc<Mutex<io::Stdout>>,
@@ -1510,7 +1698,23 @@ fn handle(
             eprintln!("mock: crashing on request");
             std::process::exit(7);
         }
-        _ => match phase1_result(method, &params) {
+        "engine.saveScheduling" => match save_scheduling(state, &params) {
+            Ok((value, snapshot)) => {
+                result(out, id, value);
+                let at = format_rfc3339_utc(unix_now_seconds());
+                emit_event(out, state, "settings.changed", snapshot, &at);
+            }
+            Err((code, kind, message)) => error(out, id, code, kind, message),
+        },
+        "adapter.saveSelection" => match save_adapter_selection(state, &params) {
+            Ok((value, snapshot)) => {
+                result(out, id, value);
+                let at = format_rfc3339_utc(unix_now_seconds());
+                emit_event(out, state, "settings.changed", snapshot, &at);
+            }
+            Err((code, kind, message)) => error(out, id, code, kind, message),
+        },
+        _ => match phase1_result(state, method, &params) {
             Ok(value) => result(out, id, value),
             Err((code, kind, message)) => error(out, id, code, kind, message),
         },

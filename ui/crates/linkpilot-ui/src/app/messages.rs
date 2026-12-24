@@ -187,6 +187,7 @@ impl UiApp {
                             self.engine = Some(snapshot);
                             self.engine_err = None;
                             self.engine_unavailable = false;
+                            self.sync_scheduling_from_persisted();
                         }
                         Err(error) => {
                             self.engine = None;
@@ -212,29 +213,28 @@ impl UiApp {
             },
             LoadKind::Adapters => match decode_reply::<Vec<AdapterView>>(result) {
                 Ok(adapters) => {
-                    for adapter in &adapters {
-                        if adapter.selected {
-                            self.diag_selected.insert(adapter.id.clone());
+                    if self.adopt_adapters_snapshot(adapters) {
+                        for adapter in &self.adapters {
+                            if adapter.selected {
+                                self.diag_selected.insert(adapter.id.clone());
+                            }
+                        }
+                        if self.mtu_adapter_id.is_empty() {
+                            let visible = visible_adapters(
+                                &self.adapters,
+                                self.hide_virtual_adapters_enabled(),
+                            );
+                            if let Some(first) = visible
+                                .iter()
+                                .find(|item| item.selected)
+                                .or_else(|| visible.first())
+                            {
+                                self.mtu_adapter_id = first.id.clone();
+                            }
                         }
                     }
-                    if self.mtu_adapter_id.is_empty() {
-                        let visible =
-                            visible_adapters(&adapters, self.hide_virtual_adapters_enabled());
-                        if let Some(first) = visible
-                            .iter()
-                            .find(|item| item.selected)
-                            .or_else(|| visible.first())
-                        {
-                            self.mtu_adapter_id = first.id.clone();
-                        }
-                    }
-                    self.adapters = adapters;
-                    self.adapters_err = None;
                 }
-                Err(error) => {
-                    self.adapters.clear();
-                    self.adapters_err = Some(error);
-                }
+                Err(error) => self.handle_adapters_load_error(error),
             },
             LoadKind::Connections => {
                 let ui = &mut self.connections_ui;

@@ -89,15 +89,6 @@ pub(crate) fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcEr
             client.engine_save_scheduling(mode, strategy.as_deref(), adapters),
         ),
         OpTag::AdapterRefresh => enc("adapter.refresh", client.adapter_refresh()),
-        OpTag::AdapterSaveSelection {
-            mode,
-            weighted,
-            strategy,
-            adapters,
-        } => enc(
-            "adapter.saveSelection",
-            client.adapter_save_selection(mode, *weighted, strategy.as_deref(), adapters),
-        ),
         OpTag::BlockedAdd { adapter, domain } => enc_unit(
             "blockedDomains.add",
             client.blocked_domains_add(adapter, domain),

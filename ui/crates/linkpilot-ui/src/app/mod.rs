@@ -16,6 +16,7 @@ mod routing;
 mod routing_actions;
 mod rulesets;
 mod runtime;
+mod scheduling;
 mod shell;
 mod state;
 mod throttle;
@@ -56,6 +57,11 @@ pub(crate) use backend::*;
 pub(crate) use config::*;
 #[cfg(test)]
 pub(crate) use runtime::initial_page_and_tab;
+#[cfg(test)]
+pub(crate) use scheduling::SchedulingAdapterSnapshot;
+#[cfg(test)]
+pub(crate) use scheduling::SchedulingSnapshot;
+pub(crate) use scheduling::SchedulingState;
 pub(crate) use state::*;
 pub(crate) use throttle::*;
 
