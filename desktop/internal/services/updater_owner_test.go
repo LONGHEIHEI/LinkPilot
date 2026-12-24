@@ -37,6 +37,10 @@ func TestUpdaterManifestURLsUseCanonicalRepositoryOwnerCase(t *testing.T) {
 		}
 	}
 
+	expectedCNBRepository := "https://cnb.cool/" + owner + "/LinkPilot"
+	if cnbRepositoryURL != expectedCNBRepository {
+		t.Fatalf("CNB repository URL = %q, want %q", cnbRepositoryURL, expectedCNBRepository)
+	}
 	cnbRawPrefix := cnbRepositoryURL + "/-/git/raw/"
 	casesByEdition := []struct {
 		edition         Edition
@@ -81,9 +85,13 @@ func TestUpdaterManifestURLsUseCanonicalRepositoryOwnerCase(t *testing.T) {
 		}
 	}
 
-	lowercaseLTypo := "https://raw.githubusercontent.com/" + owner[:len(owner)-1] + "l" +
-		"/LinkPilot/linkpilot-cpui-update-channel/latest.json"
-	for _, candidate := range []string{lowercaseLTypo, lowercaseLTypo + ".sig"} {
+	lowercaseOwner := owner[:len(owner)-1] + "l"
+	for _, candidate := range []string{
+		"https://raw.githubusercontent.com/" + lowercaseOwner + "/LinkPilot/linkpilot-cpui-update-channel/latest.json",
+		"https://raw.githubusercontent.com/" + lowercaseOwner + "/LinkPilot/linkpilot-cpui-update-channel/latest.json.sig",
+		"https://cnb.cool/" + lowercaseOwner + "/LinkPilot/-/git/raw/linkpilot-cpui-update-channel/latest.json",
+		"https://cnb.cool/" + lowercaseOwner + "/LinkPilot/-/git/raw/linkpilot-cpui-update-channel/latest.json.sig",
+	} {
 		if validateUpdateMetadataURLForEdition(candidate, EditionCPUI) == nil {
 			t.Fatalf("lowercase-l owner typo URL was accepted: %s", candidate)
 		}

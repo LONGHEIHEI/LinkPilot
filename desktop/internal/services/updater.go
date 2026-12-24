@@ -254,7 +254,7 @@ func (s *UpdaterService) checkUpdateManifest(ctx context.Context, manifestURL st
 	request.Header.Set("User-Agent", "LinkPilot-Updater")
 	response, err := s.client.Do(request)
 	if err != nil {
-		return ReleaseInfo{}, errors.New("无法读取更新 manifest")
+		return ReleaseInfo{}, updateManifestRequestError("无法读取更新 manifest", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
@@ -262,7 +262,7 @@ func (s *UpdaterService) checkUpdateManifest(ctx context.Context, manifestURL st
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxUpdateManifestSize+1))
 	if err != nil {
-		return ReleaseInfo{}, errors.New("读取更新 manifest 失败")
+		return ReleaseInfo{}, fmt.Errorf("读取更新 manifest 失败：%w", err)
 	}
 	if len(body) > maxUpdateManifestSize {
 		return ReleaseInfo{}, errors.New("更新 manifest 超过大小限制")
@@ -279,7 +279,7 @@ func (s *UpdaterService) checkUpdateManifest(ctx context.Context, manifestURL st
 	signatureRequest.Header.Set("User-Agent", "LinkPilot-Updater")
 	signatureResponse, err := s.client.Do(signatureRequest)
 	if err != nil {
-		return ReleaseInfo{}, errors.New("无法读取更新 manifest 签名")
+		return ReleaseInfo{}, updateManifestRequestError("无法读取更新 manifest 签名", err)
 	}
 	defer signatureResponse.Body.Close()
 	if signatureResponse.StatusCode != http.StatusOK {
@@ -287,7 +287,7 @@ func (s *UpdaterService) checkUpdateManifest(ctx context.Context, manifestURL st
 	}
 	signature, err := io.ReadAll(io.LimitReader(signatureResponse.Body, maxManifestSignatureSize+1))
 	if err != nil {
-		return ReleaseInfo{}, errors.New("读取更新 manifest 签名失败")
+		return ReleaseInfo{}, fmt.Errorf("读取更新 manifest 签名失败：%w", err)
 	}
 	if len(signature) > maxManifestSignatureSize {
 		return ReleaseInfo{}, errors.New("更新 manifest 签名超过大小限制")
@@ -308,6 +308,26 @@ func (s *UpdaterService) checkUpdateManifest(ctx context.Context, manifestURL st
 		return ReleaseInfo{}, errors.New("更新 manifest 包含多余内容")
 	}
 	return releaseFromManifestForEdition(manifest, s.edition)
+}
+
+// updateManifestRequestError keeps the transport/TLS/proxy/timeout cause
+// visible to the user instead of collapsing every network failure into a
+// generic "manifest unreadable" message. The *url.Error wrapper repeats the
+// request URL that checkVersion already prefixes per source, so unwrap it and
+// preserve the inner error chain for diagnostics.
+func updateManifestRequestError(action string, err error) error {
+	cause := err
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr.Err != nil {
+		cause = urlErr.Err
+	}
+	if errors.Is(cause, context.DeadlineExceeded) {
+		return fmt.Errorf("%s：请求超时（%w）", action, cause)
+	}
+	if errors.Is(cause, context.Canceled) {
+		return fmt.Errorf("%s：请求已取消（%w）", action, cause)
+	}
+	return fmt.Errorf("%s：%w", action, cause)
 }
 
 func mustUpdateManifestPublicKey() ed25519.PublicKey {
@@ -520,7 +540,7 @@ func (s *UpdaterService) downloadInstallerMirror(
 		if cause := context.Cause(ctx); cause != nil {
 			return 0, false, fmt.Errorf("连接或下载失败：%w", cause)
 		}
-		return 0, false, errors.New("连接或下载失败")
+		return 0, false, fmt.Errorf("连接或下载失败：%w", err)
 	}
 	defer response.Body.Close()
 	idle.Reset(idleTimeout)

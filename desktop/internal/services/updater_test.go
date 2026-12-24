@@ -608,6 +608,71 @@ func TestUpdaterFailsWhenAllChannelSignaturesAreInvalid(t *testing.T) {
 	}
 }
 
+func TestUpdaterCheckErrorIncludesBothSourcesAndUnderlyingCause(t *testing.T) {
+	cause := errors.New("dial tcp: lookup raw.githubusercontent.com: no such host")
+	service := NewUpdaterServiceForEdition(EditionCPUI)
+	service.client = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, cause
+	})}
+
+	_, err := service.Check()
+	if err == nil {
+		t.Fatal("network failure was reported as success")
+	}
+	message := err.Error()
+	for _, want := range []string{
+		cnbCPUILatestManifestURL,
+		githubCPUILatestManifestURL,
+		"无法读取更新 manifest",
+		cause.Error(),
+	} {
+		if !strings.Contains(message, want) {
+			t.Fatalf("update check error missing %q: %s", want, message)
+		}
+	}
+	if strings.Count(message, cause.Error()) != 2 {
+		t.Fatalf("every failed source must keep its own cause: %s", message)
+	}
+}
+
+func TestUpdaterManifestSignatureRequestErrorKeepsCause(t *testing.T) {
+	manifest, _ := signedManifestJSON(t, testManifest("2.5.8", []byte("payload")))
+	cause := errors.New("tls: failed to verify certificate: x509: certificate signed by unknown authority")
+	service := NewUpdaterServiceForEdition(EditionCPUI)
+	service.client = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.URL.String() == cnbCPUILatestManifestURL {
+			return stringResponse(request, http.StatusOK, manifest), nil
+		}
+		return nil, cause
+	})}
+
+	_, err := service.checkUpdateManifest(context.Background(), cnbCPUILatestManifestURL)
+	if err == nil {
+		t.Fatal("signature network failure was ignored")
+	}
+	if !strings.Contains(err.Error(), "无法读取更新 manifest 签名") || !strings.Contains(err.Error(), cause.Error()) {
+		t.Fatalf("signature failure lost its cause: %v", err)
+	}
+}
+
+func TestUpdaterManifestRequestTimeoutIsReportedAsTimeout(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	service := NewUpdaterServiceForEdition(EditionCPUI)
+	service.client = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		<-request.Context().Done()
+		return nil, request.Context().Err()
+	})}
+
+	_, err := service.checkUpdateManifest(ctx, cnbCPUILatestManifestURL)
+	if err == nil {
+		t.Fatal("timed out manifest request was accepted")
+	}
+	if !strings.Contains(err.Error(), "请求超时") || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("timeout cause was not preserved: %v", err)
+	}
+}
+
 func TestUpdaterRejectsMissingTamperedOrWrongManifestSignature(t *testing.T) {
 	manifest, signature := signedManifestJSON(t, testManifest("2.5.8", []byte("payload")))
 	_, wrongSignature := signedManifestJSON(t, testManifest("2.5.9", []byte("other")))
