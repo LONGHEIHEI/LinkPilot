@@ -9,17 +9,13 @@ use cpui::Tone;
 use linkpilot_ipc::{AdapterView, EngineSnapshot, TrafficRatePoint};
 
 #[test]
-fn overview_includes_traffic_summary_and_traffic_page_dispatch() {
+fn overview_removes_traffic_summary_card_and_keeps_traffic_page_dispatch() {
     let pages = crate::test_sources::pages_source();
     for marker in [
         "Page::Traffic => self.page_traffic(ui)",
         "self.load_traffic_stats(false);",
-        "self.overview_traffic_summary(ui, lang);",
-        "fn overview_traffic_summary(",
-        "fn overview_traffic_metric(",
-        "查看流量统计",
-        "View traffic",
-        "self.page = Page::Traffic;",
+        "overview_speed_chart_slot(",
+        "OVERVIEW_SPEED_CHART_TOP_GAP",
         "render_overview_speed_chart(",
         "traffic_totals_total_bytes(&snapshot.session)",
         "traffic_totals_total_bytes(&snapshot.today)",
@@ -30,27 +26,39 @@ fn overview_includes_traffic_summary_and_traffic_page_dispatch() {
             "overview/traffic dispatch missing {marker}"
         );
     }
-    // The Traffic summary card keeps only session/today totals plus the chart;
-    // current speed and active-connection values live elsewhere.
-    let traffic = pages
-        .split("fn overview_traffic_summary(")
-        .nth(1)
-        .expect("traffic summary exists")
-        .split("fn overview_traffic_metric(")
-        .next()
-        .expect("traffic metric follows summary");
+    // The former Overview traffic-summary card (heading, shortcut button and
+    // duplicated totals/chart) is removed; Traffic stays reachable via its page
+    // dispatch and the Overview metrics strip still shows session/today totals.
     for removed in [
-        "当前速率",
-        "Current speed",
-        "活动连接",
-        "Active connections",
-        "overview_speed_cells(",
+        "self.overview_traffic_summary(ui, lang);",
+        "fn overview_traffic_summary(",
+        "fn overview_traffic_metric(",
+        "流量概览",
+        "Traffic summary",
+        "查看流量统计",
+        "View traffic",
+        "OVERVIEW_TRAFFIC_PADDING",
     ] {
         assert!(
-            !traffic.contains(removed),
-            "traffic summary card must not render {removed}"
+            !pages.contains(removed),
+            "overview must not render removed traffic summary token: {removed}"
         );
     }
+    let page_body = pages
+        .split("fn page_overview(")
+        .nth(1)
+        .expect("page_overview exists")
+        .split("fn overview_refresh_button(")
+        .next()
+        .expect("refresh helper follows page body");
+    let scheduling = page_body
+        .find("self.overview_scheduling_surface(ui, lang, &mode, &strategy);")
+        .expect("scheduling surface call");
+    let engine = page_body
+        .find("self.overview_engine_surface(ui, lang, &mode, &strategy);")
+        .expect("engine surface call");
+    assert!(engine < scheduling);
+    assert!(!page_body.contains("overview_traffic_summary"));
 }
 
 #[test]
@@ -716,8 +724,10 @@ fn overview_quick_stats_live_in_separate_horizontal_divided_card() {
     assert!(!engine_surface.contains("stat_strip_divider("));
     assert!(!engine_surface.contains("stat_items"));
     for (label, expected_occurrences) in [
-        ("tr(lang, \"今日累计\", \"Today\")", 2),
-        ("tr(lang, \"本次会话\", \"Session\")", 2),
+        // Today/Session appear only in the metrics strip now that the separate
+        // traffic-summary card is removed.
+        ("tr(lang, \"今日累计\", \"Today\")", 1),
+        ("tr(lang, \"本次会话\", \"Session\")", 1),
         ("tr(lang, \"活动连接\", \"Active connections\")", 1),
         ("tr(lang, \"拦截域名\", \"Blocked domains\")", 1),
         ("tr(lang, \"已选网卡\", \"Selected adapters\")", 1),
@@ -1119,9 +1129,27 @@ fn overview_hero_uses_two_columns_when_wide_and_stacks_when_narrow() {
     let wide_speed_flat = wide_speed.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(wide_speed_flat
         .contains("overview_speed_cells( ui, lang, &speed, 24.0, OVERVIEW_SPEED_VALUE_SIZE, )"));
-    assert!(wide_speed.contains("render_overview_speed_chart("));
+    assert!(wide_speed_flat
+        .contains("overview_speed_chart_slot( ui, lang, &rate_chart, &speed, OVERVIEW_SPEED_CHART_WIDTH, OVERVIEW_SPEED_CHART_HEIGHT, )"));
     assert!(wide_speed.contains("OVERVIEW_SPEED_CHART_WIDTH,"));
     assert!(wide_speed.contains("OVERVIEW_SPEED_CHART_HEIGHT,"));
+    // The chart sits in a shared slot with a dedicated top inset so the curve
+    // is lowered without touching the speed row, refresh button or card padding.
+    let chart_slot = src
+        .split("fn overview_speed_chart_slot(")
+        .nth(1)
+        .expect("chart slot helper exists")
+        .split("struct OverviewSpeedCell")
+        .next()
+        .expect("speed cell follows chart slot");
+    let chart_slot_flat = chart_slot.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(chart_slot_flat.contains(
+        "ui.column() .items_end() .pt(OVERVIEW_SPEED_CHART_TOP_GAP) .children(|ui| { render_overview_speed_chart(ui, lang, chart, speed, chart_width, chart_height); })"
+    ));
+    assert!(chart_slot_flat.contains(
+        "render_overview_speed_chart(ui, lang, chart, speed, chart_width, chart_height)"
+    ));
+    assert_eq!(hero_flat.matches("overview_speed_chart_slot(").count(), 2);
     // Narrow layout: status, subinfo (grouped with the same subinfo spacing
     // token as the wide column), speed band with compact values and a 240x52
     // chart, controls, meta in order.
@@ -1159,6 +1187,7 @@ fn overview_hero_uses_two_columns_when_wide_and_stacks_when_narrow() {
     assert!(band_flat.contains(
         "overview_speed_cells( ui, lang, &speed, 20.0, OVERVIEW_SPEED_VALUE_SIZE_COMPACT, )"
     ));
+    assert!(band_src.contains("overview_speed_chart_slot("));
     assert!(band_src.contains("OVERVIEW_SPEED_CHART_WIDTH_COMPACT,"));
     assert!(band_src.contains("OVERVIEW_SPEED_CHART_HEIGHT_COMPACT,"));
     assert!(band_src.contains("OVERVIEW_SPEED_VALUE_SIZE_COMPACT"));

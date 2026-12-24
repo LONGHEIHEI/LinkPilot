@@ -1,8 +1,9 @@
 //! Unit tests for parity renderers and source guards.
 
 use super::connections::*;
+use super::connections_rows::connection_created_label;
 use super::connections_stats::*;
-use crate::util::{format_duration_ms, Lang};
+use crate::util::{format_duration_ms, format_local_time_ms, parse_rfc3339_seconds, Lang};
 use linkpilot_ipc::{Outbound, TrafficClosedConnection, TrafficRankItem, TrafficRuleAttribution};
 
 #[test]
@@ -715,19 +716,39 @@ fn traffic_attribution_labels_and_fallbacks_cover_structured_connections() {
 fn connections_rows_show_local_created_time_and_created_sort_controls() {
     let src = crate::test_sources::pages_parity_source();
     assert!(src.contains("ConnectionSortKey::Created => tr(lang, \"创建时间\", \"Created\")"));
+    let created_helper = src
+        .split("fn connection_created_label(")
+        .nth(1)
+        .expect("connection_created_label exists")
+        .split("pub(super) fn connection_row(")
+        .next()
+        .expect("connection_row follows created helper");
+    assert!(created_helper.contains(
+        "let started_ms = parse_rfc3339_seconds(started_at).map(|seconds| seconds * 1000);"
+    ));
+    assert!(created_helper.contains("format_local_time_ms(started_ms, lang)"));
+    assert!(created_helper.contains("format_created_at_label(lang, &started_label)"));
     let rows = src
-        .split("fn connection_row(")
+        .split("pub(super) fn connection_row(")
         .nth(1)
         .expect("connection_row exists")
-        .split("#[allow(clippy::too_many_arguments)]")
+        .split("fn routing_outbound_options(")
         .next()
-        .expect("process group renderer follows connection row");
-    assert!(rows.contains(
-        "let started_ms = parse_rfc3339_seconds(&connection.started_at).map(|s| s * 1000);"
-    ));
-    assert!(rows.contains("format_local_time_ms(started_ms, lang)"));
-    assert!(rows.contains("format_created_at_label(lang, &started_label)"));
+        .expect("routing outbound helper follows process group");
+    assert!(rows.contains("connection_created_label(lang, &connection.started_at)"));
     assert!(rows.contains("format_connection_duration(&connection.started_at, now)"));
+    let group_header = rows
+        .split("fn render_process_group(")
+        .nth(1)
+        .expect("render_process_group exists")
+        .split("if response.clicked() {")
+        .next()
+        .expect("group header precedes toggle");
+    assert!(group_header.contains("connection_created_label(lang, &group.summary.started_at)"));
+    assert!(!group_header.contains("\"最长连接\""));
+    assert!(!group_header.contains("\"Longest\""));
+    assert!(group_header.contains("\"最长连接的创建时间\""));
+    assert!(group_header.contains("\"Created time of the longest connection\""));
     let connections = src
         .split("pub(crate) fn page_connections(")
         .nth(1)
@@ -742,6 +763,33 @@ fn connections_rows_show_local_created_time_and_created_sort_controls() {
     assert!(connections.contains("Search connections"));
     assert!(connections.contains("Search process, domain, IP, or adapter"));
     assert!(connections.contains(".w(260.0)"));
+}
+
+#[test]
+fn connections_created_label_handles_fractional_offsets_and_missing_values() {
+    let fractional = "2026-12-22T01:02:03.987654321Z";
+    let seconds = parse_rfc3339_seconds(fractional).expect("Go RFC3339Nano timestamp");
+    let en_expected = format_local_time_ms(Some(seconds * 1000), Lang::En);
+    let zh_expected = format_local_time_ms(Some(seconds * 1000), Lang::Zh);
+    assert_eq!(
+        connection_created_label(Lang::En, fractional),
+        format!("Created {}", en_expected)
+    );
+    assert_eq!(
+        connection_created_label(Lang::Zh, fractional),
+        format!("创建于 {}", zh_expected)
+    );
+    let offset = "2026-12-22T09:02:03.5+08:00";
+    assert_eq!(parse_rfc3339_seconds(offset), Some(seconds));
+    assert_eq!(
+        connection_created_label(Lang::En, offset),
+        connection_created_label(Lang::En, fractional)
+    );
+    assert_eq!(connection_created_label(Lang::En, ""), "Created —");
+    assert_eq!(
+        connection_created_label(Lang::Zh, "not-a-timestamp"),
+        "创建于 —"
+    );
 }
 
 #[test]

@@ -85,9 +85,9 @@ pub(crate) const OVERVIEW_CHIP_GAP: f32 = 6.0;
 pub(crate) const OVERVIEW_CHIP_LABEL_SIZE: f32 = 11.0;
 pub(crate) const OVERVIEW_CHIP_VALUE_SIZE: f32 = 12.0;
 pub(crate) const OVERVIEW_SURFACE_GAP: f32 = 14.0;
-/// Scoped padding for the Overview traffic summary card; leaves the shared
-/// `GROUP_PADDING` used by other pages untouched.
-pub(crate) const OVERVIEW_TRAFFIC_PADDING: f32 = 12.0;
+/// Extra top inset above the Overview hero speed chart so the curve sits
+/// lower than the speed readout without changing card padding or controls.
+pub(crate) const OVERVIEW_SPEED_CHART_TOP_GAP: f32 = 8.0;
 pub(crate) const OVERVIEW_EMPTY_ICON_TILE: f32 = 44.0;
 pub(crate) const OVERVIEW_EMPTY_ICON_SIZE: f32 = 20.0;
 pub(crate) const OVERVIEW_EMPTY_TITLE_SIZE: f32 = 14.0;

@@ -316,6 +316,24 @@ fn render_overview_speed_chart(
     ui.tooltip(&response, detail);
 }
 
+/// Reserves extra top inset above the hero speed chart so the curve sits lower
+/// than the readout row without moving the refresh button or card padding.
+fn overview_speed_chart_slot(
+    ui: &mut Ui<'_>,
+    lang: Lang,
+    chart: &OverviewSpeedChart,
+    speed: &OverviewSpeedDisplay,
+    chart_width: f32,
+    chart_height: f32,
+) {
+    ui.column()
+        .items_end()
+        .pt(OVERVIEW_SPEED_CHART_TOP_GAP)
+        .children(|ui| {
+            render_overview_speed_chart(ui, lang, chart, speed, chart_width, chart_height);
+        });
+}
+
 struct OverviewSpeedCell<'a> {
     icon: IconName,
     label: &'a str,
@@ -694,7 +712,6 @@ impl UiApp {
                 self.overview_engine_surface(ui, lang, &mode, &strategy);
                 self.overview_metrics_strip(ui, lang);
                 self.overview_scheduling_surface(ui, lang, &mode, &strategy);
-                self.overview_traffic_summary(ui, lang);
             });
     }
 
@@ -821,7 +838,7 @@ impl UiApp {
                                             );
                                             self.overview_refresh_button(ui, lang);
                                         });
-                                    render_overview_speed_chart(
+                                    overview_speed_chart_slot(
                                         ui,
                                         lang,
                                         &rate_chart,
@@ -866,7 +883,7 @@ impl UiApp {
                                 20.0,
                                 OVERVIEW_SPEED_VALUE_SIZE_COMPACT,
                             );
-                            render_overview_speed_chart(
+                            overview_speed_chart_slot(
                                 ui,
                                 lang,
                                 &rate_chart,
@@ -1527,110 +1544,4 @@ impl UiApp {
             }
         });
     }
-
-    fn overview_traffic_summary(&mut self, ui: &mut Ui<'_>, lang: Lang) {
-        let has_stats = self.connections_ui.stats.has_snapshot;
-        let snapshot = self.connections_ui.stats.snapshot.clone();
-        let speed = overview_speed_display(self.engine.as_ref());
-        let history: &[TrafficRatePoint] = if !snapshot.rate_history.is_empty() {
-            &snapshot.rate_history
-        } else {
-            self.engine
-                .as_ref()
-                .map(|engine| engine.rate_history.as_slice())
-                .unwrap_or(&[])
-        };
-        let chart = overview_speed_chart(history);
-        let session = if has_stats {
-            format_connection_bytes(traffic_totals_total_bytes(&snapshot.session))
-        } else {
-            "—".to_string()
-        };
-        let today = if has_stats {
-            format_connection_bytes(traffic_totals_total_bytes(&snapshot.today))
-        } else {
-            "—".to_string()
-        };
-        let mut open_traffic = false;
-        let t = ui.theme();
-        group_surface_with(
-            ui,
-            |style| style.p(OVERVIEW_TRAFFIC_PADDING),
-            |ui| {
-                ui.row()
-                    .w_fill()
-                    .items_center()
-                    .gap(8)
-                    .flex_wrap()
-                    .children(|ui| {
-                        ui.icon(IconName::History)
-                            .size(15)
-                            .text_color(t.muted_foreground);
-                        ui.text(tr(lang, "流量概览", "Traffic summary"))
-                            .text_size(OVERVIEW_CARD_TITLE_SIZE)
-                            .font_semibold()
-                            .line_height(OVERVIEW_CARD_TITLE_LINE_HEIGHT)
-                            .text_color(t.foreground)
-                            .selectable();
-                        ui.spacer();
-                        if ui
-                            .button(tr(lang, "查看流量统计", "View traffic"))
-                            .outline()
-                            .icon(IconName::ChevronRight)
-                            .aria_label(tr(lang, "打开流量统计页面", "Open Traffic page"))
-                            .clicked()
-                        {
-                            open_traffic = true;
-                        }
-                    });
-                ui.row()
-                    .w_fill()
-                    .items_end()
-                    .gap(20)
-                    .flex_wrap()
-                    .children(|ui| {
-                        ui.row().items_end().gap(20).flex_wrap().children(|ui| {
-                            overview_traffic_metric(
-                                ui,
-                                tr(lang, "本次会话", "Session"),
-                                &session,
-                                t.foreground,
-                            );
-                            overview_traffic_metric(
-                                ui,
-                                tr(lang, "今日累计", "Today"),
-                                &today,
-                                t.foreground,
-                            );
-                        });
-                        render_overview_speed_chart(
-                            ui,
-                            lang,
-                            &chart,
-                            &speed,
-                            OVERVIEW_SPEED_CHART_WIDTH,
-                            OVERVIEW_SPEED_CHART_HEIGHT,
-                        );
-                    });
-            },
-        );
-        if open_traffic {
-            self.page = Page::Traffic;
-            self.last_loaded_page = None;
-        }
-    }
-}
-
-fn overview_traffic_metric(ui: &mut Ui<'_>, label: &str, value: &str, color: Color) {
-    metric_cell(
-        ui,
-        MetricCell {
-            icon: None,
-            icon_gap: 0.0,
-            label,
-            value,
-            value_size: OVERVIEW_SPEED_VALUE_SIZE_COMPACT,
-            color,
-        },
-    );
 }

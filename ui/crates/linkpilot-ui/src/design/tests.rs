@@ -289,7 +289,8 @@ fn overview_breakpoint_uses_two_columns_at_1280_and_stacks_at_940() {
     assert_eq!(OVERVIEW_CHIP_H, 24.0);
     assert_eq!(OVERVIEW_CHIP_RADIUS, 8.0);
     assert_eq!(OVERVIEW_SURFACE_GAP, 14.0);
-    assert_eq!(OVERVIEW_TRAFFIC_PADDING, 12.0);
+    assert_eq!(OVERVIEW_SPEED_CHART_TOP_GAP, 8.0);
+    assert!(!crate::test_sources::design_source().contains("OVERVIEW_TRAFFIC_PADDING"));
     assert_eq!(OVERVIEW_STRATEGY_SELECT_WIDTH, 184.0);
     assert_eq!(OVERVIEW_EMPTY_ICON_TILE, 44.0);
 }

@@ -12,6 +12,15 @@ use crate::util::*;
 use super::connections::{connection_match_type_label, CONNECTION_CHILD_INDENT};
 use super::connections_stats::{traffic_attribution_label, traffic_attribution_tooltip};
 
+/// Localized "Created …" label for a connection timestamp; Go emits RFC3339
+/// with optional fractional seconds and offsets, and missing/invalid values
+/// fall back to the localized dash placeholder through `format_local_time_ms`.
+pub(super) fn connection_created_label(lang: Lang, started_at: &str) -> String {
+    let started_ms = parse_rfc3339_seconds(started_at).map(|seconds| seconds * 1000);
+    let started_label = format_local_time_ms(started_ms, lang);
+    format_created_at_label(lang, &started_label)
+}
+
 pub(super) fn connection_row(
     ui: &mut Ui<'_>,
     lang: Lang,
@@ -54,8 +63,6 @@ pub(super) fn connection_row(
     } else {
         format!("Actual egress: {}", connection.adapter)
     };
-    let started_ms = parse_rfc3339_seconds(&connection.started_at).map(|s| s * 1000);
-    let started_label = format_local_time_ms(started_ms, lang);
     let (_, response) = ui
         .row()
         .w_fill()
@@ -116,7 +123,7 @@ pub(super) fn connection_row(
                 ui.text(format_connection_duration(&connection.started_at, now))
                     .font_medium()
                     .tabular_nums(true);
-                ui.text(format_created_at_label(lang, &started_label))
+                ui.text(connection_created_label(lang, &connection.started_at))
                     .text_sm()
                     .muted()
                     .tabular_nums(true);
@@ -304,7 +311,15 @@ pub(super) fn render_process_group(
                 ui.text(format_connection_duration(&group.summary.started_at, now))
                     .font_medium()
                     .tabular_nums(true);
-                ui.text(tr(lang, "最长连接", "Longest")).text_sm().muted();
+                ui.text(connection_created_label(lang, &group.summary.started_at))
+                    .text_sm()
+                    .muted()
+                    .tabular_nums(true)
+                    .tooltip(tr(
+                        lang,
+                        "最长连接的创建时间",
+                        "Created time of the longest connection",
+                    ));
             });
         });
     if response.clicked() {
