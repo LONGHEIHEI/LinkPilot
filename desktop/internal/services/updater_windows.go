@@ -19,7 +19,18 @@ import (
 
 	desktopplatform "github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
+
+const (
+	updateInstallerSilentParameters = "/S"
+	updateInstallerVerb             = "runas"
+)
+
+var updateInstallLocationRegistryPaths = []string{
+	`SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LinkPilot`,
+	`SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LinkPilotLinkPilot`,
+}
 
 // The copied, already signed desktop binary also provides a headless native
 // updater. Launching the installed image would keep it locked during upgrade.
@@ -191,6 +202,11 @@ func RunUpdateHelper(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	if relayErr := relaunchInstalledApplication(edition); relayErr != nil {
+		logResult("installed; relaunch deferred: " + relayErr.Error())
+	} else {
+		logResult("relaunched installed application")
+	}
 	return 0
 }
 
@@ -238,18 +254,40 @@ type shellExecuteInfo struct {
 	Process     windows.Handle
 }
 
-func executeUpdateInstaller(installer string) (uint32, error) {
-	verb, _ := windows.UTF16PtrFromString("runas")
-	file, e := windows.UTF16PtrFromString(installer)
-	if e != nil {
-		return 0, e
+func updateInstallerLaunchInfo(installer string) (shellExecuteInfo, error) {
+	verb, err := windows.UTF16PtrFromString(updateInstallerVerb)
+	if err != nil {
+		return shellExecuteInfo{}, err
 	}
-	dir, e := windows.UTF16PtrFromString(filepath.Dir(installer))
-	if e != nil {
-		return 0, e
+	file, err := windows.UTF16PtrFromString(installer)
+	if err != nil {
+		return shellExecuteInfo{}, err
 	}
-	info := shellExecuteInfo{Mask: 0x40 | 0x100, Verb: verb, File: file, Directory: dir, Show: 1}
+	parameters, err := windows.UTF16PtrFromString(updateInstallerSilentParameters)
+	if err != nil {
+		return shellExecuteInfo{}, err
+	}
+	dir, err := windows.UTF16PtrFromString(filepath.Dir(installer))
+	if err != nil {
+		return shellExecuteInfo{}, err
+	}
+	info := shellExecuteInfo{
+		Mask:       0x40 | 0x100,
+		Verb:       verb,
+		File:       file,
+		Parameters: parameters,
+		Directory:  dir,
+		Show:       1,
+	}
 	info.Size = uint32(unsafe.Sizeof(info))
+	return info, nil
+}
+
+func executeUpdateInstaller(installer string) (uint32, error) {
+	info, err := updateInstallerLaunchInfo(installer)
+	if err != nil {
+		return 0, err
+	}
 	result, _, err := windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteExW").Call(uintptr(unsafe.Pointer(&info)))
 	if result == 0 {
 		return 0, err
@@ -268,6 +306,88 @@ func executeUpdateInstaller(installer string) (uint32, error) {
 	var code uint32
 	err = windows.GetExitCodeProcess(info.Process, &code)
 	return code, err
+}
+
+func updatedApplicationName(edition Edition) string {
+	if normalizeEdition(edition) == EditionCPUI {
+		return "linkpilot-ui.exe"
+	}
+	return "linkpilot.exe"
+}
+
+func installedExecutableFromLocations(edition Edition, locations []string) (string, error) {
+	executableName := updatedApplicationName(edition)
+	for _, location := range locations {
+		location = strings.TrimSpace(location)
+		if location == "" || !filepath.IsAbs(location) || strings.HasPrefix(location, `\\`) {
+			continue
+		}
+		candidate := filepath.Join(location, executableName)
+		info, err := os.Stat(candidate)
+		if err == nil && info.Mode().IsRegular() {
+			return candidate, nil
+		}
+	}
+	return "", fmt.Errorf("upgraded %s was not found in the registered install locations", executableName)
+}
+
+func registeredInstallLocations() []string {
+	type registryHive struct {
+		key registry.Key
+	}
+	var locations []string
+	for _, hive := range []registryHive{{registry.LOCAL_MACHINE}, {registry.CURRENT_USER}} {
+		for _, path := range updateInstallLocationRegistryPaths {
+			key, err := registry.OpenKey(hive.key, path, registry.QUERY_VALUE|registry.WOW64_64KEY)
+			if err != nil {
+				continue
+			}
+			location, _, err := key.GetStringValue("InstallLocation")
+			_ = key.Close()
+			if err == nil && strings.TrimSpace(location) != "" {
+				locations = append(locations, location)
+			}
+		}
+	}
+	return locations
+}
+
+func relaunchInstalledApplication(edition Edition) error {
+	executable, err := installedExecutableFromLocations(edition, registeredInstallLocations())
+	if err != nil {
+		return err
+	}
+	if err := verifyCurrentProcessNotElevated(); err != nil {
+		return err
+	}
+	cmd := exec.Command(executable)
+	cmd.Dir = filepath.Dir(executable)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
+}
+
+func verifyCurrentProcessNotElevated() error {
+	var elevated uint32
+	var returned uint32
+	err := windows.GetTokenInformation(
+		windows.GetCurrentProcessToken(),
+		windows.TokenElevation,
+		(*byte)(unsafe.Pointer(&elevated)),
+		uint32(unsafe.Sizeof(elevated)),
+		&returned,
+	)
+	if err != nil {
+		return fmt.Errorf("verify updater helper elevation: %w", err)
+	}
+	if returned != uint32(unsafe.Sizeof(elevated)) {
+		return fmt.Errorf("verify updater helper elevation: unexpected size %d", returned)
+	}
+	if elevated != 0 {
+		return errors.New("更新助手仍以管理员权限运行，已跳过自动重启以保持界面使用普通权限；请手动启动 LinkPilot")
+	}
+	return nil
 }
 
 func validateDownloadedInstallerPath(installerPath string) (string, error) {

@@ -18,3 +18,15 @@ Function LinkPilotInitializeInstallDir
         StrCpy $INSTDIR "$PROGRAMFILES64\${INFO_PRODUCTNAME}"
     !endif
 FunctionEnd
+
+; Call after .onInit has read LinkPilotPreviousInstallDir and recorded whether
+; /D= prefilled $INSTDIR in LinkPilotExplicitInstallDir. Registered upgrades
+; without an explicit directory run silently (no wizard or language dialog);
+; fresh installs and explicit /D= selections keep the normal wizard unless /S
+; was supplied. This function only enables silent mode and never disables it.
+Function LinkPilotApplyInstallMode
+    ${If} $LinkPilotExplicitInstallDir != "1"
+    ${AndIf} $LinkPilotPreviousInstallDir != ""
+        SetSilent silent
+    ${EndIf}
+FunctionEnd

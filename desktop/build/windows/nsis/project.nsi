@@ -171,6 +171,7 @@ Var LinkPilotSetupHelper
 
 Var LinkPilotPreviousInstallDir
 Var LinkPilotPreviousCleanupDir
+Var LinkPilotExplicitInstallDir
 Var LinkPilotInstallPathChanged
 Var LinkPilotAutostartEnabled
 Var LinkPilotCoreCheckTarget
@@ -270,18 +271,17 @@ FunctionEnd
 Function .onInit
    SetErrorLevel 1 ; Success is assigned only after transaction commit.
    !insertmacro LinkPilotClearInheritedPSModulePath
-   !insertmacro MUI_LANGDLL_DISPLAY
    !insertmacro LinkPilotEnsureSingleInstaller
    Call LinkPilotCheckPlatform
    !insertmacro wails.setShellContext
    Call RecoverInterruptedSetup
    StrCpy $LinkPilotPreviousInstallDir ""
    StrCpy $LinkPilotPreviousCleanupDir ""
+   StrCpy $LinkPilotExplicitInstallDir "0"
    StrCpy $LinkPilotInstallPathChanged "0"
    StrCpy $LinkPilotAutostartEnabled "0"
-   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LinkPilot"
-   ${If} $0 != ""
-       StrCpy $LinkPilotAutostartEnabled "1"
+   ${If} $INSTDIR != ""
+       StrCpy $LinkPilotExplicitInstallDir "1"
    ${EndIf}
    SetRegView 64
    !if "${WAILS_INSTALL_SCOPE}" == "user"
@@ -294,6 +294,12 @@ Function .onInit
        ReadRegStr $LinkPilotPreviousInstallDir SHELL_CONTEXT "${LINKPILOT_NESTED_UNINST_KEY}" "InstallLocation"
    ${EndIf}
    StrCpy $LinkPilotPreviousCleanupDir "$LinkPilotPreviousInstallDir"
+   Call LinkPilotApplyInstallMode
+   !insertmacro MUI_LANGDLL_DISPLAY
+   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LinkPilot"
+   ${If} $0 != ""
+       StrCpy $LinkPilotAutostartEnabled "1"
+   ${EndIf}
    Call LinkPilotInitializeInstallDir
 FunctionEnd
 

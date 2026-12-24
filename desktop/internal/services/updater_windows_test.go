@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -475,6 +476,102 @@ func TestUpdaterNativeUnicodeAndLiteralShellCharacters(t *testing.T) {
 		t.Fatal("bad handshake", e, string(b))
 	}
 }
+func TestUpdateInstallerLaunchInfoRequestsSilentElevatedRun(t *testing.T) {
+	installer := filepath.Join(t.TempDir(), `LinkPilot 更新 & 测试.exe`)
+	info, err := updateInstallerLaunchInfo(installer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size != uint32(unsafe.Sizeof(info)) {
+		t.Fatalf("ShellExecuteInfo size = %d", info.Size)
+	}
+	if info.Mask != 0x40|0x100 {
+		t.Fatalf("ShellExecuteInfo mask = %#x", info.Mask)
+	}
+	if got := windows.UTF16PtrToString(info.Verb); got != "runas" {
+		t.Fatalf("verb = %q, want runas", got)
+	}
+	if got := windows.UTF16PtrToString(info.File); got != installer {
+		t.Fatalf("file = %q, want %q", got, installer)
+	}
+	if got := windows.UTF16PtrToString(info.Parameters); got != "/S" {
+		t.Fatalf("parameters = %q, want /S", got)
+	}
+	if got := windows.UTF16PtrToString(info.Directory); got != filepath.Dir(installer) {
+		t.Fatalf("directory = %q, want %q", got, filepath.Dir(installer))
+	}
+	if info.Show != 1 {
+		t.Fatalf("show = %d, want SW_SHOWNORMAL", info.Show)
+	}
+}
+
+func TestUpdatedApplicationNameMatchesInstalledExecutable(t *testing.T) {
+	for _, tc := range []struct {
+		edition Edition
+		want    string
+	}{
+		{edition: EditionWails, want: "linkpilot.exe"},
+		{edition: "", want: "linkpilot.exe"},
+		{edition: EditionCPUI, want: "linkpilot-ui.exe"},
+		{edition: Edition(" CPUI "), want: "linkpilot-ui.exe"},
+	} {
+		if got := updatedApplicationName(tc.edition); got != tc.want {
+			t.Errorf("updatedApplicationName(%q) = %q, want %q", tc.edition, got, tc.want)
+		}
+	}
+}
+
+func TestInstalledExecutableFromLocationsFindsEditionPayload(t *testing.T) {
+	base := t.TempDir()
+	wailsLocation := filepath.Join(base, "旧 安装")
+	cpuiLocation := filepath.Join(base, "New Apps")
+	for _, location := range []string{wailsLocation, cpuiLocation} {
+		if err := os.MkdirAll(location, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wailsExecutable := filepath.Join(wailsLocation, "linkpilot.exe")
+	cpuiExecutable := filepath.Join(cpuiLocation, "linkpilot-ui.exe")
+	for _, path := range []string{wailsExecutable, cpuiExecutable} {
+		if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	missing := filepath.Join(base, "missing")
+	got, err := installedExecutableFromLocations(EditionWails, []string{"", "relative\\LinkPilot", `\\server\share\LinkPilot`, missing, wailsLocation})
+	if err != nil || got != wailsExecutable {
+		t.Fatalf("Wails executable = %q, err=%v", got, err)
+	}
+	got, err = installedExecutableFromLocations(EditionCPUI, []string{wailsLocation, cpuiLocation})
+	if err != nil || got != cpuiExecutable {
+		t.Fatalf("CPUI executable = %q, err=%v", got, err)
+	}
+	// A directory with the executable's name is not a launchable payload.
+	directoryPayload := filepath.Join(base, "directory-payload")
+	if err := os.MkdirAll(filepath.Join(directoryPayload, "linkpilot.exe"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := installedExecutableFromLocations(EditionWails, []string{directoryPayload}); err == nil || got != "" {
+		t.Fatalf("directory payload accepted: %q, err=%v", got, err)
+	}
+	// CPUI must not fall back to the Wails executable when only Wails is present.
+	if got, err := installedExecutableFromLocations(EditionCPUI, []string{wailsLocation}); err == nil || got != "" {
+		t.Fatalf("CPUI fell back to Wails executable: %q, err=%v", got, err)
+	}
+}
+
+func TestVerifyCurrentProcessNotElevatedMatchesToken(t *testing.T) {
+	err := verifyCurrentProcessNotElevated()
+	if windows.GetCurrentProcessToken().IsElevated() {
+		if err == nil {
+			t.Fatal("elevated helper was allowed to relaunch the standard application")
+		}
+	} else if err != nil {
+		t.Fatalf("standard helper was rejected: %v", err)
+	}
+}
+
 func TestUpdaterSerializesInstallAndDownload(t *testing.T) {
 	s := NewUpdaterService(func() {})
 	entered := make(chan struct{})

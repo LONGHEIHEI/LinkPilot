@@ -343,8 +343,8 @@ impl UiApp {
                         path,
                         tr(
                             lang,
-                            "LinkPilot 会先退出，验证过的 LinkPilot 安装程序随后启动；不会安装 Wails 版本。",
-                            "LinkPilot quits first and the verified LinkPilot installer starts afterwards; no Wails installer is used."
+                            "LinkPilot 会先退出，验证过的 LinkPilot 安装程序随后静默覆盖升级，复用当前安装目录与配置，并在完成后自动重新启动 LinkPilot；不会安装 Wails 版本。",
+                            "LinkPilot quits first, then the verified LinkPilot installer upgrades silently in place, reuses the current install directory and configuration, and relaunches LinkPilot afterwards; no Wails installer is used."
                         )
                     )
                 } else {
