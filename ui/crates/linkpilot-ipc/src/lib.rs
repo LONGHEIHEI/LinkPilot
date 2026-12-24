@@ -25,16 +25,17 @@ pub use env_compat::{env_var, env_var_string};
 pub use error::{IpcError, RpcError};
 pub use queue::WriteQueue;
 pub use types::{
-    AdapterView, AppSettings, AppearanceDocument, AutostartStatus, BackendEvent,
-    BlockedDomainEntry, BlockedDomainSnapshot, DNSCacheEntry, DNSCacheSnapshot,
-    DNSClearRecordsResult, DNSDeleteCacheEntryResult, DNSEndpoint, DNSRecord, DNSRecordsQuery,
-    DNSRecordsSnapshot, DNSResolverStatus, DNSStatusSnapshot, DNSTestResolveResult, DnsDomainRule,
-    DnsHost, DnsRewriteRule, EngineSnapshot, EventNotification, HandshakeResult, LogEntryEvent,
-    MCPConnection, MCPPendingApproval, MCPPendingSnapshot, MCPStatus, Outbound, PingResult,
-    RoutingRule, RoutingSnapshot, RoutingTestMatchResult, RoutingTestRuleSetIssue,
-    SettingsSnapshot, SystemAbout, TrafficClosedConnection, TrafficRankItem, TrafficRatePoint,
-    TrafficRuleAttribution, TrafficRuleMetrics, TrafficRuleStat, TrafficStatsSnapshot,
-    TrafficTotals, CLIENT_NAME, EVENT_TOPICS, PHASE1_METHODS, PROTOCOL_VERSION,
+    AdapterFamilyHealth, AdapterRuntime, AdapterView, AppSettings, AppearanceDocument,
+    AutostartStatus, BackendEvent, BlockedDomainEntry, BlockedDomainSnapshot, DNSCacheEntry,
+    DNSCacheSnapshot, DNSClearRecordsResult, DNSDeleteCacheEntryResult, DNSEndpoint, DNSRecord,
+    DNSRecordsQuery, DNSRecordsSnapshot, DNSResolverStatus, DNSStatusSnapshot,
+    DNSTestResolveResult, DnsDomainRule, DnsHost, DnsRewriteRule, EngineSnapshot,
+    EventNotification, HandshakeResult, LogEntryEvent, MCPConnection, MCPPendingApproval,
+    MCPPendingSnapshot, MCPStatus, Outbound, PingResult, RoutingRule, RoutingSnapshot,
+    RoutingTestMatchResult, RoutingTestRuleSetIssue, SettingsSnapshot, SystemAbout,
+    TrafficClosedConnection, TrafficRankItem, TrafficRatePoint, TrafficRuleAttribution,
+    TrafficRuleMetrics, TrafficRuleStat, TrafficStatsSnapshot, TrafficTotals, CLIENT_NAME,
+    EVENT_TOPICS, PHASE1_METHODS, PROTOCOL_VERSION,
 };
 pub use validate::{
     validate_directory_path, validate_dns_cache_entry_id, validate_dns_export,

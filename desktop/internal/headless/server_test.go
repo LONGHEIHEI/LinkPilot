@@ -2,6 +2,7 @@ package headless
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -311,6 +312,44 @@ func TestRealServiceSnapshots(t *testing.T) {
 		if snapshot.Mode != "proxy" {
 			t.Fatalf("engine snapshot did not read settings mode: %+v", snapshot)
 		}
+	}
+}
+
+func TestEngineSnapshotAdapterRateWireContract(t *testing.T) {
+	snapshot := services.EngineSnapshot{
+		Phase: "running",
+		Mode:  "proxy",
+		Adapters: []services.AdapterRuntime{{
+			ID:            "Ethernet",
+			DownloadBPS:   4096,
+			UploadBPS:     1024,
+			RateAvailable: true,
+			Connections:   1,
+			BytesDown:     3072,
+			BytesUp:       768,
+			HealthState:   "healthy",
+		}},
+	}
+	var out bytes.Buffer
+	srv := &Server{writer: &out}
+	if err := srv.writeJSON(response{JSONRPC: "2.0", ID: json.RawMessage("1"), Result: snapshot}); err != nil {
+		t.Fatal(err)
+	}
+	var envelope struct {
+		Result struct {
+			Adapters []map[string]any `json:"adapters"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if len(envelope.Result.Adapters) != 1 {
+		t.Fatalf("unexpected adapters payload: %s", out.Bytes())
+	}
+	adapter := envelope.Result.Adapters[0]
+	if adapter["id"] != "Ethernet" || adapter["download_bps"] != float64(4096) ||
+		adapter["upload_bps"] != float64(1024) || adapter["rate_available"] != true {
+		t.Fatalf("headless engine.snapshot adapter mapping missing rate fields: %s", out.Bytes())
 	}
 }
 

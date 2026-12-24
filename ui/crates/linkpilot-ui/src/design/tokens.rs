@@ -76,6 +76,11 @@ pub(crate) const OVERVIEW_ADAPTER_NAME_SIZE: f32 = 15.0;
 pub(crate) const OVERVIEW_ADAPTER_NAME_LINE_HEIGHT: f32 = 22.0;
 pub(crate) const OVERVIEW_ADAPTER_META_SIZE: f32 = 12.0;
 pub(crate) const OVERVIEW_ADAPTER_META_LINE_HEIGHT: f32 = 18.0;
+/// Fixed width reserved for the two-line per-adapter upload/download speed
+/// column so changing values never shift the weight controls or sibling text.
+pub(crate) const OVERVIEW_ADAPTER_SPEED_WIDTH: f32 = 120.0;
+pub(crate) const OVERVIEW_ADAPTER_SPEED_SIZE: f32 = 12.0;
+pub(crate) const OVERVIEW_ADAPTER_SPEED_LINE_HEIGHT: f32 = 18.0;
 pub(crate) const OVERVIEW_WEIGHT_VALUE_WIDTH: f32 = 30.0;
 pub(crate) const OVERVIEW_WEIGHT_VALUE_SIZE: f32 = 13.0;
 pub(crate) const OVERVIEW_CHIP_H: f32 = 24.0;

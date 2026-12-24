@@ -44,3 +44,27 @@ func (s *telemetrySample) update(next telemetryResult) {
 	}
 	*s = current
 }
+
+// adapterRuntimes maps engine telemetry adapters together with the sampled
+// per-adapter rates. RateAvailable is only true when the sampler produced a
+// valid window for that adapter: an idle adapter then has a real zero rate,
+// while a first sample, reset/restart or stopped snapshot has none.
+func adapterRuntimes(adapters []adapterTelemetry, last telemetrySample) []AdapterRuntime {
+	if len(adapters) == 0 {
+		return nil
+	}
+	result := make([]AdapterRuntime, 0, len(adapters))
+	for _, item := range adapters {
+		runtime := AdapterRuntime{
+			ID: item.Name, Connections: item.Connections, BytesDown: item.BytesDown,
+			BytesUp: item.BytesUp, HealthState: item.HealthState,
+			IPv4Health: item.IPv4Health, IPv6Health: item.IPv6Health,
+		}
+		if rates, ok := last.adapterRates[item.Name]; ok {
+			runtime.DownloadBPS, runtime.UploadBPS = rates[0], rates[1]
+			runtime.RateAvailable = true
+		}
+		result = append(result, runtime)
+	}
+	return result
+}

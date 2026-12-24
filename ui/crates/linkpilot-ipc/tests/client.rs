@@ -2,8 +2,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use linkpilot_ipc::{
-    discover_backend, BackendClient, BackendConfig, BackendEvent, EventNotification, IpcError,
-    EVENT_TOPICS, PHASE1_METHODS, PROTOCOL_VERSION,
+    discover_backend, AdapterRuntime, BackendClient, BackendConfig, BackendEvent, EngineSnapshot,
+    EventNotification, IpcError, EVENT_TOPICS, PHASE1_METHODS, PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -607,6 +607,83 @@ fn adapter_view_ip_lists_are_optional_and_backward_compatible() {
     .expect("null adapter IP lists default");
     assert!(null_lists.ipv4_addresses.is_empty());
     assert!(null_lists.ipv6_addresses.is_empty());
+}
+
+#[test]
+fn engine_snapshot_adapter_rates_round_trip_against_mock() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    client.handshake();
+
+    let adapters = client.adapter_list().expect("adapter.list");
+    assert_eq!(adapters.len(), 2);
+    let snapshot = client.engine_snapshot().expect("engine.snapshot");
+    assert_eq!(snapshot.phase, "running");
+    assert_eq!(snapshot.adapters.len(), adapters.len());
+    for adapter in &adapters {
+        assert!(snapshot
+            .adapters
+            .iter()
+            .any(|runtime| runtime.id == adapter.name && runtime.rate_available));
+    }
+    let ethernet = snapshot
+        .adapters
+        .iter()
+        .find(|runtime| runtime.id == "Ethernet")
+        .expect("Ethernet runtime");
+    assert!(ethernet.download_bps > 0.0 && ethernet.upload_bps > 0.0);
+    let wifi = snapshot
+        .adapters
+        .iter()
+        .find(|runtime| runtime.id == "Wi-Fi")
+        .expect("Wi-Fi runtime");
+    assert!(wifi.rate_available);
+    assert_eq!(wifi.download_bps, 0.0);
+    assert_eq!(wifi.upload_bps, 0.0);
+
+    assert_eq!(
+        client.adapter_refresh().expect("adapter.refresh").len(),
+        adapters.len()
+    );
+    assert_eq!(
+        client
+            .adapter_save_selection("rule", false, None, &adapters)
+            .expect("adapter.saveSelection")
+            .len(),
+        adapters.len()
+    );
+    client.shutdown();
+}
+
+#[test]
+fn adapter_runtime_defaults_optional_fields_and_legacy_payloads() {
+    let legacy: EngineSnapshot = serde_json::from_value(json!({
+        "adapters": [{"id": "Ethernet", "download_bps": 10.5, "upload_bps": 2.0}]
+    }))
+    .expect("legacy adapter runtime");
+    assert!(!legacy.adapters[0].rate_available);
+    assert_eq!(legacy.adapters[0].connections, 0);
+    assert_eq!(legacy.adapters[0].health_state, "");
+
+    let null_adapters: EngineSnapshot =
+        serde_json::from_value(json!({"adapters": null})).expect("null adapters");
+    assert!(null_adapters.adapters.is_empty());
+
+    let modern: AdapterRuntime = serde_json::from_value(json!({
+        "id": "Wi-Fi",
+        "download_bps": 1024.0,
+        "upload_bps": 0.0,
+        "rate_available": true,
+        "connections": 2,
+        "bytes_down": 2048,
+        "bytes_up": 0,
+        "health_state": "healthy",
+        "ipv4_health": {"state": "healthy", "successes": 3, "failures": 1, "consecutive_failures": 0}
+    }))
+    .expect("modern adapter runtime");
+    assert!(modern.rate_available);
+    assert_eq!(modern.bytes_down, 2048);
+    assert_eq!(modern.ipv4_health.successes, 3);
+    assert_eq!(modern.ipv6_health.state, "");
 }
 
 #[test]

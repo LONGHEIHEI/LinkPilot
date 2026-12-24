@@ -341,6 +341,47 @@ fn rfc3339_ago(now: i64, seconds_ago: i64) -> String {
     format_rfc3339_utc(now - seconds_ago.max(0))
 }
 
+fn mock_adapters() -> Value {
+    json!([
+        {
+            "id": "Ethernet",
+            "name": "Ethernet",
+            "description": "Intel(R) Ethernet Controller",
+            "address": "192.0.2.10",
+            "prefix_length": 24,
+            "ipv4_addresses": ["192.0.2.10"],
+            "ipv6_addresses": ["2001:db8::10"],
+            "if_index": 7,
+            "gateway": "192.0.2.1",
+            "dns_servers": ["192.0.2.53"],
+            "metric": 25,
+            "automatic_metric": true,
+            "selected": true,
+            "weight": 3,
+            "kind": "ethernet",
+            "operational": true
+        },
+        {
+            "id": "Wi-Fi",
+            "name": "Wi-Fi",
+            "description": "Wi-Fi 6 AX201",
+            "address": "198.51.100.24",
+            "prefix_length": 24,
+            "ipv4_addresses": ["198.51.100.24"],
+            "ipv6_addresses": ["2001:db8::24"],
+            "if_index": 12,
+            "gateway": "198.51.100.1",
+            "dns_servers": ["198.51.100.53"],
+            "metric": 35,
+            "automatic_metric": true,
+            "selected": true,
+            "weight": 2,
+            "kind": "wifi",
+            "operational": true
+        }
+    ])
+}
+
 fn engine_snapshot() -> Value {
     let now = unix_now_seconds();
     json!({
@@ -353,7 +394,52 @@ fn engine_snapshot() -> Value {
         "upload_bps": 1024.0,
         "connections": 1,
         "session_bytes": 5120,
-        "adapters": [],
+        "adapters": [
+            {
+                "id": "Ethernet",
+                "download_bps": 4096.0,
+                "upload_bps": 1024.0,
+                "rate_available": true,
+                "connections": 1,
+                "bytes_down": 3072,
+                "bytes_up": 768,
+                "health_state": "healthy",
+                "ipv4_health": {
+                    "state": "healthy",
+                    "successes": 12,
+                    "failures": 0,
+                    "consecutive_failures": 0
+                },
+                "ipv6_health": {
+                    "state": "healthy",
+                    "successes": 4,
+                    "failures": 0,
+                    "consecutive_failures": 0
+                }
+            },
+            {
+                "id": "Wi-Fi",
+                "download_bps": 0.0,
+                "upload_bps": 0.0,
+                "rate_available": true,
+                "connections": 0,
+                "bytes_down": 2048,
+                "bytes_up": 256,
+                "health_state": "healthy",
+                "ipv4_health": {
+                    "state": "healthy",
+                    "successes": 12,
+                    "failures": 0,
+                    "consecutive_failures": 0
+                },
+                "ipv6_health": {
+                    "state": "healthy",
+                    "successes": 4,
+                    "failures": 0,
+                    "consecutive_failures": 0
+                }
+            }
+        ],
         "rate_history": [
             {"at": rfc3339_ago(now, 2), "download_bps": 2048.0, "upload_bps": 512.0},
             {"at": rfc3339_ago(now, 1), "download_bps": 4096.0, "upload_bps": 1024.0}
@@ -660,11 +746,17 @@ fn phase1_result(method: &str, params: &Value) -> Result<Value, (i32, &'static s
             "config_path": "/mock/settings.json",
             "settings": {"language": "en", "mode": "rule", "steam_cdn_enabled": params.get("enabled")}
         })),
-        "adapter.list" | "adapter.refresh" | "adapter.saveSelection" => {
-            if method == "adapter.saveSelection" && !field_ok(params, "mode") {
+        "adapter.list" | "adapter.refresh" => Ok(json!({"adapters": mock_adapters()})),
+        "adapter.saveSelection" => {
+            if !field_ok(params, "mode") {
                 return Err(bad);
             }
-            Ok(json!({"adapters": []}))
+            let adapters = params
+                .get("adapters")
+                .cloned()
+                .filter(Value::is_array)
+                .unwrap_or_else(mock_adapters);
+            Ok(json!({"adapters": adapters}))
         }
         "blockedDomains.list" => Ok(json!({"enabled": true, "use_expiry": false, "entries": []})),
         "blockedDomains.add" | "blockedDomains.replaceRuntime" => {

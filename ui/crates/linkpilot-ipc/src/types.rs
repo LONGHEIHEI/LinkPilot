@@ -416,6 +416,35 @@ pub struct RoutingSnapshot {
     pub restart_reason: Option<String>,
 }
 
+/// Per-protocol-family health attached to one running adapter.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct AdapterFamilyHealth {
+    pub state: String,
+    pub successes: u64,
+    pub failures: u64,
+    pub consecutive_failures: i32,
+}
+
+/// Runtime telemetry for one adapter in a running engine snapshot. Rates are
+/// bytes per second. `rate_available` is false when no valid sampling window
+/// exists yet (first sample, reset/restart, or stopped snapshot); an idle
+/// adapter with a valid window reports zero rates and `rate_available = true`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+pub struct AdapterRuntime {
+    pub id: String,
+    pub download_bps: f64,
+    pub upload_bps: f64,
+    pub rate_available: bool,
+    pub connections: i32,
+    pub bytes_down: i64,
+    pub bytes_up: i64,
+    pub health_state: String,
+    pub ipv4_health: AdapterFamilyHealth,
+    pub ipv6_health: AdapterFamilyHealth,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct EngineSnapshot {
@@ -439,7 +468,7 @@ pub struct EngineSnapshot {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ipv4_only_fallback: bool,
     #[serde(default, deserialize_with = "null_as_default")]
-    pub adapters: Vec<Value>,
+    pub adapters: Vec<AdapterRuntime>,
     /// Bounded recent throughput history for the Overview curve.
     #[serde(default, deserialize_with = "null_as_default")]
     pub rate_history: Vec<TrafficRatePoint>,

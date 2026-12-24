@@ -113,7 +113,7 @@ Phase 1 把 Phase 0 的垂直切片扩展为可运行的 LinkPilot CPUI 桌面�
 
 | 页面 | 真实读取 | 真实写入/操作 | 交互要点 |
 | --- | --- | --- | --- |
-| 概览 Overview | `engine.snapshot`（含 `rate_history`）、`settings.snapshot`、`adapter.list`、`engine.trayStatus` | `engine.start/stop`、`adapter.refresh`、`adapter.saveSelection`、`engine.saveScheduling` | 启停（停止有确认对话框）、状态/流量/核心信息、右侧近期速率曲线（最近 120 个一秒采样）、调度模式与网卡权重、托盘与关闭行为摘要 |
+| 概览 Overview | `engine.snapshot`（含 `rate_history` 与每网卡 `adapters` 速率）、`settings.snapshot`、`adapter.list`、`engine.trayStatus` | `engine.start/stop`、`adapter.refresh`、`adapter.saveSelection`、`engine.saveScheduling` | 启停（停止有确认对话框）、状态/流量/核心信息、右侧近期速率曲线（最近 120 个一秒采样）、调度模式与网卡权重、每张网卡实时上下行速度（无样本/停止显示 `—`，运行中无流量显示 0）、托盘与关闭行为摘要 |
 | 连接 Connections | `engine.connections`、`engine.trafficStats` | 只读 | “活动连接”/“流量统计”视图切换；活动列表搜索过滤、分页（25）、空/错误态，活动/关闭连接行显示结构化命中规则/规则集与说明；统计视图显示本次会话/今日累计流量、域名/进程/出口/规则排行（8 项）、逐条手动规则/规则集/默认出站的会话/今日命中次数与上/下行/总流量（可切换会话/今日与按命中/流量排序，显式展示未命中/已禁用/不可用状态）、最近关闭连接（15 条分页）及保留的引擎停止数据 |
 | 拦截域名 BlockedDomains | `blockedDomains.list` | `blockedDomains.add`、`blockedDomains.remove`、`blockedDomains.clear` | 域名格式校验、网卡选择、过滤、分页（20）、清空确认 |
 | 路由 Routing | `routing.snapshot`、`routing.listProcesses` | `routing.save`、`routing.validate`、`routing.testMatch`、`routing.import`、`routing.export` | 草稿编辑、校验、增删改规则/匹配顺序、导入已有数据确认、导出路径校验、分页（12）；“测试匹配”弹窗可填可选域名/IP/进程名/端口，显示最终出站、命中来源、默认回退、匹配顺序与不可用规则集原因（引擎停止时可用） |

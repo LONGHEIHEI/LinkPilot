@@ -121,6 +121,44 @@ pub(crate) fn overview_speed_colors(theme: &Theme, available: bool) -> (Color, C
     }
 }
 
+/// Formatted live upload/download speed pair for one Overview adapter row.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct OverviewAdapterSpeedDisplay {
+    pub available: bool,
+    pub download: String,
+    pub upload: String,
+}
+
+/// Resolves per-adapter throughput from the running engine snapshot. Missing
+/// snapshots, non-running phases, unmatched adapters and unavailable samples
+/// render explicit em-dash values instead of fake zero traffic.
+pub(crate) fn overview_adapter_speed_display(
+    engine: Option<&EngineSnapshot>,
+    adapter_name: &str,
+) -> OverviewAdapterSpeedDisplay {
+    let runtime = engine
+        .filter(|engine| engine.phase.trim() == "running")
+        .and_then(|engine| {
+            engine
+                .adapters
+                .iter()
+                .find(|adapter| adapter.id == adapter_name)
+        })
+        .filter(|adapter| adapter.rate_available);
+    match runtime {
+        Some(adapter) => OverviewAdapterSpeedDisplay {
+            available: true,
+            download: format_bps(adapter.download_bps),
+            upload: format_bps(adapter.upload_bps),
+        },
+        None => OverviewAdapterSpeedDisplay {
+            available: false,
+            download: "—".to_string(),
+            upload: "—".to_string(),
+        },
+    }
+}
+
 /// Normalized recent throughput curve for the Overview hero. X runs across
 /// the sample window 0..1 and Y is each series value divided by the shared
 /// maximum, clamped to 0..1.
@@ -1392,6 +1430,7 @@ impl UiApp {
                                 continue;
                             };
                             let selected = adapter.selected;
+                            let speed = overview_adapter_speed_display(self.engine.as_ref(), &adapter.name);
                             let row_bg = adapter_row_bg(&t, selected);
                             let row_border = adapter_row_border(&t, selected);
                             ui.container(
@@ -1464,6 +1503,37 @@ impl UiApp {
                                         .tooltip(meta_line)
                                         .selectable();
                                 });
+                                let (_, speed_response) = ui
+                                    .container(
+                                        Style::column()
+                                            .w(OVERVIEW_ADAPTER_SPEED_WIDTH)
+                                            .items_end()
+                                            .gap(0),
+                                    )
+                                    .children_with_response(|ui| {
+                                        let (down_color, up_color) =
+                                            overview_speed_colors(&t, speed.available);
+                                        ui.text(format!("↑ {}", speed.upload))
+                                            .text_size(OVERVIEW_ADAPTER_SPEED_SIZE)
+                                            .mono()
+                                            .tabular_nums(true)
+                                            .line_height(OVERVIEW_ADAPTER_SPEED_LINE_HEIGHT)
+                                            .text_color(up_color);
+                                        ui.text(format!("↓ {}", speed.download))
+                                            .text_size(OVERVIEW_ADAPTER_SPEED_SIZE)
+                                            .mono()
+                                            .tabular_nums(true)
+                                            .line_height(OVERVIEW_ADAPTER_SPEED_LINE_HEIGHT)
+                                            .text_color(down_color);
+                                    });
+                                ui.tooltip(
+                                    &speed_response,
+                                    tr(
+                                        lang,
+                                        "当前网卡实时上行/下行速率，约每秒刷新",
+                                        "Current adapter upload/download rate, refreshed about once per second",
+                                    ),
+                                );
                                 let mut weight = adapter.weight.clamp(1, 100);
                                 ui.row().items_center().gap(8).children(|ui| {
                                     let slider = ui

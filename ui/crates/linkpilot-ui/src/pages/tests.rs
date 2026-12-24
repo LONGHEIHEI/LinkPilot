@@ -6,7 +6,7 @@ use crate::models::*;
 use crate::util::*;
 use crate::{ConnectionSort, ConnectionSortKey, ConnectionsUi, UiApp};
 use cpui::Tone;
-use linkpilot_ipc::{AdapterView, EngineSnapshot, TrafficRatePoint};
+use linkpilot_ipc::{AdapterRuntime, AdapterView, EngineSnapshot, TrafficRatePoint};
 
 #[test]
 fn overview_removes_traffic_summary_card_and_keeps_traffic_page_dispatch() {
@@ -286,6 +286,72 @@ fn overview_speed_display_uses_unavailable_fallback_without_fake_zeros() {
     assert_eq!(display.upload, "—");
     assert!(!display.download.contains("0 B/s"));
     assert!(!display.upload.contains("0 B/s"));
+}
+
+#[test]
+fn overview_adapter_speed_display_formats_matches_and_handles_unavailable() {
+    let runtime = |id: &str, down: f64, up: f64, available: bool| AdapterRuntime {
+        id: id.into(),
+        download_bps: down,
+        upload_bps: up,
+        rate_available: available,
+        ..AdapterRuntime::default()
+    };
+    let unavailable = overview_adapter_speed_display(None, "Ethernet");
+    assert!(!unavailable.available);
+    assert_eq!(unavailable.download, "—");
+    assert_eq!(unavailable.upload, "—");
+
+    let running = EngineSnapshot {
+        phase: "running".into(),
+        adapters: vec![
+            runtime("Ethernet", 4096.0, 1024.0, true),
+            runtime("Wi-Fi", 0.0, 0.0, true),
+            runtime("Tailscale", 2048.0, 512.0, false),
+        ],
+        ..EngineSnapshot::default()
+    };
+    let ethernet = overview_adapter_speed_display(Some(&running), "Ethernet");
+    assert!(ethernet.available);
+    assert_eq!(ethernet.download, "4.0 KiB/s");
+    assert_eq!(ethernet.upload, "1.0 KiB/s");
+
+    // A valid zero window for an idle adapter is distinct from no sample.
+    let wifi = overview_adapter_speed_display(Some(&running), "Wi-Fi");
+    assert!(wifi.available);
+    assert_eq!(wifi.download, "0 B/s");
+    assert_eq!(wifi.upload, "0 B/s");
+
+    // First sample / reset / adapter without a rate window stays unavailable.
+    let tailscale = overview_adapter_speed_display(Some(&running), "Tailscale");
+    assert!(!tailscale.available);
+    assert_eq!(tailscale.download, "—");
+    assert_eq!(tailscale.upload, "—");
+    let missing = overview_adapter_speed_display(Some(&running), "Missing");
+    assert!(!missing.available);
+    assert_eq!(missing.upload, "—");
+    assert!(!overview_adapter_speed_display(Some(&running), "ethernet").available);
+
+    for phase in ["", "unknown", "starting", "stopping", "stopped", "failed"] {
+        let stopped = EngineSnapshot {
+            phase: phase.into(),
+            adapters: vec![runtime("Ethernet", 4096.0, 1024.0, true)],
+            ..EngineSnapshot::default()
+        };
+        let display = overview_adapter_speed_display(Some(&stopped), "Ethernet");
+        assert!(!display.available, "phase {phase:?} must hide rates");
+        assert_eq!(display.download, "—");
+        assert_eq!(display.upload, "—");
+    }
+    let whitespace_phase = EngineSnapshot {
+        phase: "  running  ".into(),
+        adapters: vec![runtime("Ethernet", 512.0, 0.0, true)],
+        ..EngineSnapshot::default()
+    };
+    let display = overview_adapter_speed_display(Some(&whitespace_phase), "Ethernet");
+    assert!(display.available);
+    assert_eq!(display.download, "512.0 B/s");
+    assert_eq!(display.upload, "0 B/s");
 }
 
 #[test]
@@ -927,6 +993,9 @@ fn overview_adapter_row_uses_three_line_hierarchy_and_weight_on_right() {
     assert!(adapter_row.contains("let row_bg = adapter_row_bg(&t, selected);"));
     assert!(adapter_row.contains("let row_border = adapter_row_border(&t, selected);"));
     assert!(!adapter_row.contains("ui.separator()"));
+    assert!(adapter_row.contains(
+        "let speed = overview_adapter_speed_display(self.engine.as_ref(), &adapter.name);"
+    ));
     assert!(adapter_row.contains("let ip_info = adapter_ip_display(lang, adapter);"));
     assert!(adapter_row.contains("ui.column().w_fill().gap(2).children(|ui| {"));
     assert!(adapter_row.contains("adapter.description.trim().is_empty()"));
@@ -962,16 +1031,46 @@ fn overview_adapter_row_uses_three_line_hierarchy_and_weight_on_right() {
         .find("ui.text(meta_line.clone())")
         .expect("meta line");
     assert!(name < tag && tag < status && status < ip_line && ip_line < meta_line);
-    // Selection and weight controls stay in a trailing group after the text
-    // column, with the 30 px right-aligned 13 px weight readout accented only
-    // when weighted and selected, and the slider tooltip preserved.
-    let weight_group = adapter_row
-        .find("ui.row().items_center().gap(8).children(|ui| {")
-        .expect("weight group");
+    // A fixed-width right-aligned two-line speed column sits between the text
+    // column and the weight group, using up/down traffic colors, mono
+    // tabular numerals and a refresh tooltip; it never truncates.
+    let speed_column = adapter_row
+        .find("let (_, speed_response) = ui")
+        .expect("speed column");
     let text_column = adapter_row
         .find("ui.column().w_fill().gap(2).children(|ui| {")
         .expect("text column");
-    assert!(text_column < weight_group);
+    let weight_group = adapter_row
+        .find("ui.row().items_center().gap(8).children(|ui| {")
+        .expect("weight group");
+    assert!(text_column < speed_column && speed_column < weight_group);
+    assert!(adapter_flat
+        .contains("Style::column() .w(OVERVIEW_ADAPTER_SPEED_WIDTH) .items_end() .gap(0),"));
+    assert!(adapter_row.contains("overview_speed_colors(&t, speed.available)"));
+    assert!(adapter_row.contains("speed.upload"));
+    assert!(adapter_row.contains("speed.download"));
+    assert_eq!(
+        adapter_row
+            .matches(".text_size(OVERVIEW_ADAPTER_SPEED_SIZE)")
+            .count(),
+        2
+    );
+    assert_eq!(adapter_row.matches(".mono()").count(), 3);
+    assert_eq!(adapter_row.matches(".tabular_nums(true)").count(), 3);
+    assert_eq!(
+        adapter_row
+            .matches(".line_height(OVERVIEW_ADAPTER_SPEED_LINE_HEIGHT)")
+            .count(),
+        2
+    );
+    assert!(adapter_flat.contains("tr( lang, \"当前网卡实时上行/下行速率，约每秒刷新\","));
+    assert!(adapter_flat
+        .contains("\"Current adapter upload/download rate, refreshed about once per second\","));
+    assert!(!adapter_row.contains("tr(lang, \"采样时间\", \"Sampled at\")"));
+    assert!(!adapter_row.contains("engine.sampled_at"));
+    // Selection and weight controls stay in a trailing group after the text
+    // column, with the 30 px right-aligned 13 px weight readout accented only
+    // when weighted and selected, and the slider tooltip preserved.
     assert!(adapter_row.contains("if ui.checkbox(&mut selected, \"\").changed()"));
     assert!(adapter_row.contains(".slider(&mut weight, 1..=100)"));
     assert!(adapter_row.contains(".w(adapter_slider_width)"));

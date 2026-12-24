@@ -84,7 +84,7 @@ func TestManualProxyTelemetryIntegration(t *testing.T) {
 				t.Fatal(err)
 			}
 			if snapshot.Connections < 1 || snapshot.SessionBytes <= baseline.SessionBytes || snapshot.DownloadBPS <= 0 || snapshot.UploadBPS <= 0 ||
-				len(snapshot.Adapters) != 1 || snapshot.Adapters[0].DownloadBPS <= 0 || snapshot.Adapters[0].UploadBPS <= 0 {
+				len(snapshot.Adapters) != 1 || snapshot.Adapters[0].DownloadBPS <= 0 || snapshot.Adapters[0].UploadBPS <= 0 || !snapshot.Adapters[0].RateAvailable {
 				t.Fatalf("manual proxy traffic missing from Home telemetry: %+v", snapshot)
 			}
 			connections, err := service.Connections()

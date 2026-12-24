@@ -88,6 +88,8 @@ RDP/非交互会话限制直接影响了 IME、托盘交互和 DWM 视觉验证�
 | `routing.snapshot` | 无/`null` | `RoutingSnapshot` | `revision`、`match_order`、`outbounds`、`rules` 等 |
 | `appearance.load` | 无/`null` | `{payload}` | `payload` 是服务返回的外观设置 JSON 字符串 |
 
+`engine.snapshot.adapters[]` 在引擎运行中返回每张网卡的运行时摘要：`id` 与 `adapter.list` 的 `name` 对应，`download_bps`/`upload_bps` 为字节/秒，由 `engine.telemetry` 每网卡累计 `bytes_down`/`bytes_up` 按采样窗口计算并沿用概览约 1 s 刷新节奏；`rate_available` 为 `false` 表示尚无有效采样窗口（首次样本、重置/重启或停止快照），为 `true` 且速率为 `0` 表示有效零流量窗口。其余字段包括 `connections`、`bytes_down`、`bytes_up`、`health_state`、`ipv4_health`、`ipv6_health`；停止时 `adapters` 为空数组。
+
 ### 3.3 Host 边界
 
 `noopDesktopHost` 实现了 `platform.DesktopHost` 的最小接口：

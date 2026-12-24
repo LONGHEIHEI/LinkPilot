@@ -135,15 +135,16 @@ type telemetryResult struct {
 }
 
 type AdapterRuntime struct {
-	ID          string              `json:"id"`
-	DownloadBPS float64             `json:"download_bps"`
-	UploadBPS   float64             `json:"upload_bps"`
-	Connections int                 `json:"connections"`
-	BytesDown   int64               `json:"bytes_down"`
-	BytesUp     int64               `json:"bytes_up"`
-	HealthState string              `json:"health_state"`
-	IPv4Health  FamilyRuntimeHealth `json:"ipv4_health,omitempty"`
-	IPv6Health  FamilyRuntimeHealth `json:"ipv6_health,omitempty"`
+	ID            string              `json:"id"`
+	DownloadBPS   float64             `json:"download_bps"`
+	UploadBPS     float64             `json:"upload_bps"`
+	RateAvailable bool                `json:"rate_available"`
+	Connections   int                 `json:"connections"`
+	BytesDown     int64               `json:"bytes_down"`
+	BytesUp       int64               `json:"bytes_up"`
+	HealthState   string              `json:"health_state"`
+	IPv4Health    FamilyRuntimeHealth `json:"ipv4_health,omitempty"`
+	IPv6Health    FamilyRuntimeHealth `json:"ipv6_health,omitempty"`
 }
 
 type FamilyRuntimeHealth struct {
@@ -548,15 +549,7 @@ func (s *EngineService) Snapshot() (EngineSnapshot, error) {
 	s.last.update(telemetry)
 	snapshot.DownloadBPS = s.last.downloadBPS
 	snapshot.UploadBPS = s.last.uploadBPS
-	for _, item := range telemetry.Adapters {
-		runtime := AdapterRuntime{
-			ID: item.Name, Connections: item.Connections, BytesDown: item.BytesDown,
-			BytesUp: item.BytesUp, HealthState: item.HealthState, IPv4Health: item.IPv4Health, IPv6Health: item.IPv6Health,
-		}
-		rates := s.last.adapterRates[item.Name]
-		runtime.DownloadBPS, runtime.UploadBPS = rates[0], rates[1]
-		snapshot.Adapters = append(snapshot.Adapters, runtime)
-	}
+	snapshot.Adapters = adapterRuntimes(telemetry.Adapters, s.last)
 	performanceNow := time.Now()
 	shouldLogPerformance := shouldRecordPerformance(
 		performanceNow,
