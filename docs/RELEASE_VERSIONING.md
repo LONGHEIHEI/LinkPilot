@@ -52,7 +52,7 @@ Windows 数字版本和产品展示版本分别生成。例如：
 
 ### CNB 更新通道与镜像
 
-- **客户端**：`desktop/internal/services/updater.go` 中 `cnbUpdateChannelEnabled = true`。客户端优先请求 CNB 签名 manifest，并在 CNB 不可用时回退 GitHub；manifest 可同时列出 CNB 与 GitHub 安装包镜像（CNB 优先），但两处元数据必须一致，且安装包仍需通过 Ed25519 清单签名、SHA-256、大小与 Authenticode 校验；任一分片篡改或校验不一致都会失败关闭。
+- **客户端**：`desktop/internal/services/updater.go` 中 `cnbUpdateChannelEnabled = true`。客户端优先请求 CNB 签名 manifest，并在 CNB 不可用时回退 GitHub；manifest 可同时列出 CNB 与 GitHub 安装包镜像（CNB 优先），但两处元数据必须一致，且安装包仍需通过 Ed25519 清单签名、SHA-256 与大小校验；任一分片篡改或校验不一致都会失败关闭。Authenticode 作为已签名安装包的附加校验：带签名的安装包必须通过 WinVerifyTrust、可信发布者（`SignPath Foundation`）与吊销检查；当前未做 Authenticode 签名的官方安装包按已签名的 manifest/SHA-256/大小链放行（但文件若声明了签名数据却验证失败仍会拒绝）。
 - **发布工作流**：`.github/workflows/cpui-release.yml` 顶部 `CNB_UPDATE_CHANNEL_ENABLED: 'true'`。`CNB_TOKEN` 已配置且 `cnb=true` 时执行 CNB 标签预检、CNB Release 上传/校验和 CNB 更新渠道同步/校验；GitHub Release 始终发布，manifest 的 `installer.urls` 在 CNB 可用时生成 `[CNB, GitHub]`，否则只生成 GitHub URL。
 - **创建标签**：`.github/workflows/create-release-tag.yml` 在 `CNB_TOKEN` 为空时跳过 CNB 凭据、远端与标签同步并成功退出，只校验 GitHub 标签。
 
@@ -67,7 +67,7 @@ Windows 数字版本和产品展示版本分别生成。例如：
 
 选择持久化保存，重启及升级后继续生效。安装了预发布版本也可以切回正式渠道；程序不会自动降级，等同版本或更高版本的正式版发布后再提示升级。预览渠道用户可以升级到正式版，且仍保留预览渠道偏好。
 
-两个渠道使用同样的 Ed25519 清单验证、安装包 SHA-256 / 大小与 Authenticode 校验。正式渠道若误放预发布清单，客户端会拒绝该来源。首次预发布前预览渠道可能不存在，此时选择预览渠道仍可使用有效的正式渠道。
+两个渠道使用同样的 Ed25519 清单验证、安装包 SHA-256 / 大小校验与已签名安装包的 Authenticode 校验。正式渠道若误放预发布清单，客户端会拒绝该来源。首次预发布前预览渠道可能不存在，此时选择预览渠道仍可使用有效的正式渠道。
 
 新客户端只读取上述 `linkpilot-*` 渠道并只接受 `LinkPilot_Setup_<version>.exe` / `LinkPilot-Setup-<version>.exe` 资产；旧渠道名称、旧仓库镜像与旧资产名会被拒绝。重命名前发布的旧客户端仍只读取旧更新渠道，这些旧渠道必须保持冻结，绝不能再写入新版本清单或新资产，以免误导旧客户端。旧用户需要手动下载并安装一次新的 LinkPilot 安装包，之后由新客户端接管新渠道更新；兼容边界见[重命名与兼容边界](rename-linkpilot.md)。
 

@@ -135,7 +135,7 @@ GitHub Actions 使用新的规范 secret 名称，并在工作流中临时兼容
 3. **CNB 镜像仓库**：将 CNB 仓库/镜像路径确认或重命名为 `https://cnb.cool/LONGHEIHEI/LinkPilot`，同步提交与标签；配置 `CNB_TOKEN` 时发布工作流会向该 URL 校验标签、上传 Release 资产并推送更新渠道分支（未配置 `CNB_TOKEN` 时 CPUI 工作流仅发布 GitHub Release，跳过 CNB 步骤）。首次启用前确认 `CNB_TOKEN` 对新路径有读写权限。
 4. **新更新渠道分支**：首次 Wails/CPUI 新版本发布时由工作流自动创建 `linkpilot-update-channel` / `linkpilot-update-channel-preview` 与 `linkpilot-cpui-update-channel` / `linkpilot-cpui-update-channel-preview`（或提前手动创建并保护）；CPUI 更新渠道仅在同时配置 `CNB_TOKEN` 与更新清单签名密钥时推送。确认旧四个渠道分支保持冻结、不再推送；不要将新清单复制到旧分支。确认 GitHub/CNB 两端的标签、Release 资产与渠道分支提交一致。
 5. **Secrets 迁移**：按第 4.2 节创建 `LINKPILOT_*` secrets 并验证，再删除旧 secret；确认 `SIGNPATH_API_TOKEN` 对应项目的仓库/工作流配置仍允许新仓库名，SignPath 策略与审批人仍为 `Hypostasis-Cat`/SignPath Foundation 现有配置。
-6. **CPUI 签名**：若启用 CPUI 发布签名，确认新的 `LINKPILOT_CPUI_SIGN_*` hooks/secrets 已配置。未配置时 CPUI 安装包仍为未签名产物，而更新器信任策略要求可信发布者（SignPath Foundation），真实 CPUI 自动更新会被拒绝；需在真实签名环境验证。
+6. **CPUI 签名**：若启用 CPUI 发布签名，确认新的 `LINKPILOT_CPUI_SIGN_*` hooks/secrets 已配置。未配置时 CPUI 安装包仍为未签名产物；更新器按 Ed25519 签名清单 + SHA-256/大小链放行无 Authenticode 签名的官方安装包，已带签名的安装包仍要求可信发布者（SignPath Foundation）与完整 WinVerifyTrust/吊销校验；需在真实签名环境验证。
 7. **旧版本/旧渠道清理**：无需也不应删除历史 Release/旧客户端；保留旧渠道冻结状态，并通过官网/README/公告告知旧用户手动下载一次新的 LinkPilot 安装包。
 8. **发布标签与版本**：首次使用新名称的发布需用包含本次工作流改动的新标签/提交，旧标签仍执行旧工作流逻辑；确认 `desktop/VERSION`、release notes、`LinkPilot_Setup_*`/`LinkPilot-Setup-*` 资产名一致。
 

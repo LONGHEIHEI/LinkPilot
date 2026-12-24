@@ -5,7 +5,9 @@ package services
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -13,6 +15,33 @@ import (
 
 	"golang.org/x/sys/windows"
 )
+
+// signedUntrustedExecutableFixture returns a real embedded-Authenticode-signed
+// executable from another publisher. System catalog-signed binaries do not have
+// an embedded signature and cannot exercise the signed-but-untrusted path.
+func signedUntrustedExecutableFixture(t *testing.T) string {
+	t.Helper()
+	candidates := []string{
+		`C:\Program Files\Git\cmd\git.exe`,
+		`C:\Program Files\Git\bin\git.exe`,
+		`C:\Program Files\Google\Chrome\Application\chrome.exe`,
+	}
+	if path, err := exec.LookPath("git"); err == nil {
+		candidates = append([]string{path}, candidates...)
+	}
+	for _, candidate := range candidates {
+		info, err := os.Stat(candidate)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if err := verifyDownloadedInstallerAuthenticity(candidate); err == nil {
+			continue
+		}
+		return candidate
+	}
+	t.Skip("no embedded-signed third-party executable fixture available")
+	return ""
+}
 
 func TestValidateDownloadedInstallerPathRequiresOwnedTempDirectory(t *testing.T) {
 	owned, err := os.MkdirTemp("", "LinkPilotUpdate-")
@@ -146,13 +175,86 @@ func TestRunUpdateHelperRejectsInvalidEditionAndWrongAssetBeforeWork(t *testing.
 	}
 }
 
-func TestVerifyDownloadedInstallerAuthenticityRejectsUnsignedFile(t *testing.T) {
+func TestVerifyDownloadedInstallerAuthenticityAcceptsUnsignedFile(t *testing.T) {
 	installer := filepath.Join(t.TempDir(), "LinkPilot_Setup_2.5.8.exe")
 	if err := os.WriteFile(installer, []byte("not a signed executable"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyDownloadedInstallerAuthenticity(installer); err == nil {
-		t.Fatal("unsigned installer was accepted")
+	if err := verifyDownloadedInstallerAuthenticity(installer); err != nil {
+		t.Fatalf("unsigned installer was rejected: %v", err)
+	}
+	if installerHasEmbeddedSignature(installer) {
+		t.Fatal("unsigned fixture unexpectedly declares an embedded signature")
+	}
+}
+
+func TestVerifyDownloadedInstallerAuthenticityAcceptsOfficialUnsignedInstaller(t *testing.T) {
+	installer := os.Getenv("LINKPILOT_UNSIGNED_INSTALLER_TEST")
+	if installer == "" {
+		t.Skip("set LINKPILOT_UNSIGNED_INSTALLER_TEST to an official unsigned installer")
+	}
+	if err := verifyDownloadedInstallerAuthenticity(installer); err != nil {
+		t.Fatalf("official unsigned installer rejected: %v", err)
+	}
+}
+
+func TestVerifyDownloadedInstallerAuthenticityRejectsSignedUntrustedAndTamperedFiles(t *testing.T) {
+	signedSource := signedUntrustedExecutableFixture(t)
+	// A real signed binary from another publisher must still fail the
+	// Authenticode publisher check; accepting unsigned files must not bypass it.
+	if err := verifyDownloadedInstallerAuthenticity(signedSource); err == nil {
+		t.Fatal("signed installer from an untrusted publisher was accepted")
+	} else if !strings.Contains(err.Error(), "发布者不受信任") {
+		t.Fatalf("signed publisher rejection error = %v", err)
+	}
+	if !installerHasEmbeddedSignature(signedSource) {
+		t.Fatal("signed fixture does not declare an embedded signature")
+	}
+
+	data, err := os.ReadFile(signedSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) < 1024 {
+		t.Fatalf("unexpected signed fixture size %d", len(data))
+	}
+	// Tampering with a signed binary must fail WinVerifyTrust rather than be
+	// mistaken for an unsigned official installer.
+	tampered := filepath.Join(t.TempDir(), "LinkPilot_Setup_2.5.8.exe")
+	data[len(data)/2] ^= 0xff
+	if err := os.WriteFile(tampered, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyDownloadedInstallerAuthenticity(tampered); err == nil {
+		t.Fatal("tampered signed installer was accepted")
+	}
+}
+
+func TestIsUnsignedInstallerErrorOnlyAcceptsNoSignature(t *testing.T) {
+	unsigned := []error{
+		syscall.Errno(windows.TRUST_E_NOSIGNATURE),
+		fmt.Errorf("wrapped: %w", syscall.Errno(windows.TRUST_E_NOSIGNATURE)),
+	}
+	for _, err := range unsigned {
+		if !isUnsignedInstallerError(err) {
+			t.Errorf("no-signature result %v was not recognised", err)
+		}
+	}
+	rejected := []error{
+		nil,
+		errors.New("plain failure"),
+		syscall.Errno(windows.TRUST_E_BAD_DIGEST),
+		syscall.Errno(windows.CERT_E_UNTRUSTEDROOT),
+		syscall.Errno(windows.CERT_E_REVOKED),
+		syscall.Errno(trustERevoked),
+		syscall.Errno(windows.TRUST_E_MALFORMED_SIGNATURE),
+		syscall.Errno(windows.TRUST_E_SUBJECT_FORM_UNKNOWN),
+		syscall.Errno(windows.TRUST_E_PROVIDER_UNKNOWN),
+	}
+	for _, err := range rejected {
+		if isUnsignedInstallerError(err) {
+			t.Errorf("trust failure %v was treated as unsigned", err)
+		}
 	}
 }
 
@@ -203,21 +305,107 @@ func TestCheckInstallerRevocationFailsOpenWithoutRevocationEvidence(t *testing.T
 	}
 }
 
-func TestLaunchInstallerRejectsUnsignedFileBeforeCreatingHelper(t *testing.T) {
+func TestLaunchInstallerRejectsUntrustedSignedFileBeforeCreatingHelper(t *testing.T) {
+	signedSource := signedUntrustedExecutableFixture(t)
+	data, err := os.ReadFile(signedSource)
+	if err != nil {
+		t.Fatal(err)
+	}
 	directory, err := os.MkdirTemp("", "LinkPilotUpdate-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(directory)
 	installer := filepath.Join(directory, "LinkPilot_Setup_2.5.8.exe")
-	if err := os.WriteFile(installer, []byte("not a signed executable"), 0o600); err != nil {
+	if err := os.WriteFile(installer, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := launchInstallerAfterExit(installer, os.Getpid()); err == nil {
-		t.Fatal("unsigned installer reached the launcher")
+		t.Fatal("signed installer from an untrusted publisher reached the launcher")
 	}
 	if helpers, err := filepath.Glob(filepath.Join(directory, "linkpilot-update-helper-*.exe")); err != nil || len(helpers) != 0 {
 		t.Fatal("launcher helper was created before Authenticode validation")
+	}
+}
+
+func TestUpdaterAcceptsUnsignedInstallerFromBothOfficialMirrors(t *testing.T) {
+	payload := []byte("unsigned official installer fixture")
+	manifest := cpuiManifest("2.5.8", payload)
+	release := cpuiReleaseFromManifest(t, manifest)
+	if len(release.InstallerURLs) != 2 {
+		t.Fatalf("official mirror count = %d, want 2: %#v", len(release.InstallerURLs), release.InstallerURLs)
+	}
+	for _, mirrorIndex := range []int{0, 1} {
+		target := release.InstallerURLs[mirrorIndex]
+		t.Run(target, func(t *testing.T) {
+			requested := make([]string, 0, 2)
+			service := NewUpdaterServiceForEdition(EditionCPUI)
+			service.verifyInstaller = verifyDownloadedInstallerAuthenticity
+			service.client = clientFor(func(request *http.Request) *http.Response {
+				requested = append(requested, request.URL.String())
+				if request.URL.String() == target {
+					return bytesResponse(request, http.StatusOK, payload)
+				}
+				return stringResponse(request, http.StatusNotFound, "")
+			})
+			installerPath, err := service.Download(release)
+			if err != nil {
+				t.Fatalf("unsigned installer from %s rejected: %v", target, err)
+			}
+			defer os.RemoveAll(filepath.Dir(installerPath))
+			contents, err := os.ReadFile(installerPath)
+			if err != nil || string(contents) != string(payload) {
+				t.Fatalf("downloaded contents = %q err=%v", contents, err)
+			}
+			requestedTarget := false
+			for _, url := range requested {
+				if url == target {
+					requestedTarget = true
+				}
+			}
+			if !requestedTarget {
+				t.Fatalf("target mirror %s was not requested; requests=%#v", target, requested)
+			}
+		})
+	}
+}
+
+func TestUpdaterRejectsTamperedInstallerFromBothOfficialMirrors(t *testing.T) {
+	payload := []byte("expected-cpui-installer")
+	tampered := []byte("tampered-cpui-installer")
+	if len(payload) != len(tampered) {
+		t.Fatal("fixture payloads must keep the same size")
+	}
+	release := cpuiReleaseFromManifest(t, cpuiManifest("2.5.8", payload))
+	for _, mirrorIndex := range []int{0, 1} {
+		target := release.InstallerURLs[mirrorIndex]
+		t.Run(target, func(t *testing.T) {
+			verifyCalls := 0
+			service := NewUpdaterServiceForEdition(EditionCPUI)
+			service.verifyInstaller = func(string) error {
+				verifyCalls++
+				return nil
+			}
+			service.client = clientFor(func(request *http.Request) *http.Response {
+				if request.URL.String() == target {
+					return bytesResponse(request, http.StatusOK, tampered)
+				}
+				return stringResponse(request, http.StatusNotFound, "")
+			})
+			installerPath, err := service.Download(release)
+			if err == nil || installerPath != "" {
+				t.Fatalf("tampered installer accepted: path=%q err=%v", installerPath, err)
+			}
+			if !strings.Contains(err.Error(), "检测到官方更新镜像内容或签名不一致，已拒绝安装") {
+				t.Fatalf("tampered installer rejection error = %v", err)
+			}
+			if verifyCalls != 0 {
+				t.Fatalf("Authenticode check ran %d times for tampered content", verifyCalls)
+			}
+			if progress := service.Progress(); progress.State != "failed" {
+				t.Fatalf("progress after tamper rejection = %+v", progress)
+			}
+		})
 	}
 }
 

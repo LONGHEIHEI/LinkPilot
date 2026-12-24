@@ -3,8 +3,10 @@
 package services
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"os"
 	"syscall"
 	"time"
 	"unsafe"
@@ -74,6 +76,16 @@ func verifyDownloadedInstallerAuthenticity(installerPath string) error {
 		)
 	}()
 	if verifyErr != nil {
+		if isUnsignedInstallerError(verifyErr) && !installerHasEmbeddedSignature(installerPath) {
+			// Official installers may be published without an Authenticode
+			// signature. Their authenticity comes from the Ed25519-signed update
+			// manifest plus the installer SHA-256/size checks before this call, so
+			// a genuinely unsigned file is not evidence of tampering. A file that
+			// carries embedded signature data must still fail verification when
+			// WinVerifyTrust reports no valid signature (for example, after the
+			// signed content was modified).
+			return nil
+		}
 		return fmt.Errorf("Windows 不信任安装包签名：%w", verifyErr)
 	}
 	if trustData.StateData == 0 {
@@ -175,6 +187,79 @@ func verifyInstallerRevocationOnline(installerPath string) error {
 		return fmt.Errorf("安装包签名证书已被吊销：%w", verifyErr)
 	}
 	return nil
+}
+
+func isUnsignedInstallerError(err error) bool {
+	var errno syscall.Errno
+	if !errors.As(err, &errno) {
+		return false
+	}
+	// Only TRUST_E_NOSIGNATURE means WinVerifyTrust found no valid Authenticode
+	// signature. Other trust failures (untrusted root, bad digest, malformed
+	// signature, provider/form errors) must remain hard failures.
+	return uint32(errno) == uint32(windows.TRUST_E_NOSIGNATURE)
+}
+
+// installerHasEmbeddedSignature reports whether the PE file declares an
+// Authenticode certificate table (the security data directory). WinVerifyTrust
+// can return TRUST_E_NOSIGNATURE both for genuinely unsigned files and for
+// signed files whose hashed content or signature blob was modified, so this
+// structural check keeps modified signed files fail-closed.
+func installerHasEmbeddedSignature(path string) bool {
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+
+	var dosHeader [64]byte
+	if _, err := file.ReadAt(dosHeader[:], 0); err != nil ||
+		dosHeader[0] != 'M' || dosHeader[1] != 'Z' {
+		return false
+	}
+	peOffset := int64(binary.LittleEndian.Uint32(dosHeader[0x3c:0x40]))
+	if peOffset <= 0 {
+		return false
+	}
+	var peHeader [24]byte
+	if _, err := file.ReadAt(peHeader[:], peOffset); err != nil ||
+		string(peHeader[:4]) != "PE\x00\x00" {
+		return false
+	}
+	optionalHeaderSize := int(binary.LittleEndian.Uint16(peHeader[20:22]))
+	optionalOffset := peOffset + 24
+	var magicBytes [2]byte
+	if _, err := file.ReadAt(magicBytes[:], optionalOffset); err != nil {
+		return false
+	}
+	var dataDirectoryOffset int
+	switch binary.LittleEndian.Uint16(magicBytes[:]) {
+	case 0x10b:
+		dataDirectoryOffset = 96
+	case 0x20b:
+		dataDirectoryOffset = 112
+	default:
+		return false
+	}
+	const securityDirectoryIndex = 4
+	if optionalHeaderSize < dataDirectoryOffset+8*(securityDirectoryIndex+1) {
+		return false
+	}
+	var directoryCountBytes [4]byte
+	if _, err := file.ReadAt(directoryCountBytes[:], optionalOffset+int64(dataDirectoryOffset-4)); err != nil {
+		return false
+	}
+	if binary.LittleEndian.Uint32(directoryCountBytes[:]) <= securityDirectoryIndex {
+		return false
+	}
+	var securityDirectory [8]byte
+	securityOffset := optionalOffset + int64(dataDirectoryOffset+8*securityDirectoryIndex)
+	if _, err := file.ReadAt(securityDirectory[:], securityOffset); err != nil {
+		return false
+	}
+	// Both the file offset and size of the WIN_CERTIFICATE table must be set.
+	return binary.LittleEndian.Uint32(securityDirectory[:4]) != 0 &&
+		binary.LittleEndian.Uint32(securityDirectory[4:]) != 0
 }
 
 func isRevokedCertificateError(err error) bool {

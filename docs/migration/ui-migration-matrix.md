@@ -213,7 +213,7 @@
 
 - 详细实现、编译日志/artifact 数据、Go/Rust 测试结果、安全审计与剩余差距见 [`docs/cpui-phase2b.md`](../cpui-phase2b.md)。
 - 安全约束：本轮未执行真实安装器/卸载器、真实 `LinkPilotCore` 服务注册/启停/删除、真实引擎/TUN/网络/路由/DNS/代理/WFP/RDP 变更或真实更新下载/安装；仅使用便携 `makensis.exe` 编译、临时目录/fake HTTP/静态契约验证，详见 [`docs/cpui-phase2b.md`](../cpui-phase2b.md) 第 1、6 节。
-- 已知差距：CPUI 安装器需通过现有 `LINKPILOT_CPUI_SIGN_*` 签名钩子/Secrets 配置受信任 Authenticode 签名后，真实更新下载后的“运行安装程序”才不会被现有签名发布者校验拒绝；真实安装/升级/卸载/服务矩阵、GitHub Actions 实际运行与 DWM/壁纸本地桌面目视验收仍待完成。
+- 已知差距：CPUI 安装包默认未做 Authenticode 签名；更新器按 Ed25519 签名清单 + SHA-256/大小链放行无签名官方包，已带签名的安装包仍要求可信发布者校验，启用 `LINKPILOT_CPUI_SIGN_*` 后需在真实签名环境验证；真实安装/升级/卸载/服务矩阵、GitHub Actions 实际运行与 DWM/壁纸本地桌面目视验收仍待完成。
 
 ## CPUI 重构 Phase 3 补充映射
 
