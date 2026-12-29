@@ -1338,6 +1338,9 @@ fn dns_page_shows_takeover_summary_and_test_resolution() {
         "dns_test_result_view(",
         "dns_effective_policy_label",
         "dns_test_source_secondary",
+        "浏览器无法访问部分站点？",
+        "Some sites fail to open in your browser?",
+        "browser_secure_dns_help(",
     ] {
         assert!(dns.contains(marker), "DNS page is missing {marker}");
     }
@@ -1407,6 +1410,28 @@ fn dns_page_shows_takeover_summary_and_test_resolution() {
         .expect("Page::Dns load arm");
     assert!(dns_page.contains("self.start_load(LoadKind::Engine);"));
     assert!(dns_page.contains("self.rulesets_refresh_meta();"));
+}
+
+#[test]
+fn dns_page_browser_secure_dns_help_is_bilingual_and_documents_boundaries() {
+    let zh = super::dns::browser_secure_dns_help(Lang::Zh);
+    let en = super::dns::browser_secure_dns_help(Lang::En);
+    assert!(zh.contains("使用安全 DNS") && zh.contains("自定义"));
+    assert!(zh.contains("HTTPS RR/ECH"));
+    assert!(zh.contains("绕过 LinkPilot"));
+    assert!(zh.contains("本地 DoH"));
+    assert!(en.contains("Use secure DNS") && en.contains("Custom"));
+    assert!(en.contains("HTTPS RR/ECH"));
+    assert!(en.contains("bypasses LinkPilot"));
+    assert!(en.contains("local DoH"));
+    for text in [zh, en] {
+        assert!(text.contains("Chrome"));
+        assert!(text.contains("edge.1molchuan.top"));
+        assert!(
+            !text.contains("http://"),
+            "browser DoH guidance must require HTTPS templates"
+        );
+    }
 }
 
 #[test]

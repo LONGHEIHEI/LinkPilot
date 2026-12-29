@@ -141,6 +141,17 @@ pub(super) fn dns_restart_reason_message(lang: Lang, reason: &str) -> &'static s
     }
 }
 
+/// Tooltip copy for the browser Secure DNS guidance entry on the DNS page.
+/// Keeps the page surface restrained while explaining why some sites need the
+/// browser's own DoH and what that bypasses.
+pub(super) fn browser_secure_dns_help(lang: Lang) -> &'static str {
+    tr(
+        lang,
+        "Chrome 设置 → 隐私和安全 → 安全 → 使用安全 DNS → 自定义，填写可用的 HTTPS DoH 模板（例如 https://edge.1molchuan.top/<your-doh-path>）。仅浏览器自身开启安全 DNS 时有效；关闭时 Chrome 走 Windows 系统解析，拿不到 HTTPS RR/ECH，LinkPilot 无法通过本地代理、DNS、TUN 或系统 DoH 修复。浏览器直连 DoH 会绕过 LinkPilot 域名规则、重写、Hosts、解析记录、缓存与出口绑定；需要这些规则请等待可选的本地 DoH 功能。",
+        "Chrome Settings → Privacy and security → Security → Use secure DNS → Custom, then enter a working HTTPS DoH template (for example https://edge.1molchuan.top/<your-doh-path>). Only works when the browser's own Secure DNS is on; with it off Chrome uses the Windows system resolver and gets no HTTPS RR/ECH, which LinkPilot cannot fix through local proxy, DNS, TUN or system DoH. Direct browser DoH bypasses LinkPilot domain rules, rewrites, Hosts, query records, cache and egress binding; wait for the optional local DoH feature if those rules are required.",
+    )
+}
+
 pub(super) fn dns_cache_hit_rate_label(status: Option<&DNSResolverStatus>) -> String {
     match status {
         Some(status) if status.queries > 0 => {
@@ -1508,6 +1519,26 @@ impl UiApp {
                 .w_fill()
                 .selectable();
             });
+                    ui.row()
+                        .w_fill()
+                        .items_center()
+                        .gap(6)
+                        .flex_wrap()
+                        .children(|ui| {
+                            ui.text(tr(
+                                lang,
+                                "浏览器无法访问部分站点？",
+                                "Some sites fail to open in your browser?",
+                            ))
+                            .text_sm()
+                            .font_semibold()
+                            .selectable();
+                            info_tip(
+                                ui,
+                                tr(lang, "浏览器安全 DNS 帮助", "Browser Secure DNS help"),
+                                browser_secure_dns_help(lang),
+                            );
+                        });
                     let default_label = if summary.default_server.is_empty() {
                         "—".to_string()
                     } else {

@@ -193,6 +193,20 @@ same dirty-field and confirmation flow as Settings; validation covers every
 group, and saving with an error in a hidden tab switches to that tab and shows
 the error toast instead of failing silently.
 
+## Browser Secure DNS guidance
+
+Chrome may fail to open some sites (for example `linux.do`) when its own
+Secure DNS is off: Chrome then uses the Windows system resolver, which only
+returns A/AAAA and never exposes the HTTPS RR/ECH that LinkPilot's engine
+already passes through. The General tab of the DNS page includes a restrained
+"Sites fail to open in your browser?" / “浏览器无法访问部分站点？” help entry
+with a tooltip explaining how to enable Chrome Secure DNS (Settings → Privacy
+and security → Security → Use secure DNS → Custom) and its boundaries: the
+browser's own Secure DNS must be enabled, and direct browser DoH bypasses
+LinkPilot domain rules, rewrites, hosts, query records, cache and egress
+adapter binding. See [browser-doh.md](browser-doh.md) for the full explanation,
+caveats and optional local DoH status.
+
 ## Validation and tests
 
 - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets
