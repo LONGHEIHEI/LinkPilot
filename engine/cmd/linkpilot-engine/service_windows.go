@@ -30,7 +30,10 @@ const (
 	coreServiceShutdownTimeout = 15 * time.Second
 )
 
-var errServiceClientRejected = errors.New("Core Service client rejected")
+var (
+	errServiceClientRejected     = errors.New("Core Service client rejected")
+	errServiceClientDisconnected = errors.New("Core Service client disconnected before session started")
+)
 
 func installWindowsService(desktopPath string) error {
 	executable, err := os.Executable()
@@ -104,6 +107,11 @@ func installWindowsService(desktopPath string) error {
 		{Type: mgr.NoAction},
 	}, 24*60*60); err != nil {
 		return fmt.Errorf("set service recovery actions: %w", err)
+	}
+	// Go's service host reports a stopped status before exiting even when the
+	// serve loop fails, which SCM treats as a clean stop unless this flag is set.
+	if err := service.SetRecoveryActionsOnNonCrashFailures(true); err != nil {
+		return fmt.Errorf("set service non-crash recovery flag: %w", err)
 	}
 	if err := service.Start(); err != nil && !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
 		return fmt.Errorf("start service: %w", err)
@@ -281,7 +289,7 @@ func serveCoreServicePipe(ctx context.Context, metadata server.Metadata) error {
 		}
 		connection, err := acceptServicePipe(ctx, policy)
 		if err != nil {
-			if errors.Is(err, errServiceClientRejected) {
+			if isRetryableServiceAcceptError(err) {
 				fmt.Fprintf(os.Stderr, "%v\n", err)
 				continue
 			}
@@ -293,7 +301,9 @@ func serveCoreServicePipe(ctx context.Context, metadata server.Metadata) error {
 		engineServer := server.New(connection, connection, sessionMetadata)
 		sessionDone := make(chan error, 1)
 		go func() {
-			sessionDone <- engineServer.Run(ctx)
+			sessionDone <- runServiceSession(func() error {
+				return engineServer.Run(ctx)
+			})
 		}()
 		var runErr error
 		select {
@@ -358,6 +368,9 @@ func connectServicePipe(ctx context.Context, handle windows.Handle) error {
 	if err == nil || errors.Is(err, windows.ERROR_PIPE_CONNECTED) {
 		return nil
 	}
+	if isTransientServicePipeConnectError(err) {
+		return fmt.Errorf("%w: %v", errServiceClientDisconnected, err)
+	}
 	if !errors.Is(err, windows.ERROR_IO_PENDING) {
 		return fmt.Errorf("connect Core Service pipe: %w", err)
 	}
@@ -370,6 +383,9 @@ func connectServicePipe(ctx context.Context, handle windows.Handle) error {
 		case windows.WAIT_OBJECT_0:
 			var transferred uint32
 			if err := windows.GetOverlappedResult(handle, &overlapped, &transferred, false); err != nil {
+				if isTransientServicePipeConnectError(err) {
+					return fmt.Errorf("%w: %v", errServiceClientDisconnected, err)
+				}
 				return fmt.Errorf("complete Core Service pipe connection: %w", err)
 			}
 			return nil
