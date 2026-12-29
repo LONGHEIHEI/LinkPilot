@@ -174,10 +174,10 @@ func (l *Listener) answer(ctx context.Context, packet []byte) []byte {
 		if len(packet) < 12 || errCode < 0 {
 			return nil
 		}
-		return buildWireResponse(binary.BigEndian.Uint16(packet[0:2]), binary.BigEndian.Uint16(packet[2:4]), errCode, nil, nil, 0, 0)
+		return buildWireResponse(binary.BigEndian.Uint16(packet[0:2]), binary.BigEndian.Uint16(packet[2:4]), errCode, nil, nil)
 	}
 	if errCode != 0 {
-		return buildWireResponse(query.id, query.flags, errCode, query.question, nil, 0, 0)
+		return buildWireResponse(query.id, query.flags, errCode, query.question, nil)
 	}
 	result, resolveErr := l.resolve(ctx, query.domain, query.recordType)
 	if resolveErr != nil {
@@ -186,19 +186,11 @@ func (l *Listener) answer(ctx context.Context, packet []byte) []byte {
 		if errors.As(resolveErr, &responseErr) {
 			code = responseErr.Code
 		}
-		return buildWireResponse(query.id, query.flags, code, query.question, nil, 0, 0)
+		return buildWireResponse(query.id, query.flags, code, query.question, nil)
 	}
-	addresses := wireAddresses(result, query.recordType)
-	ttl := uint32(60)
-	if result.ExpiresAt != nil {
-		if remaining := time.Until(*result.ExpiresAt); remaining > time.Second {
-			ttl = uint32(remaining / time.Second)
-			if ttl > 3600 {
-				ttl = 3600
-			}
-		}
-	}
-	return buildWireResponse(query.id, query.flags, 0, query.question, addresses, query.wireType, ttl)
+	ttl := wireResponseTTL(result)
+	records := wireResponseAnswers(result, query, ttl)
+	return buildWireResponse(query.id, query.flags, 0, query.question, records)
 }
 
 type wireQuery struct {
@@ -249,6 +241,12 @@ func parseWireQuery(packet []byte) (wireQuery, int, error) {
 		recordType = RecordA
 	case dnsTypeAAAA:
 		recordType = RecordAAAA
+	case dnsTypeTXT:
+		recordType = RecordTXT
+	case dnsTypeSVCB:
+		recordType = RecordSVCB
+	case dnsTypeHTTPS:
+		recordType = RecordHTTPS
 	default:
 		return wireQuery{id: id, flags: flags, question: question}, 4, nil
 	}
@@ -344,7 +342,85 @@ func wireAddresses(result Result, recordType RecordType) []string {
 	return addresses
 }
 
-func buildWireResponse(id uint16, requestFlags uint16, rcode int, question []byte, addresses []string, recordType uint16, ttl uint32) []byte {
+func wireResponseTTL(result Result) uint32 {
+	ttl := uint32(60)
+	if result.ExpiresAt != nil {
+		if remaining := time.Until(*result.ExpiresAt); remaining > time.Second {
+			ttl = uint32(remaining / time.Second)
+			if ttl > 3600 {
+				ttl = 3600
+			}
+		}
+	}
+	return ttl
+}
+
+type wireResponseAnswer struct {
+	Name []byte
+	Type uint16
+	TTL  uint32
+	Data []byte
+}
+
+func wireResponseAnswers(result Result, query wireQuery, fallbackTTL uint32) []wireResponseAnswer {
+	if isRawRecordType(query.wireType) {
+		answers := make([]wireResponseAnswer, 0, len(result.rawRecords))
+		for _, record := range result.rawRecords {
+			if record.Type != query.wireType {
+				continue
+			}
+			answers = append(answers, wireResponseAnswer{
+				Name: append([]byte(nil), record.Name...),
+				Type: record.Type,
+				TTL:  rawResponseTTL(record.TTL, fallbackTTL),
+				Data: append([]byte(nil), record.Data...),
+			})
+		}
+		return answers
+	}
+	addresses := wireAddresses(result, query.recordType)
+	answers := make([]wireResponseAnswer, 0, len(addresses))
+	for _, value := range addresses {
+		ip := net.ParseIP(value)
+		if ip == nil {
+			continue
+		}
+		var data []byte
+		if query.wireType == dnsTypeA {
+			ipv4 := ip.To4()
+			if ipv4 == nil {
+				continue
+			}
+			data = []byte(ipv4)
+		} else {
+			if ip.To4() != nil {
+				continue
+			}
+			data = []byte(ip.To16())
+		}
+		answers = append(answers, wireResponseAnswer{Type: query.wireType, TTL: fallbackTTL, Data: data})
+	}
+	return answers
+}
+
+func rawResponseTTL(ttl time.Duration, fallback uint32) uint32 {
+	if ttl <= 0 {
+		return fallback
+	}
+	seconds := uint32(ttl / time.Second)
+	if seconds == 0 {
+		seconds = 1
+	}
+	if seconds > 3600 {
+		seconds = 3600
+	}
+	if fallback > 0 && fallback < seconds {
+		seconds = fallback
+	}
+	return seconds
+}
+
+func buildWireResponse(id uint16, requestFlags uint16, rcode int, question []byte, records []wireResponseAnswer) []byte {
 	flags := uint16(0x8000) | (requestFlags & 0x0100) | 0x0080 | uint16(rcode&0x0f)
 	questionCount := 0
 	if len(question) > 0 {
@@ -353,30 +429,20 @@ func buildWireResponse(id uint16, requestFlags uint16, rcode int, question []byt
 	var answers []byte
 	answerCount := 0
 	if rcode == 0 {
-		for _, value := range addresses {
-			ip := net.ParseIP(value)
-			if ip == nil {
+		for _, record := range records {
+			if len(record.Data) > 0xffff {
 				continue
 			}
-			var data []byte
-			if recordType == dnsTypeA {
-				ipv4 := ip.To4()
-				if ipv4 == nil {
-					continue
-				}
-				data = []byte(ipv4)
+			if len(record.Name) == 0 {
+				answers = append(answers, 0xc0, 0x0c)
 			} else {
-				if ip.To4() != nil {
-					continue
-				}
-				data = []byte(ip.To16())
+				answers = append(answers, record.Name...)
 			}
-			answers = append(answers, 0xc0, 0x0c)
-			answers = binary.BigEndian.AppendUint16(answers, recordType)
+			answers = binary.BigEndian.AppendUint16(answers, record.Type)
 			answers = binary.BigEndian.AppendUint16(answers, 1)
-			answers = binary.BigEndian.AppendUint32(answers, ttl)
-			answers = binary.BigEndian.AppendUint16(answers, uint16(len(data)))
-			answers = append(answers, data...)
+			answers = binary.BigEndian.AppendUint32(answers, record.TTL)
+			answers = binary.BigEndian.AppendUint16(answers, uint16(len(record.Data)))
+			answers = append(answers, record.Data...)
 			answerCount++
 		}
 	}

@@ -53,6 +53,11 @@ type Result struct {
 	Blocked        bool       `json:"blocked,omitempty"`
 	Cached         bool       `json:"cached"`
 	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
+
+	// rawRecords stays internal to the DNS package: it carries upstream
+	// HTTPS/SVCB/TXT RDATA for the wire listener and is deliberately excluded
+	// from JSON/IPC/logs so binary payloads such as ECH configs are not dumped.
+	rawRecords []rawRecord
 }
 
 type Status struct {
@@ -340,6 +345,7 @@ func (r *Resolver) resolveWithRecord(ctx context.Context, query Query, state res
 		} else {
 			result := entry.result
 			result.Addresses = append([]string(nil), result.Addresses...)
+			result.rawRecords = cloneRawRecords(result.rawRecords)
 			result = applyDomainRuleMetadata(result, matchedRule)
 			result.Cached = true
 			r.mu.Unlock()
@@ -373,6 +379,7 @@ func (r *Resolver) resolveWithRecord(ctx context.Context, query Query, state res
 	case <-call.done:
 		result := call.result
 		result.Addresses = append([]string(nil), result.Addresses...)
+		result.rawRecords = cloneRawRecords(result.rawRecords)
 		record := call.record
 		record.Addresses = append([]string(nil), record.Addresses...)
 		return result, record, call.err
@@ -858,10 +865,11 @@ func (r *Resolver) queryUDPAt(
 		return Result{}, 0, err
 	}
 	return Result{
-		Address:   answer.Address,
-		Addresses: append([]string(nil), answer.Addresses...),
-		Transport: "udp",
-		Server:    address,
+		Address:    answer.Address,
+		Addresses:  append([]string(nil), answer.Addresses...),
+		Transport:  "udp",
+		Server:     address,
+		rawRecords: cloneRawRecords(answer.Raw),
 	}, answer.TTL, nil
 }
 
@@ -918,10 +926,11 @@ func (r *Resolver) queryTCPAt(
 		return Result{}, 0, err
 	}
 	return Result{
-		Address:   answer.Address,
-		Addresses: append([]string(nil), answer.Addresses...),
-		Transport: "tcp",
-		Server:    address,
+		Address:    answer.Address,
+		Addresses:  append([]string(nil), answer.Addresses...),
+		Transport:  "tcp",
+		Server:     address,
+		rawRecords: cloneRawRecords(answer.Raw),
 	}, answer.TTL, nil
 }
 
@@ -995,11 +1004,12 @@ func (r *Resolver) queryDoHWithState(
 		return Result{}, 0, err
 	}
 	return Result{
-		Address:   answer.Address,
-		Addresses: append([]string(nil), answer.Addresses...),
-		Transport: "doh",
-		Server:    endpoint.Host + "@" + address,
-		DoHPath:   endpoint.Path,
+		Address:    answer.Address,
+		Addresses:  append([]string(nil), answer.Addresses...),
+		Transport:  "doh",
+		Server:     endpoint.Host + "@" + address,
+		DoHPath:    endpoint.Path,
+		rawRecords: cloneRawRecords(answer.Raw),
 	}, answer.TTL, nil
 }
 

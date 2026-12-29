@@ -66,7 +66,9 @@ func (s *Server) TestResolveDNS(
 	if recordType == "" {
 		recordType = dns.RecordA
 	}
-	if recordType != dns.RecordA && recordType != dns.RecordAAAA {
+	switch recordType {
+	case dns.RecordA, dns.RecordAAAA, dns.RecordTXT, dns.RecordSVCB, dns.RecordHTTPS:
+	default:
 		return DNSTestOutcome{}, fmt.Errorf("unsupported DNS record type %q", recordType)
 	}
 

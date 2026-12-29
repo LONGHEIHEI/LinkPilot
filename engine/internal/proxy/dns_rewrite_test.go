@@ -103,3 +103,46 @@ func TestResolveDNSRewriteOutcomesAndAttribution(t *testing.T) {
 		t.Fatalf("DNS history missing wildcard record: %+v", records)
 	}
 }
+
+func TestTestResolveDNSAcceptsRawRecordTypes(t *testing.T) {
+	config := dns.Config{
+		Policy:        dns.PolicyOff,
+		Strict:        true,
+		LegacyServers: []string{"192.0.2.53"},
+		Rewrites: []dns.RewriteRule{
+			{Pattern: "v4only.example", Targets: []string{"192.0.2.30"}, Enabled: true},
+		},
+	}
+	server, err := New(Config{
+		Adapters: []Adapter{{Name: "dual", SourceIP: "127.0.0.1", SourceIPv6: "::1"}},
+		DNS:      config,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer stopServer(t, server)
+	dialer := installProxyFamilyResolver(t, server, config, nil)
+	server.mu.Lock()
+	server.dnsEgressAdapter = "dual"
+	server.mu.Unlock()
+
+	for _, recordType := range []dns.RecordType{dns.RecordTXT, dns.RecordSVCB, dns.RecordHTTPS} {
+		outcome, err := server.TestResolveDNS(context.Background(), "v4only.example", recordType)
+		if err != nil {
+			t.Fatalf("%s: %v", recordType, err)
+		}
+		if !outcome.Success || outcome.RecordType != recordType || outcome.Address != "" ||
+			len(outcome.Addresses) != 0 || outcome.Blocked || !outcome.Recorded {
+			t.Fatalf("%s outcome = %+v", recordType, outcome)
+		}
+	}
+	if queries := dialer.snapshot(); len(queries) != 0 {
+		t.Fatalf("raw record diagnostics leaked upstream: %+v", queries)
+	}
+	if _, err := server.TestResolveDNS(context.Background(), "v4only.example", dns.RecordType("ANY")); err == nil {
+		t.Fatal("unsupported ANY record type unexpectedly accepted")
+	}
+}

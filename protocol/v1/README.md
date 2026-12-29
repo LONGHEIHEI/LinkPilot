@@ -123,9 +123,12 @@ dot_endpoints?, egress_adapter?}`.
 `dns.testResolve` accepts `{domain, record_type?, timeout_ms?}` and resolves
 through the same resolver binding as the TUN DNS listener, including the
 configured policy, upstreams, domain rules, per-rule address-family policy and
-DNS egress adapter. An omitted `record_type` probes A and falls back to AAAA as
-before; strict family rules still block the disallowed family with a successful
-empty answer and `blocked: true`. Resolution failures are returned in-band with
+DNS egress adapter. `record_type` accepts `A`, `AAAA`, `TXT`, `SVCB` and
+`HTTPS`; the non-address types are passed through from the upstream resolver
+and report their raw wire answers on the TUN DNS listener without exposing
+binary RDATA in the JSON result. An omitted `record_type` probes A and falls
+back to AAAA as before; strict family rules only block the disallowed address
+family and still return a successful empty answer with `blocked: true`. Resolution failures are returned in-band with
 `success: false` and still appear in `dns.records`; the result reports policy,
 adapter, transport, server, latency, cache state, history record attribution,
 and the additive `matched_rule`, `address_family` (`auto` when unmatched) and

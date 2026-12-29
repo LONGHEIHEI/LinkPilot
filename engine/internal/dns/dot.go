@@ -228,7 +228,8 @@ func (r *Resolver) queryDoTWithState(ctx context.Context, domain string, recordT
 		pool.mu.Unlock()
 		if err == nil {
 			return Result{Address: answer.Address, Addresses: append([]string(nil), answer.Addresses...), Transport: "dot",
-				Server: endpoint.Host + "@" + net.JoinHostPort(endpoint.IP, endpoint.port())}, answer.TTL, nil
+				Server:     endpoint.Host + "@" + net.JoinHostPort(endpoint.IP, endpoint.port()),
+				rawRecords: cloneRawRecords(answer.Raw)}, answer.TTL, nil
 		}
 		if !reused || ctx.Err() != nil || attempt == 1 {
 			return Result{}, 0, err

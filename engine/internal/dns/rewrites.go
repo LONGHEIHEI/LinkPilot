@@ -271,15 +271,6 @@ func (state resolverState) matchRewrite(domain string) *compiledRewriteRule {
 // A matching rule with no target in that family still succeeds with an empty
 // answer (NODATA) and never falls through to cache/upstream.
 func rewriteResult(domain string, recordType RecordType, rule *compiledRewriteRule) Result {
-	want6 := recordType == RecordAAAA
-	addresses := make([]string, 0, len(rule.Addresses))
-	for _, address := range rule.Addresses {
-		if address.Is6() != want6 {
-			continue
-		}
-		addresses = append(addresses, address.String())
-	}
-	sort.Strings(addresses)
 	result := Result{
 		Domain:         domain,
 		RecordType:     recordType,
@@ -289,6 +280,23 @@ func rewriteResult(domain string, recordType RecordType, rule *compiledRewriteRu
 		RewriteMode:    RewriteModeExact,
 		RewriteTargets: append([]string(nil), rule.Targets...),
 	}
+	if recordType != RecordA && recordType != RecordAAAA {
+		// Address rewrites cannot synthesize non-address records; a matched
+		// rule remains authoritative and returns NODATA for other types.
+		if rule.Wildcard {
+			result.RewriteMode = RewriteModeWildcard
+		}
+		return result
+	}
+	want6 := recordType == RecordAAAA
+	addresses := make([]string, 0, len(rule.Addresses))
+	for _, address := range rule.Addresses {
+		if address.Is6() != want6 {
+			continue
+		}
+		addresses = append(addresses, address.String())
+	}
+	sort.Strings(addresses)
 	if rule.Wildcard {
 		result.RewriteMode = RewriteModeWildcard
 	}
