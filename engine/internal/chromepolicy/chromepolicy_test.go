@@ -17,6 +17,8 @@ import (
 
 const testCallerSID = "S-1-5-21-1000-2000-3000-4000"
 const testOtherSID = "S-1-5-21-1000-2000-3000-5000"
+const testEntraSID = "S-1-12-1-1943430365-1297026061-2586602142-2713996331"
+const testOtherEntraSID = "S-1-12-1-1943430365-1297026061-2586602142-2713996332"
 
 type fakeRegistry struct {
 	values      map[string]map[string]RegistryValue
@@ -168,17 +170,22 @@ func TestManagerListTargetsUserHiveAndFiltersRelatedValues(t *testing.T) {
 		}
 	}
 
-	other, err := manager.Execute(testCallerSID, Params{
+	_, err = manager.Execute(testCallerSID, Params{
 		Operation: OperationList, Scope: ScopeUser, TargetSID: testOtherSID,
 	})
-	if err != nil {
-		t.Fatal(err)
+	if code := errorCode(t, err); code != CodeSecurityPolicyRejected {
+		t.Fatalf("cross-user list code = %s", code)
 	}
-	if len(other.Values) != 0 {
-		t.Fatalf("other hive values = %#v", other.Values)
+	if len(registry.listCalls) != 1 {
+		t.Fatalf("cross-user list reached registry: %#v", registry.listCalls)
 	}
-	if len(registry.listCalls) != 2 || registry.listCalls[1] != [2]string{ScopeUser, testOtherSID} {
-		t.Fatalf("other list calls = %#v", registry.listCalls)
+	if _, err := manager.Execute(testCallerSID, Params{
+		Operation: OperationList, Scope: ScopeUser, TargetSID: testCallerSID,
+	}); err != nil {
+		t.Fatalf("own explicit SID list failed: %v", err)
+	}
+	if len(registry.listCalls) != 2 || registry.listCalls[1] != [2]string{ScopeUser, testCallerSID} {
+		t.Fatalf("own list calls = %#v", registry.listCalls)
 	}
 
 	machine, err := manager.Execute(testCallerSID, Params{Operation: OperationList, Scope: ScopeMachine})
@@ -213,11 +220,16 @@ func TestManagerAuthorizationAndSIDValidation(t *testing.T) {
 		}
 	}
 
-	_, err := manager.Execute(testCallerSID, Params{
-		Operation: OperationSet, Scope: ScopeUser, TargetSID: testOtherSID, Name: ValueNameMode, Value: "secure",
-	})
-	if code := errorCode(t, err); code != CodeSecurityPolicyRejected {
-		t.Fatalf("cross-user set code = %s", code)
+	for _, params := range []Params{
+		{Operation: OperationSet, Scope: ScopeUser, TargetSID: testOtherSID, Name: ValueNameMode, Value: "secure"},
+		{Operation: OperationList, Scope: ScopeUser, TargetSID: testOtherSID},
+		{Operation: OperationDelete, Scope: ScopeUser, TargetSID: testOtherSID, Name: "DnsOverHttpsTemplates"},
+		{Operation: OperationUserHiveExists, Scope: ScopeUser, TargetSID: testOtherSID},
+	} {
+		_, err := manager.Execute(testCallerSID, params)
+		if code := errorCode(t, err); code != CodeSecurityPolicyRejected {
+			t.Fatalf("cross-user %s code = %s", params.Operation, code)
+		}
 	}
 	for _, params := range []Params{
 		{Operation: OperationSet, Scope: ScopeMachine, Name: ValueNameMode, Value: "secure"},
@@ -228,7 +240,7 @@ func TestManagerAuthorizationAndSIDValidation(t *testing.T) {
 			t.Fatalf("machine %s code = %s", params.Operation, code)
 		}
 	}
-	_, err = manager.Execute(testCallerSID, Params{
+	_, err := manager.Execute(testCallerSID, Params{
 		Operation: OperationList, Scope: ScopeMachine, TargetSID: testOtherSID,
 	})
 	if code := errorCode(t, err); code != CodeSecurityPolicyRejected {
@@ -240,6 +252,8 @@ func TestManagerAuthorizationAndSIDValidation(t *testing.T) {
 		{Operation: OperationList, Scope: ScopeUser, TargetSID: "S-1-5-21-x-2-3-4"},
 		{Operation: OperationUserHiveExists, Scope: ScopeUser, TargetSID: "S-1-5-21-1"},
 		{Operation: OperationUserHiveExists, Scope: ScopeUser, TargetSID: testCallerSID, Name: ValueNameMode},
+		{Operation: OperationList, Scope: ScopeUser, TargetSID: testEntraSID + `\..\x`},
+		{Operation: OperationList, Scope: ScopeUser, TargetSID: "S-1-12-1-1-2-3"},
 	} {
 		_, err := manager.Execute(testCallerSID, bad)
 		if code := errorCode(t, err); code != CodeInvalidParams {
@@ -256,23 +270,70 @@ func TestManagerAuthorizationAndSIDValidation(t *testing.T) {
 		t.Fatalf("unauthorized operations reached registry: sets=%#v deletes=%#v", registry.setCalls, registry.deleteCalls)
 	}
 
-	// A valid other-user target is allowed for read/delete/cleanup only when
-	// that user's hive is loaded.
-	registry.hives[testOtherSID] = false
-	_, err = manager.Execute(testCallerSID, Params{
-		Operation: OperationList, Scope: ScopeUser, TargetSID: testOtherSID,
-	})
-	if code := errorCode(t, err); code != CodeChromePolicyFailed {
-		t.Fatalf("missing other hive list code = %s", code)
-	}
-	registry.hives[testOtherSID] = true
+	// The authenticated caller can explicitly target its own SID for cleanup
+	// and hive checks.
 	if _, err := manager.Execute(testCallerSID, Params{
-		Operation: OperationDelete, Scope: ScopeUser, TargetSID: testOtherSID, Name: "DnsOverHttpsTemplates",
+		Operation: OperationDelete, Scope: ScopeUser, TargetSID: testCallerSID, Name: "DnsOverHttpsTemplates",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(registry.deleteCalls) != 1 || registry.deleteCalls[0] != [3]string{ScopeUser, testOtherSID, "DnsOverHttpsTemplates"} {
+	if len(registry.deleteCalls) != 1 || registry.deleteCalls[0] != [3]string{ScopeUser, testCallerSID, "DnsOverHttpsTemplates"} {
 		t.Fatalf("delete calls = %#v", registry.deleteCalls)
+	}
+	if result, err := manager.Execute(testCallerSID, Params{
+		Operation: OperationUserHiveExists, Scope: ScopeUser, TargetSID: testCallerSID,
+	}); err != nil || !result.Exists {
+		t.Fatalf("own user_hive_exists = %+v, err=%v", result, err)
+	}
+}
+
+func TestManagerAcceptsEntraUserSIDsAndRejectsCrossUserTargets(t *testing.T) {
+	registry := newFakeRegistry()
+	registry.hives[testEntraSID] = true
+	registry.hives[testOtherEntraSID] = true
+	registry.put(ScopeUser, testEntraSID, ValueNameMode, "secure", true)
+	manager := NewManager(registry)
+
+	if result, err := manager.Execute(testEntraSID, Params{
+		Operation: OperationList, Scope: ScopeUser, TargetSID: testEntraSID,
+	}); err != nil || len(result.Values) != 1 || result.Values[0].Data != "secure" {
+		t.Fatalf("Entra list = %+v, err=%v", result, err)
+	}
+	if _, err := manager.Execute(testEntraSID, Params{
+		Operation: OperationSet, Scope: ScopeUser, TargetSID: testEntraSID, Name: ValueNameTemplates, Value: "https://127.0.0.1:20853/dns-query",
+	}); err != nil {
+		t.Fatalf("Entra set failed: %v", err)
+	}
+	if len(registry.setCalls) != 1 || registry.setCalls[0] != [4]string{ScopeUser, testEntraSID, ValueNameTemplates, "https://127.0.0.1:20853/dns-query"} {
+		t.Fatalf("Entra set calls = %#v", registry.setCalls)
+	}
+	if _, err := manager.Execute(testEntraSID, Params{
+		Operation: OperationDelete, Scope: ScopeUser, Name: ValueNameMode,
+	}); err != nil {
+		t.Fatalf("Entra delete failed: %v", err)
+	}
+	if len(registry.deleteCalls) != 1 || registry.deleteCalls[0] != [3]string{ScopeUser, testEntraSID, ValueNameMode} {
+		t.Fatalf("Entra delete calls = %#v", registry.deleteCalls)
+	}
+	if result, err := manager.Execute(testEntraSID, Params{
+		Operation: OperationUserHiveExists, Scope: ScopeUser, TargetSID: testEntraSID,
+	}); err != nil || !result.Exists {
+		t.Fatalf("Entra own user_hive_exists = %+v, err=%v", result, err)
+	}
+	for _, params := range []Params{
+		{Operation: OperationList, Scope: ScopeUser, TargetSID: testOtherEntraSID},
+		{Operation: OperationSet, Scope: ScopeUser, TargetSID: testOtherEntraSID, Name: ValueNameMode, Value: "secure"},
+		{Operation: OperationDelete, Scope: ScopeUser, TargetSID: testOtherEntraSID, Name: ValueNameMode},
+		{Operation: OperationUserHiveExists, Scope: ScopeUser, TargetSID: testOtherEntraSID},
+		{Operation: OperationList, Scope: ScopeUser, TargetSID: testCallerSID},
+	} {
+		_, err := manager.Execute(testEntraSID, params)
+		if code := errorCode(t, err); code != CodeSecurityPolicyRejected {
+			t.Fatalf("Entra cross-user %s code = %s", params.Operation, code)
+		}
+	}
+	if len(registry.listCalls) != 1 || len(registry.setCalls) != 1 || len(registry.deleteCalls) != 1 {
+		t.Fatalf("rejected Entra operations reached registry: list=%#v set=%#v delete=%#v", registry.listCalls, registry.setCalls, registry.deleteCalls)
 	}
 }
 
@@ -349,20 +410,25 @@ func TestManagerUserHiveExistsAndRegistryErrorWrapping(t *testing.T) {
 	registry := newFakeRegistry()
 	registry.hives[testOtherSID] = true
 	manager := NewManager(registry)
-	result, err := manager.Execute(testCallerSID, Params{
+	_, err := manager.Execute(testCallerSID, Params{
 		Operation: OperationUserHiveExists, Scope: ScopeUser, TargetSID: testOtherSID,
 	})
-	if err != nil || !result.Exists {
-		t.Fatalf("user_hive_exists = %+v, err=%v", result, err)
+	if code := errorCode(t, err); code != CodeSecurityPolicyRejected {
+		t.Fatalf("cross-user user_hive_exists code = %s", code)
 	}
-	result, err = manager.Execute(testCallerSID, Params{
+	result, err := manager.Execute(testCallerSID, Params{
 		Operation: OperationUserHiveExists, Scope: ScopeUser, TargetSID: testCallerSID,
 	})
 	if err != nil || result.Exists {
 		t.Fatalf("missing hive exists = %+v, err=%v", result, err)
 	}
-
 	registry.hives[testCallerSID] = true
+	result, err = manager.Execute(testCallerSID, Params{
+		Operation: OperationUserHiveExists, Scope: ScopeUser, TargetSID: testCallerSID,
+	})
+	if err != nil || !result.Exists {
+		t.Fatalf("own hive exists = %+v, err=%v", result, err)
+	}
 	registry.listErr = errors.New("access denied")
 	_, err = manager.Execute(testCallerSID, Params{Operation: OperationList, Scope: ScopeUser})
 	if code := errorCode(t, err); code != CodeChromePolicyFailed {

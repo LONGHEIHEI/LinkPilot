@@ -236,8 +236,11 @@ instead), health check before policy application, current-user Chrome policy
 values with `CACertificatesWithConstraints` written via the authenticated
 privileged `LinkPilotCore` service IPC (`chrome_policy.manage`) to
 `HKU\<user SID>\Software\Policies\Google\Chrome` (caller SID from the
-authenticated process token; restricted value names/types; no arbitrary
-path/SID/generic registry RPC; no UAC prompt; machine scopes read-only), per-value ownership (pre-existing matching
+authenticated process token and enforced as the only user target, so `target_sid`
+must equal the caller and cross-user requests are rejected; Entra ID
+`S-1-12-...` SIDs supported via Windows SID validation; restricted value
+names/types; no arbitrary path/SID/generic registry RPC; no UAC prompt; machine
+scopes read-only), per-value ownership (pre-existing matching
 values are compatible but never owned/deleted), case-insensitive value-name
 matching, conflict detection against user and machine-wide
 `HKLM\Software\Policies\Google\Chrome` (including WOW6432Node) policies, and

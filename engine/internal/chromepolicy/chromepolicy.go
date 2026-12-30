@@ -2,8 +2,8 @@
 // operations exposed to the privileged LinkPilot Core Service. It never
 // accepts arbitrary registry roots, paths, SIDs or value names: callers can
 // only manage LinkPilot's own Chrome DoH policy values below the Chrome policy
-// key of an authenticated or explicitly validated user hive, plus a read-only
-// related-value lookup for conflict checks.
+// key of the authenticated caller's user hive, plus a read-only related-value
+// lookup for conflict checks.
 package chromepolicy
 
 import (
@@ -170,9 +170,9 @@ func (m *Manager) userHiveExists(caller, scope string, params Params) (Result, e
 	if strings.TrimSpace(params.Name) != "" || strings.TrimSpace(params.Value) != "" {
 		return Result{}, newError(CodeInvalidParams, "user_hive_exists 不接受策略名称或值")
 	}
-	target := strings.TrimSpace(params.TargetSID)
-	if !validCanonicalSID(target) {
-		return Result{}, newError(CodeInvalidParams, "目标用户 SID 无效")
+	target, err := m.authorizeUserTarget(caller, params.TargetSID)
+	if err != nil {
+		return Result{}, err
 	}
 	return Result{Exists: m.registry.UserHiveExists(target)}, nil
 }
@@ -209,14 +209,9 @@ func (m *Manager) set(caller, scope string, params Params) (Result, error) {
 	if scope != ScopeUser {
 		return Result{}, newError(CodeSecurityPolicyRejected, "拒绝写入计算机级 Chrome 策略")
 	}
-	target := strings.TrimSpace(params.TargetSID)
-	if target != "" {
-		if !validCanonicalSID(target) {
-			return Result{}, newError(CodeInvalidParams, "目标用户 SID 无效")
-		}
-		if !strings.EqualFold(target, caller) {
-			return Result{}, newError(CodeSecurityPolicyRejected, "拒绝修改其他用户的 Chrome 策略")
-		}
+	target, err := m.authorizeUserTarget(caller, params.TargetSID)
+	if err != nil {
+		return Result{}, err
 	}
 	name := strings.TrimSpace(params.Name)
 	canonical, ok := managedValueName(name)
@@ -229,10 +224,10 @@ func (m *Manager) set(caller, scope string, params Params) (Result, error) {
 	if err := validateManagedValue(canonical, params.Value); err != nil {
 		return Result{}, err
 	}
-	if err := m.ensureUserHive(caller); err != nil {
+	if err := m.ensureUserHive(target); err != nil {
 		return Result{}, err
 	}
-	if err := m.registry.SetString(ScopeUser, caller, name, params.Value); err != nil {
+	if err := m.registry.SetString(ScopeUser, target, name, params.Value); err != nil {
 		return Result{}, wrapError(CodeChromePolicyFailed, "写入 Chrome 策略失败", err)
 	}
 	return Result{}, nil
@@ -270,7 +265,10 @@ func (m *Manager) authorizeUserTarget(caller, targetSID string) (string, error) 
 	if !validCanonicalSID(target) {
 		return "", newError(CodeInvalidParams, "目标用户 SID 无效")
 	}
-	return target, nil
+	if !strings.EqualFold(target, caller) {
+		return "", newError(CodeSecurityPolicyRejected, "拒绝访问其他用户的 Chrome 策略")
+	}
+	return caller, nil
 }
 
 func (m *Manager) ensureUserHive(sid string) error {
@@ -421,31 +419,4 @@ func validateCACertificatesValue(value string) error {
 		return errors.New("Chrome CACertificatesWithConstraints 证书不是有效 CA 证书")
 	}
 	return nil
-}
-
-func validCanonicalSID(sid string) bool {
-	if sid == "" || len(sid) > 184 {
-		return false
-	}
-	parts := strings.Split(sid, "-")
-	if len(parts) != 8 || parts[0] != "S" || parts[1] != "1" || parts[2] != "5" || parts[3] != "21" {
-		return false
-	}
-	for _, part := range parts[4:] {
-		if part == "" || len(part) > 10 {
-			return false
-		}
-		if len(part) > 1 && part[0] == '0' {
-			return false
-		}
-		for _, r := range part {
-			if r < '0' || r > '9' {
-				return false
-			}
-		}
-		if _, err := strconv.ParseUint(part, 10, 32); err != nil {
-			return false
-		}
-	}
-	return true
 }

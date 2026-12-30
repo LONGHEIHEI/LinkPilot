@@ -67,12 +67,14 @@ When enabled, LinkPilot:
    (IPC `chrome_policy.manage`) to
    `HKU\<user SID>\Software\Policies\Google\Chrome`. The service derives the
    caller SID from the authenticated desktop process token (never from a
-   requested path or arbitrary SID), accepts only the restricted LinkPilot DoH
-   value names/types below, and exposes only read-only checks for the machine
-   scopes; the desktop itself does not write the `Policies` key directly and
-   normal operation never prompts for UAC. If the service is unavailable or
-   outdated, activation/cleanup fails cleanly with an actionable error; there is
-   no insecure fallback:
+   requested path or arbitrary SID), binds all user-scope operations to that
+   SID (any different `target_sid` is rejected with an authorization error),
+   validates SIDs through Windows including Entra ID `S-1-12-...` identities,
+   accepts only the restricted LinkPilot DoH value names/types below, and
+   exposes only read-only checks for the machine scopes; the desktop itself
+   does not write the `Policies` key directly and normal operation never
+   prompts for UAC. If the service is unavailable or outdated, activation/cleanup
+   fails cleanly with an actionable error; there is no insecure fallback:
    - `DnsOverHttpsMode` = `secure`
    - `DnsOverHttpsTemplates` = `https://127.0.0.1:<port>/dns-query`
    - `CACertificatesWithConstraints` =
@@ -152,11 +154,12 @@ Requirements and caveats:
   the leftover `local_doh` certificate files are harmless, untrusted residuals
   that can be removed manually or retried on the next start as that user. Only
   policy cleanup/verification failure returns nonzero and retains certificates
-  and state. Ownership records `OwnerSID`: cleanup targets the same user's
-  `HKCU` or `HKU\<OwnerSID>` when
-  the hive is loaded/available (for example when elevated); if the owner's hive
-  is unavailable it fails safely, retains the ownership state and retries on
-  the next start. Residual limit: if the owner SID differs, the hive is never
+  and state. Ownership records `OwnerSID`: normal cleanup targets the same
+  authenticated user's hive through the Core Service, while the elevated
+  uninstall helper may directly target `HKU\<OwnerSID>` when the hive is
+  loaded/available. Cross-user requests through the Core Service are rejected;
+  if the owner's hive is unavailable or belongs to another user it fails safely,
+  retains the ownership state and retries on the next start as that user. Residual limit: if the owner SID differs, the hive is never
   loaded, and LinkPilot is never started again as that user, owned HKCU values
   may remain until removed manually or the hive is loaded; machine-wide
   policies (HKLM) are never written by LinkPilot and never deleted. Windows

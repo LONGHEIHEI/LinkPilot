@@ -11,6 +11,7 @@ import (
 
 const serverTestCallerSID = "S-1-5-21-1111-2222-3333-4444"
 const serverTestOtherSID = "S-1-5-21-1111-2222-3333-5555"
+const serverTestEntraSID = "S-1-12-1-1943430365-1297026061-2586602142-2713996331"
 
 type serverFakePolicyRegistry struct {
 	values      map[string]chromepolicy.RegistryValue
@@ -102,11 +103,14 @@ func TestChromePolicyManageValidatesParamsAndExecutesRestrictedOperations(t *tes
 		`{"protocol":1,"id":"bad-unknown","method":"chrome_policy.manage","params":{"operation":"list","scope":"user","extra":true}}`,
 		`{"protocol":1,"id":"bad-op","method":"chrome_policy.manage","params":{"operation":"write","scope":"user"}}`,
 		`{"protocol":1,"id":"bad-name","method":"chrome_policy.manage","params":{"operation":"set","scope":"user","name":"HomepageLocation","value":"https://example.test"}}`,
-		`{"protocol":1,"id":"bad-other","method":"chrome_policy.manage","params":{"operation":"set","scope":"user","target_sid":"` + serverTestOtherSID + `","name":"DnsOverHttpsMode","value":"secure"}}`,
-		`{"protocol":1,"id":"set-ok","method":"chrome_policy.manage","params":{"operation":"set","scope":"user","name":"DnsOverHttpsTemplates","value":"https://127.0.0.1:20853/dns-query"}}`,
-		`{"protocol":1,"id":"list-ok","method":"chrome_policy.manage","params":{"operation":"list","scope":"user"}}`,
-		`{"protocol":1,"id":"delete-ok","method":"chrome_policy.manage","params":{"operation":"delete","scope":"user","name":"DnsOverHttpsMode"}}`,
-		`{"protocol":1,"id":"hive-ok","method":"chrome_policy.manage","params":{"operation":"user_hive_exists","scope":"user","target_sid":"` + serverTestOtherSID + `"}}`,
+		`{"protocol":1,"id":"bad-other-set","method":"chrome_policy.manage","params":{"operation":"set","scope":"user","target_sid":"` + serverTestOtherSID + `","name":"DnsOverHttpsMode","value":"secure"}}`,
+		`{"protocol":1,"id":"bad-other-list","method":"chrome_policy.manage","params":{"operation":"list","scope":"user","target_sid":"` + serverTestOtherSID + `"}}`,
+		`{"protocol":1,"id":"bad-other-delete","method":"chrome_policy.manage","params":{"operation":"delete","scope":"user","target_sid":"` + serverTestOtherSID + `","name":"DnsOverHttpsMode"}}`,
+		`{"protocol":1,"id":"bad-other-hive","method":"chrome_policy.manage","params":{"operation":"user_hive_exists","scope":"user","target_sid":"` + serverTestOtherSID + `"}}`,
+		`{"protocol":1,"id":"set-ok","method":"chrome_policy.manage","params":{"operation":"set","scope":"user","target_sid":"` + serverTestCallerSID + `","name":"DnsOverHttpsTemplates","value":"https://127.0.0.1:20853/dns-query"}}`,
+		`{"protocol":1,"id":"list-ok","method":"chrome_policy.manage","params":{"operation":"list","scope":"user","target_sid":"` + serverTestCallerSID + `"}}`,
+		`{"protocol":1,"id":"delete-ok","method":"chrome_policy.manage","params":{"operation":"delete","scope":"user","target_sid":"` + serverTestCallerSID + `","name":"DnsOverHttpsMode"}}`,
+		`{"protocol":1,"id":"hive-ok","method":"chrome_policy.manage","params":{"operation":"user_hive_exists","scope":"user","target_sid":"` + serverTestCallerSID + `"}}`,
 		`{"protocol":1,"id":"machine-delete","method":"chrome_policy.manage","params":{"operation":"delete","scope":"machine","name":"DnsOverHttpsMode"}}`,
 	}
 	messages := runChromePolicyServerRequests(t, true, serverTestCallerSID, registry, lines)
@@ -119,8 +123,11 @@ func TestChromePolicyManageValidatesParamsAndExecutesRestrictedOperations(t *tes
 		{0, "bad-unknown", "invalid_params"},
 		{1, "bad-op", "invalid_params"},
 		{2, "bad-name", "invalid_params"},
-		{3, "bad-other", "security_policy_rejected"},
-		{8, "machine-delete", "security_policy_rejected"},
+		{3, "bad-other-set", "security_policy_rejected"},
+		{4, "bad-other-list", "security_policy_rejected"},
+		{5, "bad-other-delete", "security_policy_rejected"},
+		{6, "bad-other-hive", "security_policy_rejected"},
+		{11, "machine-delete", "security_policy_rejected"},
 	}
 	for _, want := range expectations {
 		if messages[want.index]["id"] != want.id {
@@ -131,20 +138,20 @@ func TestChromePolicyManageValidatesParamsAndExecutesRestrictedOperations(t *tes
 		}
 	}
 	for i, id := range []string{"set-ok", "list-ok", "delete-ok", "hive-ok"} {
-		message := messages[4+i]
+		message := messages[7+i]
 		if message["id"] != id {
-			t.Fatalf("message %d id = %v, want %s", 4+i, message["id"], id)
+			t.Fatalf("message %d id = %v, want %s", 7+i, message["id"], id)
 		}
 		if message["error"] != nil {
 			t.Fatalf("%s failed: %#v", id, message)
 		}
 	}
-	listResult := resultObject(t, messages[5])
+	listResult := resultObject(t, messages[8])
 	values, ok := listResult["values"].([]any)
 	if !ok || len(values) != 2 {
 		t.Fatalf("list result values = %#v", listResult["values"])
 	}
-	hiveResult := resultObject(t, messages[7])
+	hiveResult := resultObject(t, messages[10])
 	if hiveResult["exists"] != true {
 		t.Fatalf("hive exists result = %#v", hiveResult)
 	}
@@ -153,5 +160,35 @@ func TestChromePolicyManageValidatesParamsAndExecutesRestrictedOperations(t *tes
 	}
 	if len(registry.deleteCalls) != 1 || registry.deleteCalls[0] != [2]string{serverTestCallerSID, "DnsOverHttpsMode"} {
 		t.Fatalf("delete calls = %#v", registry.deleteCalls)
+	}
+}
+
+func TestChromePolicyManageAcceptsEntraCallerAndRejectsOtherTargets(t *testing.T) {
+	registry := &serverFakePolicyRegistry{
+		values: map[string]chromepolicy.RegistryValue{
+			"dnsoverhttpsmode": {Name: "DnsOverHttpsMode", Data: "secure", IsString: true},
+		},
+		hives: map[string]bool{serverTestEntraSID: true, serverTestCallerSID: true},
+	}
+	lines := []string{
+		`{"protocol":1,"id":"own-list","method":"chrome_policy.manage","params":{"operation":"list","scope":"user","target_sid":"` + serverTestEntraSID + `"}}`,
+		`{"protocol":1,"id":"other-list","method":"chrome_policy.manage","params":{"operation":"list","scope":"user","target_sid":"` + serverTestCallerSID + `"}}`,
+		`{"protocol":1,"id":"other-delete","method":"chrome_policy.manage","params":{"operation":"delete","scope":"user","target_sid":"` + serverTestCallerSID + `","name":"DnsOverHttpsMode"}}`,
+		`{"protocol":1,"id":"own-hive","method":"chrome_policy.manage","params":{"operation":"user_hive_exists","scope":"user","target_sid":"` + serverTestEntraSID + `"}}`,
+	}
+	messages := runChromePolicyServerRequests(t, true, serverTestEntraSID, registry, lines)
+	if messages[0]["error"] != nil {
+		t.Fatalf("Entra own list failed: %#v", messages[0])
+	}
+	for _, index := range []int{1, 2} {
+		if code, _ := chromePolicyResponseError(t, messages[index]); code != "security_policy_rejected" {
+			t.Fatalf("message %d code = %q", index, code)
+		}
+	}
+	if messages[3]["error"] != nil || resultObject(t, messages[3])["exists"] != true {
+		t.Fatalf("Entra own hive check = %#v", messages[3])
+	}
+	if len(registry.deleteCalls) != 0 {
+		t.Fatalf("rejected Entra operations reached registry: %#v", registry.deleteCalls)
 	}
 }
