@@ -148,18 +148,29 @@ pub(super) fn dns_restart_reason_message(lang: Lang, reason: &str) -> &'static s
 pub(super) fn browser_secure_dns_help(lang: Lang) -> &'static str {
     tr(
         lang,
-        "Chrome 设置 → 隐私和安全 → 安全 → 使用安全 DNS → 自定义，填写可用的 HTTPS DoH 模板（例如 https://edge.1molchuan.top/<your-doh-path>）。仅浏览器自身开启安全 DNS 时有效；关闭时 Chrome 走 Windows 系统解析，拿不到 HTTPS RR/ECH，LinkPilot 无法通过本地代理、DNS、TUN 或系统 DoH 修复。浏览器直连 DoH 会绕过 LinkPilot 域名规则、重写、Hosts、解析记录、缓存与出口绑定；如需保留这些规则，请开启下方“让 LinkPilot 接管 Chrome DNS（本地 DoH）”（需要 Chrome 132 或更高版本）。",
-        "Chrome Settings → Privacy and security → Security → Use secure DNS → Custom, then enter a working HTTPS DoH template (for example https://edge.1molchuan.top/<your-doh-path>). Only works when the browser's own Secure DNS is on; with it off Chrome uses the Windows system resolver and gets no HTTPS RR/ECH, which LinkPilot cannot fix through local proxy, DNS, TUN or system DoH. Direct browser DoH bypasses LinkPilot domain rules, rewrites, Hosts, query records, cache and egress binding; to keep those rules, enable “Let LinkPilot handle Chrome DNS (local DoH)” below (requires Chrome 132 or newer).",
+        "Chrome 设置 → 隐私和安全 → 安全 → 使用安全 DNS → 自定义，填写可用的 HTTPS DoH 模板（例如 https://edge.1molchuan.top/<your-doh-path>），或启用下方“本地 DoH”后填写显示的 https://127.0.0.1:<端口>/dns-query 并手动导入信任本地 CA 证书（<data-dir>/local_doh/root_ca.der）。仅浏览器自身开启安全 DNS 时有效；关闭时 Chrome 走 Windows 系统解析，拿不到 HTTPS RR/ECH，LinkPilot 无法通过本地代理、DNS、TUN 或系统 DoH 修复。浏览器直连 DoH 会绕过 LinkPilot 域名规则、重写、Hosts、解析记录、缓存与出口绑定；启用本地 DoH 可保留这些规则，LinkPilot 不会自动修改 Chrome 策略或系统证书存储。",
+        "Chrome Settings → Privacy and security → Security → Use secure DNS → Custom, then enter a working HTTPS DoH template (for example https://edge.1molchuan.top/<your-doh-path>), or enable “Local DoH” below and enter the displayed https://127.0.0.1:<port>/dns-query after manually trusting the local CA certificate (<data-dir>/local_doh/root_ca.der). Only works when the browser's own Secure DNS is on; with it off Chrome uses the Windows system resolver and gets no HTTPS RR/ECH, which LinkPilot cannot fix through local proxy, DNS, TUN or system DoH. Direct browser DoH bypasses LinkPilot domain rules, rewrites, Hosts, query records, cache and egress binding; enabling Local DoH keeps those rules, and LinkPilot never configures Chrome policies or the Windows certificate store automatically.",
     )
 }
 
 pub(super) fn local_doh_consent_description(lang: Lang, port: &str) -> String {
     match lang {
         Lang::Zh => format!(
-            "开启后会通过已认证的 LinkPilot Core Service 写入当前用户配置单元（HKU\\<用户 SID>）的 Chrome 策略：安全 DNS 为 secure，DoH 模板为 https://127.0.0.1:{port}/dns-query，并通过 CACertificatesWithConstraints 只信任 127.0.0.1/32 与 localhost 的本地证书。LinkPilot 会在用户数据目录生成本机专用根 CA 和短期叶证书（到期前自动轮换并热重载），不会写入 Windows 证书存储；关闭功能、启用失败（策略已清理时）、禁用状态下启动或卸载时会清理这些策略和证书文件，正常停止引擎或重启时清理策略但保留证书供复用，且只删除 LinkPilot 实际写入并仍与记录一致的值。需要 Chrome 132 或更高版本；若已存在其他 Chrome DoH/CA 策略（包括 HKLM 计算机级策略）则不会覆盖，并会提示冲突。"
+            "启动后 LinkPilot 仅在本机回环地址提供 HTTPS DoH 服务：https://127.0.0.1:{port}/dns-query，并在用户数据目录生成本机专用根 CA 与短期叶证书（<data-dir>/local_doh/root_ca.der，到期前自动轮换并热重载）。LinkPilot 不会自动配置 Chrome 策略，也不会写入 Windows 证书存储或修改系统 DNS/路由；请手动在 Chrome 的“设置 → 隐私和安全 → 安全 → 使用安全 DNS → 自定义”中填写上述 URL，并手动导入信任 root_ca.der。仅会尽力清理旧版本 LinkPilot（v0.1.18/v0.1.19）遗留且记录为 LinkPilot 拥有的 Chrome 策略值，不会创建、修改或删除其他 Chrome 策略。关闭功能或卸载时会移除生成的证书。"
         ),
         Lang::En => format!(
-            "Enabling writes current-user Chrome policies in the user's HKU SID hive through the authenticated LinkPilot Core Service: Secure DNS mode secure, DoH template https://127.0.0.1:{port}/dns-query, and CACertificatesWithConstraints trusting only a local certificate for 127.0.0.1/32 and localhost. LinkPilot generates a per-install root CA and short-lived leaf certificate in its user data directory (rotated and hot-reloaded before expiry) and never writes to the Windows certificate store; disabling the feature, failed activation once policy cleanup succeeds, disabled-state startup or uninstalling removes these policies and certificate files, while normal stop/restart removes policy but keeps certificates for reuse, deleting only values LinkPilot wrote that still match its record. Requires Chrome 132 or newer. Existing Chrome DoH/CA policies, including machine-wide HKLM policies, are never overwritten and will be reported as a conflict."
+            "Starting enables a loopback-only HTTPS DoH service at https://127.0.0.1:{port}/dns-query and generates a per-install root CA and short-lived leaf certificate in the user data directory (<data-dir>/local_doh/root_ca.der, rotated and hot-reloaded before expiry). LinkPilot does not configure Chrome policies or write to the Windows certificate store or change system DNS/routes; manually enter the URL above in Chrome under Settings → Privacy and security → Security → Use secure DNS → Custom and manually trust root_ca.der. It only best-effort removes legacy LinkPilot-owned Chrome policy values left by v0.1.18/v0.1.19 and never creates, changes or deletes other Chrome policies. Disabling the feature or uninstalling removes the generated certificate files."
+        ),
+    }
+}
+
+pub(super) fn local_doh_manual_setup_help(lang: Lang, port: u16) -> String {
+    match lang {
+        Lang::Zh => format!(
+            "手动配置 Chrome：设置 → 隐私和安全 → 安全 → 使用安全 DNS → 自定义，填写 https://127.0.0.1:{port}/dns-query，并手动导入信任本地 CA 证书 <data-dir>/local_doh/root_ca.der。LinkPilot 不会自动修改 Chrome 策略或系统证书存储。"
+        ),
+        Lang::En => format!(
+            "Manual Chrome setup: Settings → Privacy and security → Security → Use secure DNS → Custom, enter https://127.0.0.1:{port}/dns-query, and manually trust the local CA certificate <data-dir>/local_doh/root_ca.der. LinkPilot never changes Chrome policies or the Windows certificate store automatically."
         ),
     }
 }
@@ -196,27 +207,11 @@ pub(super) fn local_doh_status_view(
     } else {
         status.url.trim().to_string()
     };
-    if status.running && status.policy_applied {
+    if status.running {
         (
-            tr(
-                lang,
-                "本地 DoH 运行中，Chrome 策略已应用",
-                "Local DoH running; Chrome policy applied",
-            )
-            .to_string(),
+            tr(lang, "本地 DoH 运行中", "Local DoH running").to_string(),
             url,
             Tone::Accent,
-        )
-    } else if status.running {
-        (
-            tr(
-                lang,
-                "本地 DoH 运行中，Chrome 策略尚未应用",
-                "Local DoH running; Chrome policy not applied",
-            )
-            .to_string(),
-            url,
-            Tone::Warning,
         )
     } else if status.enabled {
         (
@@ -2094,7 +2089,7 @@ impl UiApp {
                     });
                 });
 
-                section_header(ui, tr(lang, "Chrome 本地 DoH", "Chrome local DoH"));
+                section_header(ui, tr(lang, "本地 DoH", "Local DoH"));
                 let mut open_consent = false;
                 group_surface(ui, |ui| {
                     ui.with_theme(form_control_theme(&ui.theme()), |ui| {
@@ -2108,16 +2103,12 @@ impl UiApp {
                                 if ui
                                     .switch(
                                         &mut toggle,
-                                        tr(
-                                            lang,
-                                            "让 LinkPilot 接管 Chrome DNS（本地 DoH）",
-                                            "Let LinkPilot handle Chrome DNS (local DoH)",
-                                        ),
+                                        tr(lang, "启动本地 DoH", "Start local DoH"),
                                     )
                                     .tooltip(tr(
                                         lang,
-                                        "仅在 127.0.0.1 上提供 HTTPS DoH，并通过已认证的 LinkPilot Core Service 写入受限的当前用户 Chrome 策略；已有用户级或 HKLM 计算机级 DoH/CA 策略时会拒绝启用并提示冲突。需要 Chrome 132 或更高版本。",
-                                        "Serves HTTPS DoH on 127.0.0.1 only and writes constrained current-user Chrome policies through the authenticated LinkPilot Core Service; existing user or HKLM machine-wide DoH/CA policies block enabling with a conflict error. Requires Chrome 132 or newer.",
+                                        "仅在本机 127.0.0.1 上提供 HTTPS DoH 服务；需要在 Chrome 中手动配置安全 DNS 并信任本地 CA 证书。不会自动写入 Chrome 策略或系统证书存储。",
+                                        "Serves HTTPS DoH on 127.0.0.1 only; configure Chrome Secure DNS and trust the local CA certificate manually. Never writes Chrome policies or the Windows certificate store automatically.",
                                     ))
                                     .changed()
                                 {
@@ -2128,6 +2119,12 @@ impl UiApp {
                                     }
                                 }
                             });
+                        let port_hint = local_doh_port_text
+                            .trim()
+                            .parse::<u16>()
+                            .ok()
+                            .filter(|port| (1..=65534).contains(port))
+                            .unwrap_or(20853);
                         ui.row()
                             .w_fill()
                             .items_end()
@@ -2149,18 +2146,12 @@ impl UiApp {
                                         .clearable()
                                         .tooltip(tr(
                                             lang,
-                                            "仅监听 127.0.0.1，不能与 SOCKS5 或 HTTP 端口相同。引擎运行中修改端口会热切换本地 DoH 监听并同步 Chrome 策略；关闭开关会先清理 Chrome 策略，成功后再关闭监听并移除证书，清理失败时保持监听运行以便重试。",
-                                            "Listens on 127.0.0.1 only and must differ from SOCKS5 and HTTP ports. Changing the port while the engine runs hot-switches the local DoH listener and updates Chrome policy; turning it off removes Chrome policy before closing the listener and removing certificates, keeping the listener alive for retry if policy cleanup fails.",
+                                            "仅监听 127.0.0.1，不能与 SOCKS5 或 HTTP 端口相同。引擎运行中修改端口会热切换本地 DoH 监听；关闭开关会关闭监听并移除生成的证书。",
+                                            "Listens on 127.0.0.1 only and must differ from SOCKS5 and HTTP ports. Changing the port while the engine runs hot-switches the local DoH listener; turning it off closes the listener and removes generated certificates.",
                                         ))
                                         .w(180.0);
                                 });
                                 ui.column().w_fill().gap(4).children(|ui| {
-                                    let port_hint = local_doh_port_text
-                                        .trim()
-                                        .parse::<u16>()
-                                        .ok()
-                                        .filter(|port| (1..=65534).contains(port))
-                                        .unwrap_or(20853);
                                     let (state_label, detail, tone) = local_doh_status_view(
                                         lang,
                                         local_doh_status.as_ref(),
@@ -2182,8 +2173,27 @@ impl UiApp {
                                             .mono()
                                             .selectable();
                                     }
+                                    if let Some(ca_path) = local_doh_status
+                                        .as_ref()
+                                        .map(|status| status.ca_cert_path.trim())
+                                        .filter(|path| !path.is_empty())
+                                    {
+                                        ui.text(format!(
+                                            "{}: {}",
+                                            tr(lang, "本地 CA 证书", "Local CA certificate"),
+                                            ca_path
+                                        ))
+                                        .text_sm()
+                                        .muted()
+                                        .mono()
+                                        .selectable();
+                                    }
                                 });
                             });
+                        ui.text(local_doh_manual_setup_help(lang, port_hint))
+                            .text_sm()
+                            .muted()
+                            .selectable();
                     });
                     if let Some(status) = local_doh_status.as_ref() {
                         if !status.error.trim().is_empty() {
@@ -2208,16 +2218,11 @@ impl UiApp {
                     let confirmed = ui.with_theme(dialog_theme(&ui.theme()), |ui| {
                         ui.alert_dialog(
                             "local-doh-consent",
-                            tr(
-                                lang,
-                                "启用本地 DoH 接管 Chrome DNS？",
-                                "Enable local DoH takeover for Chrome DNS?",
-                            ),
+                            tr(lang, "启动本地 DoH？", "Start local DoH?"),
                         )
                         .description(local_doh_consent_description(lang, port))
-                        .confirm(tr(lang, "启用并接管", "Enable takeover"))
+                        .confirm(tr(lang, "启动", "Start"))
                         .cancel(tr(lang, "取消", "Cancel"))
-                        .danger()
                         .confirmed()
                     });
                     if confirmed {

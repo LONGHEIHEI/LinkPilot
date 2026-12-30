@@ -850,7 +850,7 @@ fn dns_controls_live_on_dns_page_not_settings() {
         .find("ui.grid_cols(2).w_fill().gap(10)")
         .expect("DNS resolution fields should use a uniform grid");
     let grid_end = dns
-        .find("section_header(ui, tr(lang, \"Chrome 本地 DoH\", \"Chrome local DoH\"));")
+        .find("section_header(ui, tr(lang, \"本地 DoH\", \"Local DoH\"));")
         .expect("local DoH section follows resolution fields");
     let grid = &dns[grid_start..grid_end];
     assert_eq!(
@@ -1420,16 +1420,26 @@ fn dns_page_browser_secure_dns_help_is_bilingual_and_documents_boundaries() {
     assert!(zh.contains("HTTPS RR/ECH"));
     assert!(zh.contains("绕过 LinkPilot"));
     assert!(zh.contains("本地 DoH"));
+    assert!(zh.contains("root_ca.der"));
+    assert!(zh.contains("手动"));
+    assert!(zh.contains("不会自动修改 Chrome 策略"));
     assert!(en.contains("Use secure DNS") && en.contains("Custom"));
     assert!(en.contains("HTTPS RR/ECH"));
     assert!(en.contains("bypasses LinkPilot"));
-    assert!(en.contains("local DoH"));
+    assert!(en.contains("Local DoH"));
+    assert!(en.contains("root_ca.der"));
+    assert!(en.contains("manually"));
+    assert!(en.contains("never configures Chrome policies"));
     for text in [zh, en] {
         assert!(text.contains("Chrome"));
         assert!(text.contains("edge.1molchuan.top"));
         assert!(
             !text.contains("http://"),
             "browser DoH guidance must require HTTPS templates"
+        );
+        assert!(
+            !text.contains("Chrome 132"),
+            "local DoH no longer requires Chrome 132 policy support"
         );
     }
 }
@@ -1456,54 +1466,86 @@ fn local_doh_settings_validate_port_and_default() {
 }
 
 #[test]
-fn dns_page_local_doh_consent_status_and_policy_error_ui() {
+fn dns_page_local_doh_consent_status_and_manual_setup_ui() {
     let src = crate::test_sources::pages_prefs_source();
     let dns_start = src.find("// DNS page").unwrap();
     let dns_end = src.find("pub(crate) fn page_appearance").unwrap();
     let dns = &src[dns_start..dns_end];
     for marker in [
-        "Chrome 本地 DoH",
-        "Chrome local DoH",
-        "让 LinkPilot 接管 Chrome DNS（本地 DoH）",
-        "Let LinkPilot handle Chrome DNS (local DoH)",
+        "本地 DoH",
+        "Local DoH",
+        "启动本地 DoH",
+        "Start local DoH",
         "本地 DoH 端口 (1-65534)",
         "Local DoH port (1-65534)",
         "local-doh-consent",
-        "启用本地 DoH 接管 Chrome DNS？",
-        "Enable local DoH takeover for Chrome DNS?",
+        "启动本地 DoH？",
+        "Start local DoH?",
         "local_doh_consent_description(",
+        "local_doh_manual_setup_help(",
         "local_doh_status_view(",
         "local_doh_status",
+        "ca_cert_path",
         "status.error.trim()",
         "draft.local_doh_enabled = local_doh_enabled;",
+        "本地 CA 证书",
+        "Local CA certificate",
     ] {
         assert!(
             dns.contains(marker),
             "DNS page local DoH UI missing {marker}"
         );
     }
-    let consent = super::dns::local_doh_consent_description(Lang::Zh, "20853");
-    assert!(consent.contains("Chrome 132"));
-    assert!(consent.contains("127.0.0.1:20853"));
-    assert!(consent.contains("127.0.0.1/32"));
-    assert!(consent.contains("localhost"));
-    assert!(consent.contains("Windows 证书存储"));
-    assert!(consent.contains("HKLM"));
-    assert!(consent.contains("实际写入"));
-    assert!(consent.contains("轮换"));
-    let consent_en = super::dns::local_doh_consent_description(Lang::En, "20853");
-    assert!(consent_en.contains("Chrome 132"));
-    assert!(consent_en.contains("127.0.0.1:20853"));
-    assert!(consent_en.contains("never writes to the Windows certificate store"));
-    assert!(consent_en.contains("HKLM"));
-    assert!(consent_en.contains("values LinkPilot wrote"));
-    assert!(consent_en.contains("rotated"));
-    for marker in [
-        "热切换",
-        "hot-switches",
+    for removed in [
+        "Chrome 本地 DoH",
+        "Chrome local DoH",
+        "让 LinkPilot 接管 Chrome DNS",
+        "Let LinkPilot handle Chrome DNS",
+        "启用本地 DoH 接管 Chrome DNS",
+        "Enable local DoH takeover for Chrome DNS",
         "先清理 Chrome 策略",
-        "removes Chrome policy before closing the listener",
+        "removes Chrome policy before",
+        "Chrome 策略已应用",
+        "Chrome policy applied",
+        "policy_applied",
     ] {
+        assert!(
+            !dns.contains(removed),
+            "DNS page local DoH UI still contains old takeover wording {removed}"
+        );
+    }
+    let consent = super::dns::local_doh_consent_description(Lang::Zh, "20853");
+    assert!(consent.contains("127.0.0.1:20853/dns-query"));
+    assert!(consent.contains("root_ca.der"));
+    assert!(consent.contains("手动"));
+    assert!(consent.contains("不会自动配置 Chrome 策略"));
+    assert!(consent.contains("不会写入 Windows 证书存储"));
+    assert!(consent.contains("v0.1.18/v0.1.19"));
+    assert!(consent.contains("轮换"));
+    assert!(!consent.contains("Chrome 132"));
+    assert!(!consent.contains("HKLM"));
+    assert!(!consent.contains("CACertificatesWithConstraints"));
+    let consent_en = super::dns::local_doh_consent_description(Lang::En, "20853");
+    assert!(consent_en.contains("127.0.0.1:20853/dns-query"));
+    assert!(consent_en.contains("root_ca.der"));
+    assert!(consent_en.contains("manually"));
+    assert!(consent_en.contains("does not configure Chrome policies"));
+    assert!(consent_en.contains("write to the Windows certificate store"));
+    assert!(consent_en.contains("v0.1.18/v0.1.19"));
+    assert!(consent_en.contains("rotated"));
+    assert!(!consent_en.contains("Chrome 132"));
+    assert!(!consent_en.contains("HKLM"));
+
+    let manual_zh = super::dns::local_doh_manual_setup_help(Lang::Zh, 20853);
+    assert!(manual_zh.contains("https://127.0.0.1:20853/dns-query"));
+    assert!(manual_zh.contains("<data-dir>/local_doh/root_ca.der"));
+    assert!(manual_zh.contains("不会自动修改 Chrome 策略"));
+    let manual_en = super::dns::local_doh_manual_setup_help(Lang::En, 20853);
+    assert!(manual_en.contains("https://127.0.0.1:20853/dns-query"));
+    assert!(manual_en.contains("<data-dir>/local_doh/root_ca.der"));
+    assert!(manual_en.contains("never changes Chrome policies"));
+
+    for marker in ["热切换", "hot-switches"] {
         assert!(
             dns.contains(marker),
             "DNS page local DoH UI missing {marker}"
@@ -1515,13 +1557,13 @@ fn dns_page_local_doh_consent_status_and_policy_error_ui() {
         running: true,
         port: 20853,
         url: "https://127.0.0.1:20853/dns-query".into(),
-        policy_applied: true,
+        ca_cert_path: "C:\\data\\local_doh\\root_ca.der".into(),
         error: String::new(),
     };
     let (label, detail, tone) =
         super::dns::local_doh_status_view(Lang::En, Some(&running), true, 20853);
     assert!(label.contains("running"));
-    assert!(label.contains("policy applied"));
+    assert!(!label.contains("policy"));
     assert_eq!(detail, "https://127.0.0.1:20853/dns-query");
     assert_eq!(tone, Tone::Accent);
 
@@ -1530,7 +1572,7 @@ fn dns_page_local_doh_consent_status_and_policy_error_ui() {
         running: false,
         port: 20853,
         url: String::new(),
-        policy_applied: false,
+        ca_cert_path: String::new(),
         error: String::new(),
     };
     let (label, _, tone) = super::dns::local_doh_status_view(Lang::Zh, Some(&waiting), true, 20853);

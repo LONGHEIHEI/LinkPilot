@@ -81,22 +81,6 @@ func (windowsRegistry) ListValues(scope, sid string) ([]RegistryValue, error) {
 	return values, nil
 }
 
-func (windowsRegistry) SetString(scope, sid, name, value string) error {
-	if scope != ScopeUser {
-		return errors.New("拒绝写入计算机级 Chrome 策略")
-	}
-	root, path, err := registryLocation(scope, sid)
-	if err != nil {
-		return err
-	}
-	key, _, err := registry.CreateKey(root, path, registry.SET_VALUE|registry.QUERY_VALUE|registry.WOW64_64KEY)
-	if err != nil {
-		return err
-	}
-	defer key.Close()
-	return key.SetStringValue(name, value)
-}
-
 func (windowsRegistry) DeleteValue(scope, sid, name string) error {
 	if scope != ScopeUser {
 		return errors.New("拒绝删除计算机级 Chrome 策略")

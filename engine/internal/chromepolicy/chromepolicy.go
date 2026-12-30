@@ -1,27 +1,19 @@
-// Package chromepolicy owns the narrow, validated Chrome policy registry
-// operations exposed to the privileged LinkPilot Core Service. It never
+﻿// Package chromepolicy owns the narrow, validated Chrome policy registry
+// cleanup operations exposed to the privileged LinkPilot Core Service. It never
 // accepts arbitrary registry roots, paths, SIDs or value names: callers can
-// only manage LinkPilot's own Chrome DoH policy values below the Chrome policy
-// key of the authenticated caller's user hive, plus a read-only related-value
-// lookup for conflict checks.
+// only read/delete legacy LinkPilot-owned Chrome DoH policy values below the
+// Chrome policy key of the authenticated caller's user hive, plus check whether
+// that user hive is loaded. No write operation is exposed.
 package chromepolicy
 
 import (
-	"bytes"
-	"crypto/x509"
-	"encoding/base64"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"sort"
-	"strconv"
 	"strings"
 )
 
 const (
 	OperationList           = "list"
-	OperationSet            = "set"
 	OperationDelete         = "delete"
 	OperationUserHiveExists = "user_hive_exists"
 
@@ -33,12 +25,7 @@ const (
 	CodeSecurityPolicyRejected = "security_policy_rejected"
 	CodeChromePolicyFailed     = "chrome_policy_failed"
 
-	ValueNameMode          = "DnsOverHttpsMode"
-	ValueNameTemplates     = "DnsOverHttpsTemplates"
-	ValueNameCACertificate = "CACertificatesWithConstraints"
-
 	maxRelatedValueNameLength = 128
-	maxPolicyValueLength      = 64 * 1024
 )
 
 // Params is the strict request payload for chrome_policy.manage.
@@ -98,10 +85,10 @@ func wrapError(code, message string, err error) *Error {
 }
 
 // Registry abstracts the privileged Windows registry access so validation and
-// authorization can be tested without touching a real user hive.
+// authorization can be tested without touching a real user hive. It exposes no
+// write operation: cleanup only deletes values recorded as LinkPilot-owned.
 type Registry interface {
 	ListValues(scope, sid string) ([]RegistryValue, error)
-	SetString(scope, sid, name, value string) error
 	DeleteValue(scope, sid, name string) error
 	UserHiveExists(sid string) bool
 }
@@ -138,8 +125,6 @@ func (m *Manager) Execute(callerSID string, params Params) (Result, error) {
 		return m.userHiveExists(caller, scope, params)
 	case OperationList:
 		return m.list(caller, scope, params)
-	case OperationSet:
-		return m.set(caller, scope, params)
 	case OperationDelete:
 		return m.delete(caller, scope, params)
 	default:
@@ -205,34 +190,6 @@ func (m *Manager) list(caller, scope string, params Params) (Result, error) {
 	return Result{Values: filterRelatedValues(values)}, nil
 }
 
-func (m *Manager) set(caller, scope string, params Params) (Result, error) {
-	if scope != ScopeUser {
-		return Result{}, newError(CodeSecurityPolicyRejected, "拒绝写入计算机级 Chrome 策略")
-	}
-	target, err := m.authorizeUserTarget(caller, params.TargetSID)
-	if err != nil {
-		return Result{}, err
-	}
-	name := strings.TrimSpace(params.Name)
-	canonical, ok := managedValueName(name)
-	if !ok {
-		return Result{}, newError(CodeInvalidParams, "不支持的 Chrome 策略值名称")
-	}
-	if len(params.Value) > maxPolicyValueLength {
-		return Result{}, newError(CodeInvalidParams, "Chrome 策略值过长")
-	}
-	if err := validateManagedValue(canonical, params.Value); err != nil {
-		return Result{}, err
-	}
-	if err := m.ensureUserHive(target); err != nil {
-		return Result{}, err
-	}
-	if err := m.registry.SetString(ScopeUser, target, name, params.Value); err != nil {
-		return Result{}, wrapError(CodeChromePolicyFailed, "写入 Chrome 策略失败", err)
-	}
-	return Result{}, nil
-}
-
 func (m *Manager) delete(caller, scope string, params Params) (Result, error) {
 	if strings.TrimSpace(params.Value) != "" {
 		return Result{}, newError(CodeInvalidParams, "delete 不接受策略值")
@@ -295,19 +252,6 @@ func filterRelatedValues(values []RegistryValue) []RegistryValue {
 	return filtered
 }
 
-func managedValueName(name string) (string, bool) {
-	switch {
-	case strings.EqualFold(name, ValueNameMode):
-		return ValueNameMode, true
-	case strings.EqualFold(name, ValueNameTemplates):
-		return ValueNameTemplates, true
-	case strings.EqualFold(name, ValueNameCACertificate):
-		return ValueNameCACertificate, true
-	default:
-		return "", false
-	}
-}
-
 func hasRelatedValuePrefix(name string) bool {
 	lower := strings.ToLower(name)
 	return strings.HasPrefix(lower, "dnsoverhttps") || strings.HasPrefix(lower, "cacertificates")
@@ -325,98 +269,4 @@ func validRelatedValueName(name string) bool {
 		}
 	}
 	return true
-}
-
-func validateManagedValue(canonical, value string) error {
-	switch canonical {
-	case ValueNameMode:
-		if value != "secure" {
-			return newError(CodeInvalidParams, "Chrome DnsOverHttpsMode 仅允许 secure")
-		}
-		return nil
-	case ValueNameTemplates:
-		if err := validateTemplatesValue(value); err != nil {
-			return newError(CodeInvalidParams, err.Error())
-		}
-		return nil
-	case ValueNameCACertificate:
-		if err := validateCACertificatesValue(value); err != nil {
-			return newError(CodeInvalidParams, err.Error())
-		}
-		return nil
-	default:
-		return newError(CodeInvalidParams, "不支持的 Chrome 策略值名称")
-	}
-}
-
-func validateTemplatesValue(value string) error {
-	const prefix = "https://127.0.0.1:"
-	const suffix = "/dns-query"
-	if !strings.HasPrefix(value, prefix) || !strings.HasSuffix(value, suffix) {
-		return errors.New("Chrome DnsOverHttpsTemplates 仅允许 https://127.0.0.1:<port>/dns-query")
-	}
-	portText := strings.TrimSuffix(strings.TrimPrefix(value, prefix), suffix)
-	if portText == "" || len(portText) > 5 {
-		return errors.New("Chrome DnsOverHttpsTemplates 端口无效")
-	}
-	if len(portText) > 1 && portText[0] == '0' {
-		return errors.New("Chrome DnsOverHttpsTemplates 端口不能有前导零")
-	}
-	for _, r := range portText {
-		if r < '0' || r > '9' {
-			return errors.New("Chrome DnsOverHttpsTemplates 端口无效")
-		}
-	}
-	port, err := strconv.Atoi(portText)
-	if err != nil || port < 1 || port > 65534 {
-		return errors.New("Chrome DnsOverHttpsTemplates 端口无效")
-	}
-	return nil
-}
-
-type caConstraints struct {
-	PermittedCIDRs    []string `json:"permitted_cidrs"`
-	PermittedDNSNames []string `json:"permitted_dns_names"`
-}
-
-type caEntry struct {
-	Certificate string        `json:"certificate"`
-	Constraints caConstraints `json:"constraints"`
-}
-
-func validateCACertificatesValue(value string) error {
-	decoder := json.NewDecoder(bytes.NewReader([]byte(value)))
-	decoder.DisallowUnknownFields()
-	var entries []caEntry
-	if err := decoder.Decode(&entries); err != nil {
-		return fmt.Errorf("Chrome CACertificatesWithConstraints 不是有效 JSON：%w", err)
-	}
-	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		return errors.New("Chrome CACertificatesWithConstraints 包含多余内容")
-	}
-	if len(entries) != 1 {
-		return errors.New("Chrome CACertificatesWithConstraints 仅允许一个证书条目")
-	}
-	entry := entries[0]
-	if entry.Certificate == "" {
-		return errors.New("Chrome CACertificatesWithConstraints 缺少证书")
-	}
-	if len(entry.Constraints.PermittedCIDRs) != 1 || entry.Constraints.PermittedCIDRs[0] != "127.0.0.1/32" {
-		return errors.New("Chrome CACertificatesWithConstraints 仅允许 permitted_cidrs 127.0.0.1/32")
-	}
-	if len(entry.Constraints.PermittedDNSNames) != 1 || !strings.EqualFold(entry.Constraints.PermittedDNSNames[0], "localhost") {
-		return errors.New("Chrome CACertificatesWithConstraints 仅允许 permitted_dns_names localhost")
-	}
-	der, err := base64.StdEncoding.DecodeString(entry.Certificate)
-	if err != nil {
-		return errors.New("Chrome CACertificatesWithConstraints 证书不是有效 base64")
-	}
-	cert, err := x509.ParseCertificate(der)
-	if err != nil {
-		return errors.New("Chrome CACertificatesWithConstraints 证书不是有效 X.509")
-	}
-	if !cert.IsCA || !cert.BasicConstraintsValid || cert.KeyUsage&x509.KeyUsageCertSign == 0 {
-		return errors.New("Chrome CACertificatesWithConstraints 证书不是有效 CA 证书")
-	}
-	return nil
 }

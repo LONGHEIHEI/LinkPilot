@@ -82,22 +82,6 @@ func (windowsChromePolicyRegistry) ListValues(root, path string) ([]chromePolicy
 	return values, nil
 }
 
-func (windowsChromePolicyRegistry) SetString(root, path, name, value string) error {
-	if root == chromePolicyRootHKLM {
-		return errors.New("拒绝写入计算机级 Chrome 策略")
-	}
-	rootKey, err := chromePolicyRootKey(root)
-	if err != nil {
-		return err
-	}
-	key, _, err := registry.CreateKey(rootKey, path, registry.SET_VALUE|registry.QUERY_VALUE|registry.WOW64_64KEY)
-	if err != nil {
-		return err
-	}
-	defer key.Close()
-	return key.SetStringValue(name, value)
-}
-
 func (windowsChromePolicyRegistry) DeleteValue(root, path, name string) error {
 	if root == chromePolicyRootHKLM {
 		return errors.New("拒绝删除计算机级 Chrome 策略")

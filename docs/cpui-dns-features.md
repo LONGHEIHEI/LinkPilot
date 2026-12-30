@@ -136,8 +136,9 @@ history export and DNS rewrite/automatic Hosts follow-ups. The page lives at
   `{phase, mode, sampled_at, status, local_doh?}`. `mode` mirrors the saved
   engine mode and `sampled_at` is RFC3339. `local_doh` is an additive optional
   snapshot-level block present when local DoH is enabled or has an error/state:
-  `{enabled, running, port, url?, policy_applied, error?}` (`url` is
-  `https://127.0.0.1:<port>/dns-query` while running). It is intentionally
+  `{enabled, running, port, url?, ca_cert_path?, error?}` (`url` is
+  `https://127.0.0.1:<port>/dns-query` while running; `ca_cert_path` is the
+  exported `<data-dir>/local_doh/root_ca.der` for manual Chrome setup). It is intentionally
   separate from `status` so the engine resolver status keeps its exact field
   contract. While the engine is running, `status` preserves all
   engine fields: `policy`, `strict`, `legacy_servers`, `doh_endpoints`,
@@ -145,7 +146,7 @@ history export and DNS rewrite/automatic Hosts follow-ups. The page lives at
   `doh_successes`, `doh_failures`, `dot_successes`, `dot_failures`,
   `legacy_successes`, `legacy_failures` and `automatic_fallbacks` (missing
   endpoint/server lists are returned as empty arrays). Example:
-  `{"phase":"running","mode":"proxy","sampled_at":"2026-12-24T01:02:03Z","status":{"policy":"auto","strict":false,"legacy_servers":["223.5.5.5"],"doh_endpoints":[],"dot_endpoints":[],"cache_entries":7,"inflight":2,"queries":100,"cache_hits":40,"doh_successes":50,"doh_failures":5,"dot_successes":30,"dot_failures":3,"legacy_successes":8,"legacy_failures":4,"automatic_fallbacks":6},"local_doh":{"enabled":true,"running":true,"port":20853,"url":"https://127.0.0.1:20853/dns-query","policy_applied":true}}`.
+  `{"phase":"running","mode":"proxy","sampled_at":"2026-12-24T01:02:03Z","status":{"policy":"auto","strict":false,"legacy_servers":["223.5.5.5"],"doh_endpoints":[],"dot_endpoints":[],"cache_entries":7,"inflight":2,"queries":100,"cache_hits":40,"doh_successes":50,"doh_failures":5,"dot_successes":30,"dot_failures":3,"legacy_successes":8,"legacy_failures":4,"automatic_fallbacks":6},"local_doh":{"enabled":true,"running":true,"port":20853,"url":"https://127.0.0.1:20853/dns-query","ca_cert_path":"C:\\Users\\Example\\.linkpilot\\local_doh\\root_ca.der"}}`.
   When the engine is stopped or transitioning, the call succeeds with
   `{"phase":"stopped","mode":"proxy","sampled_at":"...","status":null}`
   (engine transition phases such as `starting`/`stopping` are surfaced
@@ -181,9 +182,10 @@ The dedicated DNS page uses the routing page's horizontal line tab pattern
 tab. Each tab keeps flat single-layer groups (no nested cards):
 
 - **General** (default): DNS takeover overview, Resolution & upstreams (mode,
-  policy, default/upstream servers, egress mode/adapter) and Chrome local DoH
-  (opt-in switch, port 1-65534 default 20853, consent/risk dialog on first
-  enable, live status/URL and inline policy-conflict errors).
+  policy, default/upstream servers, egress mode/adapter) and Local DoH
+  (opt-in switch, port 1-65534 default 20853, first-enable consent dialog for
+  starting the local server, live status/URL/CA certificate path, manual Chrome
+  setup help and inline errors).
 - **Domain rules**: Domain-specific DNS rule list and add row, validated,
   deduped, sorted and address-family-aware as before.
 - **Rewrites**: DNS Rewrites / Automatic Hosts compact rule rows and
@@ -200,7 +202,7 @@ same dirty-field and confirmation flow as Settings; validation covers every
 group, and saving with an error in a hidden tab switches to that tab and shows
 the error toast instead of failing silently.
 
-## Browser Secure DNS guidance and Chrome local DoH
+## Browser Secure DNS guidance and Local DoH
 
 Chrome may fail to open some sites (for example `linux.do`) when its own
 Secure DNS is off: Chrome then uses the Windows system resolver, which only
@@ -213,52 +215,45 @@ browser's own Secure DNS must be enabled, and direct browser DoH bypasses
 LinkPilot domain rules, rewrites, hosts, query records, cache and egress
 adapter binding.
 
-The same tab also provides an opt-in **Chrome local DoH** section (default
-off): “让 LinkPilot 接管 Chrome DNS（本地 DoH）” / “Let LinkPilot handle Chrome
-DNS (local DoH)”, port `local_doh_port` (default `20853`, valid 1-65534 and
-distinct from SOCKS5/HTTP ports), a first-enable consent/risk dialog, status
-(URL `https://127.0.0.1:<port>/dns-query`, running/policy-applied/waiting),
-and inline policy-conflict errors. `local_doh_enabled` and `local_doh_port`
-are persisted settings fields; changing the port while the engine is running
-hot-rebinds the listener via `local_doh.configure` and updates the policy to
-the actual port (a bind failure rolls settings back and preserves the old
-endpoint/policy), while disabling first cleans the LinkPilot-owned policy
-through the privileged service, then closes the listener and removes the
-persistent certificate chain (a policy-cleanup failure keeps the listener,
-certificate files and ownership state for retry). The backend owns the loopback
-HTTPS endpoint wiring, per-install local CA/leaf files (never the Windows
-certificate store) with periodic renewal/rotation hot-reloading the running
-listener, regenerating/repairing missing or unreadable persisted certificates,
-and rolling back to the previous chain if a root-policy update fails so the
-engine certificate and Chrome policy stay consistent (without a valid snapshot,
-a post-configure failure disables the listener and removes owned policy
-instead), health check before policy application, current-user Chrome policy
-values with `CACertificatesWithConstraints` written via the authenticated
-privileged `LinkPilotCore` service IPC (`chrome_policy.manage`) to
-`HKU\<user SID>\Software\Policies\Google\Chrome` (caller SID from the
-authenticated process token and enforced as the only user target, so `target_sid`
-must equal the caller and cross-user requests are rejected; Entra ID
-`S-1-12-...` SIDs supported via Windows SID validation; restricted value
-names/types; no arbitrary path/SID/generic registry RPC; no UAC prompt; machine
-scopes read-only), per-value ownership (pre-existing matching
-values are compatible but never owned/deleted), case-insensitive value-name
-matching, conflict detection against user and machine-wide
-`HKLM\Software\Policies\Google\Chrome` (including WOW6432Node) policies, and
-cleanup on disable/stop/exit/startup/uninstall scoped to owned values and the
-recorded `OwnerSID` (retaining state if the owner hive is unavailable).
-Persistent certificate files are kept across normal stop/restart while the
-feature stays enabled and removed on disable, failed initial activation,
-disabled startup recovery and uninstall; stop/activation policy cleanup is
-ordered before stopping the listener so a cleanup failure aborts the stop and
-never leaves Chrome pointing at a dead endpoint. The
-uninstall helper detects the invoking interactive user when elevated (with
-optional `--data-dir`/`--owner-sid`), restricts any cross-user ownership/ACL
-takeover before deletion to the LinkPilot local_doh certificate directory,
-verifies policy cleanup before removing generated certificates, logs a warning
+The same tab also provides an opt-in **本地 DoH** / **Local DoH** section
+(default off): “启动本地 DoH” / “Start local DoH”, port `local_doh_port`
+(default `20853`, valid 1-65534 and distinct from SOCKS5/HTTP ports), a
+first-enable consent dialog describing only the local loopback server, status
+(URL `https://127.0.0.1:<port>/dns-query`, local CA certificate path,
+running/waiting), manual Chrome Secure DNS/trust help, and inline errors.
+`local_doh_enabled` and `local_doh_port` are persisted settings fields;
+changing the port while the engine is running hot-rebinds the listener via
+`local_doh.configure` (a bind failure rolls settings back and preserves the
+old endpoint), while disabling closes the listener and removes the persistent
+certificate chain. The backend owns the loopback HTTPS endpoint wiring,
+per-install local CA/leaf files (exported public root `<data-dir>/local_doh/root_ca.der`,
+never the Windows certificate store) with periodic renewal/rotation
+hot-reloading the running listener, regenerating/repairing missing or
+unreadable persisted certificates, and rolling back to the previous chain if a
+renewal health or reload check fails. Health check gates activation, not any
+Chrome policy. Chrome configuration is **manual**: the user enters the URL in
+Chrome Secure DNS → Custom and trusts `root_ca.der`; LinkPilot never writes
+Chrome policy values on enable/restart/disable and never modifies the Windows
+certificate store, system DNS or routes. The only remaining privileged policy
+path is best-effort cleanup of legacy LinkPilot-owned values left by
+v0.1.18/v0.1.19 via `chrome_policy.manage` (`list`/`delete`/`user_hive_exists`
+only, no write/`set` operation; caller SID from the authenticated process token
+enforced as the only user target, cross-user requests rejected, Entra ID
+`S-1-12-...` SIDs supported via Windows SID validation, restricted value names,
+machine scopes read-only, no arbitrary path/SID/generic registry RPC; no UAC
+prompt). Cleanup removes only values recorded as LinkPilot-owned that still
+match the record, preserves pre-existing/user-owned and unrelated policies,
+never blocks listener/certificate lifecycle, and retains ownership state on
+failure for a later retry. Persistent certificate files are kept across normal
+stop/restart while the feature stays enabled and removed on disable, failed
+initial activation, disabled startup recovery and uninstall. The uninstall
+helper detects the invoking interactive user when elevated (with optional
+`--data-dir`/`--owner-sid`), restricts any cross-user ownership/ACL takeover
+before deletion to the LinkPilot local_doh certificate directory, verifies
+legacy policy cleanup before removing generated certificates, logs a warning
 and still exits 0 if only certificate removal fails after verified policy
-cleanup (leaving harmless untrusted residual files), returns nonzero on policy
-cleanup failure, and is surfaced by the NSIS uninstaller as error level `80`
-plus a warning. Chrome 132+ is required. See
+cleanup, returns nonzero on legacy policy cleanup failure, and is surfaced by
+the NSIS uninstaller as error level `80` plus a warning. See
 [browser-doh.md](browser-doh.md) for the full explanation, caveats and cleanup
 rules.
 
