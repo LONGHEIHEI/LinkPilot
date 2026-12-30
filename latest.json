@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
-  "version": "0.1.17",
-  "name": "LinkPilot 0.1.17",
-  "notes": "## LinkPilot 0.1.17\n\n本次更新修复 v0.1.16 旧版 `SetupTransaction` 迁移在真实旧安装上仍失败的问题。\n\n### 修复旧版 SetupTransaction 残留备份导致的迁移失败\n\n- 根因：v0.1.16 迁移校验只允许当前 `journal.json` 声明的 `registry-<数字>.reg`；真实旧安装可能残留更早安装代际留下的 `registry-<数字>.reg` 备份（例如 HypoMux 时期的 `registry-6.reg`），导致迁移报 `unexpected content in legacy setup directory: registry-6.reg` 并拒绝升级\n- 旧版迁移现在允许仅用于丢弃的 setup 自有残留：严格匹配 `registry-<数字>.reg` 的注册表备份，以及规范数字编号的 `old-<n>`/`new-<n>` 载荷副本；所有条目仍必须为普通文件，拒绝目录、重解析点、硬链接、未知文件与非法命名（如 `registry-abc.reg`、`registry-.reg`、`old-01`）\n- 残留备份只被删除，绝不被读取、解析或信任；迁移仍先收紧 ACL/所有者，再在受保护目录中重新校验并清理（`journal.json` 优先，随后按确定性顺序清理），保留 `setup.log`/`installer-errors.log`，清理失败写入 `setup-migration-required` 标记\n- 未完成/损坏/未知日志或任何额外内容继续拒绝并保留原 ACL 与文件；新安装与用户级规则保持不变\n- 同步更新安装事务架构文档，并新增覆盖真实残留场景、非法命名拒绝、ACL/文件保留与确定性清理顺序的回归测试\n\n### 验证与边界\n\n- 定向 Go 测试通过：`desktop/internal/setup`、`desktop/internal/services/...`、`desktop/internal/cpuipackaging`、`desktop/cmd/...`；`gofmt`、定向 `go vet` 与 `linkpilot-setup.exe` 构建通过\n- 本机离线环境缺少 Wails/winres 模块缓存，未能运行根包全量测试与全量 `go build ./...`；完整构建与打包由 `v0.1.17` 标签触发的 GitHub Actions 发布工作流验证\n- 本次未在本机对正在运行的已安装应用执行真实安装/覆盖升级，未改动已安装应用、`ProgramData`、运行中服务或用户数据目录；真实安装验收由发布工作流及后续升级验证覆盖\n",
+  "version": "0.1.18",
+  "name": "LinkPilot 0.1.18",
+  "notes": "## LinkPilot 0.1.18\n\n本次更新新增可选的本地回环 DoH（DNS-over-HTTPS）接管能力，用于让当前用户 Chrome 通过 LinkPilot 引擎解析 DNS，从而获得 HTTPS/SVCB（含 ECH）记录。\n\n### 新增：本地回环 DoH 与 Chrome 受限信任\n\n- DNS 设置页新增“让 LinkPilot 接管 Chrome DNS（本地 DoH）”开关，**默认关闭**，启用前需确认风险提示。\n- LinkPilot 仅在回环地址 `127.0.0.1`（默认端口 `20853`，路径 `/dns-query`，支持 GET/POST）提供 HTTPS DoH，查询复用引擎同一套解析器、域名规则、Hosts、缓存与网卡绑定。\n- 每次安装生成根 CA 与 `127.0.0.1` / `localhost` 叶证书，私钥使用 DPAPI 保护；支持到期前自动轮换、运行中热重载与失败回滚，**不向 Windows 证书存储写入任何证书**。\n- 健康检查通过后写入当前用户 Chrome 策略：`DnsOverHttpsMode=secure`、`DnsOverHttpsTemplates=https://127.0.0.1:<port>/dns-query`，以及仅约束 `127.0.0.1/32` 与 `localhost` 的 `CACertificatesWithConstraints`。\n- 检测现有 Chrome DoH/CA 策略冲突（含 HKLM/WOW6432Node），不覆盖且给出明确错误；仅记录并清理 LinkPilot 实际写入的策略值，不删除用户已有策略。\n- 引擎启动/停止、应用退出、禁用开关与卸载时自动清理；停止或卸载清理会先验证策略删除，失败则保留证书与所有权状态以便下次重试。\n- 卸载清理支持 elevated helper 识别交互桌面用户，在跨用户场景下使用目标用户的数据目录与 `HKU\\<SID>`，避免错误清理提权账户或残留策略；安装器卸载流程会调用 `--cleanup-local-doh` 并上报失败。\n- 需要 Chrome 132 或更高版本；其他 Chromium 浏览器、Edge、Firefox 及非浏览器应用不在接管范围内。策略变更后需重启 Chrome。\n\n### 验证\n\n- 定向测试覆盖引擎 DoH 协议解析/服务、桌面本地 DoH 证书生命周期/策略所有权与冲突、端口热切换、卸载与跨用户清理、协议契约与 UI 状态。\n- 完整构建、打包与发布产物由 `v0.1.18` 标签触发的 GitHub Actions 发布工作流验证。\n- 本地未安装或重启正在运行的 LinkPilot，也未改动本机 Chrome 策略或网络配置。\n",
   "installer": {
-    "name": "LinkPilot-Setup-0.1.17.exe",
-    "size": 43239711,
-    "sha256": "857b85c51b184c1fa6a0cb8c6eb0c07a7b9ab353fb7cf7bbeb28c87880593710",
+    "name": "LinkPilot-Setup-0.1.18.exe",
+    "size": 43646889,
+    "sha256": "aa924d986890539e596476ca71a1e67c6e896ac6e244ad8d40be23c07a1befa4",
     "urls": [
-      "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/v0.1.17/LinkPilot-Setup-0.1.17.exe",
-      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.17/LinkPilot-Setup-0.1.17.exe"
+      "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/v0.1.18/LinkPilot-Setup-0.1.18.exe",
+      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.18/LinkPilot-Setup-0.1.18.exe"
     ]
   }
 }
