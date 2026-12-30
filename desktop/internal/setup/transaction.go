@@ -133,8 +133,12 @@ func (t *Transaction) save(j *Journal) error {
 	}
 	return os.Rename(path+".new", path)
 }
-func (t *Transaction) load() (*Journal, error) {
-	f, e := os.Open(filepath.Join(t.Root, "journal.json"))
+
+// readJournal decodes a journal without consulting the platform. Completed
+// journals are also used to recognize legacy recovery state that must be
+// discarded rather than trusted, so target validation stays in load().
+func readJournal(path string) (*Journal, error) {
+	f, e := os.Open(path)
 	if e != nil {
 		return nil, e
 	}
@@ -171,18 +175,28 @@ func (t *Transaction) load() (*Journal, error) {
 			return nil, errors.New("duplicate recovery target")
 		}
 		seen[key] = true
-		// Completed journals only clean their own backups. An old destination
-		// can have been removed, moved, or disconnected since installation.
-		if j.Phase != "committed" && j.Phase != "rolled-back" {
-			if e = t.Platform.ValidateTarget(v.Target); e != nil {
-				return nil, e
-			}
-		}
 		if v.Backup != fmt.Sprintf("old-%d", i) || (v.Staged != "" && v.Staged != fmt.Sprintf("new-%d", i)) {
 			return nil, errors.New("invalid backup path")
 		}
 	}
 	return &j, nil
+}
+
+func (t *Transaction) load() (*Journal, error) {
+	j, e := readJournal(filepath.Join(t.Root, "journal.json"))
+	if e != nil {
+		return nil, e
+	}
+	// Completed journals only clean their own backups. An old destination
+	// can have been removed, moved, or disconnected since installation.
+	if j.Phase != "committed" && j.Phase != "rolled-back" {
+		for _, v := range j.Items {
+			if e = t.Platform.ValidateTarget(v.Target); e != nil {
+				return nil, e
+			}
+		}
+	}
+	return j, nil
 }
 
 // Begin validates and stages EVERY file before persisting a prepared journal.

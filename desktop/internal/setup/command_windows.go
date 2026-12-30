@@ -63,13 +63,15 @@ func Run(args []string, out io.Writer) int {
 		return 1
 	}
 	appRoot := filepath.Join(base, "LinkPilot")
-	for _, d := range []string{appRoot, filepath.Join(appRoot, "SetupTransaction")} {
-		if e = secureDirectory(d, machine, machine && d == appRoot); e != nil {
-			fmt.Fprintln(out, e)
-			return 1
-		}
+	if e = secureDirectory(appRoot, machine, machine); e != nil {
+		fmt.Fprintln(out, e)
+		return 1
 	}
 	root := filepath.Join(appRoot, "SetupTransaction")
+	if e = secureTransactionDirectory(root, machine); e != nil {
+		fmt.Fprintln(out, e)
+		return 1
+	}
 	mutexName := `Local\LinkPilot-Setup-Transaction`
 	if machine {
 		mutexName = `Global\LinkPilot-Setup-Transaction`

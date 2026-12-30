@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 	"unsafe"
@@ -101,16 +102,28 @@ func applySecurity(path, sddl string) error {
 	}
 	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.SECURITY_INFORMATION(flags), owner, nil, dacl, nil)
 }
-func secureDirectory(path string, machine, public bool) error {
-	if e := noLinks(path); e != nil {
-		return e
-	}
+
+const (
+	directoryWriteMask = windows.GENERIC_ALL | windows.GENERIC_WRITE | windows.DELETE | windows.WRITE_DAC | windows.WRITE_OWNER | windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA | windows.FILE_WRITE_EA | windows.FILE_WRITE_ATTRIBUTES | 0x40
+	// Full control ACE written by older installers that granted the invoking
+	// user access to the machine-wide SetupTransaction directory.
+	legacyFileAllAccess    uint32 = windows.STANDARD_RIGHTS_REQUIRED | windows.SYNCHRONIZE | 0x1ff
+	migrationBlockedMarker        = "setup-migration-required"
+)
+
+type directoryPolicy struct {
+	sddl            string
+	allowed         map[string]bool
+	legacyWriterSID string
+}
+
+func newDirectoryPolicy(machine, public, legacyMachine bool) (directoryPolicy, error) {
 	sid := "BA"
 	allowed := map[string]bool{"S-1-5-18": true, "S-1-5-32-544": true}
 	if !machine {
 		u, e := windows.GetCurrentProcessToken().GetTokenUser()
 		if e != nil {
-			return e
+			return directoryPolicy{}, e
 		}
 		sid = u.User.Sid.String()
 		allowed[sid] = true
@@ -119,7 +132,43 @@ func secureDirectory(path string, machine, public bool) error {
 	if public {
 		sddl += "(A;OICI;GRGX;;;BU)"
 	}
-	sd, e := windows.SecurityDescriptorFromString(sddl)
+	policy := directoryPolicy{sddl: sddl, allowed: allowed}
+	if machine && legacyMachine {
+		u, e := windows.GetCurrentProcessToken().GetTokenUser()
+		if e != nil {
+			return directoryPolicy{}, e
+		}
+		policy.legacyWriterSID = u.User.Sid.String()
+	}
+	return policy, nil
+}
+
+func secureDirectory(path string, machine, public bool) error {
+	policy, e := newDirectoryPolicy(machine, public, false)
+	if e != nil {
+		return e
+	}
+	return ensureDirectory(path, policy, false)
+}
+
+// secureTransactionDirectory additionally migrates the legacy machine-scope
+// ACL that released LinkPilot installers left on SetupTransaction. Recovery
+// data in such a directory was writable by the invoking user, so it is only
+// accepted when it is a completed journal with no unexpected content; the
+// journal and its backups are then discarded without ever being trusted.
+func secureTransactionDirectory(path string, machine bool) error {
+	policy, e := newDirectoryPolicy(machine, false, true)
+	if e != nil {
+		return e
+	}
+	return ensureDirectory(path, policy, true)
+}
+
+func ensureDirectory(path string, policy directoryPolicy, migrateLegacy bool) error {
+	if e := noLinks(path); e != nil {
+		return e
+	}
+	sd, e := windows.SecurityDescriptorFromString(policy.sddl)
 	if e != nil {
 		return e
 	}
@@ -135,6 +184,27 @@ func secureDirectory(path string, machine, public bool) error {
 	}
 	// Existing recovery data must already be protected; tightening an attacker-
 	// writable directory does not make its journal trustworthy retroactively.
+	strictErr := checkProtectedDirectory(path, policy.allowed)
+	if strictErr == nil {
+		if migrateLegacy {
+			if _, err := os.Lstat(filepath.Join(path, migrationBlockedMarker)); err == nil {
+				return fmt.Errorf("setup directory requires manual recovery: %s", path)
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+		return nil
+	}
+	if !migrateLegacy || policy.legacyWriterSID == "" {
+		return strictErr
+	}
+	if e = migrateLegacyTransactionDirectory(path, policy); e != nil {
+		return e
+	}
+	return checkProtectedDirectory(path, policy.allowed)
+}
+
+func checkProtectedDirectory(path string, allowed map[string]bool) error {
 	actual, e := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if e != nil {
 		return e
@@ -147,7 +217,6 @@ func secureDirectory(path string, machine, public bool) error {
 	if e != nil || acl == nil {
 		return fmt.Errorf("untrusted setup directory ACL: %s", path)
 	}
-	const writeMask = windows.GENERIC_ALL | windows.GENERIC_WRITE | windows.DELETE | windows.WRITE_DAC | windows.WRITE_OWNER | windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA | windows.FILE_WRITE_EA | windows.FILE_WRITE_ATTRIBUTES | 0x40
 	for i := uint32(0); i < uint32(acl.AceCount); i++ {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if e = windows.GetAce(acl, i, &ace); e != nil {
@@ -160,11 +229,229 @@ func secureDirectory(path string, machine, public bool) error {
 			return fmt.Errorf("unsupported setup ACL on %s", path)
 		}
 		who := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-		if uint32(ace.Mask)&writeMask != 0 && !allowed[who.String()] {
+		if uint32(ace.Mask)&directoryWriteMask != 0 && !allowed[who.String()] {
 			return fmt.Errorf("setup directory is writable by %s: %s", who.String(), path)
 		}
 	}
 	return nil
+}
+
+func validateLegacyTransactionACL(path string, policy directoryPolicy) error {
+	actual, e := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if e != nil {
+		return e
+	}
+	if e = validateLegacyTransactionSecurity(actual, path, policy); e != nil {
+		return e
+	}
+	return nil
+}
+
+func validateLegacyTransactionSecurity(actual *windows.SECURITY_DESCRIPTOR, path string, policy directoryPolicy) error {
+	if policy.legacyWriterSID == "" {
+		return errors.New("legacy setup directory migration is not supported for this scope")
+	}
+	owner, _, e := actual.Owner()
+	if e != nil || owner == nil || !policy.allowed[owner.String()] {
+		return fmt.Errorf("untrusted setup directory owner: %s", path)
+	}
+	control, _, e := actual.Control()
+	if e != nil {
+		return e
+	}
+	if control&windows.SE_DACL_PROTECTED == 0 {
+		return errors.New("legacy setup directory ACL is not protected")
+	}
+	acl, _, e := actual.DACL()
+	if e != nil || acl == nil {
+		return fmt.Errorf("untrusted setup directory ACL: %s", path)
+	}
+	legacyWriters := 0
+	const legacyFlags = windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE
+	for i := uint32(0); i < uint32(acl.AceCount); i++ {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if e = windows.GetAce(acl, i, &ace); e != nil {
+			return e
+		}
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+			return fmt.Errorf("unsupported setup ACL on %s", path)
+		}
+		who := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		if policy.allowed[who.String()] {
+			continue
+		}
+		if who.String() != policy.legacyWriterSID || uint32(ace.Mask) != legacyFileAllAccess || ace.Header.AceFlags != legacyFlags {
+			return fmt.Errorf("setup directory is writable by %s in an unrecognized ACL: %s", who.String(), path)
+		}
+		legacyWriters++
+	}
+	if legacyWriters != 1 {
+		return fmt.Errorf("legacy setup directory ACL shape is not recognized: %s", path)
+	}
+	return nil
+}
+
+func migrateLegacyTransactionDirectory(path string, policy directoryPolicy) error {
+	if e := validateLegacyTransactionACL(path, policy); e != nil {
+		return fmt.Errorf("setup directory requires manual recovery: %s: %w", path, e)
+	}
+	artifacts, e := legacyTransactionArtifacts(path)
+	if e != nil {
+		return fmt.Errorf("setup directory requires manual recovery: %s: %w", path, e)
+	}
+	// Remove write access before discarding untrusted recovery artifacts so no
+	// legacy writer can race the cleanup or leave a journal for the next run.
+	if e = applySecurity(path, policy.sddl); e != nil {
+		return e
+	}
+	// Re-read the directory under the protected ACL. Anything swapped in
+	// before the ACL change must not reach the trusted transaction loader.
+	artifacts, e = legacyTransactionArtifacts(path)
+	if e != nil {
+		return blockLegacyTransactionDirectory(path, e)
+	}
+	for _, name := range artifacts {
+		if e = os.Remove(filepath.Join(path, name)); e != nil && !errors.Is(e, os.ErrNotExist) {
+			return blockLegacyTransactionDirectory(path, fmt.Errorf("sanitize legacy setup directory: %w", e))
+		}
+	}
+	return nil
+}
+
+// blockLegacyTransactionDirectory marks a migrated directory that still
+// contains recovery artifacts as requiring manual cleanup. Without the marker
+// the protected directory would pass the strict check on the next run.
+func blockLegacyTransactionDirectory(path string, cause error) error {
+	if markerErr := os.WriteFile(filepath.Join(path, migrationBlockedMarker), []byte("manual recovery required\n"), 0600); markerErr != nil {
+		return fmt.Errorf("setup directory requires manual recovery: %s: %w (marker: %v)", path, cause, markerErr)
+	}
+	return fmt.Errorf("setup directory requires manual recovery: %s: %w", path, cause)
+}
+
+func validateLegacyEntry(path string) error {
+	info, e := os.Lstat(path)
+	if e != nil {
+		return e
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("entry is not a regular file")
+	}
+	wide, e := windows.UTF16PtrFromString(path)
+	if e != nil {
+		return e
+	}
+	attrs, e := windows.GetFileAttributes(wide)
+	if e != nil {
+		return e
+	}
+	if attrs&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DIRECTORY) != 0 {
+		return errors.New("directory or linked entry is not supported")
+	}
+	f, e := os.Open(path)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	var details windows.ByHandleFileInformation
+	if e = windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &details); e != nil {
+		return e
+	}
+	if details.NumberOfLinks != 1 {
+		return errors.New("hard-linked entry is not supported")
+	}
+	return nil
+}
+
+func isLegacyRegistryFile(name string) bool {
+	if !strings.HasPrefix(name, "registry-") || !strings.HasSuffix(name, ".reg") {
+		return false
+	}
+	digits := strings.TrimSuffix(strings.TrimPrefix(name, "registry-"), ".reg")
+	if digits == "" {
+		return false
+	}
+	for _, r := range digits {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// legacyTransactionArtifacts validates that a legacy ACL directory contains
+// only a completed LinkPilot journal and its exact artifacts, or only logs.
+// It returns the recovery artifacts to discard (journal first) without
+// consulting or trusting any journal target.
+func legacyTransactionArtifacts(root string) ([]string, error) {
+	entries, e := os.ReadDir(root)
+	if e != nil {
+		return nil, e
+	}
+	names := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if e = validateLegacyEntry(filepath.Join(root, name)); e != nil {
+			return nil, fmt.Errorf("unexpected content %q: %w", name, e)
+		}
+		names[name] = true
+	}
+	if !names["journal.json"] {
+		for name := range names {
+			if name != "setup.log" && name != "installer-errors.log" {
+				return nil, fmt.Errorf("unexpected content in legacy setup directory: %s", name)
+			}
+		}
+		return nil, nil
+	}
+	j, e := readJournal(filepath.Join(root, "journal.json"))
+	if e != nil {
+		return nil, fmt.Errorf("untrusted legacy setup journal: %w", e)
+	}
+	if j.Phase != "committed" && j.Phase != "rolled-back" {
+		return nil, fmt.Errorf("legacy setup journal is unfinished (phase %s); manual recovery required", j.Phase)
+	}
+	allowed := map[string]bool{
+		"journal.json":         true,
+		"setup.log":            true,
+		"installer-errors.log": true,
+	}
+	for _, item := range j.Items {
+		allowed[item.Backup] = true
+		if item.Staged != "" {
+			allowed[item.Staged] = true
+		}
+	}
+	if system := strings.TrimSpace(string(j.System)); system != "" && system != "null" {
+		var state struct {
+			Registry []struct {
+				File string
+			}
+		}
+		if e = json.Unmarshal(j.System, &state); e != nil {
+			return nil, fmt.Errorf("untrusted legacy setup system state: %w", e)
+		}
+		for _, backup := range state.Registry {
+			if !isLegacyRegistryFile(backup.File) {
+				return nil, fmt.Errorf("unexpected legacy recovery file: %s", backup.File)
+			}
+			allowed[backup.File] = true
+		}
+	}
+	for name := range names {
+		if !allowed[name] {
+			return nil, fmt.Errorf("unexpected content in legacy setup directory: %s", name)
+		}
+	}
+	artifacts := []string{"journal.json"}
+	var rest []string
+	for name := range names {
+		if name == "journal.json" || name == "setup.log" || name == "installer-errors.log" {
+			continue
+		}
+		rest = append(rest, name)
+	}
+	sort.Strings(rest)
+	return append(artifacts, rest...), nil
 }
 func (p windowsPlatform) ValidateTarget(path string) error {
 	switch strings.ToLower(filepath.Base(path)) {
