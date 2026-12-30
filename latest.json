@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
-  "version": "0.1.19",
-  "name": "LinkPilot 0.1.19",
-  "notes": "## LinkPilot 0.1.19\n\n本次更新修复本地回环 DoH 在普通（非管理员）用户下启用时写入 Chrome 策略被拒绝的问题，并加固 Chrome 策略服务 IPC 的权限边界。\n\n### 修复：Chrome 策略通过 LinkPilotCore 服务写入当前用户配置单元\n\n- 本地 DoH 的 Chrome 策略不再由桌面进程直接写入 `HKCU\\Software\\Policies\\Google\\Chrome`（在未提权后端上可能因 `HKCU\\Software\\Policies` 访问被拒绝而失败），改为通过已认证的 `LinkPilotCore` 服务 IPC（`chrome_policy.manage`）写入当前用户对应的 `HKU\\<用户 SID>\\Software\\Policies\\Google\\Chrome`。\n- 普通用户无需 UAC 提权即可启用本地回环 DoH；服务不可用或版本不匹配时启用/清理会明确失败并给出可操作错误，不存在不安全的回退路径。\n- 服务仅接受受限的 LinkPilot DoH 策略值名称与类型，机器级（HKLM / WOW6432Node）作用域仅允许只读检查与冲突检测。\n- 桌面端在策略清理失败时保留监听、证书与所有权状态以便重试；正常禁用/停止流程先清理策略再关闭监听，避免 Chrome 指向失效的本地端点。\n\n### 安全加固：SID 绑定与身份支持\n\n- 服务从已认证的桌面进程令牌派生调用者 SID，所有用户作用域操作（`list` / `set` / `delete` / `user_hive_exists`）均绑定该 SID；任何不同的 `target_sid` 都会被拒绝并返回授权错误，跨用户请求无法通过服务执行。\n- SID 校验使用 Windows SID 转换 API 并规范往返，支持本地/域账户 SID（`S-1-5-21-...`）以及 Microsoft Entra ID SID（`S-1-12-...`），拒绝格式错误、非规范或非用户 SID。\n- 卸载提权 helper 仍可按记录的所有者 SID 直接访问已加载的 `HKU\\<OwnerSID>`，其余跨用户场景由服务端拒绝。\n\n### 验证\n\n- 定向测试覆盖服务 IPC 策略读写与权限拒绝、调用者 SID 绑定、Entra SID 校验、跨用户请求拒绝、策略所有权/冲突/回滚、本地 DoH 生命周期、端口热切换、续期与卸载清理，以及协议契约与 UI 状态。\n- 完整构建、打包与发布产物由 `v0.1.19` 标签触发的 GitHub Actions 发布工作流验证。\n- 本地未安装或重启正在运行的 LinkPilot，也未改动本机 Chrome 策略或网络配置。\n",
+  "version": "0.1.20",
+  "name": "LinkPilot 0.1.20",
+  "notes": "## LinkPilot 0.1.20\n\n本次更新将本地回环 DoH 调整为纯服务端模式：LinkPilot 只负责启动/停止本地 DoH 服务，不再自动配置 Chrome。\n\n### 本地 DoH 仅作为服务器，不再修改 Chrome\n\n- DNS 页面名称更新为“本地 DoH / Local DoH”，开关文案为“启动本地 DoH / Start local DoH”；启用前仍显示确认提示。\n- LinkPilot 不再写入、更新或删除正常的 Chrome 策略，也不再自动配置 Chrome Secure DNS 或证书信任；需要在 Chrome 中手动配置：\n  - DoH URL：`https://127.0.0.1:<port>/dns-query`（默认端口 `20853`）\n  - 本地根 CA：`<data-dir>/local_doh/root_ca.der`（由用户手动导入信任）\n- 启动/停止本地 DoH、热切换端口、证书续期与轮换等行为保持不变，失败时继续保留可重试状态。\n\n### 清理旧版已写入的 Chrome 策略\n\n- 启动恢复、启用、禁用、停止、清理和卸载时，会尽力且幂等地清理 v0.1.18 / v0.1.19 中由 LinkPilot 实际写入且仍与所有权记录一致的 Chrome 策略值（`DnsOverHttpsMode`、`DnsOverHttpsTemplates`、`CACertificatesWithConstraints`）。\n- 仅清理已记录为 LinkPilot 所有且内容仍匹配的值；用户已有或无关的 Chrome 策略保持不变，机器级策略从不写入也从不删除。\n- 旧策略清理失败不会阻塞本地 DoH 的启用、重启或禁用，失败时保留所有权状态以便后续重试。\n- `LinkPilotCore` 服务的 `chrome_policy.manage` IPC 仅保留只读与删除能力（`list` / `delete` / `user_hive_exists`），不再提供写入；继续绑定已认证调用者 SID，并支持 Entra ID SID。\n\n### 验证\n\n- 定向测试覆盖纯服务端本地 DoH 生命周期、证书与手动 CA 导出、旧策略所有权清理与保留、服务 IPC 权限边界、协议契约与 UI 文案。\n- 完整构建、打包与发布产物由 `v0.1.20` 标签触发的 GitHub Actions 发布工作流验证。\n",
   "installer": {
-    "name": "LinkPilot-Setup-0.1.19.exe",
-    "size": 43679539,
-    "sha256": "09b21e3f4dfaa1ac569d52de25b102f6bee24a6f5a5ff0f9f7b3b58a860b471c",
+    "name": "LinkPilot-Setup-0.1.20.exe",
+    "size": 43662914,
+    "sha256": "c0c7aec1d1686711729f852b0c39b46c7a67166efdc09a66f0e6ed9adabc74f2",
     "urls": [
-      "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/v0.1.19/LinkPilot-Setup-0.1.19.exe",
-      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.19/LinkPilot-Setup-0.1.19.exe"
+      "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/v0.1.20/LinkPilot-Setup-0.1.20.exe",
+      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.20/LinkPilot-Setup-0.1.20.exe"
     ]
   }
 }
