@@ -35,9 +35,9 @@ const (
 	localDoHRuntimeKeyFile  = "leaf_key.pem"
 )
 
-// localDoHMaterial carries the paths and trust anchor the engine and Chrome
-// policy need for one engine start. The runtime key file is short-lived and
-// removed once the engine has loaded it.
+// localDoHMaterial carries the paths and trust anchor the engine needs for one
+// start. The runtime key file is short-lived and removed once the engine has
+// loaded it.
 type localDoHMaterial struct {
 	CertFile        string
 	KeyFile         string
@@ -63,6 +63,12 @@ func newLocalDoHCertManager(baseDir string) *localDoHCertManager {
 		now:     time.Now,
 		protect: protectLocalDoHSecret,
 	}
+}
+
+// rootCertPath is the DER root CA file users import manually into their
+// browser or OS trust store.
+func (m *localDoHCertManager) rootCertPath() string {
+	return filepath.Join(m.dir, localDoHRootCertFile)
 }
 
 func (m *localDoHCertManager) Ensure() (localDoHMaterial, error) {
@@ -162,10 +168,10 @@ type localDoHPersistedSnapshot struct {
 
 // snapshotPersistent captures a complete, structurally valid persistent
 // root/leaf chain before a renewal mutates it so a failed renewal can restore
-// the exact certificate that matches the still-active Chrome policy. Missing
-// or unreadable material yields an invalid snapshot: renewal still proceeds to
-// repair the chain, and falls back to stopping the listener and cleaning owned
-// policy if that repair cannot be applied atomically.
+// the exact certificate the running listener was serving. Missing or
+// unreadable material yields an invalid snapshot: renewal still proceeds to
+// repair the chain, and falls back to stopping the listener and removing
+// generated certificates if that repair cannot be applied atomically.
 func (m *localDoHCertManager) snapshotPersistent() localDoHPersistedSnapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -252,7 +258,7 @@ func (m *localDoHCertManager) restorePersistent(snapshot localDoHPersistedSnapsh
 
 // MaterializePersisted writes runtime files for the currently persisted chain
 // without rotating near-expiry certificates. Renewal rollback uses it to
-// reload the exact certificate that matched the previous Chrome policy.
+// reload the exact certificate the previous listener was serving.
 func (m *localDoHCertManager) MaterializePersisted() (localDoHMaterial, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

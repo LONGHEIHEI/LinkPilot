@@ -828,8 +828,9 @@ pub struct DNSResolverStatus {
     pub automatic_fallbacks: u64,
 }
 
-/// Loopback DoH endpoint and Chrome policy status, additive on the DNS
-/// snapshot. Mirrors `services.LocalDoHStatus`.
+/// Loopback DoH endpoint status, additive on the DNS snapshot. Mirrors
+/// `services.LocalDoHStatus`; `ca_cert_path` is the exported root CA DER file
+/// the user can manually import into Chrome.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(default)]
 pub struct LocalDoHStatus {
@@ -838,7 +839,8 @@ pub struct LocalDoHStatus {
     pub port: u16,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub url: String,
-    pub policy_applied: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub ca_cert_path: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub error: String,
 }

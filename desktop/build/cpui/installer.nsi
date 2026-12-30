@@ -901,7 +901,9 @@ FunctionEnd
 Function un.CleanupLocalDoH
     ; Cleanup must target the invoking user's data directory/owner hive (the
     ; helper detects the interactive desktop user when elevated) and only
-    ; remove generated certificates after Chrome policy cleanup succeeds.
+    ; remove generated certificates after legacy LinkPilot-owned Chrome policy
+    ; cleanup succeeds. Current LinkPilot never writes Chrome policies; this
+    ; path only cleans values left by v0.1.18/v0.1.19.
     ; Try linkpilot-backend.exe first, then the desktop entrypoint.
     IfFileExists "$INSTDIR\linkpilot-backend.exe" 0 unLocalDoHTryDesktop
         nsExec::ExecToStack /TIMEOUT=15000 '"$INSTDIR\linkpilot-backend.exe" --cleanup-local-doh'
@@ -922,9 +924,9 @@ Function un.CleanupLocalDoH
         ${EndIf}
     unLocalDoHWarning:
     SetErrorLevel 80
-    DetailPrint "警告：本地 DoH 清理未完成（可能所有者注册表配置单元未加载、策略已被修改或清理目标用户不匹配）。LinkPilot 只删除自己拥有的 DnsOverHttps*/CACertificates* 值，并在策略清理失败时保留生成的证书与所有权状态；若 Chrome 仍指向 127.0.0.1 本地 DoH，请重新以原用户启动一次 LinkPilot 或手动移除对应策略值。"
+    DetailPrint "警告：本地 DoH 清理未完成（可能所有者注册表配置单元未加载、旧版策略已被修改或清理目标用户不匹配）。LinkPilot 只删除自己拥有的旧版（v0.1.18/v0.1.19）DnsOverHttps*/CACertificates* 值，并在策略清理失败时保留生成的证书与所有权状态；请重新以原用户启动一次 LinkPilot 或手动移除对应遗留策略值。"
     IfSilent unLocalDoHDone
-    MessageBox MB_OK|MB_ICONEXCLAMATION "本地 DoH 清理未完成（卸载程序退出码 80）。$\r$\n生成的证书与所有权状态已保留，以免 Chrome 策略指向无效证书；下次以原用户启动 LinkPilot 时会自动重试清理，也可手动移除 DnsOverHttps*/CACertificates* 策略。详细日志见卸载详情。"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "本地 DoH 清理未完成（卸载程序退出码 80）。$\r$\n生成的证书与所有权状态已保留，以便下次以原用户启动 LinkPilot 时重试清理旧版策略；当前版本不会自动写入 Chrome 策略，也可手动移除遗留的 DnsOverHttps*/CACertificates* 值。详细日志见卸载详情。"
     unLocalDoHDone:
 FunctionEnd
 
@@ -1110,8 +1112,8 @@ Section "uninstall"
     IfFileExists "$INSTDIR\linkpilot.exe" 0 unNetworkRecoverDone
         nsExec::ExecToLog /TIMEOUT=60000 '"$INSTDIR\linkpilot.exe" --recover-network'
     unNetworkRecoverDone:
-    ; Remove only LinkPilot-owned Chrome DoH policy values and generated local
-    ; DoH certificate files; unrelated policies and Windows cert stores are untouched.
+    ; Remove only legacy LinkPilot-owned Chrome DoH policy values and generated
+    ; local DoH certificate files; unrelated policies and Windows cert stores are untouched.
     Call un.CleanupLocalDoH
 
     ; Device-local settings under %USERPROFILE%\.linkpilot are deliberately retained

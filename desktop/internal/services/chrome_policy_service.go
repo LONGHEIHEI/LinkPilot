@@ -16,7 +16,7 @@ const (
 	chromePolicyServiceTimeout = 15 * time.Second
 )
 
-var errChromePolicyServiceOutdated = errors.New("LinkPilot Core Service 版本过旧，不支持管理 Chrome 策略；请重新安装或升级 LinkPilot")
+var errChromePolicyServiceOutdated = errors.New("LinkPilot Core Service 版本过旧，不支持清理旧版 Chrome 策略；请重新安装或升级 LinkPilot")
 
 type chromePolicyServiceValue struct {
 	Name     string `json:"name"`
@@ -24,10 +24,9 @@ type chromePolicyServiceValue struct {
 	IsString bool   `json:"is_string"`
 }
 
-// chromePolicyServiceRegistry routes Chrome policy reads/writes/deletes through
-// the privileged Core Service. The desktop process runs at medium integrity and
-// cannot reliably create values below an ACL-protected Policies key; the
-// service authenticates the caller and derives the target HKU SID.
+// chromePolicyServiceRegistry routes legacy Chrome policy reads/deletes through
+// the privileged Core Service. The service authenticates the caller and derives
+// the target HKU SID; no write operation is exposed.
 type chromePolicyServiceRegistry struct {
 	reusable *engineclient.Client
 	// invoke overrides the client transport for focused unit tests.
@@ -60,26 +59,6 @@ func (r *chromePolicyServiceRegistry) ListValues(root, path string) ([]chromePol
 		})
 	}
 	return values, nil
-}
-
-func (r *chromePolicyServiceRegistry) SetString(root, path, name, value string) error {
-	if strings.EqualFold(strings.TrimSpace(root), chromePolicyRootHKLM) {
-		return errors.New("拒绝写入计算机级 Chrome 策略")
-	}
-	scope, targetSID, err := chromePolicyServiceTarget(root, path)
-	if err != nil {
-		return err
-	}
-	if scope != "user" {
-		return errors.New("拒绝写入计算机级 Chrome 策略")
-	}
-	params := map[string]any{
-		"operation": "set", "scope": scope, "name": name, "value": value,
-	}
-	if targetSID != "" {
-		params["target_sid"] = targetSID
-	}
-	return r.call(params, nil)
 }
 
 func (r *chromePolicyServiceRegistry) DeleteValue(root, path, name string) error {

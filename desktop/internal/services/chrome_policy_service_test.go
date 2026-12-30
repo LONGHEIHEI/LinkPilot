@@ -44,7 +44,7 @@ func TestChromePolicyServiceTargetMappingAndRejections(t *testing.T) {
 	}
 }
 
-func TestChromePolicyServiceRegistryMapsOperationsAndRejectsMachineWrites(t *testing.T) {
+func TestChromePolicyServiceRegistryMapsCleanupOperationsAndRejectsMachineAccess(t *testing.T) {
 	var calls []map[string]any
 	registry := &chromePolicyServiceRegistry{
 		invoke: func(params map[string]any, target any) error {
@@ -75,31 +75,30 @@ func TestChromePolicyServiceRegistryMapsOperationsAndRejectsMachineWrites(t *tes
 	if calls[0]["operation"] != "list" || calls[0]["scope"] != "user" || calls[0]["target_sid"] != "S-1-5-21-1-2-3-4" {
 		t.Fatalf("list params = %#v", calls[0])
 	}
-
-	if err := registry.SetString(chromePolicyRootHKCU, chromePolicyRegistryPath, chromePolicyTemplatesValue, localDoHURL(20853)); err != nil {
-		t.Fatal(err)
-	}
-	if call := calls[len(calls)-1]; call["operation"] != "set" || call["scope"] != "user" || call["name"] != chromePolicyTemplatesValue {
-		t.Fatalf("set params = %#v", call)
-	}
-	if _, hasSID := calls[len(calls)-1]["target_sid"]; hasSID {
-		t.Fatalf("HKCU set unexpectedly included target_sid: %#v", calls[len(calls)-1])
+	if _, hasValue := calls[0]["value"]; hasValue {
+		t.Fatalf("list params unexpectedly carried a policy value: %#v", calls[0])
 	}
 
 	if err := registry.DeleteValue(chromePolicyRootHKU, "S-1-5-21-1-2-3-4\\"+chromePolicyRegistryPath, chromePolicyModeValue); err != nil {
 		t.Fatal(err)
 	}
-	if call := calls[len(calls)-1]; call["operation"] != "delete" || call["target_sid"] != "S-1-5-21-1-2-3-4" {
+	if call := calls[len(calls)-1]; call["operation"] != "delete" || call["target_sid"] != "S-1-5-21-1-2-3-4" || call["name"] != chromePolicyModeValue {
 		t.Fatalf("delete params = %#v", call)
 	}
+	if len(calls) != 2 {
+		t.Fatalf("unexpected registry calls: %#v", calls)
+	}
+	for _, call := range calls {
+		if call["operation"] == "set" {
+			t.Fatalf("service registry issued a set operation: %#v", call)
+		}
+	}
 
-	for _, root := range []string{chromePolicyRootHKLM} {
-		if err := registry.SetString(root, chromePolicyRegistryPath, chromePolicyModeValue, "secure"); err == nil {
-			t.Fatal("machine write was accepted")
-		}
-		if err := registry.DeleteValue(root, chromePolicyRegistryPathWOW6432, chromePolicyModeValue); err == nil {
-			t.Fatal("machine delete was accepted")
-		}
+	if _, err := registry.ListValues(chromePolicyRootHKLM, chromePolicyRegistryPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.DeleteValue(chromePolicyRootHKLM, chromePolicyRegistryPathWOW6432, chromePolicyModeValue); err == nil {
+		t.Fatal("machine delete was accepted")
 	}
 	if !registry.UserHiveExists("S-1-5-21-1-2-3-4") {
 		t.Fatal("user_hive_exists true result not propagated")

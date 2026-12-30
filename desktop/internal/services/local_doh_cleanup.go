@@ -137,11 +137,12 @@ func cleanupOwnerLabel(sid string) string {
 	return strings.TrimSpace(sid)
 }
 
-// CleanupLocalDoHInstallation removes only LinkPilot-owned Chrome policy
-// values first, verifies the cleanup, and only then removes the generated
-// local DoH certificate files. If policy cleanup fails the certificate and
-// ownership state are retained so the next start under the original user (or a
-// later retry with the hive loaded) can finish the cleanup.
+// CleanupLocalDoHInstallation removes only legacy LinkPilot-owned Chrome
+// policy values first (left by v0.1.18/v0.1.19), verifies the cleanup, and then
+// removes the generated local DoH certificate files. If legacy policy cleanup
+// fails the certificate and ownership state are retained so the next start
+// under the original user (or a later retry with the hive loaded) can finish
+// the cleanup. Current versions do not create or modify Chrome policy.
 func CleanupLocalDoHInstallation(opts LocalDoHCleanupOptions) error {
 	return cleanupLocalDoHInstallation(opts, defaultLocalDoHCleanupDeps())
 }
@@ -174,28 +175,28 @@ func cleanupLocalDoHInstallation(opts LocalDoHCleanupOptions, deps localDoHClean
 	ownerLabel := cleanupOwnerLabel(targetOwnerSID)
 	if err := policy.Cleanup(); err != nil {
 		return fmt.Errorf(
-			"清理原用户 %s 的 Chrome 本地 DoH 策略失败；生成的证书与所有权状态已保留，下次以该用户启动 LinkPilot 时会自动重试，或可在该用户下移除 DnsOverHttps*/CACertificates*：%w",
+			"清理原用户 %s 的旧版 LinkPilot 本地 DoH Chrome 策略失败；生成的证书与所有权状态已保留，下次以该用户启动 LinkPilot 时会自动重试，或可在该用户下移除 DnsOverHttps*/CACertificates*：%w",
 			ownerLabel, err,
 		)
 	}
 	if ownership, exists, loadErr := policy.loadOwnership(); loadErr != nil {
-		return fmt.Errorf("验证原用户 %s 的 Chrome 本地 DoH 策略清理结果失败；已保留证书：%w", ownerLabel, loadErr)
+		return fmt.Errorf("验证原用户 %s 的旧版本地 DoH Chrome 策略清理结果失败；已保留证书：%w", ownerLabel, loadErr)
 	} else if exists {
 		return fmt.Errorf(
-			"验证原用户 %s 的 Chrome 本地 DoH 策略清理结果失败：仍保留 %d 项所有权记录；已保留证书",
+			"验证原用户 %s 的旧版本地 DoH Chrome 策略清理结果失败：仍保留 %d 项所有权记录；已保留证书",
 			ownerLabel, len(ownership.Values),
 		)
 	}
 	if _, statErr := os.Stat(policy.statePath); statErr == nil {
-		return fmt.Errorf("验证原用户 %s 的 Chrome 本地 DoH 策略清理结果失败：所有权状态文件仍存在；已保留证书", ownerLabel)
+		return fmt.Errorf("验证原用户 %s 的旧版本地 DoH Chrome 策略清理结果失败：所有权状态文件仍存在；已保留证书", ownerLabel)
 	} else if !errors.Is(statErr, os.ErrNotExist) {
-		return fmt.Errorf("验证原用户 %s 的 Chrome 本地 DoH 策略清理结果失败；已保留证书：%w", ownerLabel, statErr)
+		return fmt.Errorf("验证原用户 %s 的旧版本地 DoH Chrome 策略清理结果失败；已保留证书：%w", ownerLabel, statErr)
 	}
 
-	// From this point on Chrome policy/trust is verified gone. A certificate
-	// deletion failure must never turn uninstall into an error or keep the
-	// uninstaller from finishing; report a clear warning and leave only the
-	// harmless, untrusted certificate files behind.
+	// From this point on legacy Chrome policy ownership is verified gone. A
+	// certificate deletion failure must never turn uninstall into an error or
+	// keep the uninstaller from finishing; report a clear warning and leave only
+	// the harmless certificate files behind.
 	certs := newLocalDoHCertManager(targetDir)
 	certDir := certs.dir
 	if _, statErr := os.Lstat(certDir); errors.Is(statErr, os.ErrNotExist) {
@@ -238,7 +239,7 @@ func cleanupLocalDoHInstallation(opts LocalDoHCleanupOptions, deps localDoHClean
 			warn = defaultLocalDoHCleanupWarnf
 		}
 		warn(
-			"Chrome 本地 DoH 策略已清理并验证（%s），Chrome 已不再信任本地 DoH 证书；但移除生成的 local_doh 证书失败：%v。残留证书文件不再被 Chrome 信任且仅用于本机回环 DoH，可手动删除或下次以该用户启动 LinkPilot 时重试；卸载继续成功",
+			"旧版 LinkPilot 本地 DoH Chrome 策略已清理并验证（%s）；但移除生成的 local_doh 证书失败：%v。残留证书文件仅用于本机回环 DoH，可手动删除或下次以该用户启动 LinkPilot 时重试；卸载继续成功",
 			ownerLabel, errors.Join(certErrors...),
 		)
 	}

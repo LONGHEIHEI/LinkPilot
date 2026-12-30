@@ -9,7 +9,7 @@
 
 - [CPUI 仅 MCP 服务](mcp-only.md)：CPUI 与无头后端移除内置 AI 助手后保留的本机 MCP 服务（现位于系统设置的 MCP 服务标签）、Bearer 令牌、只读模式与写入审批队列，以及旧 Wails 前端移除后的历史边界说明。
 - [CPUI DNS 功能](cpui-dns-features.md)：独立域名解析页中的代理 DNS 模式、域指定 DNS 与地址族策略、DNS 重写/自动 Hosts、缓存查看与清空、解析历史筛选/分页/导出及测试解析对话框。
-- [浏览器安全 DNS 引导](browser-doh.md)：Chrome 关闭自身安全 DNS 时部分站点（如 `linux.do`）无法访问的原因、LinkPilot 本地回环 HTTPS DoH 与受限 Chrome 策略接管（Chrome 132+、默认关闭、按需同意、冲突检测与清理）、手动 Chrome 安全 DNS 配置步骤，以及绕过 LinkPilot DNS 规则/重写/缓存/出口绑定的边界。
+- [浏览器安全 DNS 引导](browser-doh.md)：Chrome 关闭自身安全 DNS 时部分站点（如 `linux.do`）无法访问的原因、LinkPilot 仅服务端的本地回环 HTTPS DoH（手动配置 Chrome 安全 DNS 与信任 `root_ca.der`，默认关闭、按需同意）、旧版（v0.1.18/v0.1.19）拥有 Chrome 策略值的尽力清理、手动 Chrome 安全 DNS 配置步骤，以及绕过 LinkPilot DNS 规则/重写/缓存/出口绑定的边界。
 - [CPUI 诊断页最近事件与 `logs.changed` 修复](cpui-diagnostics-events.md)：`logs.entry` 结构化日志事件、`logs.changed` 合并节流与 UI 过滤/分页实现。
 - [AI 助手与外部 MCP（旧 Wails 历史说明）](AI_ASSISTANT.md)：模型接入、API 密钥的 DPAPI 加密存储、外部 MCP 数据边界；CPUI/无头后端已移除内置助手，仅保留 MCP，见 [mcp-only.md](mcp-only.md)。
 - [AI 功能开关（旧 Wails 历史说明）](AI_FEATURE_SWITCH.md)：旧 Wails 桌面端 AI 相关功能的启用与关闭；CPUI 已移除该设置开关，见 [mcp-only.md](mcp-only.md)。

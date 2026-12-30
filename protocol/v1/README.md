@@ -246,7 +246,7 @@ before closing the old one, so a bind failure leaves the previous endpoint
 intact and returns an error. The call requires a running engine (`invalid_state`
 when stopped). See [browser-doh.md](../../docs/browser-doh.md).
 
-### Privileged Chrome policy management
+### Privileged legacy Chrome policy cleanup
 
 `chrome_policy.manage` (advertised in `engine.hello.capabilities`) is only
 served by an elevated Core Service session whose authenticated pipe client has
@@ -256,22 +256,17 @@ the connected desktop process token and is never trusted from request fields.
 The request has the strict shape
 `{operation, scope?, name?, value?, target_sid?}`:
 
-- `operation`: `list`, `set`, `delete` or `user_hive_exists`.
+- `operation`: `list`, `delete` or `user_hive_exists`. There is no write
+  operation; `set` is rejected with `invalid_params`.
 - `scope`: `user` (default for `user_hive_exists`), `machine` or
   `machine_wow6432`. User operations target `HKU\<caller SID>\Software\Policies\Google\Chrome`
   (never the service account's HKCU and never another user's hive). Every
-  user-scope operation (`list`, `set`, `delete`, `user_hive_exists`) uses the
+  user-scope operation (`list`, `delete`, `user_hive_exists`) uses the
   authenticated caller SID; an optional `target_sid` is accepted only when it
   canonically equals that caller SID, and any other valid SID is rejected with
   `security_policy_rejected`. `user_hive_exists` reports `{exists}` for the
   caller's hive. Machine scopes are read-only and reject `target_sid`.
-- Values written by `set` are restricted to `DnsOverHttpsMode` (`secure`),
-  `DnsOverHttpsTemplates` (`https://127.0.0.1:<port>/dns-query`, port 1-65534,
-  no leading zeros) and `CACertificatesWithConstraints` (one JSON entry whose
-  single CA certificate is base64-encoded X.509 DER with CA/KeyUsageCertSign
-  and exactly `permitted_cidrs:["127.0.0.1/32"]`,
-  `permitted_dns_names:["localhost"]`). `list` filters related
-  `DnsOverHttps*` / `CACertificates*` values and returns
+- `list` filters related `DnsOverHttps*` / `CACertificates*` values and returns
   `{values:[{name,data,is_string}]}`; non-string values are reported with empty
   `data` and `is_string:false` and are never coerced. `delete` accepts only
   related names and never writes.
@@ -282,11 +277,11 @@ The request has the strict shape
 - Errors use `invalid_params`, `security_policy_rejected` or
   `chrome_policy_failed` with human-readable Chinese messages. `set`/`delete`
   on machine scopes, cross-user targets and arbitrary roots/paths/SIDs/names are
-  rejected. The desktop uses this method for the authenticated current user's
-  policy and read-only machine conflict checks; the elevated uninstall helper
-  uses its own elevated direct registry access for a recorded owner hive. The
-  service itself does not implement ownership policy beyond the narrow
-  operation/value/scope authorization above.
+  rejected. The desktop uses this method only to read and delete legacy
+  LinkPilot-owned Chrome policy values left by v0.1.18/v0.1.19; the elevated
+  uninstall helper uses its own elevated direct registry access for a recorded
+  owner hive. The service itself does not implement ownership policy beyond the
+  narrow operation/value/scope authorization above.
 
 ### Live aggregation scheduling
 
