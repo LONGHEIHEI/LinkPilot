@@ -14,6 +14,7 @@ import (
 	"time"
 
 	api "github.com/LONGHEIHEI/LinkPilot/engine/internal/api/v1"
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/chromepolicy"
 	"github.com/LONGHEIHEI/LinkPilot/engine/internal/diagnostic"
 	"github.com/LONGHEIHEI/LinkPilot/engine/internal/dns"
 	"github.com/LONGHEIHEI/LinkPilot/engine/internal/platform"
@@ -30,6 +31,10 @@ type Metadata struct {
 	Commit              string
 	TunExecutable       string
 	TunExecutableSHA256 string
+	// CallerUserSID is populated only by the authenticated Core Service pipe
+	// host from the connected client process token. Stdio cores leave it empty
+	// and therefore cannot perform privileged Chrome policy operations.
+	CallerUserSID string
 }
 
 type tunController interface {
@@ -58,6 +63,7 @@ type Server struct {
 	eventSeq            uint64
 	background          sync.WaitGroup
 	inspectSharing      func(context.Context) (platform.SharingSnapshot, error)
+	chromePolicy        *chromepolicy.Manager
 }
 
 func New(input io.Reader, output io.Writer, metadata Metadata) *Server {
@@ -73,6 +79,7 @@ func New(input io.Reader, output io.Writer, metadata Metadata) *Server {
 		tun:       tun.NewSupervisor(),
 
 		inspectSharing: platform.InspectSharing,
+		chromePolicy:   chromepolicy.NewManager(chromepolicy.DefaultRegistry()),
 	}
 	server.tun.SetHandlers(server.handleTunLog, server.handleTunUnexpectedExit)
 	return server
@@ -253,6 +260,8 @@ func (s *Server) handle(ctx context.Context, line []byte) (protocol.Response, bo
 		return s.dnsDoHRelay(request), false
 	case api.MethodLocalDoHConfigure:
 		return s.localDoHConfigure(request), false
+	case api.MethodChromePolicyManage:
+		return s.chromePolicyManage(request), false
 	case api.MethodHealthCheck:
 		return protocol.Result(request.ID, api.HealthResult{
 			OK:           true,
@@ -666,6 +675,49 @@ func (s *Server) dnsDoHRelay(request protocol.Request) protocol.Response {
 		return protocol.Failure(request.ID, "dns_failed", err.Error(), nil)
 	}
 	return protocol.Result(request.ID, api.DNSDoHRelayResult{Address: address})
+}
+
+func (s *Server) chromePolicyManage(request protocol.Request) protocol.Response {
+	if !s.identity.Elevated {
+		return protocol.Failure(request.ID, "elevation_required", "管理 Chrome 策略需要管理员 Core 服务", nil)
+	}
+	callerSID := strings.TrimSpace(s.metadata.CallerUserSID)
+	if callerSID == "" {
+		return protocol.Failure(request.ID, "security_policy_rejected", "仅 LinkPilot Core Service 可管理 Chrome 策略", nil)
+	}
+	if len(request.Params) == 0 {
+		return protocol.Failure(request.ID, "invalid_params", "缺少 Chrome 策略参数", nil)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(request.Params))
+	decoder.DisallowUnknownFields()
+	var params api.ChromePolicyManageParams
+	if err := decoder.Decode(&params); err != nil {
+		return protocol.Failure(request.ID, "invalid_params", "Chrome 策略参数无效", nil)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		return protocol.Failure(request.ID, "invalid_params", "Chrome 策略参数包含多余内容", nil)
+	}
+	if s.chromePolicy == nil {
+		return protocol.Failure(request.ID, "chrome_policy_failed", "Chrome 策略服务未初始化", nil)
+	}
+	result, err := s.chromePolicy.Execute(callerSID, params)
+	if err != nil {
+		code := chromepolicy.CodeChromePolicyFailed
+		message := err.Error()
+		var policyErr *chromepolicy.Error
+		if errors.As(err, &policyErr) {
+			code = policyErr.Code
+			message = policyErr.Message
+			if policyErr.Err != nil && policyErr.Err.Error() != "" {
+				message = policyErr.Error()
+			}
+		}
+		if code == "" {
+			code = "chrome_policy_failed"
+		}
+		return protocol.Failure(request.ID, code, message, nil)
+	}
+	return protocol.Result(request.ID, result)
 }
 
 func (s *Server) localDoHConfigure(request protocol.Request) protocol.Response {

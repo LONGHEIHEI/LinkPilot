@@ -480,6 +480,9 @@ func TestLocalDoHServiceLifecycleAndStaleRecovery(t *testing.T) {
 	if _, err := os.Stat(material.KeyFile); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("runtime key remained after failed activation: %v", err)
 	}
+	if _, statErr := os.Stat(filepath.Join(baseDir, "local_doh")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("generated certificates remained after failed activation: %v", statErr)
+	}
 	if snapshot := registry.snapshot(chromePolicyRootHKCU, chromePolicyRegistryPath); len(snapshot) != 1 {
 		t.Fatalf("policy written after failed activation: %#v", snapshot)
 	}
@@ -491,6 +494,9 @@ func TestLocalDoHServiceLifecycleAndStaleRecovery(t *testing.T) {
 	healthErr = errors.New("handshake failed")
 	if err := service.activate(context.Background(), LocalDoHDefaultPort, localDoHURL(LocalDoHDefaultPort), material); err == nil {
 		t.Fatal("failed health check was accepted")
+	}
+	if _, statErr := os.Stat(filepath.Join(baseDir, "local_doh")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("generated certificates remained after failed health check: %v", statErr)
 	}
 	if snapshot := registry.snapshot(chromePolicyRootHKCU, chromePolicyRegistryPath); len(snapshot) != 1 {
 		t.Fatalf("policy written after failed health: %#v", snapshot)
@@ -745,6 +751,10 @@ func TestLocalDoHDisableAndPortChangeCleanPolicy(t *testing.T) {
 	if status := localDoH.status(updated); status != nil {
 		t.Fatalf("disabled clean status = %+v, want nil", status)
 	}
+	if _, err := os.Stat(filepath.Join(dir, "local_doh")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("generated certificate directory remained after explicit disable: %v", err)
+	}
+	checkChromePolicyStateAbsent(t, dir)
 }
 
 func TestLocalDoHHotPortChangeFailuresPreserveActualListener(t *testing.T) {

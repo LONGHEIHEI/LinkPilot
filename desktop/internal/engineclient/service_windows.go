@@ -22,6 +22,12 @@ const (
 
 type windowsServiceLauncher struct{}
 
+type serviceOnlyLauncher struct{}
+
+func (serviceOnlyLauncher) Launch(ctx context.Context, path string) (*coreSession, error) {
+	return windowsServiceLauncher{}.Launch(ctx, path)
+}
+
 type serviceCoreProcess struct {
 	pid  int
 	done chan struct{}

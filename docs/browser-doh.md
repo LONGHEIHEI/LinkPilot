@@ -42,7 +42,12 @@ When enabled, LinkPilot:
    files live under LinkPilot's user data directory (`local_doh/`), are
    restricted to the current user (DPAPI-protected private keys), and are
    rotated before expiry (root valid 5 years with 30-day early rotation; leaf
-   valid 90 days with 14-day early rotation). While the engine runs, a periodic
+   valid 90 days with 14-day early rotation). The persistent chain is retained
+   across a normal engine stop/restart while the feature remains enabled so it
+   can be reused; it is removed on explicit disable, failed initial activation
+   (after policy cleanup succeeds), disabled startup recovery, and uninstall.
+   If policy cleanup fails, certificate files and ownership state are retained
+   for retry. While the engine runs, a periodic
    check (every 30 minutes, injectable clock in tests) reloads a renewed leaf on
    the same listener without restarting the engine; when the root CA rotates it
    also updates the Chrome policy certificate and ownership record. Before a
@@ -58,8 +63,16 @@ When enabled, LinkPilot:
    **never** installs anything into the Windows certificate store.
 3. Waits until the local DoH endpoint is actually healthy (real TLS handshake
    verified against the generated root CA) and then writes current-user Chrome
-   policies under
-   `HKCU\Software\Policies\Google\Chrome`:
+   policies through the authenticated privileged `LinkPilotCore` service
+   (IPC `chrome_policy.manage`) to
+   `HKU\<user SID>\Software\Policies\Google\Chrome`. The service derives the
+   caller SID from the authenticated desktop process token (never from a
+   requested path or arbitrary SID), accepts only the restricted LinkPilot DoH
+   value names/types below, and exposes only read-only checks for the machine
+   scopes; the desktop itself does not write the `Policies` key directly and
+   normal operation never prompts for UAC. If the service is unavailable or
+   outdated, activation/cleanup fails cleanly with an actionable error; there is
+   no insecure fallback:
    - `DnsOverHttpsMode` = `secure`
    - `DnsOverHttpsTemplates` = `https://127.0.0.1:<port>/dns-query`
    - `CACertificatesWithConstraints` =
@@ -68,17 +81,25 @@ When enabled, LinkPilot:
    string), case-insensitively by value name. A pre-existing value that already
    equals the desired value is compatible and left untouched, but is **never**
    recorded as owned and is never deleted later. Only values LinkPilot actually
-   wrote are owned/removed.
+   wrote are owned/removed. The service also refuses to set pre-existing
+   unrelated or conflicting values through this path; conflict/ownership logic
+   remains in the desktop proxy.
 4. Reports local DoH status and URL in the DNS page. Policy application is
    gated on health; failures show a clear error instead of leaving a broken
    policy behind.
 5. While the engine is running, changing the port hot-rebinds the local DoH
    listener (the new listener starts before the old one is closed, so a bind
    failure preserves the previous endpoint, policy and state) and updates the
-   Chrome policy to the actual listener. Disabling while running immediately
-   closes the listener and removes owned policy values. The engine RPC
-   `local_doh.configure` performs the same-certificate reload, hot port change
-   and disable; it is advertised in `engine.hello.capabilities`.
+   Chrome policy to the actual listener. Disabling while running first removes
+   owned policy values while the listener is still alive, then closes the
+   listener, and finally removes the persistent certificate chain. If policy
+   cleanup fails, disabling fails and keeps the listener, Chrome policy
+   ownership state and certificate files intact for retry, so Chrome never
+   points at a dead endpoint. If listener close fails after policy cleanup,
+   policy is restored from the persisted CA for the still-running listener.
+   The engine RPC `local_doh.configure` performs the same-certificate reload,
+   hot port change and disable; it is advertised in
+   `engine.hello.capabilities`.
 
 Requirements and caveats:
 
@@ -86,8 +107,9 @@ Requirements and caveats:
   Older Chrome versions ignore that policy and the local certificate is not
   trusted. Other Chromium browsers, Edge, Firefox and non-browser applications
   are not covered; they keep using their own resolver/settings.
-- Policies are per Windows user (HKCU) and need no administrator rights.
-  Unrelated Chrome policies are preserved.
+- Policies are per Windows user (the current user's `HKU\<SID>` hive); the
+  installed `LinkPilotCore` service performs the privileged registry access
+  without a UAC prompt from the UI. Unrelated Chrome policies are preserved.
 - If existing `DnsOverHttps*` or `CACertificates*` policies conflict, LinkPilot
   does not overwrite them and surfaces a clear conflict error. This includes
   machine-wide policies under
@@ -104,8 +126,11 @@ Requirements and caveats:
 - Restart Chrome after policy changes so it reloads the policy.
 - Cleanup is automatic and only removes values LinkPilot actually wrote and
   that still match its exact ownership record: disabling the feature, stopping
-  the engine, exiting the app, stale-policy cleanup on startup (which also
-  removes the plaintext runtime certificate directory), and uninstall cleanup
+  the engine (policy is removed before the listener stops; normal stop/restart
+  while enabled keeps the persistent certificate chain), exiting the app,
+  stale-policy cleanup on startup (which also removes the plaintext runtime
+  certificate directory and, when the feature is disabled, the persistent
+  certificate chain), failed initial activation, and uninstall cleanup
   (`--cleanup-local-doh`, also run by the installer, which logs the helper exit
   status, tries the backend then desktop entrypoint and surfaces failure as
   exit code `80` plus a warning unless silent). An elevated uninstaller cleanup
@@ -136,8 +161,10 @@ Requirements and caveats:
   may remain until removed manually or the hive is loaded; machine-wide
   policies (HKLM) are never written by LinkPilot and never deleted. Windows
   certificate stores, system DNS, routes and proxy settings are never modified.
-- Because policy is removed when the engine stops, Chrome falls back to its
-  normal Secure DNS behavior instead of pointing at a dead loopback endpoint.
+- Because owned policy is removed before the engine/listener stops, Chrome
+  falls back to its normal Secure DNS behavior instead of pointing at a dead
+  loopback endpoint. If policy cleanup fails during stop, the stop is aborted
+  and the running listener is kept so cleanup can be retried from the UI.
 
 ## Manual: enable Chrome Secure DNS (custom DoH provider)
 

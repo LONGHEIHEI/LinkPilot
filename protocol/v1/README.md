@@ -233,7 +233,8 @@ when local DoH is disabled). `engine.stop`, startup rollback and failures
 gracefully close the listener, release the port and clean up resources. The
 engine does not generate certificates or write Chrome policies; the desktop
 owns the local CA/leaf files, TLS health verification and current-user Chrome
-policy lifecycle.
+policy lifecycle (registry access is routed through the privileged Core
+Service as described below).
 
 While the engine is running, `local_doh.configure` (advertised in
 `engine.hello.capabilities`) accepts
@@ -244,6 +245,41 @@ handshakes without dropping the listener; a port change binds the new listener
 before closing the old one, so a bind failure leaves the previous endpoint
 intact and returns an error. The call requires a running engine (`invalid_state`
 when stopped). See [browser-doh.md](../../docs/browser-doh.md).
+
+### Privileged Chrome policy management
+
+`chrome_policy.manage` (advertised in `engine.hello.capabilities`) is only
+served by an elevated Core Service session whose authenticated pipe client has
+a valid user SID. Plain stdio cores and non-elevated sessions reject it with
+`security_policy_rejected` / `elevation_required`; the client SID is read from
+the connected desktop process token and is never trusted from request fields.
+The request has the strict shape
+`{operation, scope?, name?, value?, target_sid?}`:
+
+- `operation`: `list`, `set`, `delete` or `user_hive_exists`.
+- `scope`: `user` (default for `user_hive_exists`), `machine` or
+  `machine_wow6432`. User operations target `HKU\<SID>\Software\Policies\Google\Chrome`
+  (never the service account's HKCU). `set` always targets the authenticated
+  caller SID; an optional `target_sid` must match it. `list`/`delete` may target
+  the caller or another valid canonical SID only when that user hive exists;
+  `user_hive_exists` reports `{exists}` for a valid SID. Machine scopes are
+  read-only and ignore `target_sid`.
+- Values written by `set` are restricted to `DnsOverHttpsMode` (`secure`),
+  `DnsOverHttpsTemplates` (`https://127.0.0.1:<port>/dns-query`, port 1-65534,
+  no leading zeros) and `CACertificatesWithConstraints` (one JSON entry whose
+  single CA certificate is base64-encoded X.509 DER with CA/KeyUsageCertSign
+  and exactly `permitted_cidrs:["127.0.0.1/32"]`,
+  `permitted_dns_names:["localhost"]`). `list` filters related
+  `DnsOverHttps*` / `CACertificates*` values and returns
+  `{values:[{name,data,is_string}]}`; non-string values are reported with empty
+  `data` and `is_string:false` and are never coerced. `delete` accepts only
+  related names and never writes.
+- Errors use `invalid_params`, `security_policy_rejected` or
+  `chrome_policy_failed` with human-readable Chinese messages. `set`/`delete`
+  on machine scopes and arbitrary roots/paths/SIDs/names are rejected. The
+  desktop uses this method to preserve per-value ownership and conflict checks
+  across `HKCU`/`HKU`/`HKLM`/WOW6432Node; the service itself does not implement
+  ownership policy beyond the narrow operation/value/scope authorization above.
 
 ### Live aggregation scheduling
 

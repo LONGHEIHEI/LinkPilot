@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/LONGHEIHEI/LinkPilot/engine/internal/chromepolicy"
 	"github.com/LONGHEIHEI/LinkPilot/engine/internal/diagnostic"
 	"github.com/LONGHEIHEI/LinkPilot/engine/internal/dns"
 	"github.com/LONGHEIHEI/LinkPilot/engine/internal/platform"
@@ -40,6 +41,7 @@ const (
 	MethodDNSClearRecords        = "dns.clearRecords"
 	MethodDNSDoHRelay            = "dns.dohRelay"
 	MethodLocalDoHConfigure      = "local_doh.configure"
+	MethodChromePolicyManage     = "chrome_policy.manage"
 	MethodHealthCheck            = "health.check"
 	MethodDiagnosticRun          = "diagnostic.run"
 	MethodMTUSet                 = "mtu.set"
@@ -77,6 +79,7 @@ var capabilities = []string{
 	MethodDNSClearRecords,
 	MethodDNSDoHRelay,
 	MethodLocalDoHConfigure,
+	MethodChromePolicyManage,
 	MethodHealthCheck,
 	MethodDiagnosticRun,
 	MethodMTUSet,
@@ -458,3 +461,9 @@ type ShutdownResult struct {
 type HostExitingData struct {
 	Reason string `json:"reason"`
 }
+
+type ChromePolicyManageParams = chromepolicy.Params
+
+type ChromePolicyRegistryValue = chromepolicy.RegistryValue
+
+type ChromePolicyManageResult = chromepolicy.Result
