@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
-  "version": "0.1.15",
-  "name": "LinkPilot 0.1.15",
-  "notes": "## LinkPilot 0.1.15\n\n本次更新带来专用 DNS 原始记录透传、核心服务稳定性修复，以及覆盖安装时的静默升级与自动重启。\n\n### 专用 DNS 原始记录透传\n\n- `HTTPS`、`SVCB`、`TXT` 记录通过 UDP、TCP、DoH 与 DoT 原样透传 RDATA，并校验 RDATA 长度与边界、展开应答名称、复制缓存与并发请求结果、限制原始记录保留数量\n- 非地址类重写规则返回 NODATA；`dns.testResolve` 接受 `TXT` / `SVCB` / `HTTPS`，JSON 结果不暴露二进制 RDATA\n- 同步更新 `protocol/v1` 协议说明，并新增 wire、resolver 与代理回归测试\n\n### 核心服务稳定性修复\n\n- 将 `ERROR_NO_DATA` 等客户端在会话开始前提前关闭管道导致的错误识别为可重试的客户端断开，不再作为致命服务错误退出\n- 为单个客户端会话增加 panic 恢复，避免一个异常请求拖垮整个 `LinkPilotCore` 服务\n- 服务安装时启用非崩溃失败恢复动作，并补充 SCM 7023 失败路径回归测试\n\n### 静默覆盖升级并自动重启\n\n- 更新助手以 `runas` 提权启动安装包并传入 `/S`；已注册安装且未显式 `/D=` 时自动静默覆盖原安装目录，保留 `%USERPROFILE%\\.linkpilot` 配置目录\n- 首次安装与显式 `/D=` 手动安装仍保持交互式向导和自定义目录行为\n- 更新成功后仅在普通权限令牌下自动重启已更新的程序；管理员令牌下跳过自动重启并记录日志，避免主界面进入提权上下文\n\n### 验证与边界\n\n- 定向 Go 测试通过：合并后的 DNS / 代理 / 核心服务测试、版本元数据校验测试、安装目录与 updater 测试及 `release-version -check`\n- 本次未在本机真实安装/覆盖升级、未实测真实 TUN/WFP/系统代理/MTU 行为，也未改动正在运行的已安装应用与原始数据目录\n- 正式发布由 `v0.1.15` 标签触发 GitHub Actions 构建与发布；未配置签名钩子时仍生成未签名官方安装包，更新器沿用清单签名、SHA-256/大小校验与可选 Authenticode 校验逻辑\n",
+  "version": "0.1.16",
+  "name": "LinkPilot 0.1.16",
+  "notes": "## LinkPilot 0.1.16\n\n本次更新修复从旧版（如 0.1.14）覆盖升级到 0.1.15+ 时，安装辅助程序因历史 `SetupTransaction` 目录 ACL 而失败的问题。\n\n### 修复旧版 SetupTransaction ACL 导致的升级失败\n\n- 根因：旧版机器级安装可能在 `%ProgramData%\\LinkPilot\\SetupTransaction` 留下当前用户完全控制 ACE；新版严格检查拒绝任何非 SYSTEM/Administrators 的可写 ACE，导致升级在 `begin` 阶段失败（退出码 70）\n- 仅对 `SetupTransaction` 识别明确的旧版机器级 ACL 形状：所有者受信任、DACL 受保护、没有拒绝/不支持 ACE，且唯一非受信任写入者为当前用户并具有 `OI|CI` 完全控制权限\n- 迁移前校验目录内容，只接受仅含日志，或版本 1 且阶段为 `committed`/`rolled-back` 的日志及其声明的备份、暂存和 `registry-<数字>.reg` 文件；所有条目必须为普通文件，拒绝目录、重解析点与硬链接\n- 旧日志绝不用于回滚或恢复目标：先收紧 ACL/所有者，再在受保护目录中重新校验并删除日志与备份（保留 `setup.log`/`installer-errors.log`）；清理失败时写入 `setup-migration-required` 标记，后续继续拒绝直到人工处理\n- 未完成/损坏日志、额外文件或未知 ACL 形状会报告需要人工恢复，并保留原 ACL 与文件；面向新安装和已保护目录的严格检查，以及用户级（`%LocalAppData%`）规则保持不变\n- CPUI 与 Wails 安装器共用 `desktop/internal/setup`，同步更新安装事务架构文档\n\n### 验证与边界\n\n- 定向 Go 测试通过：`desktop/internal/setup`（含旧版 ACL 形状、完成日志迁移、未完成/损坏日志与额外内容拒绝、保留原 ACL、清理标记及提权机器级夹具用例）、`desktop/internal/cpuipackaging` 与 `desktop/cmd/...`\n- `gofmt`、定向 `go vet` 与 `linkpilot-setup.exe` 构建通过；本机离线环境缺少 Wails/winres 模块缓存，未能运行根包 `go test .` 与 `go build ./...`\n- 本次未在本机对已安装的 0.1.14 应用执行真实覆盖升级，未改动正在运行的应用、`ProgramData` 或用户数据目录；真实安装验收由 `v0.1.16` 标签触发的 GitHub Actions 构建与发布验证\n",
   "installer": {
-    "name": "LinkPilot-Setup-0.1.15.exe",
-    "size": 43190347,
-    "sha256": "e55720e6121dc2f854aa7dad47aa909292b44f2fca949b74bb1a957588aae710",
+    "name": "LinkPilot-Setup-0.1.16.exe",
+    "size": 43238744,
+    "sha256": "ea333c88c134eef8942af8d3f8a71d496869a505b308b2d0b3152945b1923c16",
     "urls": [
-      "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/v0.1.15/LinkPilot-Setup-0.1.15.exe",
-      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.15/LinkPilot-Setup-0.1.15.exe"
+      "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/v0.1.16/LinkPilot-Setup-0.1.16.exe",
+      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.16/LinkPilot-Setup-0.1.16.exe"
     ]
   }
 }
