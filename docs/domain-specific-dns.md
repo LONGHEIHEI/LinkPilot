@@ -26,6 +26,13 @@
 - LinkPilot 不再提供旧配置迁移或回滚；规则只来自并保存到当前 LinkPilot 设置，不会读取 HypoMux 的配置。
 - `cloneSettings`、headless IPC `settings.snapshot/update` 与 mock backend 均支持并保留该字段；`routing.changed` 的变化键同时包含 `dns_mode`、`dns_policy`、传统/DoH/DoT 上游、DNS 出口字段、`dns_domain_rules` 与 `dns_rewrites`，并叠加运行中 TUN 的待重启原因。
 
+## Chrome 本地 DoH 与 DNS 设置
+
+- 设置字段 `local_doh_enabled`（默认 `false`）与 `local_doh_port`（默认 `20853`，有效范围 1–65534 且不能与 SOCKS5/HTTP 端口相同）；旧配置缺少字段时分别回退为 `false` 和 `20853`。
+- 启用后桌面在启动引擎时携带 `local_doh`（仅监听 `127.0.0.1`，路径 `/dns-query`，TLS 证书/私钥由桌面生成的本机专用根 CA 签发），先做真实 TLS 健康检查，再应用当前用户 Chrome 受限策略；任何一步失败都回滚策略与运行时证书。Chrome 查询复用引擎 Resolver，因此保留 LinkPilot 域名规则、重写/Hosts、解析记录、缓存与出口绑定，并可返回 `HTTPS`/`SVCB`/`ECH`。
+- 运行中保存 `local_doh_enabled`/`local_doh_port` 不会热启动本地 DoH：关闭或改端口会清理 LinkPilot 写入的 Chrome 策略与所有权状态；重新启动引擎后按新配置启动。禁用、引擎停止、应用退出、启动时残留清理与卸载（`--cleanup-local-doh`）只删除与所有权记录精确匹配的 Chrome 策略值和生成的 `local_doh` 证书文件，不触碰 Windows 证书存储、系统 DNS、路由或无关 Chrome 策略。
+- 本机根 CA（有效期 5 年，提前 30 天轮换）与 `127.0.0.1`/`localhost` 叶证书（有效期 90 天，提前 14 天轮换）保存在 LinkPilot 用户数据目录 `local_doh/` 下，私钥经 DPAPI 保护、仅当前用户可访问的 ACL，不写入 Windows 证书存储。已有冲突的 `DnsOverHttps*`/`CACertificates*` 策略会返回明确错误且不覆盖。需要 Chrome 132 或更高版本；真实 Chrome 端到端与策略加载尚未在云端 RDP 验证。
+
 ## 域名格式、去重与匹配顺序
 
 归一化：去除首尾空白与点、统一小写；非 ASCII 域名使用已有 `golang.org/x/net/idna` 转成 punycode（`xn--...`）后校验 ASCII 标签。

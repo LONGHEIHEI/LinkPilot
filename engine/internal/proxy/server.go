@@ -40,6 +40,7 @@ type Server struct {
 	cancel                    context.CancelFunc
 	listeners                 []net.Listener
 	dnsListener               *dns.Listener
+	localDoH                  *dns.DoHServer
 	dnsEgressAdapter          string
 	endpoints                 Endpoints
 	running                   bool
@@ -177,6 +178,17 @@ func (s *Server) Start() (Endpoints, error) {
 		return Endpoints{}, err
 	}
 	s.dnsListener = dnsListener
+	var localDoH *dns.DoHServer
+	if s.config.LocalDoH != nil {
+		localDoH, err = dns.StartDoH(s.ctx, *s.config.LocalDoH, s.resolveWireDNS)
+		if err != nil {
+			_ = s.closeDNSListener()
+			s.cancel()
+			s.resolver = nil
+			return Endpoints{}, fmt.Errorf("start local DoH: %w", err)
+		}
+		s.localDoH = localDoH
+	}
 	s.cdn = newSteamCDN(s.ctx, s.config.SteamCDNEnabled)
 	s.wg.Add(1)
 	go func(ctx context.Context) { defer s.wg.Done(); s.scheduler.latency.run(ctx, s.scheduler) }(s.ctx)
@@ -193,6 +205,7 @@ func (s *Server) Start() (Endpoints, error) {
 	}
 	socks, err := s.listenTCP("tcp4", listenAddress(s.config.ListenHost, s.config.SOCKSPort))
 	if err != nil {
+		_ = s.closeLocalDoH()
 		_ = s.closeDNSListener()
 		s.cancel()
 		s.resolver = nil
@@ -201,16 +214,22 @@ func (s *Server) Start() (Endpoints, error) {
 	httpListener, err := s.listenTCP("tcp4", listenAddress(s.config.ListenHost, s.config.HTTPPort))
 	if err != nil {
 		_ = socks.Close()
+		_ = s.closeLocalDoH()
 		_ = s.closeDNSListener()
 		s.cancel()
 		s.resolver = nil
 		return Endpoints{}, fmt.Errorf("listen HTTP: %w", err)
 	}
 	s.listeners = []net.Listener{socks, httpListener}
+	localDoHEndpoint := ""
+	if localDoH != nil {
+		localDoHEndpoint = localDoH.URL()
+	}
 	s.endpoints = Endpoints{
-		SOCKS: socks.Addr().String(),
-		HTTP:  httpListener.Addr().String(),
-		DNS:   dnsListener.Addr(),
+		SOCKS:    socks.Addr().String(),
+		HTTP:     httpListener.Addr().String(),
+		DNS:      dnsListener.Addr(),
+		LocalDoH: localDoHEndpoint,
 	}
 	s.running = true
 	s.wg.Add(2)
@@ -234,6 +253,7 @@ func (s *Server) startChannelListeners() (Endpoints, error) {
 			for _, opened := range listeners {
 				_ = opened.Close()
 			}
+			_ = s.closeLocalDoH()
 			_ = s.closeDNSListener()
 			s.cancel()
 			s.resolver = nil
@@ -243,7 +263,11 @@ func (s *Server) startChannelListeners() (Endpoints, error) {
 		endpoints[channel.Name] = listener.Addr().String()
 	}
 	s.listeners = listeners
-	s.endpoints = Endpoints{Channels: endpoints, DNS: s.dnsListener.Addr()}
+	localDoHEndpoint := ""
+	if s.localDoH != nil {
+		localDoHEndpoint = s.localDoH.URL()
+	}
+	s.endpoints = Endpoints{Channels: endpoints, DNS: s.dnsListener.Addr(), LocalDoH: localDoHEndpoint}
 	s.running = true
 	for index, listener := range listeners {
 		channel := s.config.Channels[index].Name
@@ -267,11 +291,18 @@ func (s *Server) Stop(ctx context.Context) error {
 	s.listeners = nil
 	dnsListener := s.dnsListener
 	s.dnsListener = nil
+	localDoH := s.localDoH
+	s.localDoH = nil
 	s.mu.Unlock()
 
 	var closeErrors []error
 	for _, listener := range listeners {
 		if err := listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			closeErrors = append(closeErrors, err)
+		}
+	}
+	if localDoH != nil {
+		if err := localDoH.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 			closeErrors = append(closeErrors, err)
 		}
 	}
@@ -588,6 +619,16 @@ func (s *Server) closeDNSListener() error {
 		return nil
 	}
 	return listener.Close()
+}
+
+// closeLocalDoH is called only while s.mu is held.
+func (s *Server) closeLocalDoH() error {
+	server := s.localDoH
+	s.localDoH = nil
+	if server == nil {
+		return nil
+	}
+	return server.Close()
 }
 
 // SetDNSEgressAdapter updates which physical adapter answers system DNS

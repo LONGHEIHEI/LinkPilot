@@ -1,0 +1,355 @@
+package services
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/hex"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"math/big"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	localDoHRootValidity    = 5 * 365 * 24 * time.Hour
+	localDoHLeafValidity    = 90 * 24 * time.Hour
+	localDoHRootRotateEarly = 30 * 24 * time.Hour
+	localDoHLeafRotateEarly = 14 * 24 * time.Hour
+
+	localDoHRootCertFile    = "root_ca.der"
+	localDoHRootKeyFile     = "root_ca_key.dpapi"
+	localDoHLeafCertFile    = "leaf_cert.pem"
+	localDoHLeafKeyFile     = "leaf_key.dpapi"
+	localDoHRuntimeDirName  = "runtime"
+	localDoHRuntimeCertFile = "leaf_cert.pem"
+	localDoHRuntimeKeyFile  = "leaf_key.pem"
+)
+
+// localDoHMaterial carries the paths and trust anchor the engine and Chrome
+// policy need for one engine start. The runtime key file is short-lived and
+// removed once the engine has loaded it.
+type localDoHMaterial struct {
+	CertFile      string
+	KeyFile       string
+	CADER         []byte
+	CAFingerprint string
+	LeafNotAfter  time.Time
+}
+
+// localDoHCertManager owns the per-install private root CA and leaf
+// certificate for the loopback DoH endpoint. Persistent private keys are
+// DPAPI-protected and every persistent file gets a current-user-only ACL.
+type localDoHCertManager struct {
+	mu      sync.Mutex
+	dir     string
+	now     func() time.Time
+	protect func([]byte, bool) ([]byte, error)
+}
+
+func newLocalDoHCertManager(baseDir string) *localDoHCertManager {
+	return &localDoHCertManager{
+		dir:     filepath.Join(baseDir, "local_doh"),
+		now:     time.Now,
+		protect: protectLocalDoHSecret,
+	}
+}
+
+func (m *localDoHCertManager) Ensure() (localDoHMaterial, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := os.MkdirAll(m.dir, 0o700); err != nil {
+		return localDoHMaterial{}, fmt.Errorf("创建本地 DoH 证书目录失败：%w", err)
+	}
+	if err := secureLocalDoHPath(m.dir, false); err != nil {
+		return localDoHMaterial{}, fmt.Errorf("保护本地 DoH 证书目录失败：%w", err)
+	}
+	now := m.now()
+	caCert, caKey, err := m.loadOrCreateRoot(now)
+	if err != nil {
+		return localDoHMaterial{}, err
+	}
+	leafCert, leafKey, err := m.loadOrCreateLeaf(now, caCert, caKey)
+	if err != nil {
+		return localDoHMaterial{}, err
+	}
+	return m.materializeRuntime(leafCert, leafKey, caCert)
+}
+
+func (m *localDoHCertManager) CleanupRuntime() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return os.RemoveAll(filepath.Join(m.dir, localDoHRuntimeDirName))
+}
+
+func (m *localDoHCertManager) RemoveAll() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return os.RemoveAll(m.dir)
+}
+
+func (m *localDoHCertManager) loadOrCreateRoot(now time.Time) (*x509.Certificate, *ecdsa.PrivateKey, error) {
+	certPath := filepath.Join(m.dir, localDoHRootCertFile)
+	keyPath := filepath.Join(m.dir, localDoHRootKeyFile)
+	der, readErr := os.ReadFile(certPath)
+	if readErr == nil {
+		if ca, err := x509.ParseCertificate(der); err == nil && validLocalDoHRoot(now, ca) {
+			if key, err := m.readPrivateKey(keyPath); err == nil && privateKeyMatches(ca, key) {
+				return ca, key, nil
+			}
+		}
+	}
+	ca, key, der, err := generateLocalDoHRoot(now)
+	if err != nil {
+		return nil, nil, err
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return nil, nil, fmt.Errorf("编码本地 DoH 根密钥失败：%w", err)
+	}
+	protectedKey, err := m.protect(keyDER, true)
+	if err != nil {
+		return nil, nil, fmt.Errorf("加密本地 DoH 根密钥失败：%w", err)
+	}
+	for _, stale := range []string{localDoHLeafCertFile, localDoHLeafKeyFile} {
+		_ = os.Remove(filepath.Join(m.dir, stale))
+	}
+	if err := m.writeProtectedFile(certPath, der, 0o644, false); err != nil {
+		return nil, nil, fmt.Errorf("保存本地 DoH 根证书失败：%w", err)
+	}
+	if err := m.writeProtectedFile(keyPath, protectedKey, 0o600, false); err != nil {
+		return nil, nil, fmt.Errorf("保存本地 DoH 根密钥失败：%w", err)
+	}
+	return ca, key, nil
+}
+
+func (m *localDoHCertManager) loadOrCreateLeaf(now time.Time, ca *x509.Certificate, caKey *ecdsa.PrivateKey) (*x509.Certificate, *ecdsa.PrivateKey, error) {
+	certPath := filepath.Join(m.dir, localDoHLeafCertFile)
+	keyPath := filepath.Join(m.dir, localDoHLeafKeyFile)
+	if data, err := os.ReadFile(certPath); err == nil {
+		if block, _ := pem.Decode(data); block != nil && block.Type == "CERTIFICATE" {
+			if leaf, err := x509.ParseCertificate(block.Bytes); err == nil &&
+				validLocalDoHLeaf(now, leaf, ca) {
+				if key, err := m.readPrivateKey(keyPath); err == nil &&
+					privateKeyMatches(leaf, key) && leaf.CheckSignatureFrom(ca) == nil {
+					return leaf, key, nil
+				}
+			}
+		}
+	}
+	leaf, key, der, err := generateLocalDoHLeaf(now, ca, caKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return nil, nil, fmt.Errorf("编码本地 DoH 叶密钥失败：%w", err)
+	}
+	protectedKey, err := m.protect(keyDER, true)
+	if err != nil {
+		return nil, nil, fmt.Errorf("加密本地 DoH 叶密钥失败：%w", err)
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	if err := m.writeProtectedFile(certPath, certPEM, 0o644, false); err != nil {
+		return nil, nil, fmt.Errorf("保存本地 DoH 叶证书失败：%w", err)
+	}
+	if err := m.writeProtectedFile(keyPath, protectedKey, 0o600, false); err != nil {
+		return nil, nil, fmt.Errorf("保存本地 DoH 叶密钥失败：%w", err)
+	}
+	return leaf, key, nil
+}
+
+func (m *localDoHCertManager) materializeRuntime(leaf *x509.Certificate, key *ecdsa.PrivateKey, ca *x509.Certificate) (localDoHMaterial, error) {
+	runtimeDir := filepath.Join(m.dir, localDoHRuntimeDirName)
+	if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
+		return localDoHMaterial{}, fmt.Errorf("创建本地 DoH 运行目录失败：%w", err)
+	}
+	if err := secureLocalDoHPath(runtimeDir, true); err != nil {
+		return localDoHMaterial{}, fmt.Errorf("保护本地 DoH 运行目录失败：%w", err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return localDoHMaterial{}, fmt.Errorf("编码本地 DoH 运行密钥失败：%w", err)
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Raw})
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+	certFile := filepath.Join(runtimeDir, localDoHRuntimeCertFile)
+	keyFile := filepath.Join(runtimeDir, localDoHRuntimeKeyFile)
+	if err := m.writeProtectedFile(certFile, certPEM, 0o600, true); err != nil {
+		return localDoHMaterial{}, fmt.Errorf("写入本地 DoH 运行证书失败：%w", err)
+	}
+	if err := m.writeProtectedFile(keyFile, keyPEM, 0o600, true); err != nil {
+		_ = os.Remove(certFile)
+		return localDoHMaterial{}, fmt.Errorf("写入本地 DoH 运行密钥失败：%w", err)
+	}
+	fingerprint := sha256.Sum256(ca.Raw)
+	return localDoHMaterial{
+		CertFile:      certFile,
+		KeyFile:       keyFile,
+		CADER:         append([]byte(nil), ca.Raw...),
+		CAFingerprint: hex.EncodeToString(fingerprint[:]),
+		LeafNotAfter:  leaf.NotAfter,
+	}, nil
+}
+
+func (m *localDoHCertManager) readPrivateKey(path string) (*ecdsa.PrivateKey, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	plain, err := m.protect(data, false)
+	if err != nil {
+		return nil, err
+	}
+	key, err := x509.ParsePKCS8PrivateKey(plain)
+	if err != nil {
+		return nil, err
+	}
+	ecdsaKey, ok := key.(*ecdsa.PrivateKey)
+	if !ok {
+		return nil, errors.New("local DoH key is not ECDSA")
+	}
+	return ecdsaKey, nil
+}
+
+func (m *localDoHCertManager) writeProtectedFile(path string, data []byte, mode os.FileMode, allowSystem bool) error {
+	if err := atomicWriteFile(path, data, mode); err != nil {
+		return err
+	}
+	return secureLocalDoHPath(path, allowSystem)
+}
+
+func generateLocalDoHRoot(now time.Time) (*x509.Certificate, *ecdsa.PrivateKey, []byte, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("生成本地 DoH 根密钥失败：%w", err)
+	}
+	serial, err := randomSerial()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	template := &x509.Certificate{
+		SerialNumber:          serial,
+		Subject:               pkix.Name{CommonName: "LinkPilot Local DoH Root CA", Organization: []string{"LinkPilot"}},
+		NotBefore:             now.Add(-5 * time.Minute),
+		NotAfter:              now.Add(localDoHRootValidity),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		MaxPathLen:            0,
+		MaxPathLenZero:        true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("生成本地 DoH 根证书失败：%w", err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return cert, key, der, nil
+}
+
+func generateLocalDoHLeaf(now time.Time, ca *x509.Certificate, caKey *ecdsa.PrivateKey) (*x509.Certificate, *ecdsa.PrivateKey, []byte, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("生成本地 DoH 叶密钥失败：%w", err)
+	}
+	serial, err := randomSerial()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	template := &x509.Certificate{
+		SerialNumber:          serial,
+		Subject:               pkix.Name{CommonName: "LinkPilot Local DoH (127.0.0.1)", Organization: []string{"LinkPilot"}},
+		NotBefore:             now.Add(-5 * time.Minute),
+		NotAfter:              now.Add(localDoHLeafValidity),
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		IsCA:                  false,
+		DNSNames:              []string{"localhost"},
+		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1")},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, ca, &key.PublicKey, caKey)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("生成本地 DoH 叶证书失败：%w", err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return cert, key, der, nil
+}
+
+func randomSerial() (*big.Int, error) {
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if err != nil {
+		return nil, fmt.Errorf("生成证书序列号失败：%w", err)
+	}
+	return serial, nil
+}
+
+func validLocalDoHRoot(now time.Time, ca *x509.Certificate) bool {
+	if ca == nil || !ca.IsCA || !ca.BasicConstraintsValid || ca.KeyUsage&x509.KeyUsageCertSign == 0 {
+		return false
+	}
+	if now.Add(5 * time.Minute).Before(ca.NotBefore) {
+		return false
+	}
+	return now.Add(localDoHRootRotateEarly).Before(ca.NotAfter)
+}
+
+func validLocalDoHLeaf(now time.Time, leaf *x509.Certificate, ca *x509.Certificate) bool {
+	if leaf == nil || ca == nil || leaf.IsCA {
+		return false
+	}
+	if now.Add(5*time.Minute).Before(leaf.NotBefore) || !now.Add(localDoHLeafRotateEarly).Before(leaf.NotAfter) {
+		return false
+	}
+	if leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 {
+		return false
+	}
+	serverAuth := false
+	for _, usage := range leaf.ExtKeyUsage {
+		if usage == x509.ExtKeyUsageServerAuth {
+			serverAuth = true
+			break
+		}
+	}
+	if !serverAuth {
+		return false
+	}
+	hasIP := false
+	for _, ip := range leaf.IPAddresses {
+		if ip.Equal(net.ParseIP("127.0.0.1")) {
+			hasIP = true
+			break
+		}
+	}
+	hasDNS := false
+	for _, name := range leaf.DNSNames {
+		if strings.EqualFold(name, "localhost") {
+			hasDNS = true
+			break
+		}
+	}
+	return hasIP && hasDNS && leaf.CheckSignatureFrom(ca) == nil
+}
+
+func privateKeyMatches(cert *x509.Certificate, key *ecdsa.PrivateKey) bool {
+	if cert == nil || key == nil {
+		return false
+	}
+	publicKey, ok := cert.PublicKey.(*ecdsa.PublicKey)
+	return ok && publicKey.Equal(&key.PublicKey)
+}

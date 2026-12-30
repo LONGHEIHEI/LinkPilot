@@ -7,6 +7,7 @@
 use cpui::{IconName, Tone, Ui};
 use linkpilot_ipc::{
     AppSettings, DNSEndpoint, DNSRecord, DNSResolverStatus, DnsDomainRule, DnsRewriteRule,
+    LocalDoHStatus,
 };
 
 use crate::design::*;
@@ -147,9 +148,94 @@ pub(super) fn dns_restart_reason_message(lang: Lang, reason: &str) -> &'static s
 pub(super) fn browser_secure_dns_help(lang: Lang) -> &'static str {
     tr(
         lang,
-        "Chrome 设置 → 隐私和安全 → 安全 → 使用安全 DNS → 自定义，填写可用的 HTTPS DoH 模板（例如 https://edge.1molchuan.top/<your-doh-path>）。仅浏览器自身开启安全 DNS 时有效；关闭时 Chrome 走 Windows 系统解析，拿不到 HTTPS RR/ECH，LinkPilot 无法通过本地代理、DNS、TUN 或系统 DoH 修复。浏览器直连 DoH 会绕过 LinkPilot 域名规则、重写、Hosts、解析记录、缓存与出口绑定；需要这些规则请等待可选的本地 DoH 功能。",
-        "Chrome Settings → Privacy and security → Security → Use secure DNS → Custom, then enter a working HTTPS DoH template (for example https://edge.1molchuan.top/<your-doh-path>). Only works when the browser's own Secure DNS is on; with it off Chrome uses the Windows system resolver and gets no HTTPS RR/ECH, which LinkPilot cannot fix through local proxy, DNS, TUN or system DoH. Direct browser DoH bypasses LinkPilot domain rules, rewrites, Hosts, query records, cache and egress binding; wait for the optional local DoH feature if those rules are required.",
+        "Chrome 设置 → 隐私和安全 → 安全 → 使用安全 DNS → 自定义，填写可用的 HTTPS DoH 模板（例如 https://edge.1molchuan.top/<your-doh-path>）。仅浏览器自身开启安全 DNS 时有效；关闭时 Chrome 走 Windows 系统解析，拿不到 HTTPS RR/ECH，LinkPilot 无法通过本地代理、DNS、TUN 或系统 DoH 修复。浏览器直连 DoH 会绕过 LinkPilot 域名规则、重写、Hosts、解析记录、缓存与出口绑定；如需保留这些规则，请开启下方“让 LinkPilot 接管 Chrome DNS（本地 DoH）”（需要 Chrome 132 或更高版本）。",
+        "Chrome Settings → Privacy and security → Security → Use secure DNS → Custom, then enter a working HTTPS DoH template (for example https://edge.1molchuan.top/<your-doh-path>). Only works when the browser's own Secure DNS is on; with it off Chrome uses the Windows system resolver and gets no HTTPS RR/ECH, which LinkPilot cannot fix through local proxy, DNS, TUN or system DoH. Direct browser DoH bypasses LinkPilot domain rules, rewrites, Hosts, query records, cache and egress binding; to keep those rules, enable “Let LinkPilot handle Chrome DNS (local DoH)” below (requires Chrome 132 or newer).",
     )
+}
+
+pub(super) fn local_doh_consent_description(lang: Lang, port: &str) -> String {
+    match lang {
+        Lang::Zh => format!(
+            "开启后会写入当前用户的 Chrome 策略：安全 DNS 为 secure，DoH 模板为 https://127.0.0.1:{port}/dns-query，并通过 CACertificatesWithConstraints 只信任 127.0.0.1/32 与 localhost 的本地证书。LinkPilot 会在用户数据目录生成本机专用根 CA，不会写入 Windows 证书存储；关闭功能、停止引擎、退出应用或卸载时会清理这些策略和证书文件。需要 Chrome 132 或更高版本；若已存在其他 Chrome DoH/CA 策略则不会覆盖，并会提示冲突。"
+        ),
+        Lang::En => format!(
+            "Enabling writes current-user Chrome policies: Secure DNS mode secure, DoH template https://127.0.0.1:{port}/dns-query, and CACertificatesWithConstraints trusting only a local certificate for 127.0.0.1/32 and localhost. LinkPilot generates a per-install root CA in its user data directory and never writes to the Windows certificate store; disabling the feature, stopping the engine, exiting the app or uninstalling removes these policies and certificate files. Requires Chrome 132 or newer. Existing Chrome DoH/CA policies are never overwritten and will be reported as a conflict."
+        ),
+    }
+}
+
+/// Formats the local DoH state and URL/detail for the DNS General tab.
+pub(super) fn local_doh_status_view(
+    lang: Lang,
+    status: Option<&LocalDoHStatus>,
+    draft_enabled: bool,
+    draft_port: u16,
+) -> (String, String, Tone) {
+    let Some(status) = status else {
+        return if draft_enabled {
+            (
+                tr(
+                    lang,
+                    "已启用，保存并启动引擎后生效",
+                    "Enabled; applies after saving and starting the engine",
+                )
+                .to_string(),
+                format!("127.0.0.1:{draft_port}"),
+                Tone::Neutral,
+            )
+        } else {
+            (
+                tr(lang, "未启用", "Not enabled").to_string(),
+                String::new(),
+                Tone::Neutral,
+            )
+        };
+    };
+    let url = if status.url.trim().is_empty() {
+        format!("https://127.0.0.1:{}/dns-query", status.port)
+    } else {
+        status.url.trim().to_string()
+    };
+    if status.running && status.policy_applied {
+        (
+            tr(
+                lang,
+                "本地 DoH 运行中，Chrome 策略已应用",
+                "Local DoH running; Chrome policy applied",
+            )
+            .to_string(),
+            url,
+            Tone::Accent,
+        )
+    } else if status.running {
+        (
+            tr(
+                lang,
+                "本地 DoH 运行中，Chrome 策略尚未应用",
+                "Local DoH running; Chrome policy not applied",
+            )
+            .to_string(),
+            url,
+            Tone::Warning,
+        )
+    } else if status.enabled {
+        (
+            tr(
+                lang,
+                "已启用，等待引擎启动",
+                "Enabled; waiting for engine start",
+            )
+            .to_string(),
+            url,
+            Tone::Neutral,
+        )
+    } else {
+        (
+            tr(lang, "未启用", "Not enabled").to_string(),
+            String::new(),
+            Tone::Neutral,
+        )
+    }
 }
 
 pub(super) fn dns_cache_hit_rate_label(status: Option<&DNSResolverStatus>) -> String {
@@ -1464,6 +1550,9 @@ impl UiApp {
                     dns_egress_mode = "auto".into();
                 }
                 let mut dns_server = draft.dns_server.clone();
+                let mut local_doh_enabled = draft.local_doh_enabled;
+                let mut local_doh_port_text = self.local_doh_port_text.clone();
+                let local_doh_status = self.dns_status_ui.snapshot.local_doh.clone();
                 let policy_options = select_options(&DNS_POLICY_OPTIONS, lang);
                 let mode_options = select_options(&DNS_MODE_OPTIONS, lang);
                 let egress_options = select_options(&DNS_EGRESS_OPTIONS, lang);
@@ -2004,14 +2093,151 @@ impl UiApp {
             });
                     });
                 });
+
+                section_header(ui, tr(lang, "Chrome 本地 DoH", "Chrome local DoH"));
+                let mut open_consent = false;
+                group_surface(ui, |ui| {
+                    ui.with_theme(form_control_theme(&ui.theme()), |ui| {
+                        ui.row()
+                            .w_fill()
+                            .items_center()
+                            .gap(10)
+                            .flex_wrap()
+                            .children(|ui| {
+                                let mut toggle = local_doh_enabled;
+                                if ui
+                                    .switch(
+                                        &mut toggle,
+                                        tr(
+                                            lang,
+                                            "让 LinkPilot 接管 Chrome DNS（本地 DoH）",
+                                            "Let LinkPilot handle Chrome DNS (local DoH)",
+                                        ),
+                                    )
+                                    .tooltip(tr(
+                                        lang,
+                                        "仅在 127.0.0.1 上提供 HTTPS DoH，并写入受限的当前用户 Chrome 策略；需要 Chrome 132 或更高版本。",
+                                        "Serves HTTPS DoH on 127.0.0.1 only and writes constrained current-user Chrome policies; requires Chrome 132 or newer.",
+                                    ))
+                                    .changed()
+                                {
+                                    if toggle && !local_doh_enabled {
+                                        open_consent = true;
+                                    } else {
+                                        local_doh_enabled = toggle;
+                                    }
+                                }
+                            });
+                        ui.row()
+                            .w_fill()
+                            .items_end()
+                            .gap(10)
+                            .flex_wrap()
+                            .children(|ui| {
+                                ui.column().gap(6).children(|ui| {
+                                    field_label(
+                                        ui,
+                                        tr(
+                                            lang,
+                                            "本地 DoH 端口 (1-65534)",
+                                            "Local DoH port (1-65534)",
+                                        ),
+                                    );
+                                    ui.text_input(&mut local_doh_port_text)
+                                        .placeholder("20853")
+                                        .mono()
+                                        .clearable()
+                                        .tooltip(tr(
+                                            lang,
+                                            "仅监听 127.0.0.1，不能与 SOCKS5 或 HTTP 端口相同。修改端口后需重新启动引擎生效。",
+                                            "Listens on 127.0.0.1 only and must differ from SOCKS5 and HTTP ports. Restart the engine after changing the port.",
+                                        ))
+                                        .w(180.0);
+                                });
+                                ui.column().w_fill().gap(4).children(|ui| {
+                                    let port_hint = local_doh_port_text
+                                        .trim()
+                                        .parse::<u16>()
+                                        .ok()
+                                        .filter(|port| (1..=65534).contains(port))
+                                        .unwrap_or(20853);
+                                    let (state_label, detail, tone) = local_doh_status_view(
+                                        lang,
+                                        local_doh_status.as_ref(),
+                                        local_doh_enabled,
+                                        port_hint,
+                                    );
+                                    ui.row()
+                                        .w_fill()
+                                        .items_center()
+                                        .gap(8)
+                                        .flex_wrap()
+                                        .children(|ui| {
+                                            status_text(ui, tone, &state_label);
+                                        });
+                                    if !detail.is_empty() {
+                                        ui.text(detail)
+                                            .text_sm()
+                                            .muted()
+                                            .mono()
+                                            .selectable();
+                                    }
+                                });
+                            });
+                    });
+                    if let Some(status) = local_doh_status.as_ref() {
+                        if !status.error.trim().is_empty() {
+                            alert_error(
+                                ui,
+                                lang,
+                                "本地 DoH 运行失败",
+                                "Local DoH failed",
+                                status.error.trim(),
+                            );
+                        }
+                    }
+                });
+
+                if open_consent {
+                    self.dns_ui.local_doh_consent_open = true;
+                    ui.open_dialog("local-doh-consent");
+                }
+                if self.dns_ui.local_doh_consent_open {
+                    let port = local_doh_port_text.trim();
+                    let port = if port.is_empty() { "20853" } else { port };
+                    let confirmed = ui.with_theme(dialog_theme(&ui.theme()), |ui| {
+                        ui.alert_dialog(
+                            "local-doh-consent",
+                            tr(
+                                lang,
+                                "启用本地 DoH 接管 Chrome DNS？",
+                                "Enable local DoH takeover for Chrome DNS?",
+                            ),
+                        )
+                        .description(local_doh_consent_description(lang, port))
+                        .confirm(tr(lang, "启用并接管", "Enable takeover"))
+                        .cancel(tr(lang, "取消", "Cancel"))
+                        .danger()
+                        .confirmed()
+                    });
+                    if confirmed {
+                        local_doh_enabled = true;
+                        self.dns_ui.local_doh_consent_open = false;
+                    } else if ui.dialog_dismissed("local-doh-consent") {
+                        self.dns_ui.local_doh_consent_open = false;
+                    }
+                }
+
                 draft.dns_mode = dns_mode;
                 draft.dns_policy = dns_policy;
                 draft.dns_egress_mode = dns_egress_mode;
                 draft.dns_server = dns_server;
+                draft.local_doh_enabled = local_doh_enabled;
                 self.dns_servers_text = dns_servers_text;
                 self.doh_servers_text = doh_servers_text;
                 self.dot_servers_text = dot_servers_text;
                 self.dns_adapter_id_text = dns_adapter_id_text;
+                self.local_doh_port_text = local_doh_port_text;
             }
             DnsTab::DomainRules => {
                 let mut domain_rules = draft.dns_domain_rules.clone();

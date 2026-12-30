@@ -61,6 +61,7 @@ impl UiApp {
             || self.dot_servers_text != normalize_list(&snapshot.settings.dot_servers).join(", ")
             || self.dns_adapter_id_text.trim()
                 != snapshot.settings.dns_adapter_id.clone().unwrap_or_default()
+            || self.local_doh_port_text.trim() != snapshot.settings.local_doh_port.to_string()
     }
 
     pub(crate) fn page_settings(&mut self, ui: &mut Ui<'_>) {

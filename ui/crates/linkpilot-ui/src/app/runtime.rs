@@ -78,6 +78,7 @@ impl UiApp {
             doh_servers_text: String::new(),
             dot_servers_text: String::new(),
             dns_adapter_id_text: String::new(),
+            local_doh_port_text: String::new(),
             autostart: None,
             autostart_err: None,
             engine: None,
@@ -602,6 +603,8 @@ impl UiApp {
         self.doh_servers_text = normalize_list(&draft.doh_servers).join(", ");
         self.dot_servers_text = normalize_list(&draft.dot_servers).join(", ");
         self.dns_adapter_id_text = draft.dns_adapter_id.clone().unwrap_or_default();
+        self.local_doh_port_text = draft.local_doh_port.to_string();
+        self.dns_ui.local_doh_consent_open = false;
         self.dns_domain_rule_domain.clear();
         self.dns_domain_rule_server.clear();
         self.dns_domain_rule_address_family = "auto".into();
@@ -658,6 +661,11 @@ impl UiApp {
         } else {
             Some(adapter.to_string())
         };
+        let local_doh_port: u16 = self
+            .local_doh_port_text
+            .trim()
+            .parse()
+            .map_err(|_| "Local DoH port must be a number between 1 and 65534".to_string())?;
         draft.socks_port = socks;
         draft.http_port = http;
         draft.update_channel = update_channel;
@@ -665,6 +673,7 @@ impl UiApp {
         draft.doh_servers = doh_servers;
         draft.dot_servers = dot_servers;
         draft.dns_adapter_id = dns_adapter_id;
+        draft.local_doh_port = local_doh_port;
         crate::pages_prefs::validate_settings_draft(draft)
     }
 
@@ -756,6 +765,9 @@ impl UiApp {
                 self.dns_adapter_id_text.trim()
                     == submitted.dns_adapter_id.clone().unwrap_or_default()
             });
+            let local_doh_port_text_matches = submitted.is_none_or(|submitted| {
+                self.local_doh_port_text.trim() == submitted.local_doh_port.to_string()
+            });
             // Only update text boxes that still reflect the submitted draft;
             // otherwise an in-flight edit would be overwritten.
             if should_copy("socks_port") && socks_text_matches {
@@ -778,6 +790,9 @@ impl UiApp {
             }
             if should_copy("dns_adapter_id") && dns_adapter_text_matches {
                 self.dns_adapter_id_text = merged.dns_adapter_id.clone().unwrap_or_default();
+            }
+            if should_copy("local_doh_port") && local_doh_port_text_matches {
+                self.local_doh_port_text = merged.local_doh_port.to_string();
             }
         } else {
             self.settings_draft = Some(incoming.clone());

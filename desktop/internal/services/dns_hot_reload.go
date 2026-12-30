@@ -241,7 +241,9 @@ func (s *EngineService) ApplySettingsUpdate(
 	if s == nil || s.settings == nil {
 		return AppSettings{}, SettingsUpdateMeta{}, fmt.Errorf("设置服务未初始化")
 	}
-	if !settingsFieldsAffectTUNDNS(fields) {
+	affectsTUNDNS := settingsFieldsAffectTUNDNS(fields)
+	affectsLocalDoH := settingsFieldsAffectLocalDoH(fields)
+	if !affectsTUNDNS && !affectsLocalDoH {
 		updated, err := s.settings.UpdateFields(values, fields)
 		return updated, SettingsUpdateMeta{}, err
 	}
@@ -262,6 +264,16 @@ func (s *EngineService) ApplySettingsUpdate(
 	updated, err := s.settings.UpdateFields(values, fields)
 	if err != nil {
 		return AppSettings{}, SettingsUpdateMeta{}, err
+	}
+	if affectsLocalDoH {
+		if localErr := s.reconcileLocalDoHSettings(before, updated, fields); localErr != nil {
+			localFields := requestedLocalDoHFields(fields)
+			rollbackValues := before
+			if _, rollbackErr := s.settings.UpdateFields(rollbackValues, localFields); rollbackErr != nil {
+				return AppSettings{}, SettingsUpdateMeta{}, fmt.Errorf("%w；恢复本地 DoH 设置失败：%v", localErr, rollbackErr)
+			}
+			return AppSettings{}, SettingsUpdateMeta{}, localErr
+		}
 	}
 	meta := SettingsUpdateMeta{AppliedFields: []string{}}
 	if runtime == nil {

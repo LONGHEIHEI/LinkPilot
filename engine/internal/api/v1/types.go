@@ -203,6 +203,7 @@ type EngineStartParams struct {
 	Channels              []proxy.Channel              `json:"channels,omitempty"`
 	ConnectTimeoutMS      int                          `json:"connect_timeout_ms"`
 	DNS                   DNSStartConfig               `json:"dns"`
+	LocalDoH              *dns.DoHConfig               `json:"local_doh,omitempty"`
 	DomainIsolation       *bool                        `json:"domain_isolation,omitempty"`
 	DomainIsolationExpiry *bool                        `json:"domain_isolation_expiry,omitempty"`
 	DomainQuarantines     []proxy.DomainQuarantineSeed `json:"domain_quarantines,omitempty"`
@@ -252,6 +253,7 @@ func (p EngineStartParams) ProxyConfig() proxy.Config {
 		Channels:              p.Channels,
 		ConnectTimeout:        time.Duration(p.ConnectTimeoutMS) * time.Millisecond,
 		DNS:                   p.DNS.ResolverConfig(),
+		LocalDoH:              p.LocalDoH,
 		DNSEgressAdapter:      p.DNS.EgressAdapter,
 		DomainIsolation:       p.DomainIsolation,
 		DomainIsolationExpiry: p.DomainIsolationExpiry,

@@ -1080,6 +1080,15 @@ Section "uninstall"
     IfFileExists "$INSTDIR\linkpilot.exe" 0 unNetworkRecoverDone
         nsExec::ExecToLog /TIMEOUT=60000 '"$INSTDIR\linkpilot.exe" --recover-network'
     unNetworkRecoverDone:
+    ; Remove only LinkPilot-owned Chrome DoH policy values and generated local
+    ; DoH certificate files; unrelated policies and Windows cert stores are untouched.
+    IfFileExists "$INSTDIR\linkpilot-backend.exe" 0 unLocalDoHDesktop
+        nsExec::ExecToLog /TIMEOUT=15000 '"$INSTDIR\linkpilot-backend.exe" --cleanup-local-doh'
+        Goto unLocalDoHDone
+    unLocalDoHDesktop:
+    IfFileExists "$INSTDIR\linkpilot.exe" 0 unLocalDoHDone
+        nsExec::ExecToLog /TIMEOUT=15000 '"$INSTDIR\linkpilot.exe" --cleanup-local-doh'
+    unLocalDoHDone:
 
     ; Device-local settings under %USERPROFILE%\.linkpilot are deliberately retained
     ; for reinstall/rollback. Autostart, shortcuts, firewall rules and installed

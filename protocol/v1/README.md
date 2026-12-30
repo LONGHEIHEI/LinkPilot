@@ -215,6 +215,26 @@ source-bound traditional DNS; NAT64 discovery retains network DNS.
 `dot_successes`, and `dot_failures`; successful `dns.resolve` results report
 transport `dot` and `server` as `hostname@IP:port` (IPv6 IPs are bracketed).
 
+### Optional local loopback DoH
+
+`engine.start.local_doh` is an additive optional object
+`{listen_host?, port, path?, cert_file, key_file}`. `listen_host` is accepted
+only as `127.0.0.1` (the only supported listener host; omitting it defaults to
+`127.0.0.1`), `path` defaults to `/dns-query`, and `port` `0` requests an
+ephemeral port. The engine serves HTTPS DoH (TLS 1.2+, ALPN `http/1.1`) with
+`GET` (`?dns=`) and `POST` (`application/dns-message`) through the same
+resolver/policy as `dns.testResolve` and the TUN DNS listener, including
+domain rules, rewrites, Hosts, records, cache and egress binding. Concurrency
+is bounded (64 in-flight requests; excess requests get `503`), requests have
+a 10-second timeout and the DNS message size limit is enforced, and body
+size/read limits apply. On success `engine.start` adds
+`endpoints.local_doh: "https://127.0.0.1:<bound-port>/dns-query"` (omitted
+when local DoH is disabled). `engine.stop`, startup rollback and failures
+gracefully close the listener, release the port and clean up resources. The
+engine does not generate certificates or write Chrome policies; the desktop
+owns the local CA/leaf files, TLS health verification and current-user Chrome
+policy lifecycle. See [browser-doh.md](../../docs/browser-doh.md).
+
 ### Live aggregation scheduling
 
 `engine.scheduling` accepts `{weighted: boolean, adapters: Adapter[]}` while the

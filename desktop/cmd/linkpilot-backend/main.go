@@ -48,6 +48,12 @@ func runNativeHelper(args []string) (int, bool) {
 			return 1, true
 		}
 		return 0, true
+	case "--cleanup-local-doh":
+		if err := services.CleanupLocalDoHInstallation(); err != nil {
+			fmt.Fprintf(os.Stderr, "cleanup LinkPilot local DoH: %v\n", err)
+			return 1, true
+		}
+		return 0, true
 	case "--core-service-self-test":
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()

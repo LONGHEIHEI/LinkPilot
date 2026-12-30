@@ -31,6 +31,8 @@ const (
 const (
 	DNSModeFakeIP    = "fakeip"
 	DNSModeRedirHost = "redir-host"
+
+	LocalDoHDefaultPort = 20853
 )
 
 type AppSettings struct {
@@ -68,6 +70,8 @@ type AppSettings struct {
 	DNSPolicy           string                `json:"dns_policy"`
 	DNSEgressMode       string                `json:"dns_egress_mode"`
 	DNSAdapterID        string                `json:"dns_adapter_id,omitempty"`
+	LocalDoHEnabled     bool                  `json:"local_doh_enabled"`
+	LocalDoHPort        int                   `json:"local_doh_port"`
 	SelectedAdapterIDs  []string              `json:"selected_adapter_ids"`
 	AdapterWeights      map[string]int        `json:"adapter_weights"`
 	RoutingRules        []RoutingRule         `json:"routing_rules"`
@@ -102,6 +106,8 @@ func DefaultSettings() AppSettings {
 		DNSServer:           "223.5.5.5",
 		DNSPolicy:           "auto",
 		DNSEgressMode:       DNSEgressAuto,
+		LocalDoHEnabled:     false,
+		LocalDoHPort:        LocalDoHDefaultPort,
 		AdapterWeights:      map[string]int{},
 		RoutingRules:        []RoutingRule{},
 		RuleSets:            []RuleSet{},
@@ -260,6 +266,13 @@ func (s *SettingsService) Update(next AppSettings) (AppSettings, error) {
 	defer s.aiExecution.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if next.LocalDoHPort == 0 {
+		// Older full-replacement clients omit the additive local DoH fields.
+		next.LocalDoHPort = s.settings.LocalDoHPort
+		if next.LocalDoHPort == 0 {
+			next.LocalDoHPort = LocalDoHDefaultPort
+		}
+	}
 	return s.updateLocked(next)
 }
 
@@ -350,6 +363,10 @@ func (s *SettingsService) UpdateFields(values AppSettings, fields []string) (App
 			next.DNSEgressMode = values.DNSEgressMode
 		case "dns_adapter_id":
 			next.DNSAdapterID = values.DNSAdapterID
+		case "local_doh_enabled":
+			next.LocalDoHEnabled = values.LocalDoHEnabled
+		case "local_doh_port":
+			next.LocalDoHPort = values.LocalDoHPort
 		default:
 			return AppSettings{}, fmt.Errorf("不支持通过设置页修改字段：%s", field)
 		}
@@ -600,6 +617,9 @@ func (s *SettingsService) reload() error {
 	if loaded.HTTPPort == 0 {
 		loaded.HTTPPort = defaults.HTTPPort
 	}
+	if loaded.LocalDoHPort == 0 {
+		loaded.LocalDoHPort = defaults.LocalDoHPort
+	}
 	if loaded.DNSServer == "" {
 		loaded.DNSServer = defaults.DNSServer
 	}
@@ -754,6 +774,12 @@ func validateSettings(value AppSettings) error {
 	}
 	if value.SOCKSPort == value.HTTPPort {
 		return fmt.Errorf("SOCKS5 与 HTTP 端口不能相同（socks_port=%d，http_port=%d）；请将两个端口设为不同值，例如 10800 和 10801", value.SOCKSPort, value.HTTPPort)
+	}
+	if value.LocalDoHPort < 1 || value.LocalDoHPort > 65534 {
+		return errors.New("本地 DoH 端口必须在 1–65534 之间")
+	}
+	if value.LocalDoHPort == value.SOCKSPort || value.LocalDoHPort == value.HTTPPort {
+		return fmt.Errorf("本地 DoH 端口不能与 SOCKS5/HTTP 端口相同（local_doh_port=%d）", value.LocalDoHPort)
 	}
 	if _, err := normalizeDNSSettings(value); err != nil {
 		return err

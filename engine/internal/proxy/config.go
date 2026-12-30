@@ -46,6 +46,7 @@ type Config struct {
 	Channels              []Channel              `json:"channels,omitempty"`
 	ConnectTimeout        time.Duration          `json:"-"`
 	DNS                   dns.Config             `json:"-"`
+	LocalDoH              *dns.DoHConfig         `json:"local_doh,omitempty"`
 	DNSEgressAdapter      string                 `json:"dns_egress_adapter,omitempty"`
 	DomainIsolation       *bool                  `json:"domain_isolation,omitempty"`
 	DomainIsolationExpiry *bool                  `json:"domain_isolation_expiry,omitempty"`
@@ -63,6 +64,7 @@ type Endpoints struct {
 	HTTP     string            `json:"http,omitempty"`
 	Channels map[string]string `json:"channels,omitempty"`
 	DNS      string            `json:"dns,omitempty"`
+	LocalDoH string            `json:"local_doh,omitempty"`
 }
 
 func normalizeConfig(config Config) (Config, error) {
@@ -201,6 +203,25 @@ func normalizeConfig(config Config) (Config, error) {
 		return Config{}, err
 	}
 	config.DNS = dnsConfig
+	if config.LocalDoH != nil {
+		localDoH, err := dns.NormalizeDoHConfig(*config.LocalDoH)
+		if err != nil {
+			return Config{}, err
+		}
+		if localDoH.Port != 0 {
+			for _, port := range []int{config.SOCKSPort, config.HTTPPort} {
+				if port != 0 && port == localDoH.Port {
+					return Config{}, fmt.Errorf("local DoH port must differ from SOCKS and HTTP ports")
+				}
+			}
+			for _, channel := range config.Channels {
+				if channel.Port != 0 && channel.Port == localDoH.Port {
+					return Config{}, fmt.Errorf("local DoH port must differ from channel port %d", channel.Port)
+				}
+			}
+		}
+		config.LocalDoH = &localDoH
+	}
 	domainIsolation := true
 	if config.DomainIsolation != nil {
 		domainIsolation = *config.DomainIsolation

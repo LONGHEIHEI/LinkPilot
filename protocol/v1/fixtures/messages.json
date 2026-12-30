@@ -224,6 +224,13 @@
           "cache_ttl_ms": 180000,
           "query_timeout_ms": 4000
         },
+        "local_doh": {
+          "listen_host": "127.0.0.1",
+          "port": 20853,
+          "path": "/dns-query",
+          "cert_file": "C:\\Users\\Example\\.linkpilot\\local_doh\\runtime\\leaf_cert.pem",
+          "key_file": "C:\\Users\\Example\\.linkpilot\\local_doh\\runtime\\leaf_key.pem"
+        },
         "adapters": [
           {
             "name": "Ethernet",
@@ -255,7 +262,8 @@
         "mode": "proxy",
         "endpoints": {
           "socks": "127.0.0.1:10800",
-          "http": "127.0.0.1:10801"
+          "http": "127.0.0.1:10801",
+          "local_doh": "https://127.0.0.1:20853/dns-query"
         }
       }
     }

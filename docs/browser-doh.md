@@ -3,7 +3,9 @@
 Some sites (for example `linux.do`) fail to open in Chrome while LinkPilot is
 running in TUN mode even though their A/AAAA records resolve correctly. The
 cause is usually that Chrome's own Secure DNS (DNS-over-HTTPS) is disabled.
-This note explains why and gives the manual Chrome workaround.
+This note explains why and gives two ways to fix it: the recommended LinkPilot
+local loopback DoH takeover for Chrome 132+, or a manual Chrome Secure DNS
+provider.
 
 ## Why Chrome fails with Secure DNS off
 
@@ -20,7 +22,73 @@ This note explains why and gives the manual Chrome workaround.
   LinkPilot local proxy, local DNS listener, TUN, or Windows 11 system DoH
   setting can inject ECH into Chrome's system-resolver path.
 
-## Enable Chrome Secure DNS (custom DoH provider)
+## Recommended: LinkPilot local loopback DoH (Chrome 132+)
+
+The DNS page's **General** tab has an opt-in switch
+“让 LinkPilot 接管 Chrome DNS（本地 DoH）” / “Let LinkPilot handle Chrome DNS
+(local DoH)”. It is **off by default**. Turning it on opens a consent/risk
+dialog first; nothing is written until the user confirms and the engine is
+started.
+
+When enabled, LinkPilot:
+
+1. Serves HTTPS DoH on the loopback interface only (`127.0.0.1:<port>`,
+   default port `20853`, path `/dns-query`, GET and POST) using the same engine
+   resolver as the rest of LinkPilot. Queries therefore keep LinkPilot's
+   domain rules, rewrites, Hosts, records, cache and egress adapter binding,
+   including `HTTPS`/`SVCB` answers for ECH.
+2. Generates a per-install root CA and a leaf certificate for IP `127.0.0.1`
+   and DNS `localhost` with the proper EKU/KeyUsage extensions. Persistent
+   files live under LinkPilot's user data directory (`local_doh/`), are
+   restricted to the current user (DPAPI-protected private keys), and are
+   rotated before expiry (root valid 5 years with 30-day early rotation; leaf
+   valid 90 days with 14-day early rotation). LinkPilot **never** installs
+   anything into the Windows certificate store.
+3. Waits until the local DoH endpoint is actually healthy (real TLS handshake
+   verified against the generated root CA) and then writes current-user Chrome
+   policies under
+   `HKCU\Software\Policies\Google\Chrome`:
+   - `DnsOverHttpsMode` = `secure`
+   - `DnsOverHttpsTemplates` = `https://127.0.0.1:<port>/dns-query`
+   - `CACertificatesWithConstraints` =
+     `[{"certificate":"<base64 DER>","constraints":{"permitted_cidrs":["127.0.0.1/32"],"permitted_dns_names":["localhost"]}}]`
+4. Reports local DoH status and URL in the DNS page. Policy application is
+   gated on health; failures show a clear error instead of leaving a broken
+   policy behind.
+
+Requirements and caveats:
+
+- **Chrome 132 or newer** is required for `CACertificatesWithConstraints`.
+  Older Chrome versions ignore that policy and the local certificate is not
+  trusted. Other Chromium browsers, Edge, Firefox and non-browser applications
+  are not covered; they keep using their own resolver/settings.
+- Policies are per Windows user (HKCU) and need no administrator rights.
+  Unrelated Chrome policies are preserved.
+- If existing `DnsOverHttps*` or `CACertificates*` policies conflict,
+  LinkPilot does not overwrite them and surfaces a clear conflict error. Remove
+  the conflicting policy (for example a separately managed DoH/CA policy) and
+  retry.
+- The constrained CA only permits `127.0.0.1/32` and `localhost`, limiting its
+  trust scope to the local DoH endpoint.
+- Saving a port or toggle change while the engine is running does not hot-start
+  or reconfigure the endpoint. Disabling it (or changing the port) clears the
+  Chrome policy and ownership state immediately; restart the engine to start it
+  again with the new configuration. Restart Chrome after the policy changes so
+  it reloads the current-user policies.
+- Cleanup is automatic and only removes values LinkPilot wrote and that still
+  match its exact ownership record: disabling the feature, stopping the engine,
+  exiting the app, stale-policy cleanup on startup, and uninstall cleanup
+  (`--cleanup-local-doh`, also run by the installer) remove those Chrome policy
+  values plus the generated `local_doh` certificate files. Windows certificate
+  stores, system DNS, routes and proxy settings are never modified.
+- Because policy is removed when the engine stops, Chrome falls back to its
+  normal Secure DNS behavior instead of pointing at a dead loopback endpoint.
+
+## Manual: enable Chrome Secure DNS (custom DoH provider)
+
+Use this when you cannot use the local DoH takeover (for example Chrome older
+than 132, or you prefer a direct external DoH provider). Be aware that direct
+browser DoH bypasses LinkPilot DNS semantics (see below).
 
 1. Open Chrome **Settings** (`chrome://settings/security`).
 2. Go to **Privacy and security → Security**
@@ -52,18 +120,20 @@ their own Secure DNS settings and have not been verified here.
   DNS off (or if the custom provider cannot be reached), Chrome falls back to
   the Windows system resolver and still cannot get HTTPS RR / ECH. Chrome's
   custom secure DNS is fail-closed when the provider is unreachable.
-- **Browser DoH bypasses LinkPilot DNS semantics.** Queries sent directly by
-  Chrome to an external DoH endpoint do not pass through LinkPilot's domain
-  rules (`dns_domain_rules`), DNS rewrites/automatic Hosts (`dns_rewrites`),
-  query records, resolver cache, or egress adapter binding. Those rules only
-  apply to queries that go through the LinkPilot resolver.
-- **Local DoH is not implemented yet.** If you need browser DoH to keep using
-  LinkPilot's domain rules, rewrites, hosts, records, cache and egress binding,
-  that requires the optional local DoH feature (loopback HTTPS endpoint with
-  explicit user-approved local CA). It is not part of this release.
+- **The manual external provider bypasses LinkPilot DNS semantics.** Queries
+  sent directly by Chrome to an external DoH endpoint do not pass through
+  LinkPilot's domain rules (`dns_domain_rules`), DNS rewrites/automatic Hosts
+  (`dns_rewrites`), query records, resolver cache, or egress adapter binding.
+  The local loopback DoH takeover exists specifically to keep those rules while
+  letting Chrome use DoH; it requires the feature to be enabled and the engine
+  to be running.
 - **Not fixable by other local layers.** Turning on Windows 11 system DoH,
   using LinkPilot's local HTTP/SOCKS proxy, or relying on Chrome automatic
   upgrades does not fix the Secure DNS-off case; the browser must query DoH
   itself.
+- Chrome policy loading behavior can vary with Chrome version or managed
+  environments; if the policy is not picked up, restart Chrome and check
+  `chrome://policy`. Live Chrome 132+ end-to-end acceptance still needs to be
+  performed on a desktop host.
 - This guidance does not change LinkPilot protocol, backend, router, DNS
   settings, certificates, or system network configuration.
