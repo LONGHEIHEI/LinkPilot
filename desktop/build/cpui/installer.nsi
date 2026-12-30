@@ -898,6 +898,31 @@ Function RunSetupTransaction
     ${EndIf}
 FunctionEnd
 
+Function un.CleanupLocalDoH
+    ; Cleanup is best-effort during uninstall and must not leave the user
+    ; without feedback. Try linkpilot-backend.exe first, then the desktop
+    ; entrypoint if the backend helper fails or is already missing.
+    IfFileExists "$INSTDIR\linkpilot-backend.exe" 0 unLocalDoHTryDesktop
+        nsExec::ExecToStack /TIMEOUT=15000 '"$INSTDIR\linkpilot-backend.exe" --cleanup-local-doh'
+        Pop $0
+        Pop $1
+        DetailPrint "Local DoH cleanup (linkpilot-backend.exe): exit $0; $1"
+        ${If} $0 == 0
+            Return
+        ${EndIf}
+    unLocalDoHTryDesktop:
+    IfFileExists "$INSTDIR\linkpilot.exe" 0 unLocalDoHWarning
+        nsExec::ExecToStack /TIMEOUT=15000 '"$INSTDIR\linkpilot.exe" --cleanup-local-doh'
+        Pop $0
+        Pop $1
+        DetailPrint "Local DoH cleanup (linkpilot.exe): exit $0; $1"
+        ${If} $0 == 0
+            Return
+        ${EndIf}
+    unLocalDoHWarning:
+    DetailPrint "警告：本地 DoH 清理未完成（可能所有者注册表配置单元未加载或策略已被修改）。LinkPilot 只删除自己拥有的 DnsOverHttps*/CACertificates* 值；若 Chrome 仍指向 127.0.0.1 本地 DoH，请重新以原用户启动一次 LinkPilot 或手动移除对应策略值。"
+FunctionEnd
+
 Function .onInstFailed
     Call RollbackSetupTransaction
 FunctionEnd
@@ -1082,13 +1107,7 @@ Section "uninstall"
     unNetworkRecoverDone:
     ; Remove only LinkPilot-owned Chrome DoH policy values and generated local
     ; DoH certificate files; unrelated policies and Windows cert stores are untouched.
-    IfFileExists "$INSTDIR\linkpilot-backend.exe" 0 unLocalDoHDesktop
-        nsExec::ExecToLog /TIMEOUT=15000 '"$INSTDIR\linkpilot-backend.exe" --cleanup-local-doh'
-        Goto unLocalDoHDone
-    unLocalDoHDesktop:
-    IfFileExists "$INSTDIR\linkpilot.exe" 0 unLocalDoHDone
-        nsExec::ExecToLog /TIMEOUT=15000 '"$INSTDIR\linkpilot.exe" --cleanup-local-doh'
-    unLocalDoHDone:
+    Call un.CleanupLocalDoH
 
     ; Device-local settings under %USERPROFILE%\.linkpilot are deliberately retained
     ; for reinstall/rollback. Autostart, shortcuts, firewall rules and installed

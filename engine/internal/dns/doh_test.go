@@ -421,3 +421,80 @@ func TestDoHBoundsConcurrencyAndReleasesPort(t *testing.T) {
 		t.Fatal("request unexpectedly succeeded after close")
 	}
 }
+
+func doHTestCertificateSerial(t *testing.T, certFile string) *big.Int {
+	t.Helper()
+	data, err := os.ReadFile(certFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(data)
+	if block == nil {
+		t.Fatal("certificate PEM is invalid")
+	}
+	certificate, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return certificate.SerialNumber
+}
+
+func doHPeerSerial(t *testing.T, address string, roots *x509.CertPool) *big.Int {
+	t.Helper()
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	connection, err := tls.DialWithDialer(dialer, "tcp", address, &tls.Config{RootCAs: roots})
+	if err != nil {
+		t.Fatalf("TLS dial %s: %v", address, err)
+	}
+	defer connection.Close()
+	state := connection.ConnectionState()
+	if len(state.PeerCertificates) == 0 {
+		t.Fatal("TLS handshake reported no peer certificate")
+	}
+	return state.PeerCertificates[0].SerialNumber
+}
+
+func TestDoHReloadCertificateSwapsNewHandshakes(t *testing.T) {
+	certFile, keyFile, roots := writeDoHTestCertificate(t)
+	server, err := StartDoH(context.Background(), DoHConfig{CertFile: certFile, KeyFile: keyFile}, func(context.Context, string, RecordType) (Result, error) {
+		return Result{Address: "192.0.2.44"}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = server.Close() }()
+	first := doHTestCertificateSerial(t, certFile)
+	if got := doHPeerSerial(t, server.Addr(), roots); got.Cmp(first) != 0 {
+		t.Fatalf("initial serial = %s, want %s", got, first)
+	}
+
+	// A broken reload must leave the previous certificate serving.
+	if err := server.ReloadCertificate(certFile+".missing", keyFile); err == nil {
+		t.Fatal("missing certificate reload unexpectedly succeeded")
+	}
+	if got := doHPeerSerial(t, server.Addr(), roots); got.Cmp(first) != 0 {
+		t.Fatalf("serial after failed reload = %s, want %s", got, first)
+	}
+
+	nextCert, nextKey, nextRoots := writeDoHTestCertificate(t)
+	second := doHTestCertificateSerial(t, nextCert)
+	if err := server.ReloadCertificate(nextCert, nextKey); err != nil {
+		t.Fatal(err)
+	}
+	if got := doHPeerSerial(t, server.Addr(), nextRoots); got.Cmp(second) != 0 {
+		t.Fatalf("reloaded serial = %s, want %s", got, second)
+	}
+	if second.Cmp(first) == 0 {
+		t.Fatal("test certificates unexpectedly share a serial number")
+	}
+	client := newDoHTestClient(nextRoots)
+	query, id := doHTestQuery(t, "reload.example", dnsTypeA)
+	response, body := doHPOST(t, client, server.URL(), query)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("query after reload status = %d", response.StatusCode)
+	}
+	answer, err := parseResponse(body, id, dnsTypeA)
+	if err != nil || answer.Address != "192.0.2.44" {
+		t.Fatalf("query after reload answer=%+v err=%v", answer, err)
+	}
+}

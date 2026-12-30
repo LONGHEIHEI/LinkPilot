@@ -219,16 +219,23 @@ DNS (local DoH)”, port `local_doh_port` (default `20853`, valid 1-65534 and
 distinct from SOCKS5/HTTP ports), a first-enable consent/risk dialog, status
 (URL `https://127.0.0.1:<port>/dns-query`, running/policy-applied/waiting),
 and inline policy-conflict errors. `local_doh_enabled` and `local_doh_port`
-are persisted settings fields; turning them on or changing the port while the
-engine is running does not hot-start the endpoint (restart the engine), while
-disabling/changing port clears the LinkPilot-owned Chrome policy and state.
-The backend owns the loopback HTTPS endpoint wiring, per-install local CA/leaf
-files (never the Windows certificate store), health check before policy
-application, current-user `HKCU\Software\Policies\Google\Chrome` policy values
-with `CACertificatesWithConstraints`, conflict detection, and cleanup on
-disable/stop/exit/startup/uninstall. Chrome 132+ is required. See
-[browser-doh.md](browser-doh.md) for the full explanation, caveats and
-cleanup rules.
+are persisted settings fields; changing the port while the engine is running
+hot-rebinds the listener via `local_doh.configure` and updates the policy to
+the actual port (a bind failure rolls settings back and preserves the old
+endpoint/policy), while disabling closes the listener and cleans the
+LinkPilot-owned policy immediately. The backend owns the loopback HTTPS
+endpoint wiring, per-install local CA/leaf files (never the Windows
+certificate store) with periodic renewal/rotation hot-reloading the running
+listener, health check before policy application, current-user
+`HKCU\Software\Policies\Google\Chrome` policy values with
+`CACertificatesWithConstraints`, per-value ownership (pre-existing matching
+values are compatible but never owned/deleted), case-insensitive value-name
+matching, conflict detection against user and machine-wide
+`HKLM\Software\Policies\Google\Chrome` (including WOW6432Node) policies, and
+cleanup on disable/stop/exit/startup/uninstall scoped to owned values and the
+recorded `OwnerSID` (retaining state if the owner hive is unavailable). Chrome
+132+ is required. See [browser-doh.md](browser-doh.md) for the full
+explanation, caveats and cleanup rules.
 
 ## Validation and tests
 

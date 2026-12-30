@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -79,6 +80,7 @@ type DoHServer struct {
 	path      string
 	resolve   WireResolveFunc
 	semaphore chan struct{}
+	cert      atomic.Pointer[tls.Certificate]
 
 	wg        sync.WaitGroup
 	closeOnce sync.Once
@@ -109,23 +111,30 @@ func StartDoH(parent context.Context, config DoHConfig, resolve WireResolveFunc)
 		return nil, fmt.Errorf("listen local DoH loopback: %w", err)
 	}
 	ctx, cancel := context.WithCancel(parent)
-	tlsConfig := &tls.Config{
-		Certificates: []tls.Certificate{certificate},
-		MinVersion:   tls.VersionTLS12,
-		NextProtos:   []string{"http/1.1"},
-	}
-	tlsListener := tls.NewListener(listener, tlsConfig)
-	address := listener.Addr().String()
 	server := &DoHServer{
 		ctx:       ctx,
 		cancel:    cancel,
-		listener:  tlsListener,
-		url:       "https://" + address + normalized.Path,
-		address:   address,
 		path:      normalized.Path,
 		resolve:   resolve,
 		semaphore: make(chan struct{}, doHMaxConcurrentRequests),
 	}
+	server.cert.Store(&certificate)
+	tlsConfig := &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		NextProtos: []string{"http/1.1"},
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			current := server.cert.Load()
+			if current == nil {
+				return nil, errors.New("local DoH certificate is unavailable")
+			}
+			return current, nil
+		},
+	}
+	tlsListener := tls.NewListener(listener, tlsConfig)
+	address := listener.Addr().String()
+	server.listener = tlsListener
+	server.url = "https://" + address + normalized.Path
+	server.address = address
 	server.server = &http.Server{
 		Handler:           server,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -154,6 +163,25 @@ func (s *DoHServer) Addr() string { return s.address }
 
 // URL returns the full HTTPS endpoint URL including the query path.
 func (s *DoHServer) URL() string { return s.url }
+
+// ReloadCertificate atomically swaps the TLS certificate used for new
+// handshakes without closing the listener or interrupting in-flight requests.
+func (s *DoHServer) ReloadCertificate(certFile, keyFile string) error {
+	certFile = strings.TrimSpace(certFile)
+	keyFile = strings.TrimSpace(keyFile)
+	if certFile == "" || keyFile == "" {
+		return fmt.Errorf("local DoH cert_file and key_file are required")
+	}
+	if s.ctx != nil && s.ctx.Err() != nil {
+		return fmt.Errorf("local DoH server is closed")
+	}
+	certificate, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return fmt.Errorf("load local DoH certificate: %w", err)
+	}
+	s.cert.Store(&certificate)
+	return nil
+}
 
 // Close stops accepting requests, cancels in-flight resolutions and releases
 // the loopback port.

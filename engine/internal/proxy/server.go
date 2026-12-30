@@ -621,6 +621,93 @@ func (s *Server) closeDNSListener() error {
 	return listener.Close()
 }
 
+// ConfigureLocalDoH hot-applies a local DoH listener change while the proxy is
+// running. A nil config disables the listener. Changing to the same bound
+// endpoint reloads the certificate atomically; changing ports starts the new
+// listener before closing the old one so a bind failure preserves the current
+// endpoint.
+func (s *Server) ConfigureLocalDoH(config *dns.DoHConfig) (string, error) {
+	var desired *dns.DoHConfig
+	if config != nil {
+		normalized, err := dns.NormalizeDoHConfig(*config)
+		if err != nil {
+			return "", err
+		}
+		desired = &normalized
+	}
+	s.mu.Lock()
+	if !s.running {
+		s.mu.Unlock()
+		return "", errors.New("proxy engine is not running")
+	}
+	if desired != nil {
+		if err := validateLocalDoHPort(s.config, desired.Port); err != nil {
+			s.mu.Unlock()
+			return "", err
+		}
+	}
+	current := s.localDoH
+	if desired == nil {
+		s.localDoH = nil
+		s.config.LocalDoH = nil
+		s.endpoints.LocalDoH = ""
+		s.mu.Unlock()
+		if current != nil {
+			if err := current.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				return "", fmt.Errorf("close local DoH: %w", err)
+			}
+		}
+		return "", nil
+	}
+	if current != nil && desired.Port != 0 {
+		expected := net.JoinHostPort(desired.ListenHost, strconv.Itoa(desired.Port))
+		if current.Addr() == expected {
+			if err := current.ReloadCertificate(desired.CertFile, desired.KeyFile); err != nil {
+				s.mu.Unlock()
+				return "", fmt.Errorf("reload local DoH certificate: %w", err)
+			}
+			s.config.LocalDoH = desired
+			endpoint := current.URL()
+			s.endpoints.LocalDoH = endpoint
+			s.mu.Unlock()
+			return endpoint, nil
+		}
+	}
+	next, err := dns.StartDoH(s.ctx, *desired, s.resolveWireDNS)
+	if err != nil {
+		s.mu.Unlock()
+		return "", fmt.Errorf("start local DoH: %w", err)
+	}
+	s.localDoH = next
+	s.config.LocalDoH = desired
+	endpoint := next.URL()
+	s.endpoints.LocalDoH = endpoint
+	s.mu.Unlock()
+	if current != nil {
+		if err := current.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			return endpoint, fmt.Errorf("close previous local DoH: %w", err)
+		}
+	}
+	return endpoint, nil
+}
+
+func validateLocalDoHPort(config Config, port int) error {
+	if port == 0 {
+		return nil
+	}
+	for _, existing := range []int{config.SOCKSPort, config.HTTPPort} {
+		if existing != 0 && existing == port {
+			return fmt.Errorf("local DoH port must differ from SOCKS and HTTP ports")
+		}
+	}
+	for _, channel := range config.Channels {
+		if channel.Port != 0 && channel.Port == port {
+			return fmt.Errorf("local DoH port must differ from channel port %d", channel.Port)
+		}
+	}
+	return nil
+}
+
 // closeLocalDoH is called only while s.mu is held.
 func (s *Server) closeLocalDoH() error {
 	server := s.localDoH

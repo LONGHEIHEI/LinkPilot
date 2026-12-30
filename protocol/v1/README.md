@@ -233,7 +233,17 @@ when local DoH is disabled). `engine.stop`, startup rollback and failures
 gracefully close the listener, release the port and clean up resources. The
 engine does not generate certificates or write Chrome policies; the desktop
 owns the local CA/leaf files, TLS health verification and current-user Chrome
-policy lifecycle. See [browser-doh.md](../../docs/browser-doh.md).
+policy lifecycle.
+
+While the engine is running, `local_doh.configure` (advertised in
+`engine.hello.capabilities`) accepts
+`{enabled, listen_host?, port?, path?, cert_file?, key_file?}` and returns
+`{endpoint?}`. Disabling closes the listener; enabling with the same endpoint
+and new `cert_file`/`key_file` atomically reloads the TLS certificate for new
+handshakes without dropping the listener; a port change binds the new listener
+before closing the old one, so a bind failure leaves the previous endpoint
+intact and returns an error. The call requires a running engine (`invalid_state`
+when stopped). See [browser-doh.md](../../docs/browser-doh.md).
 
 ### Live aggregation scheduling
 

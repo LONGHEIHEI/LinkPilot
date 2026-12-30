@@ -231,6 +231,9 @@ type EngineService struct {
 	ipv4OnlyFallback       bool
 	blockedDomains         *BlockedDomainService
 	localDoH               *localDoHService
+	localDoHConfigure      func(context.Context, map[string]any) (string, error)
+	localDoHRenewalStop    chan struct{}
+	localDoHRenewalDone    chan struct{}
 	dnsFallbackApplied     bool
 	wfpFallbackApplied     bool
 	compatRestarting       bool
@@ -313,6 +316,8 @@ func newEngineService(
 		logs: supportLogs, tun: NewTunService(settings, adapters),
 		blockedDomains: blockedDomains, lifecycleGate: make(chan struct{}, 1),
 		localDoH:            newLocalDoHService(settingsDirectory(), nil),
+		localDoHRenewalStop: make(chan struct{}),
+		localDoHRenewalDone: make(chan struct{}),
 		proxyRecoveryNotice: recoveryNotice,
 		hostElevated:        hostPrivilege.Elevated,
 		elevatedProxySafe:   hostPrivilege.ProxySafe,
@@ -347,6 +352,7 @@ func newEngineService(
 	service.bindingMonitorDone = make(chan struct{})
 	go service.consumeCoreEvents()
 	go service.watchRuntimeBindings()
+	go service.watchLocalDoHRenewal()
 	return service
 }
 
@@ -1453,10 +1459,18 @@ func (s *EngineService) stopLocked(ctx context.Context) (EngineSnapshot, error) 
 func (s *EngineService) Shutdown() {
 	s.mu.Lock()
 	s.closing = true
+	renewalStop := s.localDoHRenewalStop
+	s.localDoHRenewalStop = nil
 	s.mu.Unlock()
+	if renewalStop != nil {
+		close(renewalStop)
+	}
 	_, _ = s.Stop()
 	if s.localDoH != nil {
 		_ = s.localDoH.cleanup()
+	}
+	if s.localDoHRenewalDone != nil {
+		<-s.localDoHRenewalDone
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

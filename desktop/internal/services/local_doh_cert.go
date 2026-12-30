@@ -39,11 +39,12 @@ const (
 // policy need for one engine start. The runtime key file is short-lived and
 // removed once the engine has loaded it.
 type localDoHMaterial struct {
-	CertFile      string
-	KeyFile       string
-	CADER         []byte
-	CAFingerprint string
-	LeafNotAfter  time.Time
+	CertFile        string
+	KeyFile         string
+	CADER           []byte
+	CAFingerprint   string
+	LeafFingerprint string
+	LeafNotAfter    time.Time
 }
 
 // localDoHCertManager owns the per-install private root CA and leaf
@@ -89,6 +90,53 @@ func (m *localDoHCertManager) CleanupRuntime() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return os.RemoveAll(filepath.Join(m.dir, localDoHRuntimeDirName))
+}
+
+// rotationStatus reports whether the persisted root/leaf chain needs renewal
+// at now, together with the currently persisted certificate fingerprints.
+// Missing, unreadable, mismatched or soon-expiring material needs rotation.
+func (m *localDoHCertManager) rotationStatus(now time.Time) (bool, string, string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	caData, err := os.ReadFile(filepath.Join(m.dir, localDoHRootCertFile))
+	if err != nil {
+		return true, "", ""
+	}
+	ca, err := x509.ParseCertificate(caData)
+	if err != nil {
+		return true, "", ""
+	}
+	caHash := sha256.Sum256(ca.Raw)
+	caFingerprint := hex.EncodeToString(caHash[:])
+	if !validLocalDoHRoot(now, ca) {
+		return true, caFingerprint, ""
+	}
+	caKey, err := m.readPrivateKey(filepath.Join(m.dir, localDoHRootKeyFile))
+	if err != nil || !privateKeyMatches(ca, caKey) {
+		return true, caFingerprint, ""
+	}
+	leafData, err := os.ReadFile(filepath.Join(m.dir, localDoHLeafCertFile))
+	if err != nil {
+		return true, caFingerprint, ""
+	}
+	block, _ := pem.Decode(leafData)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return true, caFingerprint, ""
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return true, caFingerprint, ""
+	}
+	leafHash := sha256.Sum256(leaf.Raw)
+	leafFingerprint := hex.EncodeToString(leafHash[:])
+	if !validLocalDoHLeaf(now, leaf, ca) {
+		return true, caFingerprint, leafFingerprint
+	}
+	leafKey, err := m.readPrivateKey(filepath.Join(m.dir, localDoHLeafKeyFile))
+	if err != nil || !privateKeyMatches(leaf, leafKey) {
+		return true, caFingerprint, leafFingerprint
+	}
+	return false, caFingerprint, leafFingerprint
 }
 
 func (m *localDoHCertManager) RemoveAll() error {
@@ -191,13 +239,15 @@ func (m *localDoHCertManager) materializeRuntime(leaf *x509.Certificate, key *ec
 		_ = os.Remove(certFile)
 		return localDoHMaterial{}, fmt.Errorf("写入本地 DoH 运行密钥失败：%w", err)
 	}
-	fingerprint := sha256.Sum256(ca.Raw)
+	caFingerprint := sha256.Sum256(ca.Raw)
+	leafFingerprint := sha256.Sum256(leaf.Raw)
 	return localDoHMaterial{
-		CertFile:      certFile,
-		KeyFile:       keyFile,
-		CADER:         append([]byte(nil), ca.Raw...),
-		CAFingerprint: hex.EncodeToString(fingerprint[:]),
-		LeafNotAfter:  leaf.NotAfter,
+		CertFile:        certFile,
+		KeyFile:         keyFile,
+		CADER:           append([]byte(nil), ca.Raw...),
+		CAFingerprint:   hex.EncodeToString(caFingerprint[:]),
+		LeafFingerprint: hex.EncodeToString(leafFingerprint[:]),
+		LeafNotAfter:    leaf.NotAfter,
 	}, nil
 }
 

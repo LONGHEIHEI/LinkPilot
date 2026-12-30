@@ -156,10 +156,10 @@ pub(super) fn browser_secure_dns_help(lang: Lang) -> &'static str {
 pub(super) fn local_doh_consent_description(lang: Lang, port: &str) -> String {
     match lang {
         Lang::Zh => format!(
-            "开启后会写入当前用户的 Chrome 策略：安全 DNS 为 secure，DoH 模板为 https://127.0.0.1:{port}/dns-query，并通过 CACertificatesWithConstraints 只信任 127.0.0.1/32 与 localhost 的本地证书。LinkPilot 会在用户数据目录生成本机专用根 CA，不会写入 Windows 证书存储；关闭功能、停止引擎、退出应用或卸载时会清理这些策略和证书文件。需要 Chrome 132 或更高版本；若已存在其他 Chrome DoH/CA 策略则不会覆盖，并会提示冲突。"
+            "开启后会写入当前用户的 Chrome 策略：安全 DNS 为 secure，DoH 模板为 https://127.0.0.1:{port}/dns-query，并通过 CACertificatesWithConstraints 只信任 127.0.0.1/32 与 localhost 的本地证书。LinkPilot 会在用户数据目录生成本机专用根 CA 和短期叶证书（到期前自动轮换并热重载），不会写入 Windows 证书存储；关闭功能、停止引擎、退出应用或卸载时会清理这些策略和证书文件，且只删除 LinkPilot 实际写入并仍与记录一致的值。需要 Chrome 132 或更高版本；若已存在其他 Chrome DoH/CA 策略（包括 HKLM 计算机级策略）则不会覆盖，并会提示冲突。"
         ),
         Lang::En => format!(
-            "Enabling writes current-user Chrome policies: Secure DNS mode secure, DoH template https://127.0.0.1:{port}/dns-query, and CACertificatesWithConstraints trusting only a local certificate for 127.0.0.1/32 and localhost. LinkPilot generates a per-install root CA in its user data directory and never writes to the Windows certificate store; disabling the feature, stopping the engine, exiting the app or uninstalling removes these policies and certificate files. Requires Chrome 132 or newer. Existing Chrome DoH/CA policies are never overwritten and will be reported as a conflict."
+            "Enabling writes current-user Chrome policies: Secure DNS mode secure, DoH template https://127.0.0.1:{port}/dns-query, and CACertificatesWithConstraints trusting only a local certificate for 127.0.0.1/32 and localhost. LinkPilot generates a per-install root CA and short-lived leaf certificate in its user data directory (rotated and hot-reloaded before expiry) and never writes to the Windows certificate store; disabling the feature, stopping the engine, exiting the app or uninstalling removes these policies and certificate files, deleting only values LinkPilot wrote that still match its record. Requires Chrome 132 or newer. Existing Chrome DoH/CA policies, including machine-wide HKLM policies, are never overwritten and will be reported as a conflict."
         ),
     }
 }
@@ -2116,8 +2116,8 @@ impl UiApp {
                                     )
                                     .tooltip(tr(
                                         lang,
-                                        "仅在 127.0.0.1 上提供 HTTPS DoH，并写入受限的当前用户 Chrome 策略；需要 Chrome 132 或更高版本。",
-                                        "Serves HTTPS DoH on 127.0.0.1 only and writes constrained current-user Chrome policies; requires Chrome 132 or newer.",
+                                        "仅在 127.0.0.1 上提供 HTTPS DoH，并写入受限的当前用户 Chrome 策略；已有用户级或 HKLM 计算机级 DoH/CA 策略时会拒绝启用并提示冲突。需要 Chrome 132 或更高版本。",
+                                        "Serves HTTPS DoH on 127.0.0.1 only and writes constrained current-user Chrome policies; existing user or HKLM machine-wide DoH/CA policies block enabling with a conflict error. Requires Chrome 132 or newer.",
                                     ))
                                     .changed()
                                 {
@@ -2149,8 +2149,8 @@ impl UiApp {
                                         .clearable()
                                         .tooltip(tr(
                                             lang,
-                                            "仅监听 127.0.0.1，不能与 SOCKS5 或 HTTP 端口相同。修改端口后需重新启动引擎生效。",
-                                            "Listens on 127.0.0.1 only and must differ from SOCKS5 and HTTP ports. Restart the engine after changing the port.",
+                                            "仅监听 127.0.0.1，不能与 SOCKS5 或 HTTP 端口相同。引擎运行中修改端口会热切换本地 DoH 监听并同步 Chrome 策略；关闭开关会立即关闭监听并清理策略。",
+                                            "Listens on 127.0.0.1 only and must differ from SOCKS5 and HTTP ports. Changing the port while the engine runs hot-switches the local DoH listener and updates Chrome policy; turning it off closes the listener and cleans up policy immediately.",
                                         ))
                                         .w(180.0);
                                 });

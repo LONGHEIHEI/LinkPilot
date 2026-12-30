@@ -39,6 +39,7 @@ const (
 	MethodDNSRecords             = "dns.records"
 	MethodDNSClearRecords        = "dns.clearRecords"
 	MethodDNSDoHRelay            = "dns.dohRelay"
+	MethodLocalDoHConfigure      = "local_doh.configure"
 	MethodHealthCheck            = "health.check"
 	MethodDiagnosticRun          = "diagnostic.run"
 	MethodMTUSet                 = "mtu.set"
@@ -75,6 +76,7 @@ var capabilities = []string{
 	MethodDNSRecords,
 	MethodDNSClearRecords,
 	MethodDNSDoHRelay,
+	MethodLocalDoHConfigure,
 	MethodHealthCheck,
 	MethodDiagnosticRun,
 	MethodMTUSet,
@@ -389,6 +391,19 @@ type DNSDoHRelayParams struct {
 
 type DNSDoHRelayResult struct {
 	Address string `json:"address"`
+}
+
+type LocalDoHConfigureParams struct {
+	Enabled    bool   `json:"enabled"`
+	ListenHost string `json:"listen_host,omitempty"`
+	Port       int    `json:"port,omitempty"`
+	Path       string `json:"path,omitempty"`
+	CertFile   string `json:"cert_file,omitempty"`
+	KeyFile    string `json:"key_file,omitempty"`
+}
+
+type LocalDoHConfigureResult struct {
+	Endpoint string `json:"endpoint,omitempty"`
 }
 
 type DNSClearCacheResult struct {

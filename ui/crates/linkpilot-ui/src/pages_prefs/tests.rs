@@ -1488,10 +1488,27 @@ fn dns_page_local_doh_consent_status_and_policy_error_ui() {
     assert!(consent.contains("127.0.0.1/32"));
     assert!(consent.contains("localhost"));
     assert!(consent.contains("Windows 证书存储"));
+    assert!(consent.contains("HKLM"));
+    assert!(consent.contains("实际写入"));
+    assert!(consent.contains("轮换"));
     let consent_en = super::dns::local_doh_consent_description(Lang::En, "20853");
     assert!(consent_en.contains("Chrome 132"));
     assert!(consent_en.contains("127.0.0.1:20853"));
     assert!(consent_en.contains("never writes to the Windows certificate store"));
+    assert!(consent_en.contains("HKLM"));
+    assert!(consent_en.contains("values LinkPilot wrote"));
+    assert!(consent_en.contains("rotated"));
+    for marker in [
+        "热切换",
+        "hot-switches",
+        "立即关闭监听",
+        "closes the listener",
+    ] {
+        assert!(
+            dns.contains(marker),
+            "DNS page local DoH UI missing {marker}"
+        );
+    }
 
     let running = LocalDoHStatus {
         enabled: true,

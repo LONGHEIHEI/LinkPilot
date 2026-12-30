@@ -13,13 +13,18 @@ import (
 )
 
 const (
-	chromePolicyRegistryPath = `Software\Policies\Google\Chrome`
+	chromePolicyRegistryPath        = `Software\Policies\Google\Chrome`
+	chromePolicyRegistryPathWOW6432 = `Software\WOW6432Node\Policies\Google\Chrome`
+
+	chromePolicyRootHKCU = "HKCU"
+	chromePolicyRootHKLM = "HKLM"
+	chromePolicyRootHKU  = "HKU"
 
 	chromePolicyModeValue       = "DnsOverHttpsMode"
 	chromePolicyTemplatesValue  = "DnsOverHttpsTemplates"
 	chromePolicyCACertValue     = "CACertificatesWithConstraints"
 	chromePolicyStateFile       = "local_doh_chrome_policy.json"
-	chromePolicyStateFileFormat = 1
+	chromePolicyStateFileFormat = 2
 )
 
 var chromePolicyOwnedOrder = []string{
@@ -36,18 +41,21 @@ type chromePolicyRegistryValue struct {
 	IsString bool
 }
 
-// chromePolicyRegistry abstracts HKCU\Software\Policies\Google\Chrome so unit
-// tests never write to the real registry.
+// chromePolicyRegistry abstracts the Chrome policy registry keys so unit tests
+// never write to the real registry. HKLM is readable for machine policy
+// conflicts; writes and deletes are only performed for HKCU/HKU.
 type chromePolicyRegistry interface {
-	ListValues(path string) ([]chromePolicyRegistryValue, error)
-	SetString(path, name, value string) error
-	DeleteValue(path, name string) error
+	ListValues(root, path string) ([]chromePolicyRegistryValue, error)
+	SetString(root, path, name, value string) error
+	DeleteValue(root, path, name string) error
+	UserHiveExists(sid string) bool
 }
 
 type chromePolicyOwnership struct {
-	Version int               `json:"version"`
-	Path    string            `json:"path"`
-	Values  map[string]string `json:"values"`
+	Version  int               `json:"version"`
+	Path     string            `json:"path"`
+	OwnerSID string            `json:"owner_sid,omitempty"`
+	Values   map[string]string `json:"values"`
 }
 
 type chromePolicyConflictError struct {
@@ -58,10 +66,34 @@ func (e *chromePolicyConflictError) Error() string {
 	return fmt.Sprintf("检测到已存在的 Chrome 策略 %s，LinkPilot 不会覆盖它；请先在组策略或注册表中移除 DnsOverHttps* 与 CACertificates* 项后重试", e.Name)
 }
 
+type chromePolicyMachineConflictError struct {
+	Path string
+	Name string
+}
+
+func (e *chromePolicyMachineConflictError) Error() string {
+	return fmt.Sprintf(
+		"检测到计算机级 Chrome 策略 HKLM\\%s\\%s，LinkPilot 不会覆盖或绕过它；请先在组策略或注册表中移除 HKLM\\%s 及其 WOW6432Node/32 位视图中的 DnsOverHttps* 与 CACertificates* 项后重试",
+		e.Path, e.Name, e.Path,
+	)
+}
+
+type chromePolicyOwnerHiveUnavailableError struct {
+	SID string
+}
+
+func (e *chromePolicyOwnerHiveUnavailableError) Error() string {
+	return fmt.Sprintf(
+		"无法访问原用户 %s 的注册表配置单元，暂未清理其 Chrome 策略；已保留所有权记录，下次以该用户启动 LinkPilot 时会自动清理，或可在该用户下手动移除 DnsOverHttps* 与 CACertificates*",
+		e.SID,
+	)
+}
+
 type chromePolicyManager struct {
-	mu        sync.Mutex
-	registry  chromePolicyRegistry
-	statePath string
+	mu             sync.Mutex
+	registry       chromePolicyRegistry
+	statePath      string
+	currentUserSID func() (string, error)
 }
 
 func newChromePolicyManager(baseDir string, registry chromePolicyRegistry) *chromePolicyManager {
@@ -69,8 +101,9 @@ func newChromePolicyManager(baseDir string, registry chromePolicyRegistry) *chro
 		registry = defaultChromePolicyRegistry()
 	}
 	return &chromePolicyManager{
-		registry:  registry,
-		statePath: joinSettingsPath(baseDir, chromePolicyStateFile),
+		registry:       registry,
+		statePath:      joinSettingsPath(baseDir, chromePolicyStateFile),
+		currentUserSID: currentProcessUserSID,
 	}
 }
 
@@ -121,7 +154,42 @@ func generateChromePolicyValues(caDER []byte, port int) (map[string]string, erro
 }
 
 func hasChromePolicyPrefix(name string) bool {
-	return strings.HasPrefix(name, "DnsOverHttps") || strings.HasPrefix(name, "CACertificates")
+	lower := strings.ToLower(name)
+	return strings.HasPrefix(lower, "dnsoverhttps") || strings.HasPrefix(lower, "cacertificates")
+}
+
+func normalizeChromePolicyValueName(name string) string {
+	return strings.ToLower(name)
+}
+
+func (m *chromePolicyManager) resolveOwnerSID() (string, error) {
+	if m.currentUserSID == nil {
+		return "", errors.New("未配置当前用户 SID 读取器")
+	}
+	sid, err := m.currentUserSID()
+	if err != nil {
+		return "", err
+	}
+	sid = strings.TrimSpace(sid)
+	if sid == "" {
+		return "", errors.New("当前用户 SID 为空")
+	}
+	return sid, nil
+}
+
+func (m *chromePolicyManager) checkMachinePolicyConflicts() error {
+	for _, path := range []string{chromePolicyRegistryPath, chromePolicyRegistryPathWOW6432} {
+		values, err := m.registry.ListValues(chromePolicyRootHKLM, path)
+		if err != nil {
+			return fmt.Errorf("读取计算机级 Chrome 策略失败：%w", err)
+		}
+		for _, value := range values {
+			if hasChromePolicyPrefix(value.Name) {
+				return &chromePolicyMachineConflictError{Path: path, Name: value.Name}
+			}
+		}
+	}
+	return nil
 }
 
 func (m *chromePolicyManager) Apply(caDER []byte, port int) error {
@@ -129,26 +197,39 @@ func (m *chromePolicyManager) Apply(caDER []byte, port int) error {
 	if err != nil {
 		return err
 	}
+	ownerSID, err := m.resolveOwnerSID()
+	if err != nil {
+		return fmt.Errorf("确定当前用户 SID 失败：%w", err)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := m.checkMachinePolicyConflicts(); err != nil {
+		return err
+	}
 	ownership, _, err := m.loadOwnership()
 	if err != nil {
 		return err
 	}
-	existing, err := m.registry.ListValues(chromePolicyRegistryPath)
+	existing, err := m.registry.ListValues(chromePolicyRootHKCU, chromePolicyRegistryPath)
 	if err != nil {
 		return fmt.Errorf("读取 Chrome 策略失败：%w", err)
 	}
-	existingByName := make(map[string]chromePolicyRegistryValue, len(existing))
+	existingByNormalized := make(map[string]chromePolicyRegistryValue, len(existing))
 	for _, value := range existing {
-		existingByName[value.Name] = value
+		existingByNormalized[normalizeChromePolicyValueName(value.Name)] = value
+	}
+	desiredByNormalized := make(map[string]string, len(desired))
+	for name, value := range desired {
+		desiredByNormalized[normalizeChromePolicyValueName(name)] = value
 	}
 	for _, value := range existing {
 		if !hasChromePolicyPrefix(value.Name) {
 			continue
 		}
-		ownedMatch := ownership.Values[value.Name] != "" && ownership.Values[value.Name] == value.Data && value.IsString
-		desiredValue, desiredOK := desired[value.Name]
+		normalized := normalizeChromePolicyValueName(value.Name)
+		ownedValue, owned := ownership.Values[normalized]
+		ownedMatch := owned && ownedValue != "" && value.IsString && value.Data == ownedValue
+		desiredValue, desiredOK := desiredByNormalized[normalized]
 		desiredMatch := desiredOK && value.IsString && value.Data == desiredValue
 		if ownedMatch || desiredMatch {
 			continue
@@ -157,38 +238,56 @@ func (m *chromePolicyManager) Apply(caDER []byte, port int) error {
 	}
 	type priorValue struct {
 		existed  bool
+		name     string
 		isString bool
 		data     string
 	}
+	type writtenValue struct {
+		name  string
+		prior priorValue
+	}
 	previous := make(map[string]priorValue, len(chromePolicyOwnedOrder))
-	written := make([]string, 0, len(chromePolicyOwnedOrder))
+	written := make([]writtenValue, 0, len(chromePolicyOwnedOrder))
 	rollback := func() {
 		for i := len(written) - 1; i >= 0; i-- {
-			name := written[i]
-			prior := previous[name]
-			if prior.existed && prior.isString {
-				_ = m.registry.SetString(chromePolicyRegistryPath, name, prior.data)
-			} else {
-				_ = m.registry.DeleteValue(chromePolicyRegistryPath, name)
+			entry := written[i]
+			if entry.prior.existed && entry.prior.isString {
+				_ = m.registry.SetString(chromePolicyRootHKCU, chromePolicyRegistryPath, entry.prior.name, entry.prior.data)
+			} else if !entry.prior.existed {
+				_ = m.registry.DeleteValue(chromePolicyRootHKCU, chromePolicyRegistryPath, entry.name)
 			}
 		}
 	}
-	for _, name := range chromePolicyOwnedOrder {
-		if prior, exists := existingByName[name]; exists {
-			previous[name] = priorValue{existed: true, isString: prior.IsString, data: prior.Data}
-			if prior.IsString && prior.Data == desired[name] {
+	// Ownership is recorded per value and only for values LinkPilot actually
+	// wrote. Pre-existing values that already match the desired policy stay
+	// compatible but are never claimed or deleted by cleanup.
+	owned := make(map[string]string, len(chromePolicyOwnedOrder))
+	for _, canonical := range chromePolicyOwnedOrder {
+		normalized := normalizeChromePolicyValueName(canonical)
+		priorValueEntry, present := existingByNormalized[normalized]
+		prior := priorValue{existed: present, isString: priorValueEntry.IsString, data: priorValueEntry.Data}
+		targetName := canonical
+		if present {
+			prior.name = priorValueEntry.Name
+			targetName = priorValueEntry.Name
+			previous[normalized] = prior
+			if prior.isString && prior.data == desired[canonical] {
+				if ownedValue, ownedBefore := ownership.Values[normalized]; ownedBefore && ownedValue == prior.data {
+					owned[normalized] = prior.data
+				}
 				continue
 			}
 		} else {
-			previous[name] = priorValue{}
+			previous[normalized] = priorValue{}
 		}
-		if err := m.registry.SetString(chromePolicyRegistryPath, name, desired[name]); err != nil {
+		if err := m.registry.SetString(chromePolicyRootHKCU, chromePolicyRegistryPath, targetName, desired[canonical]); err != nil {
 			rollback()
-			return fmt.Errorf("写入 Chrome 策略 %s 失败：%w", name, err)
+			return fmt.Errorf("写入 Chrome 策略 %s 失败：%w", targetName, err)
 		}
-		written = append(written, name)
+		written = append(written, writtenValue{name: targetName, prior: previous[normalized]})
+		owned[normalized] = desired[canonical]
 	}
-	if err := m.saveOwnership(desired); err != nil {
+	if err := m.saveOwnership(owned, ownerSID); err != nil {
 		rollback()
 		return fmt.Errorf("保存 Chrome 策略所有权状态失败：%w", err)
 	}
@@ -205,18 +304,31 @@ func (m *chromePolicyManager) Cleanup() error {
 	if !exists {
 		return nil
 	}
-	existing, err := m.registry.ListValues(chromePolicyRegistryPath)
+	ownerSID := strings.TrimSpace(ownership.OwnerSID)
+	targetRoot := chromePolicyRootHKCU
+	targetPath := chromePolicyRegistryPath
+	if ownerSID != "" {
+		currentSID, sidErr := m.resolveOwnerSID()
+		if sidErr != nil || !strings.EqualFold(ownerSID, currentSID) {
+			if !m.registry.UserHiveExists(ownerSID) {
+				return &chromePolicyOwnerHiveUnavailableError{SID: ownerSID}
+			}
+			targetRoot = chromePolicyRootHKU
+			targetPath = ownerSID + `\` + chromePolicyRegistryPath
+		}
+	}
+	existing, err := m.registry.ListValues(targetRoot, targetPath)
 	if err != nil {
 		return fmt.Errorf("读取 Chrome 策略失败：%w", err)
 	}
-	existingByName := make(map[string]chromePolicyRegistryValue, len(existing))
+	existingByNormalized := make(map[string]chromePolicyRegistryValue, len(existing))
 	for _, value := range existing {
-		existingByName[value.Name] = value
+		existingByNormalized[normalizeChromePolicyValueName(value.Name)] = value
 	}
 	remaining := map[string]string{}
 	var cleanupErrors []error
-	for name, ownedValue := range ownership.Values {
-		value, present := existingByName[name]
+	for normalizedName, ownedValue := range ownership.Values {
+		value, present := existingByNormalized[normalizedName]
 		if !present {
 			continue
 		}
@@ -224,12 +336,12 @@ func (m *chromePolicyManager) Cleanup() error {
 			// The value was modified outside LinkPilot; it is no longer ours.
 			continue
 		}
-		if err := m.registry.DeleteValue(chromePolicyRegistryPath, name); err != nil {
-			remaining[name] = ownedValue
-			cleanupErrors = append(cleanupErrors, fmt.Errorf("清理 Chrome 策略 %s 失败：%w", name, err))
+		if err := m.registry.DeleteValue(targetRoot, targetPath, value.Name); err != nil {
+			remaining[normalizedName] = ownedValue
+			cleanupErrors = append(cleanupErrors, fmt.Errorf("清理 Chrome 策略 %s 失败：%w", value.Name, err))
 		}
 	}
-	if err := m.saveOwnership(remaining); err != nil {
+	if err := m.saveOwnership(remaining, ownerSID); err != nil {
 		cleanupErrors = append(cleanupErrors, err)
 	}
 	return errors.Join(cleanupErrors...)
@@ -250,28 +362,37 @@ func (m *chromePolicyManager) loadOwnership() (chromePolicyOwnership, bool, erro
 	if ownership.Values == nil {
 		ownership.Values = map[string]string{}
 	}
+	ownership.OwnerSID = strings.TrimSpace(ownership.OwnerSID)
 	cleaned := make(map[string]string, len(ownership.Values))
 	for name, value := range ownership.Values {
 		if !hasChromePolicyPrefix(name) || value == "" {
 			continue
 		}
-		cleaned[name] = value
+		cleaned[normalizeChromePolicyValueName(name)] = value
 	}
 	ownership.Values = cleaned
 	return ownership, len(ownership.Values) > 0, nil
 }
 
-func (m *chromePolicyManager) saveOwnership(values map[string]string) error {
-	if len(values) == 0 {
+func (m *chromePolicyManager) saveOwnership(values map[string]string, ownerSID string) error {
+	cleaned := make(map[string]string, len(values))
+	for name, value := range values {
+		if !hasChromePolicyPrefix(name) || value == "" {
+			continue
+		}
+		cleaned[normalizeChromePolicyValueName(name)] = value
+	}
+	if len(cleaned) == 0 {
 		if err := os.Remove(m.statePath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("移除 Chrome 策略所有权状态失败：%w", err)
 		}
 		return nil
 	}
 	ownership := chromePolicyOwnership{
-		Version: chromePolicyStateFileFormat,
-		Path:    chromePolicyRegistryPath,
-		Values:  values,
+		Version:  chromePolicyStateFileFormat,
+		Path:     chromePolicyRegistryPath,
+		OwnerSID: strings.TrimSpace(ownerSID),
+		Values:   cleaned,
 	}
 	data, err := json.MarshalIndent(ownership, "", "  ")
 	if err != nil {

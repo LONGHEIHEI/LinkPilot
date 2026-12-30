@@ -30,8 +30,9 @@
 
 - 设置字段 `local_doh_enabled`（默认 `false`）与 `local_doh_port`（默认 `20853`，有效范围 1–65534 且不能与 SOCKS5/HTTP 端口相同）；旧配置缺少字段时分别回退为 `false` 和 `20853`。
 - 启用后桌面在启动引擎时携带 `local_doh`（仅监听 `127.0.0.1`，路径 `/dns-query`，TLS 证书/私钥由桌面生成的本机专用根 CA 签发），先做真实 TLS 健康检查，再应用当前用户 Chrome 受限策略；任何一步失败都回滚策略与运行时证书。Chrome 查询复用引擎 Resolver，因此保留 LinkPilot 域名规则、重写/Hosts、解析记录、缓存与出口绑定，并可返回 `HTTPS`/`SVCB`/`ECH`。
-- 运行中保存 `local_doh_enabled`/`local_doh_port` 不会热启动本地 DoH：关闭或改端口会清理 LinkPilot 写入的 Chrome 策略与所有权状态；重新启动引擎后按新配置启动。禁用、引擎停止、应用退出、启动时残留清理与卸载（`--cleanup-local-doh`）只删除与所有权记录精确匹配的 Chrome 策略值和生成的 `local_doh` 证书文件，不触碰 Windows 证书存储、系统 DNS、路由或无关 Chrome 策略。
-- 本机根 CA（有效期 5 年，提前 30 天轮换）与 `127.0.0.1`/`localhost` 叶证书（有效期 90 天，提前 14 天轮换）保存在 LinkPilot 用户数据目录 `local_doh/` 下，私钥经 DPAPI 保护、仅当前用户可访问的 ACL，不写入 Windows 证书存储。已有冲突的 `DnsOverHttps*`/`CACertificates*` 策略会返回明确错误且不覆盖。需要 Chrome 132 或更高版本；真实 Chrome 端到端与策略加载尚未在云端 RDP 验证。
+- 运行中修改 `local_doh_enabled`/`local_doh_port` 会通过引擎 `local_doh.configure` 热应用：改端口先绑定新监听再关闭旧监听（绑定失败保留旧端点与策略），成功后同步 Chrome 策略/状态到实际监听端口；禁用则立即关闭监听并清理 LinkPilot 拥有的策略值。叶证书续期同一监听端口原子重载证书，不重启引擎；根 CA 轮换时同步更新 Chrome 策略。禁用、引擎停止、应用退出、启动时残留清理与卸载（`--cleanup-local-doh`，安装器记录退出码）只删除 LinkPilot 实际写入且仍与所有权记录（按值记录、值名大小写不敏感）一致的策略值，以及生成的 `local_doh` 证书与运行时目录，不触碰 Windows 证书存储、系统 DNS、路由或无关 Chrome 策略；预先存在且与目标值相同的值永远不会被记录为拥有或删除。
+- 所有权记录 `OwnerSID`：清理定位同一用户的 `HKCU` 或已加载的 `HKU\<OwnerSID>`（提权时可用）；原用户注册表配置单元不可用时安全失败、保留状态并在下次启动重试（残余限制：若该用户从未再登录/启动 LinkPilot 且配置单元始终未加载，其拥有的 HKCU 值可能需手动清理或待配置单元加载后清理）。已有冲突的 `DnsOverHttps*`/`CACertificates*` 用户策略，或 `HKLM\Software\Policies\Google\Chrome`（含 WOW6432Node/32 位视图）计算机级策略，会返回明确错误且不覆盖；值名匹配大小写不敏感并保留实际注册表值名。
+- 本机根 CA（有效期 5 年，提前 30 天轮换）与 `127.0.0.1`/`localhost` 叶证书（有效期 90 天，提前 14 天轮换）保存在 LinkPilot 用户数据目录 `local_doh/` 下，私钥经 DPAPI 保护、仅当前用户可访问的 ACL，不写入 Windows 证书存储；引擎运行中每 30 分钟检查一次（测试注入时钟），到期前自动续期并热重载。需要 Chrome 132 或更高版本；真实 Chrome 端到端与策略加载尚未在云端 RDP 验证。
 
 ## 域名格式、去重与匹配顺序
 

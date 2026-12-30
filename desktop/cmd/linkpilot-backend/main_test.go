@@ -19,6 +19,13 @@ func TestRunNativeHelperRejectsUnknownAndMalformedUpdateArgs(t *testing.T) {
 	}
 }
 
+func TestRunNativeHelperCleanupLocalDoHIsNoOpWithoutState(t *testing.T) {
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
+	if code, handled := runNativeHelper([]string{"--cleanup-local-doh"}); !handled || code != 0 {
+		t.Fatalf("cleanup-local-doh handled=%t code=%d", handled, code)
+	}
+}
+
 func TestRunRejectsInvalidEditionBeforeStartingServices(t *testing.T) {
 	t.Setenv("LINKPILOT_EDITION", "inno")
 	if code := run(strings.NewReader(""), io.Discard, io.Discard); code != 2 {

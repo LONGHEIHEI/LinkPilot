@@ -251,6 +251,8 @@ func (s *Server) handle(ctx context.Context, line []byte) (protocol.Response, bo
 		return s.dnsClearRecords(request.ID), false
 	case api.MethodDNSDoHRelay:
 		return s.dnsDoHRelay(request), false
+	case api.MethodLocalDoHConfigure:
+		return s.localDoHConfigure(request), false
 	case api.MethodHealthCheck:
 		return protocol.Result(request.ID, api.HealthResult{
 			OK:           true,
@@ -664,6 +666,35 @@ func (s *Server) dnsDoHRelay(request protocol.Request) protocol.Response {
 		return protocol.Failure(request.ID, "dns_failed", err.Error(), nil)
 	}
 	return protocol.Result(request.ID, api.DNSDoHRelayResult{Address: address})
+}
+
+func (s *Server) localDoHConfigure(request protocol.Request) protocol.Response {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	if s.proxy == nil || !s.proxy.Running() {
+		return protocol.Failure(request.ID, "invalid_state", "proxy engine is not running", nil)
+	}
+	var params api.LocalDoHConfigureParams
+	if len(request.Params) > 0 {
+		if err := json.Unmarshal(request.Params, &params); err != nil {
+			return protocol.Failure(request.ID, "invalid_params", "invalid local DoH configure params", nil)
+		}
+	}
+	var desired *dns.DoHConfig
+	if params.Enabled {
+		desired = &dns.DoHConfig{
+			ListenHost: params.ListenHost,
+			Port:       params.Port,
+			Path:       params.Path,
+			CertFile:   params.CertFile,
+			KeyFile:    params.KeyFile,
+		}
+	}
+	endpoint, err := s.proxy.ConfigureLocalDoH(desired)
+	if err != nil {
+		return protocol.Failure(request.ID, "local_doh_failed", err.Error(), nil)
+	}
+	return protocol.Result(request.ID, api.LocalDoHConfigureResult{Endpoint: endpoint})
 }
 
 func (s *Server) dnsStatus(requestID string) protocol.Response {

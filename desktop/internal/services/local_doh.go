@@ -27,12 +27,16 @@ type LocalDoHStatus struct {
 }
 
 type localDoHRuntimeState struct {
-	running       bool
-	port          int
-	url           string
-	policyApplied bool
-	lastError     string
+	running               bool
+	port                  int
+	url                   string
+	policyApplied         bool
+	activeCAFingerprint   string
+	activeLeafFingerprint string
+	lastError             string
 }
+
+type localDoHConfigureFunc func(ctx context.Context, payload map[string]any) (string, error)
 
 // localDoHService owns the certificate manager, Chrome policy manager and
 // health state for one desktop installation. It is shared across engine
@@ -61,15 +65,18 @@ func localDoHURL(port int) string {
 	return fmt.Sprintf("https://127.0.0.1:%d/dns-query", port)
 }
 
-// recoverStalePolicy removes policy values left behind by an unclean exit.
-// The engine must be started again before a new policy is written.
+// recoverStalePolicy removes policy values and any leftover runtime
+// certificate/key directory after an unclean exit. The engine must be started
+// again before a new policy is written.
 func (s *localDoHService) recoverStalePolicy() error {
 	if s == nil {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.policy.Cleanup(); err != nil {
+	policyErr := s.policy.Cleanup()
+	runtimeErr := s.certs.CleanupRuntime()
+	if err := errors.Join(policyErr, runtimeErr); err != nil {
 		s.state.lastError = err.Error()
 		return err
 	}
@@ -147,8 +154,198 @@ func (s *localDoHService) activate(ctx context.Context, port int, endpoint strin
 	s.state.port = port
 	s.state.url = endpoint
 	s.state.policyApplied = true
+	s.state.activeCAFingerprint = material.CAFingerprint
+	s.state.activeLeafFingerprint = material.LeafFingerprint
 	s.state.lastError = ""
 	return nil
+}
+
+func localDoHHotPayload(port int, material localDoHMaterial) map[string]any {
+	return map[string]any{
+		"enabled":     true,
+		"listen_host": "127.0.0.1",
+		"port":        port,
+		"path":        "/dns-query",
+		"cert_file":   material.CertFile,
+		"key_file":    material.KeyFile,
+	}
+}
+
+// hotDisable closes the loopback listener while the engine keeps running,
+// then removes LinkPilot-owned Chrome policy values and runtime key material.
+// A listener-close failure leaves the previous running state intact.
+func (s *localDoHService) hotDisable(ctx context.Context, configure localDoHConfigureFunc) error {
+	if s == nil {
+		return nil
+	}
+	if configure == nil {
+		return errors.New("本地 DoH 热更新通道未初始化")
+	}
+	s.mu.Lock()
+	running := s.state.running
+	s.mu.Unlock()
+	if running {
+		if _, err := configure(ctx, map[string]any{"enabled": false}); err != nil {
+			wrapped := fmt.Errorf("关闭本地 DoH 监听失败：%w", err)
+			s.mu.Lock()
+			s.state.lastError = wrapped.Error()
+			s.mu.Unlock()
+			return wrapped
+		}
+	}
+	return s.cleanup()
+}
+
+// hotChangePort rebinds the running loopback listener to a new port and
+// updates Chrome policy/state to the actual engine-reported endpoint. On a
+// bind failure the engine keeps the previous listener and the previous port
+// remains reported; on later failure the previous listener and policy are
+// restored before returning an error.
+func (s *localDoHService) hotChangePort(ctx context.Context, port int, configure localDoHConfigureFunc) error {
+	if s == nil {
+		return nil
+	}
+	if configure == nil {
+		return errors.New("本地 DoH 热更新通道未初始化")
+	}
+	s.mu.Lock()
+	if !s.state.running {
+		cleanupErr := s.cleanupLocked()
+		s.mu.Unlock()
+		return cleanupErr
+	}
+	previous := s.state
+	material, err := s.certs.Ensure()
+	if err != nil {
+		wrapped := fmt.Errorf("准备本地 DoH 证书失败：%w", err)
+		s.state.lastError = wrapped.Error()
+		s.mu.Unlock()
+		_ = s.certs.CleanupRuntime()
+		return wrapped
+	}
+	endpoint, err := configure(ctx, localDoHHotPayload(port, material))
+	if err != nil {
+		_ = s.certs.CleanupRuntime()
+		wrapped := fmt.Errorf("切换本地 DoH 端口失败：%w", err)
+		s.state.lastError = wrapped.Error()
+		s.mu.Unlock()
+		return wrapped
+	}
+	fail := func(cause error) error {
+		_, restoreErr := configure(ctx, localDoHHotPayload(previous.port, material))
+		if restoreErr == nil {
+			restoreErr = s.policy.Apply(material.CADER, previous.port)
+		}
+		_ = s.certs.CleanupRuntime()
+		if restoreErr != nil {
+			s.state.running = false
+			s.state.url = ""
+			s.state.policyApplied = false
+			cause = fmt.Errorf("%w；恢复原本地 DoH 监听失败：%v", cause, restoreErr)
+		} else {
+			s.state.running = true
+			s.state.port = previous.port
+			s.state.url = localDoHURL(previous.port)
+			s.state.policyApplied = true
+			s.state.activeCAFingerprint = material.CAFingerprint
+			s.state.activeLeafFingerprint = material.LeafFingerprint
+		}
+		s.state.lastError = cause.Error()
+		s.mu.Unlock()
+		return cause
+	}
+	expected := localDoHURL(port)
+	if endpoint != expected {
+		return fail(fmt.Errorf("聚合核心未提供预期的本地 DoH 端点（实际 %q，预期 %q）", endpoint, expected))
+	}
+	healthCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	check := s.healthCheck
+	if check == nil {
+		check = verifyLocalDoHHealth
+	}
+	if err := check(healthCtx, endpoint, material.CADER); err != nil {
+		return fail(fmt.Errorf("本地 DoH 健康检查失败：%w", err))
+	}
+	if err := s.policy.Apply(material.CADER, port); err != nil {
+		return fail(fmt.Errorf("应用 Chrome DNS 策略失败：%w", err))
+	}
+	s.state.running = true
+	s.state.port = port
+	s.state.url = endpoint
+	s.state.policyApplied = true
+	s.state.activeCAFingerprint = material.CAFingerprint
+	s.state.activeLeafFingerprint = material.LeafFingerprint
+	s.state.lastError = ""
+	_ = s.certs.CleanupRuntime()
+	s.mu.Unlock()
+	return nil
+}
+
+// renew rotates the persistent leaf/root certificate when it is near expiry
+// (or when a previous rotation was not fully applied), reloads the running
+// engine listener in place, validates the new chain, and re-applies policy only
+// when the root CA changed. It returns true when a renewal was applied.
+func (s *localDoHService) renew(ctx context.Context, now time.Time, configure localDoHConfigureFunc) (bool, error) {
+	if s == nil {
+		return false, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.state.running || configure == nil {
+		return false, nil
+	}
+	needsRotation, persistedCA, persistedLeaf := s.certs.rotationStatus(now)
+	if !needsRotation &&
+		persistedCA == s.state.activeCAFingerprint &&
+		persistedLeaf == s.state.activeLeafFingerprint {
+		return false, nil
+	}
+	material, err := s.certs.Ensure()
+	if err != nil {
+		wrapped := fmt.Errorf("轮换本地 DoH 证书失败：%w", err)
+		s.state.lastError = wrapped.Error()
+		_ = s.certs.CleanupRuntime()
+		return false, wrapped
+	}
+	defer func() { _ = s.certs.CleanupRuntime() }()
+	port := s.state.port
+	endpoint, err := configure(ctx, localDoHHotPayload(port, material))
+	if err != nil {
+		wrapped := fmt.Errorf("向聚合核心加载轮换后的本地 DoH 证书失败：%w", err)
+		s.state.lastError = wrapped.Error()
+		return false, wrapped
+	}
+	expected := localDoHURL(port)
+	if endpoint != expected {
+		err := fmt.Errorf("聚合核心未提供预期的本地 DoH 端点（实际 %q，预期 %q）", endpoint, expected)
+		s.state.lastError = err.Error()
+		return false, err
+	}
+	healthCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	check := s.healthCheck
+	if check == nil {
+		check = verifyLocalDoHHealth
+	}
+	if err := check(healthCtx, endpoint, material.CADER); err != nil {
+		wrapped := fmt.Errorf("轮换后本地 DoH 健康检查失败：%w", err)
+		s.state.lastError = wrapped.Error()
+		return false, wrapped
+	}
+	if material.CAFingerprint != s.state.activeCAFingerprint || !s.state.policyApplied {
+		if err := s.policy.Apply(material.CADER, port); err != nil {
+			wrapped := fmt.Errorf("轮换根 CA 后应用 Chrome DNS 策略失败：%w", err)
+			s.state.lastError = wrapped.Error()
+			return false, wrapped
+		}
+	}
+	s.state.url = endpoint
+	s.state.policyApplied = true
+	s.state.activeCAFingerprint = material.CAFingerprint
+	s.state.activeLeafFingerprint = material.LeafFingerprint
+	s.state.lastError = ""
+	return true, nil
 }
 
 // cleanup removes only LinkPilot-owned Chrome policy values and runtime key
@@ -160,6 +357,10 @@ func (s *localDoHService) cleanup() error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.cleanupLocked()
+}
+
+func (s *localDoHService) cleanupLocked() error {
 	policyErr := s.policy.Cleanup()
 	runtimeErr := s.certs.CleanupRuntime()
 	if policyErr == nil && runtimeErr == nil {
@@ -169,6 +370,8 @@ func (s *localDoHService) cleanup() error {
 	s.state.running = false
 	s.state.url = ""
 	s.state.policyApplied = false
+	s.state.activeCAFingerprint = ""
+	s.state.activeLeafFingerprint = ""
 	err := errors.Join(policyErr, runtimeErr)
 	if err != nil {
 		s.state.lastError = err.Error()
@@ -271,26 +474,109 @@ func requestedLocalDoHFields(fields []string) []string {
 	return result
 }
 
-// reconcileLocalDoHSettings reacts to a persisted local_doh_* update. Disabling
-// or changing the endpoint while the engine is running removes the old policy
-// immediately; the new endpoint is applied on the next engine start.
+func (s *EngineService) configureLocalDoHListener(ctx context.Context, payload map[string]any) (string, error) {
+	if s.localDoHConfigure != nil {
+		return s.localDoHConfigure(ctx, payload)
+	}
+	if s.client == nil {
+		return "", errors.New("聚合核心客户端未初始化")
+	}
+	var result struct {
+		Endpoint string `json:"endpoint"`
+	}
+	if err := s.client.Request(ctx, "local_doh.configure", payload, &result); err != nil {
+		return "", err
+	}
+	return result.Endpoint, nil
+}
+
+// reconcileLocalDoHSettings reacts to a persisted local_doh_* update. When the
+// local DoH listener is active, disabling closes it immediately and a port
+// change rebinds it without an engine restart, updating policy and status to
+// the actual listener. Changes made while inactive are applied on next start.
 func (s *EngineService) reconcileLocalDoHSettings(before, updated AppSettings, fields []string) error {
 	if s == nil || s.localDoH == nil || !settingsFieldsAffectLocalDoH(fields) {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	configure := s.configureLocalDoHListener
 	if !updated.LocalDoHEnabled {
-		if err := s.localDoH.cleanup(); err != nil {
-			return fmt.Errorf("关闭本地 DoH 时清理失败：%w", err)
-		}
-		return nil
+		return s.localDoH.hotDisable(ctx, configure)
 	}
 	if before.LocalDoHEnabled && before.LocalDoHPort == updated.LocalDoHPort {
 		return nil
+	}
+	if s.localDoH.isRunning() {
+		return s.localDoH.hotChangePort(ctx, updated.LocalDoHPort, configure)
 	}
 	if err := s.localDoH.cleanup(); err != nil {
 		return fmt.Errorf("更新本地 DoH 设置时清理旧状态失败：%w", err)
 	}
 	return nil
+}
+
+const localDoHRenewalPollInterval = 30 * time.Minute
+
+func (s *EngineService) watchLocalDoHRenewal() {
+	defer close(s.localDoHRenewalDone)
+	ticker := time.NewTicker(localDoHRenewalPollInterval)
+	defer ticker.Stop()
+	s.runLocalDoHRenewalMonitor(s.localDoHRenewalStop, ticker.C)
+}
+
+func (s *EngineService) runLocalDoHRenewalMonitor(stop <-chan struct{}, ticks <-chan time.Time) {
+	for {
+		select {
+		case <-stop:
+			return
+		case now := <-ticks:
+			s.mu.Lock()
+			closing := s.closing
+			s.mu.Unlock()
+			if closing {
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			_, _ = s.renewLocalDoHIfNeeded(ctx, now)
+			cancel()
+		}
+	}
+}
+
+// renewLocalDoHIfNeeded checks the persisted certificate chain at now and
+// reloads the running engine plus Chrome policy when leaf or root rotation is
+// due. The lifecycle gate serializes it with start/stop/settings changes.
+func (s *EngineService) renewLocalDoHIfNeeded(ctx context.Context, now time.Time) (bool, error) {
+	if s == nil || s.localDoH == nil {
+		return false, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if s.lifecycleGate != nil {
+		if err := s.acquireLifecycle(ctx); err != nil {
+			return false, err
+		}
+		defer s.releaseLifecycle()
+	}
+	s.mu.Lock()
+	closing := s.closing
+	s.mu.Unlock()
+	if closing {
+		return false, nil
+	}
+	rotated, err := s.localDoH.renew(ctx, now, s.configureLocalDoHListener)
+	if err != nil {
+		if s.logs != nil {
+			s.logs.RecordEvent("local_doh", "renewal_failed", map[string]any{"message": err.Error()})
+		}
+		return false, err
+	}
+	if rotated && s.logs != nil {
+		s.logs.RecordEvent("local_doh", "renewed", map[string]any{"at": now.UTC().Format(time.RFC3339)})
+	}
+	return rotated, nil
 }
 
 func (s *EngineService) localDoHStatus() *LocalDoHStatus {
