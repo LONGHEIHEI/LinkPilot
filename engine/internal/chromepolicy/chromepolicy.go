@@ -1,4 +1,4 @@
-﻿// Package chromepolicy owns the narrow, validated Chrome policy registry
+// Package chromepolicy owns the narrow, validated Chrome policy registry
 // cleanup operations exposed to the privileged LinkPilot Core Service. It never
 // accepts arbitrary registry roots, paths, SIDs or value names: callers can
 // only read/delete legacy LinkPilot-owned Chrome DoH policy values below the
