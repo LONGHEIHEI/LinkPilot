@@ -66,8 +66,9 @@ func localDoHURL(port int) string {
 }
 
 // recoverStalePolicy removes policy values and any leftover runtime
-// certificate/key directory after an unclean exit. The engine must be started
-// again before a new policy is written.
+// certificate/key directory after an unclean exit. Persistent certificate
+// files are intentionally kept so an enabled feature can reuse its chain after
+// restart; callers remove them when the persisted feature setting is disabled.
 func (s *localDoHService) recoverStalePolicy() error {
 	if s == nil {
 		return nil
@@ -82,6 +83,30 @@ func (s *localDoHService) recoverStalePolicy() error {
 	}
 	s.state = localDoHRuntimeState{}
 	return nil
+}
+
+// removePersistentCertificates deletes the persistent CA/leaf directory after
+// stale-policy recovery when the feature is disabled.
+func (s *localDoHService) removePersistentCertificates() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.certs.RemoveAll()
+}
+
+// recoverStartup performs stale policy/runtime cleanup and removes persistent
+// certificate files when the persisted feature setting is disabled. When the
+// feature is still enabled, the chain is retained for restart reuse.
+func (s *localDoHService) recoverStartup(featureEnabled bool) error {
+	if err := s.recoverStalePolicy(); err != nil {
+		return err
+	}
+	if featureEnabled {
+		return nil
+	}
+	return s.removePersistentCertificates()
 }
 
 // prepareStart generates/reuses the install certificates, materializes the
@@ -128,9 +153,19 @@ func (s *localDoHService) activate(ctx context.Context, port int, endpoint strin
 	defer s.mu.Unlock()
 	defer func() { _ = s.certs.CleanupRuntime() }()
 	fail := func(err error) error {
+		// A failed activation must not leave Chrome policy or generated
+		// certificate files behind. If policy cleanup fails, keep certificate
+		// files and ownership state so a later retry can clean both.
+		if cleanupErr := s.policy.Cleanup(); cleanupErr != nil {
+			err = fmt.Errorf("%w；清理 Chrome 策略失败：%v", err, cleanupErr)
+		} else if removeErr := s.certs.RemoveAll(); removeErr != nil {
+			err = fmt.Errorf("%w；清理本地 DoH 证书失败：%v", err, removeErr)
+		}
 		s.state.running = false
 		s.state.policyApplied = false
 		s.state.url = ""
+		s.state.activeCAFingerprint = ""
+		s.state.activeLeafFingerprint = ""
 		s.state.lastError = err.Error()
 		return err
 	}
@@ -171,9 +206,12 @@ func localDoHHotPayload(port int, material localDoHMaterial) map[string]any {
 	}
 }
 
-// hotDisable closes the loopback listener while the engine keeps running,
-// then removes LinkPilot-owned Chrome policy values and runtime key material.
-// A listener-close failure leaves the previous running state intact.
+// hotDisable removes LinkPilot-owned Chrome policy values while the loopback
+// listener is still running, then closes the listener and finally deletes the
+// persistent certificate chain. A policy-cleanup failure keeps the listener,
+// certificate files and ownership state intact for retry; a listener-close
+// failure restores policy from the persisted root CA so the running listener
+// stays consistent with Chrome.
 func (s *localDoHService) hotDisable(ctx context.Context, configure localDoHConfigureFunc) error {
 	if s == nil {
 		return nil
@@ -182,18 +220,62 @@ func (s *localDoHService) hotDisable(ctx context.Context, configure localDoHConf
 		return errors.New("本地 DoH 热更新通道未初始化")
 	}
 	s.mu.Lock()
-	running := s.state.running
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	previous := s.state
+	running := previous.running
+	if err := s.policy.Cleanup(); err != nil {
+		wrapped := fmt.Errorf("清理 Chrome 策略失败：%w", err)
+		s.state.lastError = wrapped.Error()
+		return wrapped
+	}
+	s.state.policyApplied = false
 	if running {
 		if _, err := configure(ctx, map[string]any{"enabled": false}); err != nil {
 			wrapped := fmt.Errorf("关闭本地 DoH 监听失败：%w", err)
-			s.mu.Lock()
+			if restoreErr := s.restorePolicyLocked(previous.port); restoreErr != nil {
+				wrapped = fmt.Errorf("%w；恢复 Chrome 策略失败：%v", wrapped, restoreErr)
+				s.state.running = true
+				s.state.policyApplied = false
+			} else {
+				s.state.running = true
+				s.state.port = previous.port
+				s.state.url = previous.url
+				s.state.policyApplied = true
+				s.state.activeCAFingerprint = previous.activeCAFingerprint
+				s.state.activeLeafFingerprint = previous.activeLeafFingerprint
+			}
 			s.state.lastError = wrapped.Error()
-			s.mu.Unlock()
 			return wrapped
 		}
+		s.state.running = false
+		s.state.url = ""
+		s.state.activeCAFingerprint = ""
+		s.state.activeLeafFingerprint = ""
 	}
-	return s.cleanup()
+	// Policy and listener are already safely cleaned. A certificate-directory
+	// removal failure must not roll the persisted setting back to enabled with
+	// no running listener; record it in status instead.
+	if err := s.certs.RemoveAll(); err != nil {
+		s.state.running = false
+		s.state.policyApplied = false
+		s.state.url = ""
+		s.state.lastError = fmt.Sprintf("清理本地 DoH 证书失败：%v", err)
+		return nil
+	}
+	s.state = localDoHRuntimeState{}
+	return nil
+}
+
+// restorePolicyLocked re-applies Chrome policy from the persisted certificate
+// chain while a listener is still serving that chain.
+func (s *localDoHService) restorePolicyLocked(port int) error {
+	material, err := s.certs.MaterializePersisted()
+	if err != nil {
+		_ = s.certs.CleanupRuntime()
+		return err
+	}
+	defer func() { _ = s.certs.CleanupRuntime() }()
+	return s.policy.Apply(material.CADER, port)
 }
 
 // hotChangePort rebinds the running loopback listener to a new port and
@@ -372,6 +454,8 @@ func (s *localDoHService) renew(ctx context.Context, now time.Time, configure lo
 		}
 		if cleanupErr := s.policy.Cleanup(); cleanupErr != nil {
 			rollbackErr = fmt.Errorf("%w；清理 Chrome 策略失败：%v", rollbackErr, cleanupErr)
+		} else if removeErr := s.certs.RemoveAll(); removeErr != nil {
+			rollbackErr = fmt.Errorf("%w；清理本地 DoH 证书失败：%v", rollbackErr, removeErr)
 		}
 		combined := fmt.Errorf("%w；恢复原证书与策略一致性失败，已尝试关闭监听并清理策略：%v", cause, rollbackErr)
 		s.state.lastError = combined.Error()
@@ -428,6 +512,75 @@ func (s *localDoHService) cleanupLocked() error {
 	s.state.activeCAFingerprint = ""
 	s.state.activeLeafFingerprint = ""
 	err := errors.Join(policyErr, runtimeErr)
+	if err != nil {
+		s.state.lastError = err.Error()
+	}
+	return err
+}
+
+// cleanupPolicyForStop removes owned Chrome policy values before the engine
+// and local DoH listener are stopped. On failure it leaves the listener and
+// state untouched so Chrome keeps pointing at a live endpoint and Stop can be
+// retried after the privileged helper is available.
+func (s *localDoHService) cleanupPolicyForStop() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.policy.Cleanup(); err != nil {
+		wrapped := fmt.Errorf("清理 Chrome 策略失败：%w", err)
+		s.state.lastError = wrapped.Error()
+		return wrapped
+	}
+	s.state.policyApplied = false
+	s.state.lastError = ""
+	return nil
+}
+
+// retainRunningAfterRollback records that the engine/listener was intentionally
+// left running because owned Chrome policy could not be cleaned before stopping
+// it. Chrome therefore still points at a live endpoint and the next Stop or
+// disable retries policy cleanup.
+func (s *localDoHService) retainRunningAfterRollback(port int) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state.running = true
+	s.state.port = port
+	s.state.url = localDoHURL(port)
+	if s.state.lastError == "" {
+		s.state.lastError = "回滚时未能清理 Chrome 策略，已保持本地 DoH 监听运行以便重试"
+	}
+}
+
+// abortPrepared cleans up after a failed engine start. It removes generated
+// certificates when policy cleanup succeeds; a policy failure retains both
+// ownership state and certificate files for a later retry.
+func (s *localDoHService) abortPrepared() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	policyErr := s.policy.Cleanup()
+	runtimeErr := s.certs.CleanupRuntime()
+	var removeErr error
+	if policyErr == nil {
+		removeErr = s.certs.RemoveAll()
+	}
+	if policyErr == nil && runtimeErr == nil && removeErr == nil {
+		s.state = localDoHRuntimeState{}
+		return nil
+	}
+	s.state.running = false
+	s.state.url = ""
+	s.state.policyApplied = false
+	s.state.activeCAFingerprint = ""
+	s.state.activeLeafFingerprint = ""
+	err := errors.Join(policyErr, runtimeErr, removeErr)
 	if err != nil {
 		s.state.lastError = err.Error()
 	}
@@ -573,11 +726,11 @@ func (s *EngineService) reconcileLocalDoHSettings(before, updated AppSettings, f
 
 const localDoHRenewalPollInterval = 30 * time.Minute
 
-func (s *EngineService) watchLocalDoHRenewal() {
+func (s *EngineService) watchLocalDoHRenewal(stop <-chan struct{}) {
 	defer close(s.localDoHRenewalDone)
 	ticker := time.NewTicker(localDoHRenewalPollInterval)
 	defer ticker.Stop()
-	s.runLocalDoHRenewalMonitor(s.localDoHRenewalStop, ticker.C)
+	s.runLocalDoHRenewalMonitor(stop, ticker.C)
 }
 
 func (s *EngineService) runLocalDoHRenewalMonitor(stop <-chan struct{}, ticks <-chan time.Time) {

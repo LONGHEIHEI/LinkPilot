@@ -119,6 +119,14 @@ func New() *Client {
 	return newClient(stdioLauncher{}, newPrivilegedLauncher())
 }
 
+// NewServiceClient connects only through the installed LinkPilot Core Service
+// authenticated pipe, with no UAC/runas or stdio fallback. Callers must Close
+// it after use because the service pipe accepts one session at a time.
+func NewServiceClient() *Client {
+	launcher := serviceOnlyLauncher{}
+	return newClient(launcher, launcher)
+}
+
 func newClient(normal, elevated coreLauncher) *Client {
 	return &Client{
 		pending:          map[string]chan response{},
@@ -335,6 +343,8 @@ func launcherSource(launcher coreLauncher) coreSessionSource {
 	case stdioLauncher, *stdioLauncher:
 		return coreSourceStdio
 	case serviceFirstLauncher, *serviceFirstLauncher:
+		return coreSourceService
+	case serviceOnlyLauncher, *serviceOnlyLauncher:
 		return coreSourceService
 	default:
 		return coreSourceUnknown

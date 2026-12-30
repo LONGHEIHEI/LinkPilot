@@ -1501,8 +1501,8 @@ fn dns_page_local_doh_consent_status_and_policy_error_ui() {
     for marker in [
         "热切换",
         "hot-switches",
-        "立即关闭监听",
-        "closes the listener",
+        "先清理 Chrome 策略",
+        "removes Chrome policy before closing the listener",
     ] {
         assert!(
             dns.contains(marker),

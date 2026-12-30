@@ -222,22 +222,35 @@ and inline policy-conflict errors. `local_doh_enabled` and `local_doh_port`
 are persisted settings fields; changing the port while the engine is running
 hot-rebinds the listener via `local_doh.configure` and updates the policy to
 the actual port (a bind failure rolls settings back and preserves the old
-endpoint/policy), while disabling closes the listener and cleans the
-LinkPilot-owned policy immediately. The backend owns the loopback HTTPS
-endpoint wiring, per-install local CA/leaf files (never the Windows
+endpoint/policy), while disabling first cleans the LinkPilot-owned policy
+through the privileged service, then closes the listener and removes the
+persistent certificate chain (a policy-cleanup failure keeps the listener,
+certificate files and ownership state for retry). The backend owns the loopback
+HTTPS endpoint wiring, per-install local CA/leaf files (never the Windows
 certificate store) with periodic renewal/rotation hot-reloading the running
 listener, regenerating/repairing missing or unreadable persisted certificates,
 and rolling back to the previous chain if a root-policy update fails so the
 engine certificate and Chrome policy stay consistent (without a valid snapshot,
 a post-configure failure disables the listener and removes owned policy
-instead), health check before policy application, current-user
-`HKCU\Software\Policies\Google\Chrome` policy values with
-`CACertificatesWithConstraints`, per-value ownership (pre-existing matching
+instead), health check before policy application, current-user Chrome policy
+values with `CACertificatesWithConstraints` written via the authenticated
+privileged `LinkPilotCore` service IPC (`chrome_policy.manage`) to
+`HKU\<user SID>\Software\Policies\Google\Chrome` (caller SID from the
+authenticated process token and enforced as the only user target, so `target_sid`
+must equal the caller and cross-user requests are rejected; Entra ID
+`S-1-12-...` SIDs supported via Windows SID validation; restricted value
+names/types; no arbitrary path/SID/generic registry RPC; no UAC prompt; machine
+scopes read-only), per-value ownership (pre-existing matching
 values are compatible but never owned/deleted), case-insensitive value-name
 matching, conflict detection against user and machine-wide
 `HKLM\Software\Policies\Google\Chrome` (including WOW6432Node) policies, and
 cleanup on disable/stop/exit/startup/uninstall scoped to owned values and the
-recorded `OwnerSID` (retaining state if the owner hive is unavailable). The
+recorded `OwnerSID` (retaining state if the owner hive is unavailable).
+Persistent certificate files are kept across normal stop/restart while the
+feature stays enabled and removed on disable, failed initial activation,
+disabled startup recovery and uninstall; stop/activation policy cleanup is
+ordered before stopping the listener so a cleanup failure aborts the stop and
+never leaves Chrome pointing at a dead endpoint. The
 uninstall helper detects the invoking interactive user when elevated (with
 optional `--data-dir`/`--owner-sid`), restricts any cross-user ownership/ACL
 takeover before deletion to the LinkPilot local_doh certificate directory,

@@ -156,10 +156,10 @@ pub(super) fn browser_secure_dns_help(lang: Lang) -> &'static str {
 pub(super) fn local_doh_consent_description(lang: Lang, port: &str) -> String {
     match lang {
         Lang::Zh => format!(
-            "开启后会写入当前用户的 Chrome 策略：安全 DNS 为 secure，DoH 模板为 https://127.0.0.1:{port}/dns-query，并通过 CACertificatesWithConstraints 只信任 127.0.0.1/32 与 localhost 的本地证书。LinkPilot 会在用户数据目录生成本机专用根 CA 和短期叶证书（到期前自动轮换并热重载），不会写入 Windows 证书存储；关闭功能、停止引擎、退出应用或卸载时会清理这些策略和证书文件，且只删除 LinkPilot 实际写入并仍与记录一致的值。需要 Chrome 132 或更高版本；若已存在其他 Chrome DoH/CA 策略（包括 HKLM 计算机级策略）则不会覆盖，并会提示冲突。"
+            "开启后会通过已认证的 LinkPilot Core Service 写入当前用户配置单元（HKU\\<用户 SID>）的 Chrome 策略：安全 DNS 为 secure，DoH 模板为 https://127.0.0.1:{port}/dns-query，并通过 CACertificatesWithConstraints 只信任 127.0.0.1/32 与 localhost 的本地证书。LinkPilot 会在用户数据目录生成本机专用根 CA 和短期叶证书（到期前自动轮换并热重载），不会写入 Windows 证书存储；关闭功能、启用失败（策略已清理时）、禁用状态下启动或卸载时会清理这些策略和证书文件，正常停止引擎或重启时清理策略但保留证书供复用，且只删除 LinkPilot 实际写入并仍与记录一致的值。需要 Chrome 132 或更高版本；若已存在其他 Chrome DoH/CA 策略（包括 HKLM 计算机级策略）则不会覆盖，并会提示冲突。"
         ),
         Lang::En => format!(
-            "Enabling writes current-user Chrome policies: Secure DNS mode secure, DoH template https://127.0.0.1:{port}/dns-query, and CACertificatesWithConstraints trusting only a local certificate for 127.0.0.1/32 and localhost. LinkPilot generates a per-install root CA and short-lived leaf certificate in its user data directory (rotated and hot-reloaded before expiry) and never writes to the Windows certificate store; disabling the feature, stopping the engine, exiting the app or uninstalling removes these policies and certificate files, deleting only values LinkPilot wrote that still match its record. Requires Chrome 132 or newer. Existing Chrome DoH/CA policies, including machine-wide HKLM policies, are never overwritten and will be reported as a conflict."
+            "Enabling writes current-user Chrome policies in the user's HKU SID hive through the authenticated LinkPilot Core Service: Secure DNS mode secure, DoH template https://127.0.0.1:{port}/dns-query, and CACertificatesWithConstraints trusting only a local certificate for 127.0.0.1/32 and localhost. LinkPilot generates a per-install root CA and short-lived leaf certificate in its user data directory (rotated and hot-reloaded before expiry) and never writes to the Windows certificate store; disabling the feature, failed activation once policy cleanup succeeds, disabled-state startup or uninstalling removes these policies and certificate files, while normal stop/restart removes policy but keeps certificates for reuse, deleting only values LinkPilot wrote that still match its record. Requires Chrome 132 or newer. Existing Chrome DoH/CA policies, including machine-wide HKLM policies, are never overwritten and will be reported as a conflict."
         ),
     }
 }
@@ -2116,8 +2116,8 @@ impl UiApp {
                                     )
                                     .tooltip(tr(
                                         lang,
-                                        "仅在 127.0.0.1 上提供 HTTPS DoH，并写入受限的当前用户 Chrome 策略；已有用户级或 HKLM 计算机级 DoH/CA 策略时会拒绝启用并提示冲突。需要 Chrome 132 或更高版本。",
-                                        "Serves HTTPS DoH on 127.0.0.1 only and writes constrained current-user Chrome policies; existing user or HKLM machine-wide DoH/CA policies block enabling with a conflict error. Requires Chrome 132 or newer.",
+                                        "仅在 127.0.0.1 上提供 HTTPS DoH，并通过已认证的 LinkPilot Core Service 写入受限的当前用户 Chrome 策略；已有用户级或 HKLM 计算机级 DoH/CA 策略时会拒绝启用并提示冲突。需要 Chrome 132 或更高版本。",
+                                        "Serves HTTPS DoH on 127.0.0.1 only and writes constrained current-user Chrome policies through the authenticated LinkPilot Core Service; existing user or HKLM machine-wide DoH/CA policies block enabling with a conflict error. Requires Chrome 132 or newer.",
                                     ))
                                     .changed()
                                 {
@@ -2149,8 +2149,8 @@ impl UiApp {
                                         .clearable()
                                         .tooltip(tr(
                                             lang,
-                                            "仅监听 127.0.0.1，不能与 SOCKS5 或 HTTP 端口相同。引擎运行中修改端口会热切换本地 DoH 监听并同步 Chrome 策略；关闭开关会立即关闭监听并清理策略。",
-                                            "Listens on 127.0.0.1 only and must differ from SOCKS5 and HTTP ports. Changing the port while the engine runs hot-switches the local DoH listener and updates Chrome policy; turning it off closes the listener and cleans up policy immediately.",
+                                            "仅监听 127.0.0.1，不能与 SOCKS5 或 HTTP 端口相同。引擎运行中修改端口会热切换本地 DoH 监听并同步 Chrome 策略；关闭开关会先清理 Chrome 策略，成功后再关闭监听并移除证书，清理失败时保持监听运行以便重试。",
+                                            "Listens on 127.0.0.1 only and must differ from SOCKS5 and HTTP ports. Changing the port while the engine runs hot-switches the local DoH listener and updates Chrome policy; turning it off removes Chrome policy before closing the listener and removing certificates, keeping the listener alive for retry if policy cleanup fails.",
                                         ))
                                         .w(180.0);
                                 });

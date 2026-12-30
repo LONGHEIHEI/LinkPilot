@@ -311,11 +311,12 @@ func newEngineService(
 	if len(logs) > 0 {
 		supportLogs = logs[0]
 	}
+	client := engineclient.New()
 	service := &EngineService{
-		client: engineclient.New(), settings: settings, adapters: adapters,
+		client: client, settings: settings, adapters: adapters,
 		logs: supportLogs, tun: NewTunService(settings, adapters),
 		blockedDomains: blockedDomains, lifecycleGate: make(chan struct{}, 1),
-		localDoH:            newLocalDoHService(settingsDirectory(), nil),
+		localDoH:            newLocalDoHService(settingsDirectory(), newChromePolicyServiceRegistry(client)),
 		localDoHRenewalStop: make(chan struct{}),
 		localDoHRenewalDone: make(chan struct{}),
 		proxyRecoveryNotice: recoveryNotice,
@@ -323,7 +324,8 @@ func newEngineService(
 		elevatedProxySafe:   hostPrivilege.ProxySafe,
 		hostPrivilegeDetail: strings.TrimSpace(hostPrivilege.Detail),
 	}
-	if err := service.localDoH.recoverStalePolicy(); err != nil && supportLogs != nil {
+	featureEnabled := settings != nil && settings.Get().LocalDoHEnabled
+	if err := service.localDoH.recoverStartup(featureEnabled); err != nil && supportLogs != nil {
 		supportLogs.RecordEvent("local_doh", "stale_policy_cleanup_failed", map[string]any{
 			"message": err.Error(),
 		})
@@ -352,7 +354,7 @@ func newEngineService(
 	service.bindingMonitorDone = make(chan struct{})
 	go service.consumeCoreEvents()
 	go service.watchRuntimeBindings()
-	go service.watchLocalDoHRenewal()
+	go service.watchLocalDoHRenewal(service.localDoHRenewalStop)
 	return service
 }
 
@@ -1016,7 +1018,7 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 	s.recordStartStage("engine_starting", nil)
 	if err := s.client.Request(ctx, "engine.start", startPayload, &started); err != nil {
 		if localDoHPrepared {
-			if cleanupErr := s.localDoH.cleanup(); cleanupErr != nil && s.logs != nil {
+			if cleanupErr := s.localDoH.abortPrepared(); cleanupErr != nil && s.logs != nil {
 				s.logs.RecordEvent("local_doh", "cleanup_failed", map[string]any{"message": cleanupErr.Error()})
 			}
 		}
@@ -1030,7 +1032,7 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 		// behind while the UI claims it was restored.
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cleanupCancel()
-		cleanupFailures := make([]error, 0, 3)
+		cleanupFailures := make([]error, 0, 4)
 		recordCleanupFailure := func(stage string, cleanupErr error) {
 			if cleanupErr == nil {
 				return
@@ -1040,6 +1042,26 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 				return
 			}
 			cleanupFailures = append(cleanupFailures, fmt.Errorf("%s：%w", stage, cleanupErr))
+		}
+		// Remove owned Chrome policy while the engine/listener is still alive.
+		// If that fails, abort the rollback's stop RPCs and keep the listener
+		// running so Chrome never points at a dead endpoint; Stop/disable will
+		// retry policy cleanup.
+		if localDoHPrepared && s.localDoH != nil {
+			if policyErr := s.localDoH.cleanupPolicyForStop(); policyErr != nil {
+				cleanupFailures = append(cleanupFailures, fmt.Errorf("清理本地 DoH 策略失败：%w", policyErr))
+				s.localDoH.retainRunningAfterRollback(settings.LocalDoHPort)
+				if s.logs != nil {
+					s.logs.RecordEvent("engine", "start_rollback_aborted", map[string]any{
+						"message": errors.Join(cleanupFailures...).Error(),
+					})
+				}
+				rollbackSettings := s.settings.Get()
+				return EngineSnapshot{
+					Phase: "running", Mode: rollbackSettings.Mode, Weighted: rollbackSettings.Weighted,
+					Strategy: effectiveSchedulingStrategy(rollbackSettings), SampledAt: time.Now(),
+				}, fmt.Errorf("%w；启动失败后的网络回滚不完整且已保持聚合核心运行以便重试清理 Chrome 策略：%v", cause, errors.Join(cleanupFailures...))
+			}
 		}
 		var ignored any
 		var tunIgnored tunLifecycleResult
@@ -1055,7 +1077,7 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 			cleanupFailures = append(cleanupFailures, fmt.Errorf("恢复系统代理失败：%w", restoreErr))
 		}
 		if localDoHPrepared {
-			recordCleanupFailure("清理本地 DoH 策略失败", s.localDoH.cleanup())
+			recordCleanupFailure("清理本地 DoH 策略失败", s.localDoH.abortPrepared())
 		}
 		s.mu.Lock()
 		s.clashAPI = clashAPIConfig{}
@@ -1356,6 +1378,25 @@ func (s *EngineService) Stop() (EngineSnapshot, error) {
 }
 
 func (s *EngineService) stopLocked(ctx context.Context) (EngineSnapshot, error) {
+	// Remove owned Chrome policy before stopping the engine/listener. If policy
+	// cleanup fails, abort the stop so Chrome never points at a dead endpoint;
+	// the settings and listener stay intact for a later retry.
+	if s.localDoH != nil {
+		if err := s.localDoH.cleanupPolicyForStop(); err != nil {
+			wrapped := fmt.Errorf("清理本地 DoH 策略失败，已保持引擎运行以便重试：%w", err)
+			if s.logs != nil {
+				s.logs.RecordEvent("engine", "stop_error", map[string]any{"message": wrapped.Error()})
+			}
+			settings := AppSettings{}
+			if s.settings != nil {
+				settings = s.settings.Get()
+			}
+			return EngineSnapshot{
+				Phase: "running", Mode: settings.Mode, Weighted: settings.Weighted,
+				Strategy: effectiveSchedulingStrategy(settings), SampledAt: time.Now(),
+			}, wrapped
+		}
+	}
 	// Release hotspot sharing while its TUN connection profile still exists.
 	hotspotCtx, hotspotCancel := context.WithTimeout(ctx, 45*time.Second)
 	hotspotErr := s.stopHotspot(hotspotCtx)
