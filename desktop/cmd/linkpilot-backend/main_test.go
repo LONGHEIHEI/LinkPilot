@@ -2,6 +2,8 @@ package main
 
 import (
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -23,6 +25,30 @@ func TestRunNativeHelperCleanupLocalDoHIsNoOpWithoutState(t *testing.T) {
 	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	if code, handled := runNativeHelper([]string{"--cleanup-local-doh"}); !handled || code != 0 {
 		t.Fatalf("cleanup-local-doh handled=%t code=%d", handled, code)
+	}
+}
+
+func TestRunNativeHelperCleanupLocalDoHPropagatesFailureAndRetainsState(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "local_doh_chrome_policy.json"), []byte("{not-json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	certDir := filepath.Join(dir, "local_doh")
+	if err := os.MkdirAll(certDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(certDir, "root_ca.der")
+	if err := os.WriteFile(marker, []byte("certificate"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, handled := runNativeHelper([]string{"--cleanup-local-doh", "--data-dir", dir}); !handled || code != 1 {
+		t.Fatalf("failed cleanup-local-doh handled=%t code=%d, want handled exit 1", handled, code)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("generated certificate was removed despite cleanup failure: %v", err)
+	}
+	if code, handled := runNativeHelper([]string{"--cleanup-local-doh", "--unknown"}); !handled || code != 2 {
+		t.Fatalf("invalid cleanup-local-doh args handled=%t code=%d, want handled exit 2", handled, code)
 	}
 }
 

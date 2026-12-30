@@ -94,6 +94,11 @@ type chromePolicyManager struct {
 	registry       chromePolicyRegistry
 	statePath      string
 	currentUserSID func() (string, error)
+	// cleanupOwnerSID/cleanupForceHKU are set only by the uninstaller helper
+	// to pin cleanup to the invoking user's hive even when the helper runs
+	// elevated under a different account.
+	cleanupOwnerSID string
+	cleanupForceHKU bool
 }
 
 func newChromePolicyManager(baseDir string, registry chromePolicyRegistry) *chromePolicyManager {
@@ -302,14 +307,26 @@ func (m *chromePolicyManager) Cleanup() error {
 		return err
 	}
 	if !exists {
+		if err := os.Remove(m.statePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("移除 Chrome 策略所有权状态失败：%w", err)
+		}
 		return nil
 	}
 	ownerSID := strings.TrimSpace(ownership.OwnerSID)
+	if targetSID := strings.TrimSpace(m.cleanupOwnerSID); targetSID != "" {
+		if ownerSID != "" && !strings.EqualFold(ownerSID, targetSID) {
+			return fmt.Errorf(
+				"Chrome 策略所有权记录属于用户 %s，与清理目标用户 %s 不一致；已保留策略值、证书与所有权状态",
+				ownerSID, targetSID,
+			)
+		}
+		ownerSID = targetSID
+	}
 	targetRoot := chromePolicyRootHKCU
 	targetPath := chromePolicyRegistryPath
 	if ownerSID != "" {
 		currentSID, sidErr := m.resolveOwnerSID()
-		if sidErr != nil || !strings.EqualFold(ownerSID, currentSID) {
+		if m.cleanupForceHKU || sidErr != nil || !strings.EqualFold(ownerSID, currentSID) {
 			if !m.registry.UserHiveExists(ownerSID) {
 				return &chromePolicyOwnerHiveUnavailableError{SID: ownerSID}
 			}
@@ -339,6 +356,29 @@ func (m *chromePolicyManager) Cleanup() error {
 		if err := m.registry.DeleteValue(targetRoot, targetPath, value.Name); err != nil {
 			remaining[normalizedName] = ownedValue
 			cleanupErrors = append(cleanupErrors, fmt.Errorf("清理 Chrome 策略 %s 失败：%w", value.Name, err))
+		}
+	}
+	// Verify the registry actually matches the cleanup result before dropping
+	// ownership state, so a silent no-op cannot be reported as success.
+	if afterCleanup, listErr := m.registry.ListValues(targetRoot, targetPath); listErr != nil {
+		for normalizedName, ownedValue := range ownership.Values {
+			remaining[normalizedName] = ownedValue
+		}
+		cleanupErrors = append(cleanupErrors, fmt.Errorf("验证 Chrome 策略清理结果失败：%w", listErr))
+	} else {
+		presentAfter := make(map[string]chromePolicyRegistryValue, len(afterCleanup))
+		for _, value := range afterCleanup {
+			presentAfter[normalizeChromePolicyValueName(value.Name)] = value
+		}
+		for normalizedName, ownedValue := range ownership.Values {
+			if _, alreadyFailed := remaining[normalizedName]; alreadyFailed {
+				continue
+			}
+			if value, stillPresent := presentAfter[normalizedName]; stillPresent &&
+				value.IsString && value.Data == ownedValue {
+				remaining[normalizedName] = ownedValue
+				cleanupErrors = append(cleanupErrors, fmt.Errorf("Chrome 策略 %s 清理后仍然存在", value.Name))
+			}
 		}
 	}
 	if err := m.saveOwnership(remaining, ownerSID); err != nil {
@@ -402,16 +442,4 @@ func (m *chromePolicyManager) saveOwnership(values map[string]string, ownerSID s
 		return fmt.Errorf("保存 Chrome 策略所有权状态失败：%w", err)
 	}
 	return nil
-}
-
-// CleanupLocalDoHInstallation removes only LinkPilot-owned Chrome policy
-// values and the generated local DoH certificate files. It is invoked by the
-// uninstaller helper and never touches the Windows certificate stores.
-func CleanupLocalDoHInstallation() error {
-	base := settingsDirectory()
-	policy := newChromePolicyManager(base, nil)
-	cleanupErr := policy.Cleanup()
-	certs := newLocalDoHCertManager(base)
-	certErr := certs.RemoveAll()
-	return errors.Join(cleanupErr, certErr)
 }

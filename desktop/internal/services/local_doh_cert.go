@@ -145,6 +145,96 @@ func (m *localDoHCertManager) RemoveAll() error {
 	return os.RemoveAll(m.dir)
 }
 
+var localDoHPersistentFiles = []struct {
+	name string
+	mode os.FileMode
+}{
+	{localDoHRootCertFile, 0o644},
+	{localDoHRootKeyFile, 0o600},
+	{localDoHLeafCertFile, 0o644},
+	{localDoHLeafKeyFile, 0o600},
+}
+
+type localDoHPersistedSnapshot struct {
+	files map[string][]byte
+}
+
+// snapshotPersistent captures the persistent root/leaf chain before a
+// renewal mutates it so a failed renewal can restore the exact certificate
+// that matches the still-active Chrome policy.
+func (m *localDoHCertManager) snapshotPersistent() (localDoHPersistedSnapshot, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	snapshot := localDoHPersistedSnapshot{files: make(map[string][]byte, len(localDoHPersistentFiles))}
+	for _, file := range localDoHPersistentFiles {
+		data, err := os.ReadFile(filepath.Join(m.dir, file.name))
+		if err != nil {
+			return localDoHPersistedSnapshot{}, fmt.Errorf("读取本地 DoH 证书快照 %s 失败：%w", file.name, err)
+		}
+		snapshot.files[file.name] = data
+	}
+	return snapshot, nil
+}
+
+func (m *localDoHCertManager) restorePersistent(snapshot localDoHPersistedSnapshot) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := os.MkdirAll(m.dir, 0o700); err != nil {
+		return fmt.Errorf("创建本地 DoH 证书目录失败：%w", err)
+	}
+	if err := secureLocalDoHPath(m.dir, false); err != nil {
+		return fmt.Errorf("保护本地 DoH 证书目录失败：%w", err)
+	}
+	var restoreErrors []error
+	for _, file := range localDoHPersistentFiles {
+		data, ok := snapshot.files[file.name]
+		if !ok {
+			restoreErrors = append(restoreErrors, fmt.Errorf("证书快照缺少 %s", file.name))
+			continue
+		}
+		if err := m.writeProtectedFile(filepath.Join(m.dir, file.name), data, file.mode, false); err != nil {
+			restoreErrors = append(restoreErrors, fmt.Errorf("恢复本地 DoH 证书 %s 失败：%w", file.name, err))
+		}
+	}
+	return errors.Join(restoreErrors...)
+}
+
+// MaterializePersisted writes runtime files for the currently persisted chain
+// without rotating near-expiry certificates. Renewal rollback uses it to
+// reload the exact certificate that matched the previous Chrome policy.
+func (m *localDoHCertManager) MaterializePersisted() (localDoHMaterial, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	caData, err := os.ReadFile(filepath.Join(m.dir, localDoHRootCertFile))
+	if err != nil {
+		return localDoHMaterial{}, fmt.Errorf("读取本地 DoH 根证书失败：%w", err)
+	}
+	ca, err := x509.ParseCertificate(caData)
+	if err != nil {
+		return localDoHMaterial{}, fmt.Errorf("解析本地 DoH 根证书失败：%w", err)
+	}
+	leafData, err := os.ReadFile(filepath.Join(m.dir, localDoHLeafCertFile))
+	if err != nil {
+		return localDoHMaterial{}, fmt.Errorf("读取本地 DoH 叶证书失败：%w", err)
+	}
+	block, _ := pem.Decode(leafData)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return localDoHMaterial{}, errors.New("本地 DoH 叶证书不是有效 PEM")
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return localDoHMaterial{}, fmt.Errorf("解析本地 DoH 叶证书失败：%w", err)
+	}
+	leafKey, err := m.readPrivateKey(filepath.Join(m.dir, localDoHLeafKeyFile))
+	if err != nil {
+		return localDoHMaterial{}, fmt.Errorf("读取本地 DoH 叶私钥失败：%w", err)
+	}
+	if !privateKeyMatches(leaf, leafKey) || leaf.CheckSignatureFrom(ca) != nil {
+		return localDoHMaterial{}, errors.New("本地 DoH 叶证书与私钥或根 CA 不匹配")
+	}
+	return m.materializeRuntime(leaf, leafKey, ca)
+}
+
 func (m *localDoHCertManager) loadOrCreateRoot(now time.Time) (*x509.Certificate, *ecdsa.PrivateKey, error) {
 	certPath := filepath.Join(m.dir, localDoHRootCertFile)
 	keyPath := filepath.Join(m.dir, localDoHRootKeyFile)

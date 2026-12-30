@@ -1362,3 +1362,325 @@ func TestChromePolicyOwnerSIDAndUninstallHiveTargeting(t *testing.T) {
 	}
 	checkChromePolicyStateAbsent(t, unavailableDir)
 }
+
+func TestLocalDoHRenewalPolicyFailureRollsBackEngineCertificate(t *testing.T) {
+	baseDir := t.TempDir()
+	registry := newFakeChromePolicyRegistry()
+	localDoH := newLocalDoHService(baseDir, registry)
+	withTestUserSID(localDoH.policy, testChromePolicyUserSID)
+	now := time.Now().UTC().Truncate(time.Second)
+	localDoH.certs.now = func() time.Time { return now }
+	localDoH.healthCheck = func(context.Context, string, []byte) error { return nil }
+	engine := &EngineService{lifecycleGate: make(chan struct{}, 1), localDoH: localDoH}
+	var presentedLeaves [][]byte
+	engine.localDoHConfigure = func(_ context.Context, payload map[string]any) (string, error) {
+		if enabled, _ := payload["enabled"].(bool); !enabled {
+			return "", nil
+		}
+		certFile, _ := payload["cert_file"].(string)
+		data, err := os.ReadFile(certFile)
+		if err != nil {
+			return "", err
+		}
+		presentedLeaves = append(presentedLeaves, data)
+		port, _ := payload["port"].(int)
+		return localDoHURL(port), nil
+	}
+	ctx := context.Background()
+	_, material, err := localDoH.prepareStart(24000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := localDoH.activate(ctx, 24000, localDoHURL(24000), material); err != nil {
+		t.Fatal(err)
+	}
+	certDir := filepath.Join(baseDir, "local_doh")
+	rootPath := filepath.Join(certDir, localDoHRootCertFile)
+	leafPath := filepath.Join(certDir, localDoHLeafCertFile)
+	statePath := filepath.Join(baseDir, chromePolicyStateFile)
+	initialRoot, err := os.ReadFile(rootPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initialLeaf, err := os.ReadFile(leafPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initialState, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policyBefore := registry.snapshot(chromePolicyRootHKCU, chromePolicyRegistryPath)
+	setCallsBefore := len(registry.setCalls)
+	stateBefore := localDoH.state
+	rootCert, err := x509.ParseCertificate(initialRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = rootCert.NotAfter.Add(-20 * 24 * time.Hour)
+	registry.failSet[chromePolicyCACertValue] = errors.New("policy write denied")
+
+	rotated, err := engine.renewLocalDoHIfNeeded(ctx, now)
+	if err == nil || rotated {
+		t.Fatalf("renewal with policy failure = rotated=%t err=%v, want failure", rotated, err)
+	}
+	if !strings.Contains(err.Error(), "已回滚") {
+		t.Fatalf("renewal failure did not report rollback: %v", err)
+	}
+	if len(presentedLeaves) != 2 {
+		t.Fatalf("configure calls during failed root renewal = %d, want 2 (new then restored old)", len(presentedLeaves))
+	}
+	if bytes.Equal(presentedLeaves[0], initialLeaf) {
+		t.Fatal("renewal did not load the rotated leaf before policy update")
+	}
+	if !bytes.Equal(presentedLeaves[1], initialLeaf) {
+		t.Fatal("failed renewal did not reload the previous leaf matching the old Chrome policy")
+	}
+	restoredRoot, err := os.ReadFile(rootPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoredLeaf, err := os.ReadFile(leafPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(restoredRoot, initialRoot) || !bytes.Equal(restoredLeaf, initialLeaf) {
+		t.Fatal("persisted root/leaf were not rolled back after policy failure")
+	}
+	restoredState, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(restoredState, initialState) {
+		t.Fatal("ownership state changed after failed policy update")
+	}
+	if policyAfter := registry.snapshot(chromePolicyRootHKCU, chromePolicyRegistryPath); !reflect.DeepEqual(policyAfter, policyBefore) {
+		t.Fatalf("Chrome policy changed after failed renewal: before=%#v after=%#v", policyBefore, policyAfter)
+	}
+	if len(registry.setCalls) != setCallsBefore {
+		t.Fatalf("failed policy update wrote registry values: %#v", registry.setCalls[setCallsBefore:])
+	}
+	if localDoH.state.running != stateBefore.running ||
+		localDoH.state.policyApplied != stateBefore.policyApplied ||
+		localDoH.state.port != stateBefore.port ||
+		localDoH.state.url != stateBefore.url ||
+		localDoH.state.activeCAFingerprint != stateBefore.activeCAFingerprint ||
+		localDoH.state.activeLeafFingerprint != stateBefore.activeLeafFingerprint ||
+		localDoH.state.lastError == "" {
+		t.Fatalf("service state after rollback = %+v, before = %+v", localDoH.state, stateBefore)
+	}
+	if _, statErr := os.Stat(filepath.Join(certDir, localDoHRuntimeDirName)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("runtime certificate directory remained after failed renewal: %v", statErr)
+	}
+
+	// Once the policy write failure clears, the next renewal attempt succeeds
+	// and atomically moves both the engine certificate and Chrome policy.
+	delete(registry.failSet, chromePolicyCACertValue)
+	rotated, err = engine.renewLocalDoHIfNeeded(ctx, now)
+	if err != nil || !rotated {
+		t.Fatalf("retry root renewal = rotated=%t err=%v", rotated, err)
+	}
+	if len(presentedLeaves) != 3 || bytes.Equal(presentedLeaves[2], initialLeaf) {
+		t.Fatal("successful retry did not reload the renewed leaf")
+	}
+	rotatedRoot, err := os.ReadFile(rootPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(rotatedRoot, initialRoot) {
+		t.Fatal("successful retry did not persist the rotated root CA")
+	}
+	policyAfter := registry.snapshot(chromePolicyRootHKCU, chromePolicyRegistryPath)
+	if policyAfter[chromePolicyCACertValue] == policyBefore[chromePolicyCACertValue] {
+		t.Fatalf("successful retry did not update Chrome policy CA: %#v", policyAfter)
+	}
+	if status := localDoH.status(AppSettings{LocalDoHEnabled: true, LocalDoHPort: 24000}); status == nil ||
+		!status.Running || !status.PolicyApplied || status.Error != "" {
+		t.Fatalf("status after retry renewal = %+v", status)
+	}
+}
+
+func TestCleanupLocalDoHInstallationTargetsInvokingUserWhenElevated(t *testing.T) {
+	const userSID = "S-1-5-21-100-200-300-1001"
+	const adminSID = "S-1-5-21-100-200-300-500"
+
+	root := t.TempDir()
+	userProfile := filepath.Join(root, "Users", "Standard")
+	adminProfile := filepath.Join(root, "Users", "Admin")
+	userData := filepath.Join(userProfile, ".linkpilot")
+	adminData := filepath.Join(adminProfile, ".linkpilot")
+	if err := os.MkdirAll(adminData, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newLocalDoHCertManager(adminData).Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	adminMarker := filepath.Join(adminData, "keep.txt")
+	if err := os.WriteFile(adminMarker, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	registry := newFakeChromePolicyRegistry()
+	userMaterial, err := newLocalDoHCertManager(userData).Ensure()
+	if err != nil {
+		t.Fatal(err)
+	}
+	userManager := withTestUserSID(newChromePolicyManager(userData, registry), userSID)
+	if err := userManager.Apply(userMaterial.CADER, 20853); err != nil {
+		t.Fatal(err)
+	}
+	hkuPath := userSID + `\` + chromePolicyRegistryPath
+	for _, value := range registry.values[fakeChromeRegistryKey(chromePolicyRootHKCU, chromePolicyRegistryPath)] {
+		registry.setExisting(chromePolicyRootHKU, hkuPath, value.Name, value.Data, value.IsString)
+	}
+	registry.clearPath(chromePolicyRootHKCU, chromePolicyRegistryPath)
+	registry.setUserHive(userSID)
+	registry.setExisting(chromePolicyRootHKCU, chromePolicyRegistryPath, "HomepageLocation", "https://admin.example", true)
+
+	settingsCalled := false
+	deps := localDoHCleanupDeps{
+		registry:       registry,
+		currentUserSID: func() (string, error) { return adminSID, nil },
+		interactiveUserSID: func() (string, bool) {
+			return userSID, true
+		},
+		userProfileDir: func(sid string) (string, error) {
+			if strings.EqualFold(sid, userSID) {
+				return userProfile, nil
+			}
+			return "", fmt.Errorf("unexpected sid %q", sid)
+		},
+		settingsDir: func() string {
+			settingsCalled = true
+			return adminData
+		},
+	}
+	if err := cleanupLocalDoHInstallation(LocalDoHCleanupOptions{}, deps); err != nil {
+		t.Fatalf("elevated cleanup targeting invoking user failed: %v", err)
+	}
+	if settingsCalled {
+		t.Fatal("elevated cleanup used the elevated account data directory")
+	}
+	if snapshot := registry.snapshot(chromePolicyRootHKU, hkuPath); len(snapshot) != 0 {
+		t.Fatalf("invoking user's HKU policy remained: %#v", snapshot)
+	}
+	if snapshot := registry.snapshot(chromePolicyRootHKCU, chromePolicyRegistryPath); len(snapshot) != 1 ||
+		snapshot["HomepageLocation"] != "https://admin.example" {
+		t.Fatalf("elevated account HKCU policy was modified: %#v", snapshot)
+	}
+	if len(registry.deleteCalls) != 3 {
+		t.Fatalf("delete calls = %#v, want 3 owned values from HKU", registry.deleteCalls)
+	}
+	for _, call := range registry.deleteCalls {
+		if !strings.HasPrefix(call, "HKU\\"+hkuPath+`\`) {
+			t.Fatalf("elevated cleanup did not target invoking user's HKU hive: %q", call)
+		}
+	}
+	checkChromePolicyStateAbsent(t, userData)
+	if _, statErr := os.Stat(filepath.Join(userData, "local_doh")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("invoking user's generated certificates remained: %v", statErr)
+	}
+	if data, err := os.ReadFile(adminMarker); err != nil || string(data) != "keep" {
+		t.Fatalf("elevated account data directory was modified: data=%q err=%v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(adminData, "local_doh", localDoHRootCertFile)); err != nil {
+		t.Fatalf("elevated account certificates were removed: %v", err)
+	}
+
+	// Explicit --owner-sid/--data-dir options resolve the same target without
+	// relying on shell detection.
+	explicitDeps := deps
+	explicitDeps.interactiveUserSID = func() (string, bool) { return "", false }
+	targetDir, targetOwner, err := resolveLocalDoHCleanupTarget(LocalDoHCleanupOptions{OwnerSID: userSID}, explicitDeps)
+	if err != nil || targetDir != userData || !strings.EqualFold(targetOwner, userSID) {
+		t.Fatalf("explicit owner target = dir=%q owner=%q err=%v", targetDir, targetOwner, err)
+	}
+	targetDir, targetOwner, err = resolveLocalDoHCleanupTarget(LocalDoHCleanupOptions{DataDir: userData, OwnerSID: userSID}, explicitDeps)
+	if err != nil || targetDir != userData || !strings.EqualFold(targetOwner, userSID) {
+		t.Fatalf("explicit data-dir target = dir=%q owner=%q err=%v", targetDir, targetOwner, err)
+	}
+}
+
+func TestCleanupLocalDoHInstallationPolicyFailureRetainsCertificatesAndState(t *testing.T) {
+	const userSID = "S-1-5-21-100-200-300-1001"
+	baseDir := t.TempDir()
+	registry := newFakeChromePolicyRegistry()
+	material := ensureTestLocalDoHCertificate(t, baseDir)
+	manager := withTestUserSID(newChromePolicyManager(baseDir, registry), userSID)
+	if err := manager.Apply(material.CADER, 20853); err != nil {
+		t.Fatal(err)
+	}
+	ownershipBefore := readChromePolicyOwnership(t, baseDir)
+	registry.failDelete[chromePolicyCACertValue] = errors.New("delete denied")
+
+	deps := localDoHCleanupDeps{
+		registry:           registry,
+		currentUserSID:     func() (string, error) { return userSID, nil },
+		interactiveUserSID: func() (string, bool) { return "", false },
+		userProfileDir:     func(string) (string, error) { return "", errors.New("not configured") },
+		settingsDir:        func() string { return baseDir },
+	}
+	opts := LocalDoHCleanupOptions{DataDir: baseDir, OwnerSID: userSID}
+	err := cleanupLocalDoHInstallation(opts, deps)
+	if err == nil {
+		t.Fatal("cleanup succeeded despite Chrome policy deletion failure")
+	}
+	for _, want := range []string{"证书与所有权状态已保留", "下次以该用户启动"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("cleanup failure error missing %q: %v", want, err)
+		}
+	}
+	certDir := filepath.Join(baseDir, "local_doh")
+	for _, name := range []string{localDoHRootCertFile, localDoHRootKeyFile, localDoHLeafCertFile, localDoHLeafKeyFile} {
+		if _, statErr := os.Stat(filepath.Join(certDir, name)); statErr != nil {
+			t.Fatalf("certificate %s was removed after policy failure: %v", name, statErr)
+		}
+	}
+	ownershipAfter := readChromePolicyOwnership(t, baseDir)
+	if ownershipAfter.OwnerSID != userSID {
+		t.Fatalf("ownership owner changed after policy failure: %+v", ownershipAfter)
+	}
+	caKey := strings.ToLower(chromePolicyCACertValue)
+	if ownershipAfter.Values[caKey] != ownershipBefore.Values[caKey] {
+		t.Fatalf("ownership after failure = %#v, want retained CA %q", ownershipAfter.Values, ownershipBefore.Values[caKey])
+	}
+	if snapshot := registry.snapshot(chromePolicyRootHKCU, chromePolicyRegistryPath); snapshot[chromePolicyCACertValue] == "" {
+		t.Fatalf("failed cleanup deleted the owned CA value: %#v", snapshot)
+	}
+
+	var stderr bytes.Buffer
+	code := runLocalDoHCleanupHelper(opts, &stderr, func(o LocalDoHCleanupOptions) error {
+		return cleanupLocalDoHInstallation(o, deps)
+	})
+	if code != 1 {
+		t.Fatalf("cleanup helper exit code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr.String(), "cleanup LinkPilot local DoH failed") ||
+		!strings.Contains(stderr.String(), "证书与所有权状态已保留") {
+		t.Fatalf("cleanup helper stderr = %q, want actionable failure", stderr.String())
+	}
+	stderr.Reset()
+	if code := RunLocalDoHCleanupHelper([]string{"--data-dir"}, &stderr); code != 2 || !strings.Contains(stderr.String(), "缺少值") {
+		t.Fatalf("malformed helper args code=%d stderr=%q", code, stderr.String())
+	}
+	stderr.Reset()
+	if code := RunLocalDoHCleanupHelper([]string{"--bogus"}, &stderr); code != 2 {
+		t.Fatalf("unknown helper arg code=%d stderr=%q", code, stderr.String())
+	}
+
+	// The retained ownership state is still cleaned on the next start under
+	// the original user once the registry failure clears.
+	delete(registry.failDelete, chromePolicyCACertValue)
+	restarted := newLocalDoHService(baseDir, registry)
+	withTestUserSID(restarted.policy, userSID)
+	if err := restarted.recoverStalePolicy(); err != nil {
+		t.Fatalf("next-start stale cleanup after failed uninstall: %v", err)
+	}
+	if snapshot := registry.snapshot(chromePolicyRootHKCU, chromePolicyRegistryPath); len(snapshot) != 0 {
+		t.Fatalf("next-start cleanup left policy values: %#v", snapshot)
+	}
+	checkChromePolicyStateAbsent(t, baseDir)
+	if _, statErr := os.Stat(filepath.Join(certDir, localDoHRuntimeDirName)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("next-start cleanup left runtime directory: %v", statErr)
+	}
+}

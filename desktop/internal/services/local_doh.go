@@ -301,26 +301,80 @@ func (s *localDoHService) renew(ctx context.Context, now time.Time, configure lo
 		persistedLeaf == s.state.activeLeafFingerprint {
 		return false, nil
 	}
+	// Preserve the active persistent chain so any later failure can restore the
+	// certificate that matches the still-applied Chrome policy.
+	snapshot, snapshotErr := s.certs.snapshotPersistent()
+	if snapshotErr != nil {
+		wrapped := fmt.Errorf("保存本地 DoH 当前证书快照失败，已取消轮换：%w", snapshotErr)
+		s.state.lastError = wrapped.Error()
+		return false, wrapped
+	}
 	material, err := s.certs.Ensure()
 	if err != nil {
-		wrapped := fmt.Errorf("轮换本地 DoH 证书失败：%w", err)
-		s.state.lastError = wrapped.Error()
+		restoreErr := s.certs.restorePersistent(snapshot)
 		_ = s.certs.CleanupRuntime()
+		wrapped := fmt.Errorf("轮换本地 DoH 证书失败：%w", err)
+		if restoreErr != nil {
+			wrapped = fmt.Errorf("%w；恢复原证书失败：%v", wrapped, restoreErr)
+		}
+		s.state.lastError = wrapped.Error()
 		return false, wrapped
 	}
 	defer func() { _ = s.certs.CleanupRuntime() }()
 	port := s.state.port
 	endpoint, err := configure(ctx, localDoHHotPayload(port, material))
 	if err != nil {
+		// The engine keeps the previous listener/certificate on configure
+		// failure; restore persistent files so they still match the active cert.
+		restoreErr := s.certs.restorePersistent(snapshot)
 		wrapped := fmt.Errorf("向聚合核心加载轮换后的本地 DoH 证书失败：%w", err)
+		if restoreErr != nil {
+			wrapped = fmt.Errorf("%w；恢复原证书失败：%v", wrapped, restoreErr)
+		}
+		s.state.lastError = wrapped.Error()
+		return false, wrapped
+	}
+	rollback := func(cause error) (bool, error) {
+		// The engine now serves the rotated certificate. Restore the previous
+		// chain and reload it on the same port so the listener matches the
+		// still-active Chrome policy.
+		restoreErr := s.certs.restorePersistent(snapshot)
+		var reloadErr error
+		if restoreErr == nil {
+			previous, materialErr := s.certs.MaterializePersisted()
+			if materialErr != nil {
+				restoreErr = materialErr
+			} else if _, configureErr := configure(ctx, localDoHHotPayload(port, previous)); configureErr != nil {
+				reloadErr = configureErr
+			}
+		}
+		if restoreErr != nil || reloadErr != nil {
+			rollbackErr := errors.Join(restoreErr, reloadErr)
+			// Last resort: stop the listener and remove only LinkPilot-owned
+			// policy values so Chrome is never pointed at a mismatched cert.
+			if _, disableErr := configure(ctx, map[string]any{"enabled": false}); disableErr != nil {
+				rollbackErr = fmt.Errorf("%w；关闭本地 DoH 监听失败：%v", rollbackErr, disableErr)
+			} else {
+				s.state.running = false
+				s.state.url = ""
+				s.state.policyApplied = false
+				s.state.activeCAFingerprint = ""
+				s.state.activeLeafFingerprint = ""
+			}
+			if cleanupErr := s.policy.Cleanup(); cleanupErr != nil {
+				rollbackErr = fmt.Errorf("%w；清理 Chrome 策略失败：%v", rollbackErr, cleanupErr)
+			}
+			combined := fmt.Errorf("%w；恢复原证书与策略一致性失败，已尝试关闭监听并清理策略：%v", cause, rollbackErr)
+			s.state.lastError = combined.Error()
+			return false, combined
+		}
+		wrapped := fmt.Errorf("%w；已回滚到轮换前的本地 DoH 证书", cause)
 		s.state.lastError = wrapped.Error()
 		return false, wrapped
 	}
 	expected := localDoHURL(port)
 	if endpoint != expected {
-		err := fmt.Errorf("聚合核心未提供预期的本地 DoH 端点（实际 %q，预期 %q）", endpoint, expected)
-		s.state.lastError = err.Error()
-		return false, err
+		return rollback(fmt.Errorf("聚合核心未提供预期的本地 DoH 端点（实际 %q，预期 %q）", endpoint, expected))
 	}
 	healthCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -329,15 +383,11 @@ func (s *localDoHService) renew(ctx context.Context, now time.Time, configure lo
 		check = verifyLocalDoHHealth
 	}
 	if err := check(healthCtx, endpoint, material.CADER); err != nil {
-		wrapped := fmt.Errorf("轮换后本地 DoH 健康检查失败：%w", err)
-		s.state.lastError = wrapped.Error()
-		return false, wrapped
+		return rollback(fmt.Errorf("轮换后本地 DoH 健康检查失败：%w", err))
 	}
 	if material.CAFingerprint != s.state.activeCAFingerprint || !s.state.policyApplied {
 		if err := s.policy.Apply(material.CADER, port); err != nil {
-			wrapped := fmt.Errorf("轮换根 CA 后应用 Chrome DNS 策略失败：%w", err)
-			s.state.lastError = wrapped.Error()
-			return false, wrapped
+			return rollback(fmt.Errorf("轮换根 CA 后应用 Chrome DNS 策略失败：%w", err))
 		}
 	}
 	s.state.url = endpoint

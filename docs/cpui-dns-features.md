@@ -226,16 +226,22 @@ endpoint/policy), while disabling closes the listener and cleans the
 LinkPilot-owned policy immediately. The backend owns the loopback HTTPS
 endpoint wiring, per-install local CA/leaf files (never the Windows
 certificate store) with periodic renewal/rotation hot-reloading the running
-listener, health check before policy application, current-user
+listener and rolling back to the previous chain if a root-policy update fails
+so the engine certificate and Chrome policy stay consistent, health check
+before policy application, current-user
 `HKCU\Software\Policies\Google\Chrome` policy values with
 `CACertificatesWithConstraints`, per-value ownership (pre-existing matching
 values are compatible but never owned/deleted), case-insensitive value-name
 matching, conflict detection against user and machine-wide
 `HKLM\Software\Policies\Google\Chrome` (including WOW6432Node) policies, and
 cleanup on disable/stop/exit/startup/uninstall scoped to owned values and the
-recorded `OwnerSID` (retaining state if the owner hive is unavailable). Chrome
-132+ is required. See [browser-doh.md](browser-doh.md) for the full
-explanation, caveats and cleanup rules.
+recorded `OwnerSID` (retaining state if the owner hive is unavailable). The
+uninstall helper detects the invoking interactive user when elevated (with
+optional `--data-dir`/`--owner-sid`), verifies policy cleanup before removing
+generated certificates, returns nonzero on failure and is surfaced by the NSIS
+uninstaller as error level `80` plus a warning. Chrome 132+ is required. See
+[browser-doh.md](browser-doh.md) for the full explanation, caveats and cleanup
+rules.
 
 ## Validation and tests
 
