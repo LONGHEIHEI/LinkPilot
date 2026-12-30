@@ -226,9 +226,11 @@ endpoint/policy), while disabling closes the listener and cleans the
 LinkPilot-owned policy immediately. The backend owns the loopback HTTPS
 endpoint wiring, per-install local CA/leaf files (never the Windows
 certificate store) with periodic renewal/rotation hot-reloading the running
-listener and rolling back to the previous chain if a root-policy update fails
-so the engine certificate and Chrome policy stay consistent, health check
-before policy application, current-user
+listener, regenerating/repairing missing or unreadable persisted certificates,
+and rolling back to the previous chain if a root-policy update fails so the
+engine certificate and Chrome policy stay consistent (without a valid snapshot,
+a post-configure failure disables the listener and removes owned policy
+instead), health check before policy application, current-user
 `HKCU\Software\Policies\Google\Chrome` policy values with
 `CACertificatesWithConstraints`, per-value ownership (pre-existing matching
 values are compatible but never owned/deleted), case-insensitive value-name
@@ -237,9 +239,13 @@ matching, conflict detection against user and machine-wide
 cleanup on disable/stop/exit/startup/uninstall scoped to owned values and the
 recorded `OwnerSID` (retaining state if the owner hive is unavailable). The
 uninstall helper detects the invoking interactive user when elevated (with
-optional `--data-dir`/`--owner-sid`), verifies policy cleanup before removing
-generated certificates, returns nonzero on failure and is surfaced by the NSIS
-uninstaller as error level `80` plus a warning. Chrome 132+ is required. See
+optional `--data-dir`/`--owner-sid`), restricts any cross-user ownership/ACL
+takeover before deletion to the LinkPilot local_doh certificate directory,
+verifies policy cleanup before removing generated certificates, logs a warning
+and still exits 0 if only certificate removal fails after verified policy
+cleanup (leaving harmless untrusted residual files), returns nonzero on policy
+cleanup failure, and is surfaced by the NSIS uninstaller as error level `80`
+plus a warning. Chrome 132+ is required. See
 [browser-doh.md](browser-doh.md) for the full explanation, caveats and cleanup
 rules.
 

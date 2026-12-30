@@ -25,6 +25,11 @@ type localDoHCleanupDeps struct {
 	interactiveUserSID func() (string, bool)
 	userProfileDir     func(sid string) (string, error)
 	settingsDir        func() string
+	// prepareCertDir optionally takes ownership/grants the elevated helper
+	// access to another user's LinkPilot local_doh directory before deletion.
+	prepareCertDir func(dir, ownerSID string) error
+	removeCertDir  func(dir string) error
+	warnf          func(format string, args ...any)
 }
 
 func defaultLocalDoHCleanupDeps() localDoHCleanupDeps {
@@ -34,7 +39,42 @@ func defaultLocalDoHCleanupDeps() localDoHCleanupDeps {
 		interactiveUserSID: detectInteractiveShellUserSID,
 		userProfileDir:     windowsUserProfileDirectory,
 		settingsDir:        settingsDirectory,
+		prepareCertDir:     prepareLocalDoHCertDirectoryForCleanup,
+		removeCertDir:      os.RemoveAll,
+		warnf:              defaultLocalDoHCleanupWarnf,
 	}
+}
+
+func defaultLocalDoHCleanupWarnf(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "警告："+format+"\n", args...)
+}
+
+func localDoHCurrentUserSID(deps localDoHCleanupDeps) (string, bool) {
+	if deps.currentUserSID == nil {
+		return "", false
+	}
+	sid, err := deps.currentUserSID()
+	if err != nil {
+		return "", false
+	}
+	sid = strings.TrimSpace(sid)
+	if sid == "" {
+		return "", false
+	}
+	return sid, true
+}
+
+func validateLocalDoHCertDirectoryPath(baseDir, certDir string) error {
+	baseClean := filepath.Clean(baseDir)
+	certClean := filepath.Clean(certDir)
+	if !filepath.IsAbs(baseClean) || !filepath.IsAbs(certClean) {
+		return errors.New("本地 DoH 证书目录不是绝对路径")
+	}
+	if !strings.EqualFold(filepath.Base(certClean), "local_doh") ||
+		!strings.EqualFold(filepath.Dir(certClean), baseClean) {
+		return errors.New("拒绝清理非 LinkPilot 数据目录下的 local_doh 证书路径")
+	}
+	return nil
 }
 
 func resolveLocalDoHCleanupTarget(opts LocalDoHCleanupOptions, deps localDoHCleanupDeps) (string, string, error) {
@@ -118,11 +158,18 @@ func cleanupLocalDoHInstallation(opts LocalDoHCleanupOptions, deps localDoHClean
 	if deps.currentUserSID != nil {
 		policy.currentUserSID = deps.currentUserSID
 	}
+	currentSID, currentUserKnown := localDoHCurrentUserSID(deps)
+	if targetOwnerSID == "" {
+		// An explicit --data-dir may omit --owner-sid; recover the owning SID
+		// from the policy state before cleanup removes that state so the
+		// elevated certificate cleanup still knows which user's DACL to handle.
+		if ownership, exists, loadErr := policy.loadOwnership(); loadErr == nil && exists {
+			targetOwnerSID = strings.TrimSpace(ownership.OwnerSID)
+		}
+	}
 	if targetOwnerSID != "" {
 		policy.cleanupOwnerSID = targetOwnerSID
-		currentSID, sidErr := deps.currentUserSID()
-		currentSID = strings.TrimSpace(currentSID)
-		policy.cleanupForceHKU = sidErr != nil || currentSID == "" || !strings.EqualFold(targetOwnerSID, currentSID)
+		policy.cleanupForceHKU = !currentUserKnown || !strings.EqualFold(targetOwnerSID, currentSID)
 	}
 	ownerLabel := cleanupOwnerLabel(targetOwnerSID)
 	if err := policy.Cleanup(); err != nil {
@@ -144,14 +191,56 @@ func cleanupLocalDoHInstallation(opts LocalDoHCleanupOptions, deps localDoHClean
 	} else if !errors.Is(statErr, os.ErrNotExist) {
 		return fmt.Errorf("验证原用户 %s 的 Chrome 本地 DoH 策略清理结果失败；已保留证书：%w", ownerLabel, statErr)
 	}
+
+	// From this point on Chrome policy/trust is verified gone. A certificate
+	// deletion failure must never turn uninstall into an error or keep the
+	// uninstaller from finishing; report a clear warning and leave only the
+	// harmless, untrusted certificate files behind.
 	certs := newLocalDoHCertManager(targetDir)
-	if err := certs.RemoveAll(); err != nil {
-		return fmt.Errorf("Chrome 本地 DoH 策略已清理，但移除生成证书失败：%w", err)
+	certDir := certs.dir
+	if _, statErr := os.Lstat(certDir); errors.Is(statErr, os.ErrNotExist) {
+		return nil
 	}
-	if _, statErr := os.Stat(certs.dir); statErr == nil {
-		return errors.New("验证本地 DoH 证书清理结果失败：证书目录仍存在")
-	} else if !errors.Is(statErr, os.ErrNotExist) {
-		return fmt.Errorf("验证本地 DoH 证书清理结果失败：%w", statErr)
+	var certErrors []error
+	if err := validateLocalDoHCertDirectoryPath(targetDir, certDir); err != nil {
+		certErrors = append(certErrors, err)
+	} else {
+		var prepareErr error
+		crossUser := targetOwnerSID != "" &&
+			(!currentUserKnown || !strings.EqualFold(targetOwnerSID, currentSID))
+		if crossUser {
+			prepare := deps.prepareCertDir
+			if prepare == nil {
+				prepare = prepareLocalDoHCertDirectoryForCleanup
+			}
+			if err := prepare(certDir, targetOwnerSID); err != nil {
+				prepareErr = fmt.Errorf("接管原用户证书目录权限失败：%w", err)
+			}
+		}
+		remove := deps.removeCertDir
+		if remove == nil {
+			remove = os.RemoveAll
+		}
+		if err := remove(certDir); err != nil {
+			certErrors = append(certErrors, fmt.Errorf("移除证书目录失败：%w", err))
+		} else if _, statErr := os.Lstat(certDir); statErr == nil {
+			certErrors = append(certErrors, errors.New("移除后证书目录仍存在"))
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			certErrors = append(certErrors, fmt.Errorf("验证证书目录清理结果失败：%w", statErr))
+		}
+		if len(certErrors) > 0 && prepareErr != nil {
+			certErrors = append([]error{prepareErr}, certErrors...)
+		}
+	}
+	if len(certErrors) > 0 {
+		warn := deps.warnf
+		if warn == nil {
+			warn = defaultLocalDoHCleanupWarnf
+		}
+		warn(
+			"Chrome 本地 DoH 策略已清理并验证（%s），Chrome 已不再信任本地 DoH 证书；但移除生成的 local_doh 证书失败：%v。残留证书文件不再被 Chrome 信任且仅用于本机回环 DoH，可手动删除或下次以该用户启动 LinkPilot 时重试；卸载继续成功",
+			ownerLabel, errors.Join(certErrors...),
+		)
 	}
 	return nil
 }

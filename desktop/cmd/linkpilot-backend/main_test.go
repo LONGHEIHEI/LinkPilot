@@ -22,9 +22,16 @@ func TestRunNativeHelperRejectsUnknownAndMalformedUpdateArgs(t *testing.T) {
 }
 
 func TestRunNativeHelperCleanupLocalDoHIsNoOpWithoutState(t *testing.T) {
-	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
-	if code, handled := runNativeHelper([]string{"--cleanup-local-doh"}); !handled || code != 0 {
+	dir := t.TempDir()
+	t.Setenv("LINKPILOT_DATA_DIR", dir)
+	// Always pass an explicit data dir in tests: omitting it makes the elevated
+	// helper target the live interactive desktop user's profile/hive, which may
+	// differ from the account running tests.
+	if code, handled := runNativeHelper([]string{"--cleanup-local-doh", "--data-dir", dir}); !handled || code != 0 {
 		t.Fatalf("cleanup-local-doh handled=%t code=%d", handled, code)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("cleanup-local-doh unexpectedly removed test data dir: %v", err)
 	}
 }
 

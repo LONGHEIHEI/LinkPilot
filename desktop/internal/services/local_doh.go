@@ -301,22 +301,21 @@ func (s *localDoHService) renew(ctx context.Context, now time.Time, configure lo
 		persistedLeaf == s.state.activeLeafFingerprint {
 		return false, nil
 	}
-	// Preserve the active persistent chain so any later failure can restore the
-	// certificate that matches the still-applied Chrome policy.
-	snapshot, snapshotErr := s.certs.snapshotPersistent()
-	if snapshotErr != nil {
-		wrapped := fmt.Errorf("保存本地 DoH 当前证书快照失败，已取消轮换：%w", snapshotErr)
-		s.state.lastError = wrapped.Error()
-		return false, wrapped
-	}
+	// Preserve the active persistent chain when available so a failed renewal
+	// can restore the exact certificate matching still-applied Chrome policy.
+	// Missing/corrupt files yield an invalid snapshot; renewal still repairs
+	// them, but any post-configure failure falls back to stopping the listener
+	// and cleaning owned policy instead of trying to restore an unusable chain.
+	snapshot := s.certs.snapshotPersistent()
 	material, err := s.certs.Ensure()
 	if err != nil {
-		restoreErr := s.certs.restorePersistent(snapshot)
-		_ = s.certs.CleanupRuntime()
 		wrapped := fmt.Errorf("轮换本地 DoH 证书失败：%w", err)
-		if restoreErr != nil {
-			wrapped = fmt.Errorf("%w；恢复原证书失败：%v", wrapped, restoreErr)
+		if snapshot.valid {
+			if restoreErr := s.certs.restorePersistent(snapshot); restoreErr != nil {
+				wrapped = fmt.Errorf("%w；恢复原证书失败：%v", wrapped, restoreErr)
+			}
 		}
+		_ = s.certs.CleanupRuntime()
 		s.state.lastError = wrapped.Error()
 		return false, wrapped
 	}
@@ -325,11 +324,13 @@ func (s *localDoHService) renew(ctx context.Context, now time.Time, configure lo
 	endpoint, err := configure(ctx, localDoHHotPayload(port, material))
 	if err != nil {
 		// The engine keeps the previous listener/certificate on configure
-		// failure; restore persistent files so they still match the active cert.
-		restoreErr := s.certs.restorePersistent(snapshot)
+		// failure; restore persistent files when possible so they still match
+		// the active certificate.
 		wrapped := fmt.Errorf("向聚合核心加载轮换后的本地 DoH 证书失败：%w", err)
-		if restoreErr != nil {
-			wrapped = fmt.Errorf("%w；恢复原证书失败：%v", wrapped, restoreErr)
+		if snapshot.valid {
+			if restoreErr := s.certs.restorePersistent(snapshot); restoreErr != nil {
+				wrapped = fmt.Errorf("%w；恢复原证书失败：%v", wrapped, restoreErr)
+			}
 		}
 		s.state.lastError = wrapped.Error()
 		return false, wrapped
@@ -337,40 +338,44 @@ func (s *localDoHService) renew(ctx context.Context, now time.Time, configure lo
 	rollback := func(cause error) (bool, error) {
 		// The engine now serves the rotated certificate. Restore the previous
 		// chain and reload it on the same port so the listener matches the
-		// still-active Chrome policy.
-		restoreErr := s.certs.restorePersistent(snapshot)
-		var reloadErr error
-		if restoreErr == nil {
-			previous, materialErr := s.certs.MaterializePersisted()
-			if materialErr != nil {
-				restoreErr = materialErr
-			} else if _, configureErr := configure(ctx, localDoHHotPayload(port, previous)); configureErr != nil {
-				reloadErr = configureErr
+		// still-active Chrome policy when a valid snapshot exists.
+		var rollbackErr error
+		if snapshot.valid {
+			restoreErr := s.certs.restorePersistent(snapshot)
+			if restoreErr == nil {
+				previous, materialErr := s.certs.MaterializePersisted()
+				if materialErr != nil {
+					restoreErr = materialErr
+				} else if _, configureErr := configure(ctx, localDoHHotPayload(port, previous)); configureErr != nil {
+					restoreErr = fmt.Errorf("重新加载原证书失败：%w", configureErr)
+				}
 			}
+			if restoreErr == nil {
+				wrapped := fmt.Errorf("%w；已回滚到轮换前的本地 DoH 证书", cause)
+				s.state.lastError = wrapped.Error()
+				return false, wrapped
+			}
+			rollbackErr = restoreErr
+		} else {
+			rollbackErr = errors.New("持久化证书缺失或不完整，没有可回滚的旧证书链")
 		}
-		if restoreErr != nil || reloadErr != nil {
-			rollbackErr := errors.Join(restoreErr, reloadErr)
-			// Last resort: stop the listener and remove only LinkPilot-owned
-			// policy values so Chrome is never pointed at a mismatched cert.
-			if _, disableErr := configure(ctx, map[string]any{"enabled": false}); disableErr != nil {
-				rollbackErr = fmt.Errorf("%w；关闭本地 DoH 监听失败：%v", rollbackErr, disableErr)
-			} else {
-				s.state.running = false
-				s.state.url = ""
-				s.state.policyApplied = false
-				s.state.activeCAFingerprint = ""
-				s.state.activeLeafFingerprint = ""
-			}
-			if cleanupErr := s.policy.Cleanup(); cleanupErr != nil {
-				rollbackErr = fmt.Errorf("%w；清理 Chrome 策略失败：%v", rollbackErr, cleanupErr)
-			}
-			combined := fmt.Errorf("%w；恢复原证书与策略一致性失败，已尝试关闭监听并清理策略：%v", cause, rollbackErr)
-			s.state.lastError = combined.Error()
-			return false, combined
+		// Last resort: stop the listener and remove only LinkPilot-owned
+		// policy values so Chrome is never pointed at a mismatched cert.
+		if _, disableErr := configure(ctx, map[string]any{"enabled": false}); disableErr != nil {
+			rollbackErr = fmt.Errorf("%w；关闭本地 DoH 监听失败：%v", rollbackErr, disableErr)
+		} else {
+			s.state.running = false
+			s.state.url = ""
+			s.state.policyApplied = false
+			s.state.activeCAFingerprint = ""
+			s.state.activeLeafFingerprint = ""
 		}
-		wrapped := fmt.Errorf("%w；已回滚到轮换前的本地 DoH 证书", cause)
-		s.state.lastError = wrapped.Error()
-		return false, wrapped
+		if cleanupErr := s.policy.Cleanup(); cleanupErr != nil {
+			rollbackErr = fmt.Errorf("%w；清理 Chrome 策略失败：%v", rollbackErr, cleanupErr)
+		}
+		combined := fmt.Errorf("%w；恢复原证书与策略一致性失败，已尝试关闭监听并清理策略：%v", cause, rollbackErr)
+		s.state.lastError = combined.Error()
+		return false, combined
 	}
 	expected := localDoHURL(port)
 	if endpoint != expected {

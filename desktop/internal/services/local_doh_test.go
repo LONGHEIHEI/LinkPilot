@@ -1500,6 +1500,23 @@ func TestLocalDoHRenewalPolicyFailureRollsBackEngineCertificate(t *testing.T) {
 	}
 }
 
+func seedLocalDoHPolicyInOtherUserHive(t *testing.T, baseDir, userSID string) (*fakeChromePolicyRegistry, string) {
+	t.Helper()
+	registry := newFakeChromePolicyRegistry()
+	material := ensureTestLocalDoHCertificate(t, baseDir)
+	manager := withTestUserSID(newChromePolicyManager(baseDir, registry), userSID)
+	if err := manager.Apply(material.CADER, LocalDoHDefaultPort); err != nil {
+		t.Fatal(err)
+	}
+	hkuPath := userSID + `\` + chromePolicyRegistryPath
+	for _, value := range registry.values[fakeChromeRegistryKey(chromePolicyRootHKCU, chromePolicyRegistryPath)] {
+		registry.setExisting(chromePolicyRootHKU, hkuPath, value.Name, value.Data, value.IsString)
+	}
+	registry.clearPath(chromePolicyRootHKCU, chromePolicyRegistryPath)
+	registry.setUserHive(userSID)
+	return registry, hkuPath
+}
+
 func TestCleanupLocalDoHInstallationTargetsInvokingUserWhenElevated(t *testing.T) {
 	const userSID = "S-1-5-21-100-200-300-1001"
 	const adminSID = "S-1-5-21-100-200-300-500"
@@ -1520,24 +1537,13 @@ func TestCleanupLocalDoHInstallationTargetsInvokingUserWhenElevated(t *testing.T
 		t.Fatal(err)
 	}
 
-	registry := newFakeChromePolicyRegistry()
-	userMaterial, err := newLocalDoHCertManager(userData).Ensure()
-	if err != nil {
-		t.Fatal(err)
-	}
-	userManager := withTestUserSID(newChromePolicyManager(userData, registry), userSID)
-	if err := userManager.Apply(userMaterial.CADER, 20853); err != nil {
-		t.Fatal(err)
-	}
-	hkuPath := userSID + `\` + chromePolicyRegistryPath
-	for _, value := range registry.values[fakeChromeRegistryKey(chromePolicyRootHKCU, chromePolicyRegistryPath)] {
-		registry.setExisting(chromePolicyRootHKU, hkuPath, value.Name, value.Data, value.IsString)
-	}
-	registry.clearPath(chromePolicyRootHKCU, chromePolicyRegistryPath)
-	registry.setUserHive(userSID)
+	registry, hkuPath := seedLocalDoHPolicyInOtherUserHive(t, userData, userSID)
 	registry.setExisting(chromePolicyRootHKCU, chromePolicyRegistryPath, "HomepageLocation", "https://admin.example", true)
 
 	settingsCalled := false
+	var preparedDir, preparedOwner string
+	prepareCalls := 0
+	var warnings []string
 	deps := localDoHCleanupDeps{
 		registry:       registry,
 		currentUserSID: func() (string, error) { return adminSID, nil },
@@ -1554,12 +1560,28 @@ func TestCleanupLocalDoHInstallationTargetsInvokingUserWhenElevated(t *testing.T
 			settingsCalled = true
 			return adminData
 		},
+		prepareCertDir: func(dir, ownerSID string) error {
+			prepareCalls++
+			preparedDir = dir
+			preparedOwner = ownerSID
+			return nil
+		},
+		warnf: func(format string, args ...any) {
+			warnings = append(warnings, fmt.Sprintf(format, args...))
+		},
 	}
 	if err := cleanupLocalDoHInstallation(LocalDoHCleanupOptions{}, deps); err != nil {
 		t.Fatalf("elevated cleanup targeting invoking user failed: %v", err)
 	}
 	if settingsCalled {
 		t.Fatal("elevated cleanup used the elevated account data directory")
+	}
+	if prepareCalls != 1 || preparedDir != filepath.Join(userData, "local_doh") ||
+		!strings.EqualFold(preparedOwner, userSID) {
+		t.Fatalf("cross-user cert ACL preparation = calls=%d dir=%q owner=%q", prepareCalls, preparedDir, preparedOwner)
+	}
+	if len(warnings) != 0 {
+		t.Fatalf("successful elevated cleanup warned: %v", warnings)
 	}
 	if snapshot := registry.snapshot(chromePolicyRootHKU, hkuPath); len(snapshot) != 0 {
 		t.Fatalf("invoking user's HKU policy remained: %#v", snapshot)
@@ -1682,5 +1704,513 @@ func TestCleanupLocalDoHInstallationPolicyFailureRetainsCertificatesAndState(t *
 	checkChromePolicyStateAbsent(t, baseDir)
 	if _, statErr := os.Stat(filepath.Join(certDir, localDoHRuntimeDirName)); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("next-start cleanup left runtime directory: %v", statErr)
+	}
+}
+
+func TestCleanupLocalDoHInstallationSameUserSkipsCrossUserACL(t *testing.T) {
+	const userSID = "S-1-5-21-100-200-300-1001"
+	baseDir := t.TempDir()
+	registry := newFakeChromePolicyRegistry()
+	material := ensureTestLocalDoHCertificate(t, baseDir)
+	manager := withTestUserSID(newChromePolicyManager(baseDir, registry), userSID)
+	if err := manager.Apply(material.CADER, LocalDoHDefaultPort); err != nil {
+		t.Fatal(err)
+	}
+	prepareCalls := 0
+	var warnings []string
+	deps := localDoHCleanupDeps{
+		registry:           registry,
+		currentUserSID:     func() (string, error) { return userSID, nil },
+		interactiveUserSID: func() (string, bool) { return "", false },
+		userProfileDir:     func(string) (string, error) { return "", errors.New("unexpected profile lookup") },
+		settingsDir:        func() string { return baseDir },
+		prepareCertDir: func(string, string) error {
+			prepareCalls++
+			return errors.New("unexpected ACL preparation")
+		},
+		warnf: func(format string, args ...any) {
+			warnings = append(warnings, fmt.Sprintf(format, args...))
+		},
+	}
+	opts := LocalDoHCleanupOptions{DataDir: baseDir, OwnerSID: userSID}
+	if err := cleanupLocalDoHInstallation(opts, deps); err != nil {
+		t.Fatalf("same-user cleanup failed: %v", err)
+	}
+	if prepareCalls != 0 {
+		t.Fatalf("same-user cleanup prepared cert ACL %d times, want 0", prepareCalls)
+	}
+	if len(warnings) != 0 {
+		t.Fatalf("same-user cleanup warned: %v", warnings)
+	}
+	if snapshot := registry.snapshot(chromePolicyRootHKCU, chromePolicyRegistryPath); len(snapshot) != 0 {
+		t.Fatalf("same-user cleanup left policy values: %#v", snapshot)
+	}
+	checkChromePolicyStateAbsent(t, baseDir)
+	if _, err := os.Stat(filepath.Join(baseDir, "local_doh")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("same-user cleanup left cert directory: %v", err)
+	}
+}
+
+func TestCleanupLocalDoHInstallationCrossUserCertCleanupFailureWarnsAndSucceeds(t *testing.T) {
+	const userSID = "S-1-5-21-100-200-300-1001"
+	const adminSID = "S-1-5-21-100-200-300-500"
+
+	baseDir := t.TempDir()
+	registry, hkuPath := seedLocalDoHPolicyInOtherUserHive(t, baseDir, userSID)
+	certDir := filepath.Join(baseDir, "local_doh")
+	var preparedDir, preparedOwner, removedDir string
+	prepareCalls, removeCalls := 0, 0
+	var warnings []string
+	deps := localDoHCleanupDeps{
+		registry:           registry,
+		currentUserSID:     func() (string, error) { return adminSID, nil },
+		interactiveUserSID: func() (string, bool) { return "", false },
+		userProfileDir:     func(string) (string, error) { return "", errors.New("unexpected profile lookup") },
+		settingsDir:        func() string { return baseDir },
+		prepareCertDir: func(dir, ownerSID string) error {
+			prepareCalls++
+			preparedDir = dir
+			preparedOwner = ownerSID
+			return nil
+		},
+		removeCertDir: func(dir string) error {
+			removeCalls++
+			removedDir = dir
+			return errors.New("access denied")
+		},
+		warnf: func(format string, args ...any) {
+			warnings = append(warnings, fmt.Sprintf(format, args...))
+		},
+	}
+
+	// --data-dir without --owner-sid recovers the owner SID from the policy
+	// state before cleanup removes it, so the elevated helper still knows
+	// which user's protected cert directory needs ACL preparation.
+	opts := LocalDoHCleanupOptions{DataDir: baseDir}
+	var stderr bytes.Buffer
+	code := runLocalDoHCleanupHelper(opts, &stderr, func(o LocalDoHCleanupOptions) error {
+		return cleanupLocalDoHInstallation(o, deps)
+	})
+	if code != 0 {
+		t.Fatalf("cleanup helper exit code = %d, want 0; stderr=%q", code, stderr.String())
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("residual cert warning should be a warning, not a failure: %q", stderr.String())
+	}
+	if snapshot := registry.snapshot(chromePolicyRootHKU, hkuPath); len(snapshot) != 0 {
+		t.Fatalf("invoking user's HKU policy remained: %#v", snapshot)
+	}
+	if snapshot := registry.snapshot(chromePolicyRootHKCU, chromePolicyRegistryPath); len(snapshot) != 0 {
+		t.Fatalf("elevated account HKCU was modified: %#v", snapshot)
+	}
+	if len(registry.deleteCalls) == 0 {
+		t.Fatal("policy cleanup did not delete owned HKU values")
+	}
+	for _, call := range registry.deleteCalls {
+		if !strings.HasPrefix(call, "HKU\\"+hkuPath+`\`) {
+			t.Fatalf("cleanup did not target owner's HKU hive: %q", call)
+		}
+	}
+	checkChromePolicyStateAbsent(t, baseDir)
+	if prepareCalls != 1 || preparedDir != certDir || !strings.EqualFold(preparedOwner, userSID) {
+		t.Fatalf("cross-user ACL preparation = calls=%d dir=%q owner=%q", prepareCalls, preparedDir, preparedOwner)
+	}
+	if removeCalls != 1 || removedDir != certDir {
+		t.Fatalf("cert removal = calls=%d dir=%q", removeCalls, removedDir)
+	}
+	for _, name := range []string{localDoHRootCertFile, localDoHRootKeyFile, localDoHLeafCertFile, localDoHLeafKeyFile} {
+		if _, err := os.Stat(filepath.Join(certDir, name)); err != nil {
+			t.Fatalf("residual certificate %s was unexpectedly removed: %v", name, err)
+		}
+	}
+	if len(warnings) != 1 {
+		t.Fatalf("warnings = %v, want one clear residual-cert warning", warnings)
+	}
+	for _, want := range []string{
+		userSID,
+		"策略已清理并验证",
+		"移除生成的 local_doh 证书失败",
+		"残留证书文件",
+		"不再被 Chrome 信任",
+		"卸载继续成功",
+	} {
+		if !strings.Contains(warnings[0], want) {
+			t.Fatalf("residual cert warning missing %q: %s", want, warnings[0])
+		}
+	}
+}
+
+func TestCleanupLocalDoHInstallationCrossUserCertCleanupDecision(t *testing.T) {
+	const userSID = "S-1-5-21-100-200-300-1001"
+	const adminSID = "S-1-5-21-100-200-300-500"
+
+	cases := []struct {
+		name              string
+		prepareErr        error
+		remove            func(string) error
+		wantCertRemoved   bool
+		wantWarningSubstr []string
+	}{
+		{
+			name:       "prepare failure with residual files warns",
+			prepareErr: errors.New("take ownership denied"),
+			remove:     func(string) error { return errors.New("delete denied") },
+			wantWarningSubstr: []string{
+				"接管原用户证书目录权限失败",
+				"移除证书目录失败",
+				"残留证书文件",
+			},
+		},
+		{
+			name:            "prepare failure but successful removal is silent",
+			prepareErr:      errors.New("take ownership denied"),
+			remove:          os.RemoveAll,
+			wantCertRemoved: true,
+		},
+		{
+			name:   "remove no-op verified still present warns",
+			remove: func(string) error { return nil },
+			wantWarningSubstr: []string{
+				"移除后证书目录仍存在",
+				"残留证书文件",
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			baseDir := t.TempDir()
+			registry, hkuPath := seedLocalDoHPolicyInOtherUserHive(t, baseDir, userSID)
+			certDir := filepath.Join(baseDir, "local_doh")
+			var warnings []string
+			deps := localDoHCleanupDeps{
+				registry:           registry,
+				currentUserSID:     func() (string, error) { return adminSID, nil },
+				interactiveUserSID: func() (string, bool) { return "", false },
+				userProfileDir:     func(string) (string, error) { return "", errors.New("unexpected profile lookup") },
+				settingsDir:        func() string { return baseDir },
+				prepareCertDir:     func(string, string) error { return tc.prepareErr },
+				removeCertDir:      tc.remove,
+				warnf: func(format string, args ...any) {
+					warnings = append(warnings, fmt.Sprintf(format, args...))
+				},
+			}
+			if err := cleanupLocalDoHInstallation(LocalDoHCleanupOptions{DataDir: baseDir}, deps); err != nil {
+				t.Fatalf("cleanup returned error for cert cleanup decision: %v", err)
+			}
+			if snapshot := registry.snapshot(chromePolicyRootHKU, hkuPath); len(snapshot) != 0 {
+				t.Fatalf("policy cleanup was not verified: %#v", snapshot)
+			}
+			checkChromePolicyStateAbsent(t, baseDir)
+			_, statErr := os.Stat(certDir)
+			if tc.wantCertRemoved {
+				if !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatalf("cert directory should be removed: %v", statErr)
+				}
+				if len(warnings) != 0 {
+					t.Fatalf("successful removal warned: %v", warnings)
+				}
+				return
+			}
+			if statErr != nil {
+				t.Fatalf("residual cert directory missing: %v", statErr)
+			}
+			if len(warnings) != 1 {
+				t.Fatalf("warnings = %v, want one warning", warnings)
+			}
+			for _, want := range tc.wantWarningSubstr {
+				if !strings.Contains(warnings[0], want) {
+					t.Fatalf("warning missing %q: %s", want, warnings[0])
+				}
+			}
+		})
+	}
+}
+
+func TestCleanupLocalDoHInstallationMissingDataDirStaysInInjectedTempTarget(t *testing.T) {
+	const adminSID = "S-1-5-21-100-200-300-500"
+
+	baseDir := t.TempDir()
+	registry := newFakeChromePolicyRegistry()
+	profileCalls, settingsCalls, prepareCalls := 0, 0, 0
+	var warnings []string
+	deps := localDoHCleanupDeps{
+		registry:           registry,
+		currentUserSID:     func() (string, error) { return adminSID, nil },
+		interactiveUserSID: func() (string, bool) { return "", false },
+		userProfileDir: func(string) (string, error) {
+			profileCalls++
+			return "", errors.New("live profile resolution must not run")
+		},
+		settingsDir: func() string {
+			settingsCalls++
+			return baseDir
+		},
+		prepareCertDir: func(string, string) error {
+			prepareCalls++
+			return nil
+		},
+		removeCertDir: func(string) error {
+			t.Fatal("missing data dir should not remove any cert directory")
+			return nil
+		},
+		warnf: func(format string, args ...any) {
+			warnings = append(warnings, fmt.Sprintf(format, args...))
+		},
+	}
+
+	targetDir, targetOwner, err := resolveLocalDoHCleanupTarget(LocalDoHCleanupOptions{}, deps)
+	if err != nil {
+		t.Fatalf("resolve injected missing-data-dir target: %v", err)
+	}
+	if targetDir != filepath.Clean(baseDir) || targetOwner != "" {
+		t.Fatalf("missing data dir resolved to dir=%q owner=%q, want temp dir %q", targetDir, targetOwner, filepath.Clean(baseDir))
+	}
+	if err := cleanupLocalDoHInstallation(LocalDoHCleanupOptions{}, deps); err != nil {
+		t.Fatalf("cleanup with injected temp data dir failed: %v", err)
+	}
+	if settingsCalls == 0 {
+		t.Fatal("cleanup did not resolve the injected settings directory")
+	}
+	if profileCalls != 0 || prepareCalls != 0 {
+		t.Fatalf("cleanup touched profile/ACL paths: profileCalls=%d prepareCalls=%d", profileCalls, prepareCalls)
+	}
+	if len(warnings) != 0 {
+		t.Fatalf("no-op cleanup warned: %v", warnings)
+	}
+	if len(registry.values) != 0 || len(registry.setCalls) != 0 || len(registry.deleteCalls) != 0 || len(registry.loadedHives) != 0 {
+		t.Fatalf("no-op cleanup touched fake registry: values=%#v set=%v delete=%v hives=%#v",
+			registry.values, registry.setCalls, registry.deleteCalls, registry.loadedHives)
+	}
+	if _, err := os.Stat(filepath.Join(baseDir, chromePolicyStateFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("no-op cleanup created ownership state: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(baseDir, "local_doh")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("no-op cleanup created cert directory: %v", err)
+	}
+}
+
+func TestLocalDoHRenewalRepairsMissingOrCorruptPersistedChain(t *testing.T) {
+	cases := []struct {
+		name              string
+		tamper            func(t *testing.T, certDir string)
+		wantRootUnchanged bool
+		wantPolicyRewrite bool
+	}{
+		{
+			name: "missing leaf certificate",
+			tamper: func(t *testing.T, certDir string) {
+				t.Helper()
+				if err := os.Remove(filepath.Join(certDir, localDoHLeafCertFile)); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantRootUnchanged: true,
+		},
+		{
+			name: "missing leaf key",
+			tamper: func(t *testing.T, certDir string) {
+				t.Helper()
+				if err := os.Remove(filepath.Join(certDir, localDoHLeafKeyFile)); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantRootUnchanged: true,
+		},
+		{
+			name: "missing root certificate",
+			tamper: func(t *testing.T, certDir string) {
+				t.Helper()
+				if err := os.Remove(filepath.Join(certDir, localDoHRootCertFile)); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantPolicyRewrite: true,
+		},
+		{
+			name: "corrupt root certificate",
+			tamper: func(t *testing.T, certDir string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(certDir, localDoHRootCertFile), []byte("not a certificate"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantPolicyRewrite: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			baseDir := t.TempDir()
+			registry := newFakeChromePolicyRegistry()
+			localDoH := newLocalDoHService(baseDir, registry)
+			withTestUserSID(localDoH.policy, testChromePolicyUserSID)
+			now := time.Now().UTC().Truncate(time.Second)
+			localDoH.certs.now = func() time.Time { return now }
+			localDoH.healthCheck = func(context.Context, string, []byte) error { return nil }
+			engine := &EngineService{lifecycleGate: make(chan struct{}, 1), localDoH: localDoH}
+			var configureCalls []map[string]any
+			engine.localDoHConfigure = func(_ context.Context, payload map[string]any) (string, error) {
+				if enabled, _ := payload["enabled"].(bool); !enabled {
+					return "", nil
+				}
+				copyPayload := map[string]any{}
+				for key, value := range payload {
+					copyPayload[key] = value
+				}
+				configureCalls = append(configureCalls, copyPayload)
+				port, _ := payload["port"].(int)
+				return localDoHURL(port), nil
+			}
+			ctx := context.Background()
+			_, material, err := localDoH.prepareStart(25000)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := localDoH.activate(ctx, 25000, localDoHURL(25000), material); err != nil {
+				t.Fatal(err)
+			}
+			certDir := filepath.Join(baseDir, "local_doh")
+			initialRoot, err := os.ReadFile(filepath.Join(certDir, localDoHRootCertFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			initialLeaf, err := os.ReadFile(filepath.Join(certDir, localDoHLeafCertFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			policyBefore := registry.snapshot(chromePolicyRootHKCU, chromePolicyRegistryPath)
+			setCallsBefore := len(registry.setCalls)
+
+			tc.tamper(t, certDir)
+			if snapshot := localDoH.certs.snapshotPersistent(); snapshot.valid {
+				t.Fatal("tampered persisted chain unexpectedly produced a valid rollback snapshot")
+			}
+			rotated, err := engine.renewLocalDoHIfNeeded(ctx, now)
+			if err != nil || !rotated {
+				t.Fatalf("renewal repair = rotated=%t err=%v", rotated, err)
+			}
+			if len(configureCalls) != 1 {
+				t.Fatalf("repair configure calls = %d, want 1", len(configureCalls))
+			}
+			if port, _ := configureCalls[0]["port"].(int); port != 25000 {
+				t.Fatalf("repair changed listener port: %#v", configureCalls[0])
+			}
+			if snapshot := localDoH.certs.snapshotPersistent(); !snapshot.valid {
+				t.Fatal("renewal did not persist a complete valid root/leaf chain")
+			}
+			repairedRoot, err := os.ReadFile(filepath.Join(certDir, localDoHRootCertFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			repairedLeaf, err := os.ReadFile(filepath.Join(certDir, localDoHLeafCertFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantRootUnchanged {
+				if !bytes.Equal(repairedRoot, initialRoot) {
+					t.Fatal("leaf/root-key repair unexpectedly rotated the root CA")
+				}
+			} else if bytes.Equal(repairedRoot, initialRoot) {
+				t.Fatal("missing/corrupt root repair did not replace the root CA")
+			}
+			if bytes.Equal(repairedLeaf, initialLeaf) {
+				t.Fatal("missing/corrupt chain repair did not replace the leaf certificate")
+			}
+			policyAfter := registry.snapshot(chromePolicyRootHKCU, chromePolicyRegistryPath)
+			if tc.wantPolicyRewrite {
+				if policyAfter[chromePolicyCACertValue] == policyBefore[chromePolicyCACertValue] {
+					t.Fatalf("root repair did not update Chrome policy CA: %#v", policyAfter)
+				}
+				if len(registry.setCalls) <= setCallsBefore {
+					t.Fatal("root repair did not rewrite Chrome policy")
+				}
+			} else {
+				if got := len(registry.setCalls); got != setCallsBefore {
+					t.Fatalf("leaf/root-key repair rewrote Chrome policy: set calls %d -> %d", setCallsBefore, got)
+				}
+				if !reflect.DeepEqual(policyAfter, policyBefore) {
+					t.Fatalf("leaf/root-key repair changed policy: before=%#v after=%#v", policyBefore, policyAfter)
+				}
+			}
+			status := localDoH.status(AppSettings{LocalDoHEnabled: true, LocalDoHPort: 25000})
+			if status == nil || !status.Running || !status.PolicyApplied || status.Error != "" || status.Port != 25000 {
+				t.Fatalf("status after repair = %+v", status)
+			}
+			if _, err := os.Stat(filepath.Join(certDir, localDoHRuntimeDirName)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("runtime material remained after repair: %v", err)
+			}
+		})
+	}
+}
+
+func TestLocalDoHRenewalMissingPersistedChainPolicyFailureDisablesListenerAndCleansPolicy(t *testing.T) {
+	baseDir := t.TempDir()
+	registry := newFakeChromePolicyRegistry()
+	localDoH := newLocalDoHService(baseDir, registry)
+	withTestUserSID(localDoH.policy, testChromePolicyUserSID)
+	now := time.Now().UTC().Truncate(time.Second)
+	localDoH.certs.now = func() time.Time { return now }
+	localDoH.healthCheck = func(context.Context, string, []byte) error { return nil }
+	engine := &EngineService{lifecycleGate: make(chan struct{}, 1), localDoH: localDoH}
+	var configureCalls []map[string]any
+	engine.localDoHConfigure = func(_ context.Context, payload map[string]any) (string, error) {
+		copyPayload := map[string]any{}
+		for key, value := range payload {
+			copyPayload[key] = value
+		}
+		configureCalls = append(configureCalls, copyPayload)
+		if enabled, _ := payload["enabled"].(bool); !enabled {
+			return "", nil
+		}
+		port, _ := payload["port"].(int)
+		return localDoHURL(port), nil
+	}
+	ctx := context.Background()
+	_, material, err := localDoH.prepareStart(24000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := localDoH.activate(ctx, 24000, localDoHURL(24000), material); err != nil {
+		t.Fatal(err)
+	}
+	certDir := filepath.Join(baseDir, "local_doh")
+	if err := os.Remove(filepath.Join(certDir, localDoHRootCertFile)); err != nil {
+		t.Fatal(err)
+	}
+	if snapshot := localDoH.certs.snapshotPersistent(); snapshot.valid {
+		t.Fatal("missing persisted root unexpectedly produced a valid rollback snapshot")
+	}
+	registry.failSet[chromePolicyCACertValue] = errors.New("policy write denied")
+
+	rotated, err := engine.renewLocalDoHIfNeeded(ctx, now)
+	if err == nil || rotated {
+		t.Fatalf("renewal with missing chain and policy failure = rotated=%t err=%v, want failure", rotated, err)
+	}
+	for _, want := range []string{"轮换根 CA 后应用 Chrome DNS 策略失败", "持久化证书缺失或不完整", "关闭监听并清理策略"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("renewal fallback error missing %q: %v", want, err)
+		}
+	}
+	if len(configureCalls) != 2 {
+		t.Fatalf("configure calls during fallback = %d, want 2 (new cert then disable)", len(configureCalls))
+	}
+	if enabled, _ := configureCalls[0]["enabled"].(bool); !enabled {
+		t.Fatalf("first configure call did not load repaired cert: %#v", configureCalls[0])
+	}
+	if enabled, _ := configureCalls[1]["enabled"].(bool); enabled {
+		t.Fatalf("second configure call did not disable listener: %#v", configureCalls[1])
+	}
+	if snapshot := registry.snapshot(chromePolicyRootHKCU, chromePolicyRegistryPath); len(snapshot) != 0 {
+		t.Fatalf("fallback left Chrome policy values: %#v", snapshot)
+	}
+	checkChromePolicyStateAbsent(t, baseDir)
+	status := localDoH.status(AppSettings{LocalDoHEnabled: true, LocalDoHPort: 24000})
+	if status == nil || status.Running || status.PolicyApplied || status.Error == "" {
+		t.Fatalf("status after consistency fallback = %+v", status)
+	}
+	if !strings.Contains(status.Error, "关闭监听并清理策略") {
+		t.Fatalf("status error missing fallback summary: %s", status.Error)
+	}
+	if _, statErr := os.Stat(filepath.Join(certDir, localDoHRuntimeDirName)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("runtime material remained after fallback: %v", statErr)
 	}
 }

@@ -157,28 +157,79 @@ var localDoHPersistentFiles = []struct {
 
 type localDoHPersistedSnapshot struct {
 	files map[string][]byte
+	valid bool
 }
 
-// snapshotPersistent captures the persistent root/leaf chain before a
-// renewal mutates it so a failed renewal can restore the exact certificate
-// that matches the still-active Chrome policy.
-func (m *localDoHCertManager) snapshotPersistent() (localDoHPersistedSnapshot, error) {
+// snapshotPersistent captures a complete, structurally valid persistent
+// root/leaf chain before a renewal mutates it so a failed renewal can restore
+// the exact certificate that matches the still-active Chrome policy. Missing
+// or unreadable material yields an invalid snapshot: renewal still proceeds to
+// repair the chain, and falls back to stopping the listener and cleaning owned
+// policy if that repair cannot be applied atomically.
+func (m *localDoHCertManager) snapshotPersistent() localDoHPersistedSnapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	snapshot := localDoHPersistedSnapshot{files: make(map[string][]byte, len(localDoHPersistentFiles))}
 	for _, file := range localDoHPersistentFiles {
 		data, err := os.ReadFile(filepath.Join(m.dir, file.name))
 		if err != nil {
-			return localDoHPersistedSnapshot{}, fmt.Errorf("读取本地 DoH 证书快照 %s 失败：%w", file.name, err)
+			return localDoHPersistedSnapshot{}
 		}
 		snapshot.files[file.name] = data
 	}
-	return snapshot, nil
+	if !m.validPersistentSnapshotLocked(snapshot) {
+		return localDoHPersistedSnapshot{}
+	}
+	snapshot.valid = true
+	return snapshot
+}
+
+func (m *localDoHCertManager) validPersistentSnapshotLocked(snapshot localDoHPersistedSnapshot) bool {
+	caData, ok := snapshot.files[localDoHRootCertFile]
+	if !ok {
+		return false
+	}
+	ca, err := x509.ParseCertificate(caData)
+	if err != nil || !ca.IsCA || !ca.BasicConstraintsValid || ca.KeyUsage&x509.KeyUsageCertSign == 0 {
+		return false
+	}
+	rootKeyData, ok := snapshot.files[localDoHRootKeyFile]
+	if !ok {
+		return false
+	}
+	rootKey, err := m.decryptPrivateKey(rootKeyData)
+	if err != nil || !privateKeyMatches(ca, rootKey) {
+		return false
+	}
+	leafData, ok := snapshot.files[localDoHLeafCertFile]
+	if !ok {
+		return false
+	}
+	block, _ := pem.Decode(leafData)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return false
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || leaf.IsCA || leaf.CheckSignatureFrom(ca) != nil {
+		return false
+	}
+	leafKeyData, ok := snapshot.files[localDoHLeafKeyFile]
+	if !ok {
+		return false
+	}
+	leafKey, err := m.decryptPrivateKey(leafKeyData)
+	if err != nil || !privateKeyMatches(leaf, leafKey) {
+		return false
+	}
+	return true
 }
 
 func (m *localDoHCertManager) restorePersistent(snapshot localDoHPersistedSnapshot) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if !snapshot.valid {
+		return errors.New("没有可回滚的有效本地 DoH 证书快照")
+	}
 	if err := os.MkdirAll(m.dir, 0o700); err != nil {
 		return fmt.Errorf("创建本地 DoH 证书目录失败：%w", err)
 	}
@@ -346,6 +397,10 @@ func (m *localDoHCertManager) readPrivateKey(path string) (*ecdsa.PrivateKey, er
 	if err != nil {
 		return nil, err
 	}
+	return m.decryptPrivateKey(data)
+}
+
+func (m *localDoHCertManager) decryptPrivateKey(data []byte) (*ecdsa.PrivateKey, error) {
 	plain, err := m.protect(data, false)
 	if err != nil {
 		return nil, err

@@ -46,14 +46,16 @@ When enabled, LinkPilot:
    check (every 30 minutes, injectable clock in tests) reloads a renewed leaf on
    the same listener without restarting the engine; when the root CA rotates it
    also updates the Chrome policy certificate and ownership record. Before a
-   renewal mutates the persistent chain LinkPilot snapshots the previous
+   renewal mutates a valid persistent chain LinkPilot snapshots the previous
    root/leaf; if loading the renewed certificate, health-checking it or updating
    the Chrome policy fails, it restores and reloads the previous chain so the
-   running listener still matches the active Chrome policy (and only as a last
-   resort stops the listener and removes owned policy). The temporary plaintext
-   runtime certificate/key directory is removed after
-   activation/renewal. LinkPilot **never** installs anything into the Windows
-   certificate store.
+   running listener still matches the active Chrome policy. Missing, unreadable
+   or corrupt persisted files do not block renewal: the chain is regenerated to
+   repair the listener and policy, and if a post-configure step then fails with
+   no valid snapshot to roll back to, LinkPilot disables the listener and
+   removes only its owned Chrome policy. The temporary plaintext runtime
+   certificate/key directory is removed after activation/renewal. LinkPilot
+   **never** installs anything into the Windows certificate store.
 3. Waits until the local DoH endpoint is actually healthy (real TLS handshake
    verified against the generated root CA) and then writes current-user Chrome
    policies under
@@ -112,9 +114,21 @@ Requirements and caveats:
   and `HKU\<SID>` hive instead of the elevated profile. Callers may also pass
   `--data-dir`/`--owner-sid` explicitly. Cleanup first removes and verifies the
   owned Chrome policy values and only then removes generated certificates; on
-  policy failure it returns nonzero, retains certificates and ownership state,
-  and the next start under the original user retries cleanup. Ownership records
-  `OwnerSID`: cleanup targets the same user's `HKCU` or `HKU\<OwnerSID>` when
+  policy cleanup/verification failure it returns nonzero, retains certificates
+  and ownership state, and the next start under the original user retries
+  cleanup. If the target owner SID differs from the elevated helper's account
+  (recovering the owner from the ownership state when only `--data-dir` is
+  supplied), the helper first tries to take ownership and grant controlled
+  access only on that user's LinkPilot `<data-dir>\local_doh` certificate
+  directory and its descendants via Windows security APIs (elevated current
+  SID, SYSTEM and the original owner only; reparse points are rejected). If
+  certificate deletion still fails after policy cleanup has been verified, the
+  helper logs a clear warning and exits 0: Chrome policy/trust is removed and
+  the leftover `local_doh` certificate files are harmless, untrusted residuals
+  that can be removed manually or retried on the next start as that user. Only
+  policy cleanup/verification failure returns nonzero and retains certificates
+  and state. Ownership records `OwnerSID`: cleanup targets the same user's
+  `HKCU` or `HKU\<OwnerSID>` when
   the hive is loaded/available (for example when elevated); if the owner's hive
   is unavailable it fails safely, retains the ownership state and retries on
   the next start. Residual limit: if the owner SID differs, the hive is never
