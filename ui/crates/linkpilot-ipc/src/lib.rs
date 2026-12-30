@@ -30,12 +30,12 @@ pub use types::{
     DNSCacheSnapshot, DNSClearRecordsResult, DNSDeleteCacheEntryResult, DNSEndpoint, DNSRecord,
     DNSRecordsQuery, DNSRecordsSnapshot, DNSResolverStatus, DNSStatusSnapshot,
     DNSTestResolveResult, DnsDomainRule, DnsHost, DnsRewriteRule, EngineSnapshot,
-    EventNotification, HandshakeResult, LogEntryEvent, MCPConnection, MCPPendingApproval,
-    MCPPendingSnapshot, MCPStatus, Outbound, PingResult, RoutingRule, RoutingSnapshot,
-    RoutingTestMatchResult, RoutingTestRuleSetIssue, SettingsSnapshot, SystemAbout,
-    TrafficClosedConnection, TrafficRankItem, TrafficRatePoint, TrafficRuleAttribution,
-    TrafficRuleMetrics, TrafficRuleStat, TrafficStatsSnapshot, TrafficTotals, CLIENT_NAME,
-    EVENT_TOPICS, PHASE1_METHODS, PROTOCOL_VERSION,
+    EventNotification, HandshakeResult, LocalDoHStatus, LogEntryEvent, MCPConnection,
+    MCPPendingApproval, MCPPendingSnapshot, MCPStatus, Outbound, PingResult, RoutingRule,
+    RoutingSnapshot, RoutingTestMatchResult, RoutingTestRuleSetIssue, SettingsSnapshot,
+    SystemAbout, TrafficClosedConnection, TrafficRankItem, TrafficRatePoint,
+    TrafficRuleAttribution, TrafficRuleMetrics, TrafficRuleStat, TrafficStatsSnapshot,
+    TrafficTotals, CLIENT_NAME, EVENT_TOPICS, PHASE1_METHODS, PROTOCOL_VERSION,
 };
 pub use validate::{
     validate_directory_path, validate_dns_cache_entry_id, validate_dns_export,

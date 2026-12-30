@@ -13,6 +13,10 @@
   {"name":"dns_clear_records_response","kind":"response","method":"dns.clearRecords","message":{"protocol":1,"id":"fixture-dns-clear-records","result":{"cleared_records":1}}},
   {"name":"dns_doh_relay_request","kind":"request","method":"dns.dohRelay","message":{"protocol":1,"id":"fixture-doh-relay","method":"dns.dohRelay","params":{"adapter":"Ethernet","endpoint":{"ip":"192.0.2.53","host":"dns.example.com","path":"/dns-query?profile=test","port":8443}}}},
   {"name":"dns_doh_relay_response","kind":"response","method":"dns.dohRelay","message":{"protocol":1,"id":"fixture-doh-relay","result":{"address":"127.0.0.1:19153"}}},
+  {"name":"local_doh_configure_request","kind":"request","method":"local_doh.configure","message":{"protocol":1,"id":"fixture-local-doh","method":"local_doh.configure","params":{"enabled":true,"listen_host":"127.0.0.1","port":20853,"path":"/dns-query","cert_file":"C:\\Users\\demo\\AppData\\Local\\LinkPilot\\local_doh_runtime\\leaf.pem","key_file":"C:\\Users\\demo\\AppData\\Local\\LinkPilot\\local_doh_runtime\\leaf.key"}}},
+  {"name":"local_doh_configure_disable_request","kind":"request","method":"local_doh.configure","message":{"protocol":1,"id":"fixture-local-doh-disable","method":"local_doh.configure","params":{"enabled":false}}},
+  {"name":"local_doh_configure_response","kind":"response","method":"local_doh.configure","message":{"protocol":1,"id":"fixture-local-doh","result":{"endpoint":"https://127.0.0.1:20853/dns-query"}}},
+  {"name":"local_doh_configure_disable_response","kind":"response","method":"local_doh.configure","message":{"protocol":1,"id":"fixture-local-doh-disable","result":{}}},
   {"name":"mtu_set_request","kind":"request","method":"mtu.set","message":{"protocol":1,"id":"fixture-mtu","method":"mtu.set","params":{"if_index":7,"guid":"12345678-1234-1234-1234-123456789abc","expected":1500,"value":1492}}},
   {"name":"mtu_set_response","kind":"response","method":"mtu.set","message":{"protocol":1,"id":"fixture-mtu","result":{"current":1492}}},
   {"name": "domain_quarantine_update_request", "kind": "request", "method": "domain_quarantine.update", "message": {"protocol": 1, "id": "fixture-domain-quarantine", "method": "domain_quarantine.update", "params": {"expiry": false, "remove": [{"adapter": "Ethernet", "domain": "example.com"}]}}},
@@ -68,6 +72,7 @@
           "dns.configure",
           "dns.clearCache",
           "dns.dohRelay",
+          "local_doh.configure",
           "health.check",
           "diagnostic.run",
           "wfp.inspect",
@@ -224,6 +229,13 @@
           "cache_ttl_ms": 180000,
           "query_timeout_ms": 4000
         },
+        "local_doh": {
+          "listen_host": "127.0.0.1",
+          "port": 20853,
+          "path": "/dns-query",
+          "cert_file": "C:\\Users\\Example\\.linkpilot\\local_doh\\runtime\\leaf_cert.pem",
+          "key_file": "C:\\Users\\Example\\.linkpilot\\local_doh\\runtime\\leaf_key.pem"
+        },
         "adapters": [
           {
             "name": "Ethernet",
@@ -255,7 +267,8 @@
         "mode": "proxy",
         "endpoints": {
           "socks": "127.0.0.1:10800",
-          "http": "127.0.0.1:10801"
+          "http": "127.0.0.1:10801",
+          "local_doh": "https://127.0.0.1:20853/dns-query"
         }
       }
     }

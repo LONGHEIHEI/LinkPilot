@@ -3,11 +3,20 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -1129,4 +1138,88 @@ func resultObject(t *testing.T, message map[string]any) map[string]any {
 		t.Fatalf("result = %#v", message["result"])
 	}
 	return result
+}
+
+func writeServerTestDoHCertificate(t *testing.T) (string, string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 120))
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: "LinkPilot server RPC DoH test"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames:     []string{"localhost"},
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	certFile := filepath.Join(dir, "cert.pem")
+	keyFile := filepath.Join(dir, "key.pem")
+	if err := os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return certFile, keyFile
+}
+
+func TestServerConfiguresLocalDoHWhileRunning(t *testing.T) {
+	certFile, keyFile := writeServerTestDoHCertificate(t)
+	enableParams, err := json.Marshal(map[string]any{
+		"enabled": true, "port": 0, "cert_file": certFile, "key_file": keyFile,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := strings.Join([]string{
+		`{"protocol":1,"id":"start-1","method":"engine.start","params":{"mode":"proxy","socks_port":0,"http_port":0,"dns":{"policy":"off","legacy_servers":["127.0.0.1"]},"adapters":[{"name":"loopback","source_ip":"127.0.0.1"}]}}`,
+		`{"protocol":1,"id":"doh-enable","method":"local_doh.configure","params":` + string(enableParams) + `}`,
+		`{"protocol":1,"id":"doh-disable","method":"local_doh.configure","params":{"enabled":false}}`,
+		`{"protocol":1,"id":"stop-1","method":"engine.stop"}`,
+		`{"protocol":1,"id":"shutdown-1","method":"host.shutdown"}`,
+	}, "\n")
+	var output bytes.Buffer
+	if err := New(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	messages := decodeMessages(t, output.String())
+	byID := map[string]map[string]any{}
+	for _, message := range messages {
+		if id, ok := message["id"].(string); ok {
+			byID[id] = message
+		}
+	}
+	enabled := byID["doh-enable"]
+	if enabled == nil || enabled["error"] != nil {
+		t.Fatalf("local_doh.configure enable = %#v\n%s", enabled, output.String())
+	}
+	result := resultObject(t, enabled)
+	endpoint, _ := result["endpoint"].(string)
+	if !strings.HasPrefix(endpoint, "https://127.0.0.1:") || !strings.HasSuffix(endpoint, "/dns-query") {
+		t.Fatalf("enabled endpoint = %q", endpoint)
+	}
+	disabled := byID["doh-disable"]
+	if disabled == nil || disabled["error"] != nil {
+		t.Fatalf("local_doh.configure disable = %#v\n%s", disabled, output.String())
+	}
+	if _, present := resultObject(t, disabled)["endpoint"]; present {
+		t.Fatalf("disabled result unexpectedly included endpoint: %#v", disabled)
+	}
 }

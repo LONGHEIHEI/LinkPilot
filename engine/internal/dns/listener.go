@@ -169,6 +169,13 @@ func (l *Listener) serveTCPConnection(connection net.Conn) {
 }
 
 func (l *Listener) answer(ctx context.Context, packet []byte) []byte {
+	return answerWirePacket(ctx, packet, l.resolve)
+}
+
+// answerWirePacket resolves one raw DNS packet through the shared wire path.
+// Both the UDP/TCP listener and local HTTPS DoH server call it so policy,
+// rules, cache, history and HTTPS/SVCB/TXT passthrough stay identical.
+func answerWirePacket(ctx context.Context, packet []byte, resolve WireResolveFunc) []byte {
 	query, errCode, err := parseWireQuery(packet)
 	if err != nil {
 		if len(packet) < 12 || errCode < 0 {
@@ -179,7 +186,7 @@ func (l *Listener) answer(ctx context.Context, packet []byte) []byte {
 	if errCode != 0 {
 		return buildWireResponse(query.id, query.flags, errCode, query.question, nil)
 	}
-	result, resolveErr := l.resolve(ctx, query.domain, query.recordType)
+	result, resolveErr := resolve(ctx, query.domain, query.recordType)
 	if resolveErr != nil {
 		code := 2
 		var responseErr responseCodeError

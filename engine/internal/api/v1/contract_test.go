@@ -223,6 +223,8 @@ func decodeRequestParams(t *testing.T, request protocol.Request) {
 		target = &DNSConfigureParams{}
 	case MethodDNSDoHRelay:
 		target = &DNSDoHRelayParams{}
+	case MethodLocalDoHConfigure:
+		target = &LocalDoHConfigureParams{}
 	case MethodDNSDeleteCacheEntry:
 		target = &DNSDeleteCacheEntryParams{}
 	case MethodDNSRecords:
@@ -299,6 +301,8 @@ func decodeResult(t *testing.T, method string, payload json.RawMessage) {
 		target = &DNSClearRecordsResult{}
 	case MethodDNSDoHRelay:
 		target = &DNSDoHRelayResult{}
+	case MethodLocalDoHConfigure:
+		target = &LocalDoHConfigureResult{}
 	case MethodDNSCacheEntries:
 		target = &DNSCacheEntriesResult{}
 	case MethodDNSDeleteCacheEntry:

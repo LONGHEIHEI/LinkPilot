@@ -6,7 +6,7 @@ use crate::util::*;
 use cpui::Tone;
 use linkpilot_ipc::{
     AdapterView, AppSettings, DNSEndpoint, DNSResolverStatus, DnsDomainRule, DnsHost,
-    DnsRewriteRule,
+    DnsRewriteRule, LocalDoHStatus,
 };
 use serde_json::json;
 
@@ -850,8 +850,8 @@ fn dns_controls_live_on_dns_page_not_settings() {
         .find("ui.grid_cols(2).w_fill().gap(10)")
         .expect("DNS resolution fields should use a uniform grid");
     let grid_end = dns
-        .find("section_header(ui, tr(lang, \"域名指定 DNS\", \"Domain-specific DNS\"));")
-        .expect("domain-specific DNS section follows resolution fields");
+        .find("section_header(ui, tr(lang, \"Chrome 本地 DoH\", \"Chrome local DoH\"));")
+        .expect("local DoH section follows resolution fields");
     let grid = &dns[grid_start..grid_end];
     assert_eq!(
         grid.matches("ui.column().gap(6).children(|ui| {").count(),
@@ -1435,6 +1435,113 @@ fn dns_page_browser_secure_dns_help_is_bilingual_and_documents_boundaries() {
 }
 
 #[test]
+fn local_doh_settings_validate_port_and_default() {
+    let base = valid_settings();
+    assert_eq!(base.local_doh_port, 20853);
+    assert!(!base.local_doh_enabled);
+    assert!(validate_settings_draft(&base).is_ok());
+
+    let mut bad = valid_settings();
+    bad.local_doh_port = 0;
+    assert!(validate_settings_draft(&bad).is_err());
+    bad.local_doh_port = 65535;
+    assert!(validate_settings_draft(&bad).is_err());
+    bad.local_doh_port = bad.socks_port;
+    assert!(validate_settings_draft(&bad).is_err());
+    bad.local_doh_port = bad.http_port;
+    assert!(validate_settings_draft(&bad).is_err());
+    bad.local_doh_port = 20853;
+    bad.local_doh_enabled = true;
+    assert!(validate_settings_draft(&bad).is_ok());
+}
+
+#[test]
+fn dns_page_local_doh_consent_status_and_policy_error_ui() {
+    let src = crate::test_sources::pages_prefs_source();
+    let dns_start = src.find("// DNS page").unwrap();
+    let dns_end = src.find("pub(crate) fn page_appearance").unwrap();
+    let dns = &src[dns_start..dns_end];
+    for marker in [
+        "Chrome 本地 DoH",
+        "Chrome local DoH",
+        "让 LinkPilot 接管 Chrome DNS（本地 DoH）",
+        "Let LinkPilot handle Chrome DNS (local DoH)",
+        "本地 DoH 端口 (1-65534)",
+        "Local DoH port (1-65534)",
+        "local-doh-consent",
+        "启用本地 DoH 接管 Chrome DNS？",
+        "Enable local DoH takeover for Chrome DNS?",
+        "local_doh_consent_description(",
+        "local_doh_status_view(",
+        "local_doh_status",
+        "status.error.trim()",
+        "draft.local_doh_enabled = local_doh_enabled;",
+    ] {
+        assert!(
+            dns.contains(marker),
+            "DNS page local DoH UI missing {marker}"
+        );
+    }
+    let consent = super::dns::local_doh_consent_description(Lang::Zh, "20853");
+    assert!(consent.contains("Chrome 132"));
+    assert!(consent.contains("127.0.0.1:20853"));
+    assert!(consent.contains("127.0.0.1/32"));
+    assert!(consent.contains("localhost"));
+    assert!(consent.contains("Windows 证书存储"));
+    assert!(consent.contains("HKLM"));
+    assert!(consent.contains("实际写入"));
+    assert!(consent.contains("轮换"));
+    let consent_en = super::dns::local_doh_consent_description(Lang::En, "20853");
+    assert!(consent_en.contains("Chrome 132"));
+    assert!(consent_en.contains("127.0.0.1:20853"));
+    assert!(consent_en.contains("never writes to the Windows certificate store"));
+    assert!(consent_en.contains("HKLM"));
+    assert!(consent_en.contains("values LinkPilot wrote"));
+    assert!(consent_en.contains("rotated"));
+    for marker in [
+        "热切换",
+        "hot-switches",
+        "立即关闭监听",
+        "closes the listener",
+    ] {
+        assert!(
+            dns.contains(marker),
+            "DNS page local DoH UI missing {marker}"
+        );
+    }
+
+    let running = LocalDoHStatus {
+        enabled: true,
+        running: true,
+        port: 20853,
+        url: "https://127.0.0.1:20853/dns-query".into(),
+        policy_applied: true,
+        error: String::new(),
+    };
+    let (label, detail, tone) =
+        super::dns::local_doh_status_view(Lang::En, Some(&running), true, 20853);
+    assert!(label.contains("running"));
+    assert!(label.contains("policy applied"));
+    assert_eq!(detail, "https://127.0.0.1:20853/dns-query");
+    assert_eq!(tone, Tone::Accent);
+
+    let waiting = LocalDoHStatus {
+        enabled: true,
+        running: false,
+        port: 20853,
+        url: String::new(),
+        policy_applied: false,
+        error: String::new(),
+    };
+    let (label, _, tone) = super::dns::local_doh_status_view(Lang::Zh, Some(&waiting), true, 20853);
+    assert!(label.contains("等待引擎启动"));
+    assert_eq!(tone, Tone::Neutral);
+    let (label, detail, _) = super::dns::local_doh_status_view(Lang::En, None, true, 21000);
+    assert!(label.contains("applies after saving"));
+    assert!(detail.contains("21000"));
+}
+
+#[test]
 fn dns_page_shows_pending_tun_restart_notice_and_action() {
     let src = crate::test_sources::pages_prefs_source();
     let dns_start = src.find("// DNS page").unwrap();
@@ -1745,6 +1852,7 @@ fn dns_tabs_default_and_save_errors_switch_to_owning_tab() {
     app.settings_draft = Some(valid_settings());
     app.socks_port_text = "10800".into();
     app.http_port_text = "10801".into();
+    app.local_doh_port_text = "20853".into();
 
     app.dns_ui.active_tab = crate::DnsTab::History;
     app.dns_domain_rule_err = Some("example.com: invalid rule".into());

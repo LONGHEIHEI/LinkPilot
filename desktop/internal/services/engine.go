@@ -38,6 +38,7 @@ type engineEndpoints struct {
 	HTTP     string            `json:"http,omitempty"`
 	Channels map[string]string `json:"channels,omitempty"`
 	DNS      string            `json:"dns,omitempty"`
+	LocalDoH string            `json:"local_doh,omitempty"`
 }
 
 type engineStartResult struct {
@@ -229,6 +230,10 @@ type EngineService struct {
 	tunConnectivityNotice  string
 	ipv4OnlyFallback       bool
 	blockedDomains         *BlockedDomainService
+	localDoH               *localDoHService
+	localDoHConfigure      func(context.Context, map[string]any) (string, error)
+	localDoHRenewalStop    chan struct{}
+	localDoHRenewalDone    chan struct{}
 	dnsFallbackApplied     bool
 	wfpFallbackApplied     bool
 	compatRestarting       bool
@@ -310,10 +315,18 @@ func newEngineService(
 		client: engineclient.New(), settings: settings, adapters: adapters,
 		logs: supportLogs, tun: NewTunService(settings, adapters),
 		blockedDomains: blockedDomains, lifecycleGate: make(chan struct{}, 1),
+		localDoH:            newLocalDoHService(settingsDirectory(), nil),
+		localDoHRenewalStop: make(chan struct{}),
+		localDoHRenewalDone: make(chan struct{}),
 		proxyRecoveryNotice: recoveryNotice,
 		hostElevated:        hostPrivilege.Elevated,
 		elevatedProxySafe:   hostPrivilege.ProxySafe,
 		hostPrivilegeDetail: strings.TrimSpace(hostPrivilege.Detail),
+	}
+	if err := service.localDoH.recoverStalePolicy(); err != nil && supportLogs != nil {
+		supportLogs.RecordEvent("local_doh", "stale_policy_cleanup_failed", map[string]any{
+			"message": err.Error(),
+		})
 	}
 	if blockedDomains != nil {
 		blockedDomains.evictRuntime = service.evictDomainQuarantines
@@ -339,6 +352,7 @@ func newEngineService(
 	service.bindingMonitorDone = make(chan struct{})
 	go service.consumeCoreEvents()
 	go service.watchRuntimeBindings()
+	go service.watchLocalDoHRenewal()
 	return service
 }
 
@@ -980,9 +994,32 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 		startPayload["mode"] = "tun_tcp_pool"
 		startPayload["channels"] = engineChannels(selected)
 	}
+	localDoHPrepared := false
+	var localDoHMaterial localDoHMaterial
+	if settings.LocalDoHEnabled {
+		payload, material, prepareErr := s.localDoH.prepareStart(settings.LocalDoHPort)
+		if prepareErr != nil {
+			return EngineSnapshot{}, prepareErr
+		}
+		localDoHMaterial = material
+		localDoHPrepared = true
+		startPayload["local_doh"] = payload
+	} else if s.localDoH != nil {
+		if cleanupErr := s.localDoH.cleanup(); cleanupErr != nil {
+			if s.logs != nil {
+				s.logs.RecordEvent("local_doh", "cleanup_failed", map[string]any{"message": cleanupErr.Error()})
+			}
+			return EngineSnapshot{}, fmt.Errorf("清理本地 DoH 策略失败：%w", cleanupErr)
+		}
+	}
 	var started engineStartResult
 	s.recordStartStage("engine_starting", nil)
 	if err := s.client.Request(ctx, "engine.start", startPayload, &started); err != nil {
+		if localDoHPrepared {
+			if cleanupErr := s.localDoH.cleanup(); cleanupErr != nil && s.logs != nil {
+				s.logs.RecordEvent("local_doh", "cleanup_failed", map[string]any{"message": cleanupErr.Error()})
+			}
+		}
 		return EngineSnapshot{}, fmt.Errorf("启动聚合核心失败：%w", err)
 	}
 	s.recordStartStage("engine_started", nil)
@@ -1017,6 +1054,9 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 		if restoreErr := restoreSystemProxy(); restoreErr != nil {
 			cleanupFailures = append(cleanupFailures, fmt.Errorf("恢复系统代理失败：%w", restoreErr))
 		}
+		if localDoHPrepared {
+			recordCleanupFailure("清理本地 DoH 策略失败", s.localDoH.cleanup())
+		}
 		s.mu.Lock()
 		s.clashAPI = clashAPIConfig{}
 		s.tunAggregationEndpoint = ""
@@ -1028,6 +1068,11 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 			cause = fmt.Errorf("%w；启动失败后的网络回滚不完整：%v", cause, errors.Join(cleanupFailures...))
 		}
 		return EngineSnapshot{}, cause
+	}
+	if localDoHPrepared {
+		if err := s.localDoH.activate(ctx, settings.LocalDoHPort, started.Endpoints.LocalDoH, localDoHMaterial); err != nil {
+			return rollback(err)
+		}
 	}
 	if mode == "proxy" {
 		if takeOverSystemProxy {
@@ -1362,6 +1407,11 @@ func (s *EngineService) stopLocked(ctx context.Context) (EngineSnapshot, error) 
 	if err := restoreSystemProxy(); err != nil && firstError == nil {
 		firstError = err
 	}
+	if s.localDoH != nil {
+		if err := s.localDoH.cleanup(); err != nil && firstError == nil {
+			firstError = fmt.Errorf("清理本地 DoH 策略失败：%w", err)
+		}
+	}
 	s.mu.Lock()
 	s.last = telemetrySample{}
 	s.lastCDNLog = time.Time{}
@@ -1409,8 +1459,19 @@ func (s *EngineService) stopLocked(ctx context.Context) (EngineSnapshot, error) 
 func (s *EngineService) Shutdown() {
 	s.mu.Lock()
 	s.closing = true
+	renewalStop := s.localDoHRenewalStop
+	s.localDoHRenewalStop = nil
 	s.mu.Unlock()
+	if renewalStop != nil {
+		close(renewalStop)
+	}
 	_, _ = s.Stop()
+	if s.localDoH != nil {
+		_ = s.localDoH.cleanup()
+	}
+	if s.localDoHRenewalDone != nil {
+		<-s.localDoHRenewalDone
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	s.client.Shutdown(ctx)

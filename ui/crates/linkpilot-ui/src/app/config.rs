@@ -32,6 +32,8 @@ pub(crate) const SETTINGS_FIELDS: &[&str] = &[
     "dns_policy",
     "dns_egress_mode",
     "dns_adapter_id",
+    "local_doh_enabled",
+    "local_doh_port",
 ];
 
 pub(crate) fn normalize_list(value: &Option<Vec<String>>) -> Vec<String> {
@@ -138,6 +140,12 @@ pub(crate) fn settings_dirty_fields(old: &AppSettings, draft: &AppSettings) -> V
     {
         out.push("dns_adapter_id");
     }
+    if old.local_doh_enabled != draft.local_doh_enabled {
+        out.push("local_doh_enabled");
+    }
+    if old.local_doh_port != draft.local_doh_port {
+        out.push("local_doh_port");
+    }
     out
 }
 
@@ -170,6 +178,8 @@ pub(crate) fn copy_settings_field(draft: &mut AppSettings, source: &AppSettings,
         "dns_policy" => draft.dns_policy = source.dns_policy.clone(),
         "dns_egress_mode" => draft.dns_egress_mode = source.dns_egress_mode.clone(),
         "dns_adapter_id" => draft.dns_adapter_id = source.dns_adapter_id.clone(),
+        "local_doh_enabled" => draft.local_doh_enabled = source.local_doh_enabled,
+        "local_doh_port" => draft.local_doh_port = source.local_doh_port,
         _ => {}
     }
 }
@@ -229,6 +239,7 @@ pub(crate) struct UiApp {
     pub(crate) doh_servers_text: String,
     pub(crate) dot_servers_text: String,
     pub(crate) dns_adapter_id_text: String,
+    pub(crate) local_doh_port_text: String,
     pub(crate) autostart: Option<AutostartStatus>,
     pub(crate) autostart_err: Option<String>,
     pub(crate) engine: Option<EngineSnapshot>,

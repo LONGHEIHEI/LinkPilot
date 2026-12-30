@@ -46,6 +46,7 @@ type DNSStatusSnapshot struct {
 	Mode      string             `json:"mode"`
 	SampledAt time.Time          `json:"sampled_at"`
 	Status    *DNSResolverStatus `json:"status"`
+	LocalDoH  *LocalDoHStatus    `json:"local_doh,omitempty"`
 }
 
 func normalizeDNSResolverStatus(status DNSResolverStatus) DNSResolverStatus {
@@ -92,7 +93,9 @@ func (s *EngineService) DNSStatus() (DNSStatusSnapshot, error) {
 		mode = s.settings.Get().Mode
 	}
 	if phase := s.currentTransition(); phase != "" {
-		return DNSStatusSnapshot{Phase: phase, Mode: mode, SampledAt: time.Now()}, nil
+		snapshot := DNSStatusSnapshot{Phase: phase, Mode: mode, SampledAt: time.Now()}
+		snapshot.LocalDoH = s.localDoHStatus()
+		return snapshot, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -102,5 +105,10 @@ func (s *EngineService) DNSStatus() (DNSStatusSnapshot, error) {
 	if _, err := s.client.Ensure(ctx); err != nil {
 		return DNSStatusSnapshot{}, fmt.Errorf("engine unavailable: %w", err)
 	}
-	return readDNSStatusFlow(ctx, s.client.Request, mode)
+	snapshot, err := readDNSStatusFlow(ctx, s.client.Request, mode)
+	if err != nil {
+		return DNSStatusSnapshot{}, err
+	}
+	snapshot.LocalDoH = s.localDoHStatus()
+	return snapshot, nil
 }

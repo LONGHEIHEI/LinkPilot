@@ -898,6 +898,36 @@ Function RunSetupTransaction
     ${EndIf}
 FunctionEnd
 
+Function un.CleanupLocalDoH
+    ; Cleanup must target the invoking user's data directory/owner hive (the
+    ; helper detects the interactive desktop user when elevated) and only
+    ; remove generated certificates after Chrome policy cleanup succeeds.
+    ; Try linkpilot-backend.exe first, then the desktop entrypoint.
+    IfFileExists "$INSTDIR\linkpilot-backend.exe" 0 unLocalDoHTryDesktop
+        nsExec::ExecToStack /TIMEOUT=15000 '"$INSTDIR\linkpilot-backend.exe" --cleanup-local-doh'
+        Pop $0
+        Pop $1
+        DetailPrint "Local DoH cleanup (linkpilot-backend.exe): exit $0; $1"
+        ${If} $0 == 0
+            Return
+        ${EndIf}
+    unLocalDoHTryDesktop:
+    IfFileExists "$INSTDIR\linkpilot.exe" 0 unLocalDoHWarning
+        nsExec::ExecToStack /TIMEOUT=15000 '"$INSTDIR\linkpilot.exe" --cleanup-local-doh'
+        Pop $0
+        Pop $1
+        DetailPrint "Local DoH cleanup (linkpilot.exe): exit $0; $1"
+        ${If} $0 == 0
+            Return
+        ${EndIf}
+    unLocalDoHWarning:
+    SetErrorLevel 80
+    DetailPrint "警告：本地 DoH 清理未完成（可能所有者注册表配置单元未加载、策略已被修改或清理目标用户不匹配）。LinkPilot 只删除自己拥有的 DnsOverHttps*/CACertificates* 值，并在策略清理失败时保留生成的证书与所有权状态；若 Chrome 仍指向 127.0.0.1 本地 DoH，请重新以原用户启动一次 LinkPilot 或手动移除对应策略值。"
+    IfSilent unLocalDoHDone
+    MessageBox MB_OK|MB_ICONEXCLAMATION "本地 DoH 清理未完成（卸载程序退出码 80）。$\r$\n生成的证书与所有权状态已保留，以免 Chrome 策略指向无效证书；下次以原用户启动 LinkPilot 时会自动重试清理，也可手动移除 DnsOverHttps*/CACertificates* 策略。详细日志见卸载详情。"
+    unLocalDoHDone:
+FunctionEnd
+
 Function .onInstFailed
     Call RollbackSetupTransaction
 FunctionEnd
@@ -1080,6 +1110,9 @@ Section "uninstall"
     IfFileExists "$INSTDIR\linkpilot.exe" 0 unNetworkRecoverDone
         nsExec::ExecToLog /TIMEOUT=60000 '"$INSTDIR\linkpilot.exe" --recover-network'
     unNetworkRecoverDone:
+    ; Remove only LinkPilot-owned Chrome DoH policy values and generated local
+    ; DoH certificate files; unrelated policies and Windows cert stores are untouched.
+    Call un.CleanupLocalDoH
 
     ; Device-local settings under %USERPROFILE%\.linkpilot are deliberately retained
     ; for reinstall/rollback. Autostart, shortcuts, firewall rules and installed

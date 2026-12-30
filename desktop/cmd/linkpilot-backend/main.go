@@ -48,6 +48,8 @@ func runNativeHelper(args []string) (int, bool) {
 			return 1, true
 		}
 		return 0, true
+	case "--cleanup-local-doh":
+		return services.RunLocalDoHCleanupHelper(args[1:], os.Stderr), true
 	case "--core-service-self-test":
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()

@@ -614,6 +614,8 @@ pub(crate) enum DnsTab {
 #[derive(Default)]
 pub(crate) struct DnsUi {
     pub active_tab: DnsTab,
+    /// First-enable risk/consent dialog for local DoH / Chrome policy.
+    pub local_doh_consent_open: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -20,6 +20,8 @@ func runNativeHelper(args []string) (int, bool) {
 		return setup.Run(args[1:], os.Stdout), true
 	case "--run-update":
 		return services.RunUpdateHelper(args[1:]), true
+	case "--cleanup-local-doh":
+		return services.RunLocalDoHCleanupHelper(args[1:], os.Stderr), true
 	case "--webview-check":
 		available := false
 		if len(args) > 1 && args[1] == "machine" {

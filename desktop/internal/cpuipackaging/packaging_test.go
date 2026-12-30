@@ -98,6 +98,10 @@ func TestCPUINSISInstallerSafetyAndLayout(t *testing.T) {
 		`StrCpy $LinkPilotSetupOperation "health-check"`,
 		`CoreServiceInstalling`,
 		`CoreServiceInstallFailed`,
+		`Function un.CleanupLocalDoH`,
+		`--cleanup-local-doh`,
+		`SetErrorLevel 80`,
+		`MessageBox MB_OK|MB_ICONEXCLAMATION`,
 	)
 	// No WebView2 and no old --setup-transaction invocation (the CPUI helper is
 	// dedicated). Core Service registration is required for machine installs.

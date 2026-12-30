@@ -153,6 +153,10 @@ fn default_dns_mode() -> String {
     "fakeip".to_string()
 }
 
+fn default_local_doh_port() -> u16 {
+    20853
+}
+
 fn default_dns_address_family() -> String {
     "auto".to_string()
 }
@@ -267,6 +271,11 @@ pub struct AppSettings {
     pub adapter_weights: HashMap<String, i32>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub routing_rules: Vec<RoutingRule>,
+    /// Enables the loopback HTTPS DoH endpoint and the constrained Chrome
+    /// policy. Defaults to off; requires explicit user consent in the UI.
+    pub local_doh_enabled: bool,
+    #[serde(default = "default_local_doh_port")]
+    pub local_doh_port: u16,
 }
 
 impl Default for AppSettings {
@@ -309,6 +318,8 @@ impl Default for AppSettings {
             selected_adapter_ids: Vec::new(),
             adapter_weights: HashMap::new(),
             routing_rules: Vec::new(),
+            local_doh_enabled: false,
+            local_doh_port: default_local_doh_port(),
         }
     }
 }
@@ -817,8 +828,24 @@ pub struct DNSResolverStatus {
     pub automatic_fallbacks: u64,
 }
 
+/// Loopback DoH endpoint and Chrome policy status, additive on the DNS
+/// snapshot. Mirrors `services.LocalDoHStatus`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct LocalDoHStatus {
+    pub enabled: bool,
+    pub running: bool,
+    pub port: u16,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub url: String,
+    pub policy_applied: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub error: String,
+}
+
 /// `dns.status` snapshot. `status` is `None` while the engine is stopped or
-/// transitioning; `sampled_at` is RFC3339.
+/// transitioning; `sampled_at` is RFC3339. `local_doh` is omitted when the
+/// feature is disabled and has no error or state to report.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct DNSStatusSnapshot {
@@ -826,6 +853,8 @@ pub struct DNSStatusSnapshot {
     pub mode: String,
     pub sampled_at: String,
     pub status: Option<DNSResolverStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local_doh: Option<LocalDoHStatus>,
 }
 
 /// One entry in the engine resolver cache snapshot.

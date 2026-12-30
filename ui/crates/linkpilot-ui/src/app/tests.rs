@@ -38,6 +38,98 @@ fn settings_dirty_fields_detects_changes_and_normalizes_lists() {
 }
 
 #[test]
+fn local_doh_settings_default_dirty_copy_and_text_sync() {
+    let base = AppSettings::default();
+    assert!(!base.local_doh_enabled);
+    assert_eq!(base.local_doh_port, 20853);
+    let legacy: AppSettings = serde_json::from_value(json!({"language": "en"})).unwrap();
+    assert!(!legacy.local_doh_enabled);
+    assert_eq!(legacy.local_doh_port, 20853);
+
+    let changed = settings_with(|s| {
+        s.local_doh_enabled = true;
+        s.local_doh_port = 20853;
+    });
+    let dirty = settings_dirty_fields(&base, &changed);
+    assert_eq!(dirty, vec!["local_doh_enabled"]);
+    let mut draft = base.clone();
+    copy_settings_field(&mut draft, &changed, "local_doh_enabled");
+    assert!(draft.local_doh_enabled);
+    let port_changed = settings_with(|s| s.local_doh_port = 20900);
+    assert_eq!(
+        settings_dirty_fields(&base, &port_changed),
+        vec!["local_doh_port"]
+    );
+    copy_settings_field(&mut draft, &port_changed, "local_doh_port");
+    assert_eq!(draft.local_doh_port, 20900);
+
+    let mut app = UiApp::new(None, None);
+    let mut snapshot = base.clone();
+    snapshot.default_outbound = "aggregation".into();
+    snapshot.mode = "tun".into();
+    snapshot.language = "zh".into();
+    snapshot.tun_stack = "system".into();
+    snapshot.dns_policy = "auto".into();
+    snapshot.dns_egress_mode = "auto".into();
+    snapshot.socks_port = 10800;
+    snapshot.http_port = 10801;
+    snapshot.dns_server = "1.1.1.1".into();
+    snapshot.dns_servers = Some(vec!["1.1.1.1".into()]);
+    app.apply_settings_snapshot(linkpilot_ipc::SettingsSnapshot {
+        config_path: String::new(),
+        settings: snapshot,
+        hot_applied: false,
+        restart_required: false,
+        restart_reason: None,
+        applied_fields: Vec::new(),
+        startup_error: None,
+        startup_error_path: None,
+    });
+    assert_eq!(app.local_doh_port_text, "20853");
+    app.local_doh_port_text = "20900".into();
+    app.sync_settings_texts_to_draft().unwrap();
+    assert_eq!(app.settings_draft.as_ref().unwrap().local_doh_port, 20900);
+    assert!(settings_dirty_fields(
+        &app.settings.as_ref().unwrap().settings,
+        app.settings_draft.as_ref().unwrap()
+    )
+    .contains(&"local_doh_port"));
+    app.local_doh_port_text = "20900".into();
+    app.local_doh_port_text = "10800".into();
+    assert!(app.sync_settings_texts_to_draft().is_err());
+    app.local_doh_port_text = "not-a-port".into();
+    assert!(app.sync_settings_texts_to_draft().is_err());
+    app.local_doh_port_text = "20900".into();
+    app.sync_settings_texts_to_draft().unwrap();
+
+    // Saving the new port settles the draft and updates the port text.
+    let submitted = app.settings_draft.as_ref().unwrap().clone();
+    let mut saved_snapshot = app.settings.as_ref().unwrap().clone();
+    saved_snapshot.settings.local_doh_port = 20900;
+    app.apply_settings_snapshot_after_save(
+        saved_snapshot,
+        &submitted,
+        &["local_doh_port".to_string()],
+    );
+    assert_eq!(app.local_doh_port_text, "20900");
+
+    // Applying a newer snapshot updates the port text when the draft is clean.
+    let mut incoming = app.settings.as_ref().unwrap().settings.clone();
+    incoming.local_doh_port = 21000;
+    app.apply_settings_snapshot(linkpilot_ipc::SettingsSnapshot {
+        config_path: String::new(),
+        settings: incoming,
+        hot_applied: false,
+        restart_required: false,
+        restart_reason: None,
+        applied_fields: Vec::new(),
+        startup_error: None,
+        startup_error_path: None,
+    });
+    assert_eq!(app.local_doh_port_text, "21000");
+}
+
+#[test]
 fn hide_virtual_adapters_setting_saves_reloads_and_defaults_on() {
     let base = AppSettings::default();
     assert!(base.hide_virtual_adapters);

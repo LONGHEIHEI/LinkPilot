@@ -128,6 +128,16 @@ func TestTrayUsesPopupWithNativeFallback(t *testing.T) {
 	}
 }
 
+func TestCleanupLocalDoHNativeHelperPropagatesFailure(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "local_doh_chrome_policy.json"), []byte("{not-json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, handled := runNativeHelper([]string{"--cleanup-local-doh", "--data-dir", dir}); !handled || code != 1 {
+		t.Fatalf("failed cleanup-local-doh handled=%t code=%d, want handled exit 1", handled, code)
+	}
+}
+
 func TestHasArgument(t *testing.T) {
 	if !hasArgument([]string{"--silent", "--recover-network"}, "--recover-network") {
 		t.Fatal("expected recovery argument to be found")

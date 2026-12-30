@@ -1357,6 +1357,12 @@ pub(crate) fn validate_settings_draft(draft: &AppSettings) -> Result<(), String>
     if draft.socks_port == draft.http_port {
         return Err("SOCKS5 and HTTP ports must be different".into());
     }
+    if !(1..=65534).contains(&draft.local_doh_port) {
+        return Err("Local DoH port must be between 1 and 65534".into());
+    }
+    if draft.local_doh_port == draft.socks_port || draft.local_doh_port == draft.http_port {
+        return Err("Local DoH port must differ from SOCKS5 and HTTP ports".into());
+    }
     validate_dns_settings(draft)?;
     allowed_or_err(&draft.dns_policy, &ALLOWED_DNS_POLICIES, "DNS policy")?;
     if !draft.dns_mode.is_empty() {
