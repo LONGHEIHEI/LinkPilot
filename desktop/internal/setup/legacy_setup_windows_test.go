@@ -136,12 +136,48 @@ func TestLegacyTransactionArtifactsValidation(t *testing.T) {
 			t.Fatal("journal.json.new accepted")
 		}
 	})
-	t.Run("unlisted registry backup rejected", func(t *testing.T) {
+	t.Run("orphan registry backup accepted", func(t *testing.T) {
 		dir := t.TempDir()
 		writeCompletedLegacyFixture(t, dir, "committed")
-		mustWrite(t, filepath.Join(dir, "registry-9.reg"), "extra")
-		if _, err := legacyTransactionArtifacts(dir); err == nil {
-			t.Fatal("unlisted registry backup accepted")
+		mustWrite(t, filepath.Join(dir, "registry-6.reg"), "extra")
+		artifacts, err := legacyTransactionArtifacts(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"journal.json", "new-0", "old-0", "registry-0.reg", "registry-6.reg"}
+		if strings.Join(artifacts, ",") != strings.Join(want, ",") {
+			t.Fatalf("artifacts = %v, want %v", artifacts, want)
+		}
+	})
+	t.Run("orphan item artifacts accepted", func(t *testing.T) {
+		dir := t.TempDir()
+		writeCompletedLegacyFixture(t, dir, "committed")
+		mustWrite(t, filepath.Join(dir, "old-5"), "old orphan")
+		mustWrite(t, filepath.Join(dir, "new-5"), "new orphan")
+		artifacts, err := legacyTransactionArtifacts(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"journal.json", "new-0", "new-5", "old-0", "old-5", "registry-0.reg"}
+		if strings.Join(artifacts, ",") != strings.Join(want, ",") {
+			t.Fatalf("artifacts = %v, want %v", artifacts, want)
+		}
+	})
+	t.Run("invalid artifact names rejected", func(t *testing.T) {
+		for _, name := range []string{
+			"registry-abc.reg",
+			"registry-.reg",
+			"registry-0.txt",
+			"old-",
+			"old-01",
+			"new-abc",
+		} {
+			dir := t.TempDir()
+			writeCompletedLegacyFixture(t, dir, "committed")
+			mustWrite(t, filepath.Join(dir, name), "unexpected")
+			if _, err := legacyTransactionArtifacts(dir); err == nil || !strings.Contains(err.Error(), "unexpected") {
+				t.Fatalf("invalid artifact %q accepted: %v", name, err)
+			}
 		}
 	})
 	t.Run("subdirectory rejected", func(t *testing.T) {
@@ -161,6 +197,21 @@ func TestLegacyTransactionArtifactsValidation(t *testing.T) {
 		artifacts, err := legacyTransactionArtifacts(dir)
 		if err != nil || len(artifacts) != 0 {
 			t.Fatalf("logs-only legacy directory: artifacts=%v err=%v", artifacts, err)
+		}
+	})
+	t.Run("logs only with orphan artifacts accepted", func(t *testing.T) {
+		dir := t.TempDir()
+		mustWrite(t, filepath.Join(dir, "setup.log"), "log")
+		mustWrite(t, filepath.Join(dir, "installer-errors.log"), "log")
+		mustWrite(t, filepath.Join(dir, "registry-6.reg"), "registry backup")
+		mustWrite(t, filepath.Join(dir, "old-4"), "old orphan")
+		artifacts, err := legacyTransactionArtifacts(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"old-4", "registry-6.reg"}
+		if strings.Join(artifacts, ",") != strings.Join(want, ",") {
+			t.Fatalf("artifacts = %v, want %v", artifacts, want)
 		}
 	})
 	t.Run("logs only with unexpected file rejected", func(t *testing.T) {
@@ -272,18 +323,78 @@ func TestLegacyTransactionMigrationSanitizesCompletedJournal(t *testing.T) {
 	}
 }
 
+func TestLegacyTransactionMigrationAcceptsFieldOrphanRegistryBackups(t *testing.T) {
+	policy := testLegacyPolicy(t)
+	dir := prepareLegacyDir(t, policy, func(dir string) {
+		journal := &Journal{
+			Version: 1,
+			Phase:   "committed",
+			Items: []Entry{{
+				Target:  `C:\Program Files\LinkPilot\linkpilot-ui.exe`,
+				Existed: true,
+				Backup:  "old-0",
+				Staged:  "new-0",
+			}},
+			System: json.RawMessage(`{"Registry":[{"File":"registry-0.reg","Exists":true},{"File":"registry-1.reg","Exists":false},{"File":"registry-2.reg","Exists":true}]}`),
+		}
+		if err := (&Transaction{Root: dir}).save(journal); err != nil {
+			t.Fatal(err)
+		}
+		for name, content := range map[string]string{
+			"old-0":                "old payload",
+			"new-0":                "new payload",
+			"registry-0.reg":       "uninstall registry backup",
+			"registry-2.reg":       "core policy registry backup",
+			"registry-6.reg":       "older-generation registry backup",
+			"setup.log":            "previous setup log\n",
+			"installer-errors.log": "previous installer log\n",
+		} {
+			mustWrite(t, filepath.Join(dir, name), content)
+		}
+	})
+	if err := ensureDirectory(dir, policy, true); err != nil {
+		t.Fatalf("legacy directory with orphan registry backup failed migration: %v", err)
+	}
+	if err := checkProtectedDirectory(dir, policy.allowed); err != nil {
+		t.Fatalf("migrated directory is not protected: %v", err)
+	}
+	for _, name := range []string{"journal.json", "old-0", "new-0", "registry-0.reg", "registry-2.reg", "registry-6.reg"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s survived migration: %v", name, err)
+		}
+	}
+	for _, name := range []string{"setup.log", "installer-errors.log"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("log %s removed: %v", name, err)
+		}
+	}
+}
+
 func TestLegacyTransactionMigrationRejectsSuspiciousContent(t *testing.T) {
 	policy := testLegacyPolicy(t)
 	cases := []struct {
-		name    string
-		fixture func(string)
+		name     string
+		fixture  func(string)
+		leftover string
 	}{
-		{"unfinished", func(dir string) { writeCompletedLegacyFixture(t, dir, "applying") }},
-		{"invalid journal", func(dir string) { mustWrite(t, filepath.Join(dir, "journal.json"), "not json") }},
+		{"unfinished", func(dir string) { writeCompletedLegacyFixture(t, dir, "applying") }, "journal.json"},
+		{"invalid journal", func(dir string) { mustWrite(t, filepath.Join(dir, "journal.json"), "not json") }, "journal.json"},
 		{"unexpected file", func(dir string) {
 			writeCompletedLegacyFixture(t, dir, "committed")
 			mustWrite(t, filepath.Join(dir, "notes.txt"), "unexpected")
-		}},
+		}, "notes.txt"},
+		{"invalid registry name", func(dir string) {
+			writeCompletedLegacyFixture(t, dir, "committed")
+			mustWrite(t, filepath.Join(dir, "registry-abc.reg"), "unexpected")
+		}, "registry-abc.reg"},
+		{"empty registry index", func(dir string) {
+			writeCompletedLegacyFixture(t, dir, "committed")
+			mustWrite(t, filepath.Join(dir, "registry-.reg"), "unexpected")
+		}, "registry-.reg"},
+		{"invalid item name", func(dir string) {
+			writeCompletedLegacyFixture(t, dir, "committed")
+			mustWrite(t, filepath.Join(dir, "old-01"), "unexpected")
+		}, "old-01"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -298,6 +409,9 @@ func TestLegacyTransactionMigrationRejectsSuspiciousContent(t *testing.T) {
 			}
 			if _, err := os.Stat(filepath.Join(dir, "journal.json")); err != nil {
 				t.Fatalf("refusal removed journal needed for manual recovery: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(dir, tc.leftover)); err != nil {
+				t.Fatalf("refusal removed suspicious content %s: %v", tc.leftover, err)
 			}
 		})
 	}
@@ -361,7 +475,9 @@ func TestLegacyTransactionMigrationSortsArtifactsDeterministically(t *testing.T)
 	dir := t.TempDir()
 	writeCompletedLegacyFixture(t, dir, "committed")
 	mustWrite(t, filepath.Join(dir, "registry-1.reg"), "extra")
-	// Add registry-1 to the journal system list so it is an expected artifact.
+	mustWrite(t, filepath.Join(dir, "registry-6.reg"), "orphan extra")
+	// Add registry-1 to the journal system list so it is an expected artifact;
+	// registry-6.reg is an orphaned setup-owned backup that must also sort in.
 	j, err := readJournal(filepath.Join(dir, "journal.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -373,6 +489,10 @@ func TestLegacyTransactionMigrationSortsArtifactsDeterministically(t *testing.T)
 	artifacts, err := legacyTransactionArtifacts(dir)
 	if err != nil {
 		t.Fatal(err)
+	}
+	want := []string{"journal.json", "new-0", "old-0", "registry-0.reg", "registry-1.reg", "registry-6.reg"}
+	if strings.Join(artifacts, ",") != strings.Join(want, ",") {
+		t.Fatalf("artifacts = %v, want %v", artifacts, want)
 	}
 	rest := append([]string(nil), artifacts[1:]...)
 	if !sort.StringsAreSorted(rest) {

@@ -378,10 +378,38 @@ func isLegacyRegistryFile(name string) bool {
 	return true
 }
 
+func isLegacyItemArtifact(name string) bool {
+	for _, prefix := range []string{"old-", "new-"} {
+		if !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		digits := strings.TrimPrefix(name, prefix)
+		if digits == "" || (len(digits) > 1 && digits[0] == '0') {
+			return false
+		}
+		for _, r := range digits {
+			if r < '0' || r > '9' {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// isLegacySetupArtifact matches setup-owned temporary/backup files that only
+// need to be discarded. Older installer generations could leave extra
+// registry-<digits>.reg backups (for keys no longer in the current journal)
+// or old-<n>/new-<n> payload copies after cleanup failures or item changes.
+func isLegacySetupArtifact(name string) bool {
+	return isLegacyRegistryFile(name) || isLegacyItemArtifact(name)
+}
+
 // legacyTransactionArtifacts validates that a legacy ACL directory contains
-// only a completed LinkPilot journal and its exact artifacts, or only logs.
-// It returns the recovery artifacts to discard (journal first) without
-// consulting or trusting any journal target.
+// only a completed LinkPilot journal and its artifacts plus known setup-owned
+// leftovers, or only logs and such leftovers. It returns the recovery
+// artifacts to discard (journal first) without consulting or trusting any
+// journal target or backup content.
 func legacyTransactionArtifacts(root string) ([]string, error) {
 	entries, e := os.ReadDir(root)
 	if e != nil {
@@ -396,12 +424,18 @@ func legacyTransactionArtifacts(root string) ([]string, error) {
 		names[name] = true
 	}
 	if !names["journal.json"] {
+		var artifacts []string
 		for name := range names {
-			if name != "setup.log" && name != "installer-errors.log" {
+			if name == "setup.log" || name == "installer-errors.log" {
+				continue
+			}
+			if !isLegacySetupArtifact(name) {
 				return nil, fmt.Errorf("unexpected content in legacy setup directory: %s", name)
 			}
+			artifacts = append(artifacts, name)
 		}
-		return nil, nil
+		sort.Strings(artifacts)
+		return artifacts, nil
 	}
 	j, e := readJournal(filepath.Join(root, "journal.json"))
 	if e != nil {
@@ -438,7 +472,7 @@ func legacyTransactionArtifacts(root string) ([]string, error) {
 		}
 	}
 	for name := range names {
-		if !allowed[name] {
+		if !allowed[name] && !isLegacySetupArtifact(name) {
 			return nil, fmt.Errorf("unexpected content in legacy setup directory: %s", name)
 		}
 	}
