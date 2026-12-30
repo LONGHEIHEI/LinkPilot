@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
-  "version": "0.1.14",
-  "name": "LinkPilot 0.1.14",
-  "notes": "## LinkPilot 0.1.14\n\n本次更新为概览页「调度与网卡」带来两项改进：可实时查看每张网卡的上下行速度，并将调度策略、网卡选择与权重的修改改为自动保存并生效。\n\n### 调度与网卡：自动保存与更紧凑的权重滑条\n\n- 移除「保存网卡选择」「保存调度」按钮，策略下拉、网卡勾选、权重滑条的修改会立即保存并应用（复用既有 `engine.saveScheduling` 原子保存语义）\n- 保存中禁用控件并显示“正在保存并应用…”；重复修改合并请求；成功后显示“已生效”\n- 保存失败时回滚到最近确认状态并显示错误摘要、详情与重试；未连接后端时同样可重试并回滚\n- 来自 `settings.changed`、引擎与网卡列表的持久化快照仅在空闲且无未保存草稿时刷新基线\n- 权重滑条宽度收窄约 27%，在 940 宽窄窗口、深色模式与中英文下保持布局不挤压\n\n### 概览：每张网卡实时上下行速度\n\n- 复用 desktop 既有的 `telemetrySample.update` 采样器，无新增轮询；`engine.snapshot` 的 `adapters[]` 新增 `id`、`download_bps`、`upload_bps`、`rate_available`\n- 概览「调度与网卡」每张网卡显示实时上下行速度：运行中空闲显示 `0 B/s`，首次样本、计数器重置、引擎重启、停止或无匹配时显示 `—`\n- 上行使用蓝色、下行使用绿色，等宽数字展示，约每秒刷新\n- 同步更新 Go/Rust IPC 类型、mock backend、定向测试与相关文档\n\n### 验证与边界\n\n- Go 定向测试与真实回环（非 TUN）验证通过；Rust `fmt --check`、`cargo clippy -D warnings`、`cargo check` 通过；`linkpilot-ui` 214 项、`linkpilot-ipc` 35 项测试通过\n- 隔离预览完成 12 张界面截图验收，覆盖 940 窄窗、深色模式与中英文布局\n- 本次未实机验证真实 TUN/WFP、系统代理热更新或 MTU 行为；未配置签名钩子时安装包仍为未签名官方包，更新器沿用 v0.1.13 的校验逻辑（在通过 Ed25519 更新清单与安装包 SHA-256/大小校验，且确认文件无 Authenticode 签名后放行）\n",
+  "version": "0.1.15",
+  "name": "LinkPilot 0.1.15",
+  "notes": "## LinkPilot 0.1.15\n\n本次更新带来专用 DNS 原始记录透传、核心服务稳定性修复，以及覆盖安装时的静默升级与自动重启。\n\n### 专用 DNS 原始记录透传\n\n- `HTTPS`、`SVCB`、`TXT` 记录通过 UDP、TCP、DoH 与 DoT 原样透传 RDATA，并校验 RDATA 长度与边界、展开应答名称、复制缓存与并发请求结果、限制原始记录保留数量\n- 非地址类重写规则返回 NODATA；`dns.testResolve` 接受 `TXT` / `SVCB` / `HTTPS`，JSON 结果不暴露二进制 RDATA\n- 同步更新 `protocol/v1` 协议说明，并新增 wire、resolver 与代理回归测试\n\n### 核心服务稳定性修复\n\n- 将 `ERROR_NO_DATA` 等客户端在会话开始前提前关闭管道导致的错误识别为可重试的客户端断开，不再作为致命服务错误退出\n- 为单个客户端会话增加 panic 恢复，避免一个异常请求拖垮整个 `LinkPilotCore` 服务\n- 服务安装时启用非崩溃失败恢复动作，并补充 SCM 7023 失败路径回归测试\n\n### 静默覆盖升级并自动重启\n\n- 更新助手以 `runas` 提权启动安装包并传入 `/S`；已注册安装且未显式 `/D=` 时自动静默覆盖原安装目录，保留 `%USERPROFILE%\\.linkpilot` 配置目录\n- 首次安装与显式 `/D=` 手动安装仍保持交互式向导和自定义目录行为\n- 更新成功后仅在普通权限令牌下自动重启已更新的程序；管理员令牌下跳过自动重启并记录日志，避免主界面进入提权上下文\n\n### 验证与边界\n\n- 定向 Go 测试通过：合并后的 DNS / 代理 / 核心服务测试、版本元数据校验测试、安装目录与 updater 测试及 `release-version -check`\n- 本次未在本机真实安装/覆盖升级、未实测真实 TUN/WFP/系统代理/MTU 行为，也未改动正在运行的已安装应用与原始数据目录\n- 正式发布由 `v0.1.15` 标签触发 GitHub Actions 构建与发布；未配置签名钩子时仍生成未签名官方安装包，更新器沿用清单签名、SHA-256/大小校验与可选 Authenticode 校验逻辑\n",
   "installer": {
-    "name": "LinkPilot-Setup-0.1.14.exe",
-    "size": 43183565,
-    "sha256": "81ae7a3e0b8ba0d490dd26b7bb24ee3dd803cd80441a53b6b343522d39d338b7",
+    "name": "LinkPilot-Setup-0.1.15.exe",
+    "size": 43190347,
+    "sha256": "e55720e6121dc2f854aa7dad47aa909292b44f2fca949b74bb1a957588aae710",
     "urls": [
-      "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/v0.1.14/LinkPilot-Setup-0.1.14.exe",
-      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.14/LinkPilot-Setup-0.1.14.exe"
+      "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/v0.1.15/LinkPilot-Setup-0.1.15.exe",
+      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.15/LinkPilot-Setup-0.1.15.exe"
     ]
   }
 }
