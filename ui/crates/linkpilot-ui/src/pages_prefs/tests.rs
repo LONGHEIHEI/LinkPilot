@@ -2279,14 +2279,95 @@ fn settings_page_merges_appearance_and_about_into_line_tabs() {
     for marker in [
         "AboutAction::Check",
         "AboutAction::Download",
+        "AboutAction::DownloadOverride",
+        "AboutAction::HealthCheck",
+        "AboutAction::RefreshUpdateStatus",
+        "AboutAction::RequestClearHistory",
+        "AboutAction::RequestRestoreBackup",
+        "AboutAction::RequestDeleteBackup",
         "AboutAction::OpenUrl",
         "AboutAction::LaunchInstaller",
         "OpTag::UpdaterCheck",
         "OpTag::UpdaterDownload",
+        "OpTag::UpdaterHealthCheck",
+        "OpTag::UpdaterClearHistory",
+        "OpTag::UpdaterRestoreBackup",
+        "OpTag::UpdaterDeleteBackup",
         "OpTag::UpdaterLaunchInstaller",
         "confirm-updater-install",
+        "confirm-updater-clear-history",
+        "confirm-updater-restore-backup",
+        "confirm-updater-delete-backup",
+        "update_outcome_tone",
+        "update_outcome_label",
+        "skip_health_check: true",
     ] {
         assert!(about.contains(marker), "About tab lost {marker}");
+    }
+}
+
+#[test]
+fn about_tab_wires_update_management_state_and_bilingual_copy() {
+    let src = crate::test_sources::pages_prefs_source();
+    let about_start = src.find("pub(crate) fn page_about").unwrap();
+    let about = &src[about_start..];
+    for marker in [
+        "更新前检查通过",
+        "Pre-update health check passed",
+        "更新前检查未通过",
+        "Pre-update health check failed",
+        "仍要下载（跳过检查）",
+        "Download anyway (skip check)",
+        "更新历史",
+        "Update history",
+        "清除历史",
+        "Clear history",
+        "更新前配置备份",
+        "Pre-update config backups",
+        "恢复备份",
+        "Restore backup",
+        "删除备份",
+        "Delete backup",
+        "可续传下载",
+        "Resumable downloads",
+        "已从断点续传",
+        "Resumed from partial download",
+        "更新已暂停，需手动处理",
+        "Update paused; manual action needed",
+        "上次更新失败，可重试",
+        "Last update failed; retry available",
+    ] {
+        assert!(
+            about.contains(marker),
+            "About updater management lost {marker}"
+        );
+    }
+    assert!(
+        !about.contains("about.update_notice"),
+        "About tab should render management sections rather than a single notice"
+    );
+}
+
+#[test]
+fn update_management_app_wiring_loads_and_operations() {
+    let src = crate::test_sources::main_source();
+    for marker in [
+        "LoadKind::UpdateHistory",
+        "LoadKind::UpdateBackups",
+        "LoadKind::UpdatePartials",
+        "LoadKind::UpdateRecovery",
+        "OpTag::UpdaterHealthCheck",
+        "OpTag::UpdaterClearHistory",
+        "OpTag::UpdaterRestoreBackup",
+        "OpTag::UpdaterDeleteBackup",
+        "skip_health_check",
+        "UpdateDownloadResult",
+        "UpdateHealthCheckResult",
+        "UpdateHistorySnapshot",
+        "UpdateRestoreResult",
+        "UpdateRecoverySnapshot",
+    ] {
+        assert!(src.contains(marker), "app wiring lost {marker}");
     }
 }
 

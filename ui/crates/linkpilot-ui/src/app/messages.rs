@@ -491,6 +491,42 @@ impl UiApp {
                     self.update_err = Some(error);
                 }
             },
+            LoadKind::UpdateHistory => match decode_reply::<UpdateHistorySnapshot>(result) {
+                Ok(snapshot) => {
+                    self.update_history = Some(snapshot);
+                    self.update_history_err = None;
+                }
+                Err(error) => {
+                    self.update_history_err = Some(error);
+                }
+            },
+            LoadKind::UpdateBackups => match decode_reply::<UpdateBackupSnapshot>(result) {
+                Ok(snapshot) => {
+                    self.update_backups = Some(snapshot);
+                    self.update_backups_err = None;
+                }
+                Err(error) => {
+                    self.update_backups_err = Some(error);
+                }
+            },
+            LoadKind::UpdatePartials => match decode_reply::<UpdatePartialSnapshot>(result) {
+                Ok(snapshot) => {
+                    self.update_partials = Some(snapshot);
+                    self.update_partials_err = None;
+                }
+                Err(error) => {
+                    self.update_partials_err = Some(error);
+                }
+            },
+            LoadKind::UpdateRecovery => match decode_reply::<UpdateRecoverySnapshot>(result) {
+                Ok(snapshot) => {
+                    self.update_recovery = Some(snapshot);
+                    self.update_recovery_err = None;
+                }
+                Err(error) => {
+                    self.update_recovery_err = Some(error);
+                }
+            },
             LoadKind::Appearance => match decode_reply::<String>(result) {
                 Ok(payload) => match self.apply_appearance_payload(&payload) {
                     Ok(()) => self.appearance_err = None,

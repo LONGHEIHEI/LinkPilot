@@ -43,7 +43,7 @@ use linkpilot_ipc::{
     DNSTestResolveResult, EngineSnapshot, EventNotification, HandshakeResult, IpcError,
     LogEntryEvent, Outbound, PluginInfo, PluginRoutingApplyResult, PluginRoutingPreview,
     PluginTrustedKey, RoutingRule, RoutingSnapshot, RoutingTestMatchResult, SettingsSnapshot,
-    SystemAbout, TrafficClosedConnection, TrafficStatsSnapshot, WriteQueue,
+    SystemAbout, TrafficClosedConnection, TrafficStatsSnapshot, UpdateDownloadOptions, WriteQueue,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
