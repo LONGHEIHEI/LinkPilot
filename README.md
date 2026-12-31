@@ -19,7 +19,7 @@ LinkPilot 做的是**连接级负载分配**，不会把单条 TCP 连接拆成�
 
 当前主界面为 **LinkPilot CPUI**：Rust 界面 `linkpilot-ui.exe` 与 Go 无头后端 `linkpilot-backend.exe` 通过 JSONL stdio 通信，网络数据面由 Go Core 引擎 `linkpilot-engine.exe` 负责。正式安装后，由最小权限的 `LinkPilotCore` Windows 服务承担网络管理，界面本身不常驻管理员权限。
 
-官方网站与使用文档：[https://linkpilot.com](https://linkpilot.com) · GitHub 仓库：[LONGHEIHEI/LinkPilot](https://github.com/LONGHEIHEI/LinkPilot)
+GitHub 仓库：[LONGHEIHEI/LinkPilot](https://github.com/LONGHEIHEI/LinkPilot)
 
 ## 目录
 
@@ -116,7 +116,7 @@ LinkPilot 不提供自动生成或写入 Clash/Mihomo 配置的功能，也不�
 
 两个 TUN 不能同时接管默认路由。请关闭代理软件的 TUN、只保留其系统代理，然后在 LinkPilot“路由管理”中手动为代理内核进程添加指向聚合的进程规则（例如 Mihomo、FlClash、Xray/V2Ray、Hiddify、NekoBox 内核）；如已有指向其他出口的进程规则，请自行调整以避免冲突。sing-box 内核与 LinkPilot 自带内核同名，无法靠进程名区分，请改用方案一。
 
-LinkPilot 会识别 UU、迅游、雷神、奇游，以及 Clash/Mihomo 系列、v2rayN/V2Ray/Xray、NekoBox、Hiddify、Shadowsocks、Surge、Proxifier 等常见进程，并建立直连旁路以避免回环。如果第三方程序创建了 TUN/VPN 虚拟网卡并接管默认路由，请先关闭它再启动 LinkPilot TUN 模式；LinkPilot 会在修改系统网络前检测并阻止此类冲突。更多说明见[分流规则文档](https://linkpilot.com/docs/routing)。
+LinkPilot 会识别 UU、迅游、雷神、奇游，以及 Clash/Mihomo 系列、v2rayN/V2Ray/Xray、NekoBox、Hiddify、Shadowsocks、Surge、Proxifier 等常见进程，并建立直连旁路以避免回环。如果第三方程序创建了 TUN/VPN 虚拟网卡并接管默认路由，请先关闭它再启动 LinkPilot TUN 模式；LinkPilot 会在修改系统网络前检测并阻止此类冲突。更多说明见[文档目录](docs/README.md)。
 
 ## 工作原理与仓库结构
 

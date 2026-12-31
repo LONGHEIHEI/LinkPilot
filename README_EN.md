@@ -18,7 +18,7 @@ LinkPilot balances independent connections; it does not split one TCP connection
 
 The primary desktop UI is **CPUI** (Rust shell `linkpilot-ui.exe` plus the Go headless backend `linkpilot-backend.exe`). The network data plane runs in the Go Core engine `linkpilot-engine.exe`, and after a normal installation the least-privilege `LinkPilotCore` Windows service holds the network-management privileges.
 
-Website and documentation: [https://linkpilot.com](https://linkpilot.com) · GitHub repository: [LONGHEIHEI/LinkPilot](https://github.com/LONGHEIHEI/LinkPilot)
+GitHub repository: [LONGHEIHEI/LinkPilot](https://github.com/LONGHEIHEI/LinkPilot)
 
 ## Contents
 
@@ -91,7 +91,7 @@ LinkPilot detects common process families such as UU, Xunyou, Leigod, Qiyou, Cla
 - Two applications should not compete for the Windows system-proxy switch. Disable the other application's system-proxy takeover before enabling LinkPilot System Proxy mode.
 - If another product creates a TUN/VPN adapter and owns the default route, close it before starting LinkPilot TUN mode. LinkPilot detects this conflict and blocks startup before changing the system network.
 
-See the [routing documentation](https://linkpilot.com/en/docs/routing#third-party-proxies-and-accelerators) for more.
+See the [documentation index](docs/README.md) for more.
 
 ## How it works
 
