@@ -1739,6 +1739,56 @@ fn phase1_typed_helpers_round_trip_against_mock() {
             .expect("updater.download"),
         "/mock/LinkPilot-v2.9.0-Setup.exe"
     );
+    let downloaded = client
+        .updater_download_with_options(
+            &json!({"tag_name": "v2.9.0"}),
+            &linkpilot_ipc::UpdateDownloadOptions {
+                skip_health_check: true,
+                restart: true,
+            },
+        )
+        .expect("updater.download with options");
+    assert_eq!(downloaded.path, "/mock/LinkPilot-v2.9.0-Setup.exe");
+    assert_eq!(downloaded.size, 1024);
+    assert!(!downloaded.resumed);
+    assert!(!downloaded.from_partial);
+    let health = client
+        .updater_health_check(Some(&json!({"tag_name": "v2.9.0"})))
+        .expect("updater.healthCheck");
+    assert!(health.ok);
+    assert_eq!(health.release_tag, "v2.9.0");
+    assert_eq!(health.endpoints.len(), 1);
+    assert_eq!(health.endpoints[0].status, 200);
+    assert!(
+        client
+            .updater_health_check(None)
+            .expect("health default")
+            .ok
+    );
+    let history = client.updater_history().expect("updater.history");
+    assert!(history.entries.is_empty());
+    assert_eq!(history.max_entries, 50);
+    let cleared = client
+        .updater_clear_history()
+        .expect("updater.clearHistory");
+    assert!(cleared.entries.is_empty());
+    let backups = client.updater_backups().expect("updater.backups");
+    assert!(backups.entries.is_empty());
+    assert_eq!(backups.max_entries, 5);
+    let restored = client
+        .updater_restore_backup("backup-20260101-abc")
+        .expect("updater.restoreBackup");
+    assert_eq!(restored.backup_id, "backup-20260101-abc");
+    assert_eq!(restored.restored_files, vec!["settings.json".to_string()]);
+    assert!(restored.restored_settings);
+    assert!(client.updater_delete_backup("backup-20260101-abc").is_ok());
+    let partials = client.updater_partials().expect("updater.partials");
+    assert!(partials.entries.is_empty());
+    assert_eq!(partials.max_entries, 4);
+    let recovery = client
+        .updater_recovery_status()
+        .expect("updater.recoveryStatus");
+    assert!(!recovery.present);
     assert!(client
         .updater_launch_installer("C:\\data\\setup.exe")
         .is_ok());
@@ -1835,6 +1885,33 @@ fn validation_rejects_bad_inputs_on_client_and_backend() {
             "empty installer path",
             client.updater_launch_installer("").map(|_| ()),
         ),
+        (
+            "empty backup id",
+            client.updater_restore_backup("").map(|_| ()),
+        ),
+        (
+            "traversal backup id",
+            client.updater_delete_backup("../backup-x").map(|_| ()),
+        ),
+        (
+            "bad prefix backup id",
+            client.updater_restore_backup("restore-1").map(|_| ()),
+        ),
+        (
+            "empty release tag",
+            client
+                .updater_download_with_options(
+                    &json!({"tag_name": " "}),
+                    &linkpilot_ipc::UpdateDownloadOptions::default(),
+                )
+                .map(|_| ()),
+        ),
+        (
+            "path release tag",
+            client
+                .updater_download(&json!({"tag_name": "../v2"}))
+                .map(|_| ()),
+        ),
     ] {
         match result {
             Err(error @ IpcError::Validation(_)) => {
@@ -1852,6 +1929,9 @@ fn validation_rejects_bad_inputs_on_client_and_backend() {
             json!({"rules": [], "order": [], "path": ""}),
         ),
         ("updater.launchInstaller", json!({"path": ""})),
+        ("updater.download", json!({"release": {"tag_name": ""}})),
+        ("updater.restoreBackup", json!({"id": "bad/id"})),
+        ("updater.deleteBackup", json!({"id": ""})),
         ("host.openDirectory", json!({"path": "relative"})),
         ("host.openURL", json!({"url": "javascript:alert(1)"})),
         (

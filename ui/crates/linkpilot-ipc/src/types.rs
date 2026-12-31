@@ -1045,6 +1045,14 @@ pub const PHASE1_METHODS: &[&str] = &[
     "updater.download",
     "updater.launchInstaller",
     "updater.progress",
+    "updater.healthCheck",
+    "updater.history",
+    "updater.clearHistory",
+    "updater.backups",
+    "updater.restoreBackup",
+    "updater.deleteBackup",
+    "updater.partials",
+    "updater.recoveryStatus",
     "host.openDirectory",
     "host.openURL",
     "host.quit",
@@ -1160,6 +1168,223 @@ impl<'de> Deserialize<'de> for MCPPendingSnapshot {
             Repr::Object { pending } => Self { pending },
         })
     }
+}
+
+// ---------------------------------------------------------------------------
+// Update management (updater.*)
+// ---------------------------------------------------------------------------
+
+/// One probed installer mirror returned by `updater.healthCheck`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct UpdateHealthEndpoint {
+    pub label: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    pub ok: bool,
+    #[serde(skip_serializing_if = "i32_is_zero")]
+    pub status: i32,
+    pub latency_ms: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub error: String,
+}
+
+fn i32_is_zero(value: &i32) -> bool {
+    *value == 0
+}
+
+/// Pre-update health check result. Failures are structured (`ok=false`) so the
+/// UI can offer retry or an explicit download override.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct UpdateHealthCheckResult {
+    pub ok: bool,
+    pub checked_at: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub release_tag: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub endpoints: Vec<UpdateHealthEndpoint>,
+    pub message: String,
+}
+
+/// One persisted update attempt in the bounded history.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct UpdateHistoryEntry {
+    pub id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub operation: String,
+    pub from_version: String,
+    pub to_version: String,
+    pub started_at: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub finished_at: String,
+    pub stage: String,
+    pub outcome: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub error_summary: String,
+    pub duration_ms: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub installer_name: String,
+    #[serde(skip_serializing_if = "i64_is_zero")]
+    pub installer_size: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub installer_sha256: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub backup_id: String,
+    #[serde(default)]
+    pub resumed: bool,
+    #[serde(default)]
+    pub retryable: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub recovery_action: String,
+    #[serde(skip_serializing_if = "i32_is_zero")]
+    pub attempt: i32,
+}
+
+fn i64_is_zero(value: &i64) -> bool {
+    *value == 0
+}
+
+/// `updater.history` result.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct UpdateHistorySnapshot {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub entries: Vec<UpdateHistoryEntry>,
+    pub max_entries: i32,
+}
+
+/// One allowlisted pre-update configuration backup.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct UpdateBackupSummary {
+    pub id: String,
+    pub created_at: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub from_version: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub to_version: String,
+    pub file_count: i32,
+    pub total_size: i64,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub files: Vec<String>,
+}
+
+/// `updater.backups` result.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct UpdateBackupSnapshot {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub entries: Vec<UpdateBackupSummary>,
+    pub max_entries: i32,
+}
+
+/// `updater.restoreBackup` result.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct UpdateRestoreResult {
+    pub backup_id: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub restored_files: Vec<String>,
+    pub restored_settings: bool,
+}
+
+/// One resumable partial download persisted under `updates/partials`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct UpdatePartialSummary {
+    pub tag_name: String,
+    pub installer_name: String,
+    pub bytes: i64,
+    pub total: i64,
+    pub updated_at: String,
+}
+
+/// `updater.partials` result.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct UpdatePartialSnapshot {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub entries: Vec<UpdatePartialSummary>,
+    pub max_entries: i32,
+}
+
+/// Last recorded update failure/recovery metadata.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct UpdateRecoveryState {
+    pub schema_version: i32,
+    pub id: String,
+    pub recorded_at: String,
+    pub from_version: String,
+    pub to_version: String,
+    pub stage: String,
+    pub outcome: String,
+    pub action: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub backup_id: String,
+    pub message: String,
+    pub retryable: bool,
+    #[serde(default)]
+    pub blocked: bool,
+    #[serde(skip_serializing_if = "i32_is_zero")]
+    pub attempt: i32,
+}
+
+/// `updater.recoveryStatus` result.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct UpdateRecoverySnapshot {
+    pub present: bool,
+    pub state: UpdateRecoveryState,
+}
+
+/// Options accepted by `updater.download`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct UpdateDownloadOptions {
+    #[serde(skip_serializing_if = "is_false")]
+    pub skip_health_check: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub restart: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// `updater.download` result including resume metadata.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct UpdateDownloadResult {
+    pub path: String,
+    #[serde(default)]
+    pub resumed: bool,
+    #[serde(default)]
+    pub from_partial: bool,
+    pub size: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub sha256: String,
+}
+
+/// `updater.progress` result and `updater.progress` event payload.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct UpdateProgress {
+    pub state: String,
+    pub downloaded: i64,
+    pub total: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub message: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub stage: String,
+    #[serde(default)]
+    pub resumed: bool,
+    #[serde(default)]
+    pub from_partial: bool,
+    #[serde(default)]
+    pub retryable: bool,
 }
 
 // ---------------------------------------------------------------------------

@@ -37,15 +37,19 @@ pub use types::{
     PluginTrustedKeysResult, RoutingRule, RoutingSnapshot, RoutingTestMatchResult,
     RoutingTestRuleSetIssue, SettingsSnapshot, SystemAbout, TrafficClosedConnection,
     TrafficRankItem, TrafficRatePoint, TrafficRuleAttribution, TrafficRuleMetrics, TrafficRuleStat,
-    TrafficStatsSnapshot, TrafficTotals, CLIENT_NAME, EVENT_TOPICS, PHASE1_METHODS,
-    PROTOCOL_VERSION,
+    TrafficStatsSnapshot, TrafficTotals, UpdateBackupSnapshot, UpdateBackupSummary,
+    UpdateDownloadOptions, UpdateDownloadResult, UpdateHealthCheckResult, UpdateHealthEndpoint,
+    UpdateHistoryEntry, UpdateHistorySnapshot, UpdatePartialSnapshot, UpdatePartialSummary,
+    UpdateProgress, UpdateRecoverySnapshot, UpdateRecoveryState, UpdateRestoreResult, CLIENT_NAME,
+    EVENT_TOPICS, PHASE1_METHODS, PROTOCOL_VERSION,
 };
 pub use validate::{
     validate_directory_path, validate_dns_cache_entry_id, validate_dns_export,
     validate_dns_records_query, validate_path, validate_plugin_config, validate_plugin_id,
     validate_plugin_key_id, validate_plugin_log_tail, validate_plugin_outbound,
     validate_plugin_public_key, validate_port, validate_required, validate_routing_test_input,
-    validate_traffic_export, validate_url, MAX_DNS_CACHE_ENTRY_ID_LEN, MAX_DNS_EXPORT_RECORDS,
-    MAX_DNS_RECORDS_QUERY_LEN, MAX_PATH_LEN, MAX_TRAFFIC_EXPORT_RECORDS, MAX_URL_LEN,
+    validate_traffic_export, validate_update_backup_id, validate_update_release_tag, validate_url,
+    MAX_DNS_CACHE_ENTRY_ID_LEN, MAX_DNS_EXPORT_RECORDS, MAX_DNS_RECORDS_QUERY_LEN, MAX_PATH_LEN,
+    MAX_TRAFFIC_EXPORT_RECORDS, MAX_UPDATE_BACKUP_ID_LEN, MAX_UPDATE_TAG_LEN, MAX_URL_LEN,
     PLUGIN_CONFIG_MAX_BYTES, PLUGIN_LOG_TAIL_DEFAULT, PLUGIN_LOG_TAIL_MAX,
 };
