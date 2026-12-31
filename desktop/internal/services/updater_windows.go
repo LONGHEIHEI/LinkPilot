@@ -149,9 +149,21 @@ func RunUpdateHelper(args []string) int {
 			_ = f.Close()
 		}
 	}
+	dataDir := DataDirectory()
+	var pending *UpdatePendingJournal
+	if loaded, loadErr := readPendingAt(dataDir); loadErr == nil && loaded != nil &&
+		sameUpdatePath(loaded.InstallerPath, installer) {
+		pending = loaded
+	}
 	readySent := false
+	resolvedFailure := false
 	fail := func(e error) int {
 		logResult("FAILED: " + e.Error())
+		if pending != nil && readySent && !resolvedFailure {
+			resolvedFailure = true
+			state := resolveFailedUpdateAt(dataDir, pending, "install", e, time.Now(), true)
+			logResult("recording recovery state: " + state.Action)
+		}
 		if !readySent {
 			_ = writeUpdateReady(ready, e.Error())
 		} else {
@@ -202,10 +214,22 @@ func RunUpdateHelper(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	if pending != nil {
+		// The install finished; clear the interruption journal before relaunch so
+		// a subsequent startup never rolls back a successfully installed update.
+		_ = clearPendingAt(dataDir)
+	}
 	if relayErr := relaunchInstalledApplication(edition); relayErr != nil {
 		logResult("installed; relaunch deferred: " + relayErr.Error())
+		if pending != nil {
+			state := resolveRelaunchFailureAt(dataDir, pending, relayErr, time.Now())
+			logResult("recording relaunch failure: " + state.Action)
+		}
 	} else {
 		logResult("relaunched installed application")
+		if pending != nil {
+			completeUpdateSuccessAt(dataDir, pending, time.Now())
+		}
 	}
 	return 0
 }

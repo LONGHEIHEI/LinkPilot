@@ -143,6 +143,8 @@ func TestPhase1HandshakeSettingsAppearanceAndHost(t *testing.T) {
 		"dns.clearCache", "dns.cacheEntries", "dns.clearRecords", "dns.deleteCacheEntry", "dns.exportRecords", "dns.records", "dns.status", "dns.testResolve", "mtu.detect", "tun.preflight", "wfp.repair",
 		"appearance.update", "appearance.importWallpaper", "autostart.get", "autostart.set",
 		"updater.check", "updater.download", "updater.launchInstaller", "updater.progress",
+		"updater.healthCheck", "updater.history", "updater.clearHistory", "updater.backups",
+		"updater.restoreBackup", "updater.deleteBackup", "updater.partials", "updater.recoveryStatus",
 		"host.openDirectory", "host.openURL", "host.quit", "system.about", "mcp.status", "mcp.enable",
 		"mcp.disable", "mcp.pending", "mcp.decide", "ruleSets.list", "ruleSets.entries",
 	} {

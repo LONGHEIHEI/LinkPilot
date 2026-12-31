@@ -22,6 +22,7 @@ import (
 func TestInstallAndQuitUsesLifecycleCallbackAfterLauncherStarts(t *testing.T) {
 	quitCalled := false
 	service := NewUpdaterService(func() { quitCalled = true })
+	service.dataDir = t.TempDir()
 	launchCalled := false
 	service.launchInstaller = func(path string, processID int) error {
 		launchCalled = true
@@ -45,6 +46,7 @@ func TestInstallAndQuitUsesLifecycleCallbackAfterLauncherStarts(t *testing.T) {
 func TestInstallAndQuitDoesNotQuitWhenLauncherFails(t *testing.T) {
 	quitCalled := false
 	service := NewUpdaterService(func() { quitCalled = true })
+	service.dataDir = t.TempDir()
 	service.launchInstaller = func(string, int) error { return errors.New("launcher failed") }
 
 	if err := service.InstallAndQuit("installer.exe"); err == nil {
@@ -60,6 +62,7 @@ func TestInstallAndQuitDoesNotQuitWhenLauncherFails(t *testing.T) {
 
 func TestInstallAndQuitRequiresLifecycleCallback(t *testing.T) {
 	service := NewUpdaterService()
+	service.dataDir = t.TempDir()
 	service.launchInstaller = func(string, int) error {
 		t.Fatal("launcher should not run without lifecycle callback")
 		return nil
@@ -735,6 +738,7 @@ func TestUpdaterDownloadUsesCNBThenGitHubMirrors(t *testing.T) {
 	var mu sync.Mutex
 	attempted := make([]string, 0, 2)
 	service := NewUpdaterService()
+	isolateUpdater(t, service)
 	service.verifyInstaller = func(string) error { return nil }
 	service.client = clientFor(func(request *http.Request) *http.Response {
 		mu.Lock()
@@ -759,6 +763,7 @@ func TestUpdaterDownloadUsesCNBThenGitHubMirrors(t *testing.T) {
 func TestUpdaterDownloadFailsWhenAllMirrorsFail(t *testing.T) {
 	release := testRelease("2.5.8", []byte("payload"))
 	service := NewUpdaterService()
+	isolateUpdater(t, service)
 	service.verifyInstaller = func(string) error { return nil }
 	service.client = clientFor(func(request *http.Request) *http.Response {
 		return stringResponse(request, http.StatusBadGateway, "")
@@ -775,6 +780,7 @@ func TestUpdaterStalledMirrorTimesOut(t *testing.T) {
 			payload := []byte("complete signed installer")
 			release := testRelease("2.5.8", payload)
 			s := NewUpdaterService()
+			isolateUpdater(t, s)
 			s.downloadIdleTimeout = 50 * time.Millisecond
 			attempts := 0
 			s.verifyInstaller = func(string) error { return nil }
@@ -811,6 +817,7 @@ func TestUpdaterStalledMirrorTimesOut(t *testing.T) {
 func TestUpdaterIdleTimeoutAllowsProgressAndSignatureVerification(t *testing.T) {
 	payload := []byte("0123456789")
 	s := NewUpdaterService()
+	isolateUpdater(t, s)
 	s.downloadIdleTimeout = 200 * time.Millisecond
 	s.client = clientFor(func(req *http.Request) *http.Response {
 		response := bytesResponse(req, http.StatusOK, payload)
@@ -855,6 +862,7 @@ func TestUpdaterDigestMismatchIsFailClosed(t *testing.T) {
 	verifyCalls := 0
 	attempt := 0
 	service := NewUpdaterService()
+	isolateUpdater(t, service)
 	service.verifyInstaller = func(string) error { verifyCalls++; return nil }
 	service.client = clientFor(func(request *http.Request) *http.Response {
 		attempt++
@@ -874,6 +882,7 @@ func TestUpdaterRejectsMissingDigestBeforeNetwork(t *testing.T) {
 	release.InstallerDigest = ""
 	requests := 0
 	service := NewUpdaterService()
+	isolateUpdater(t, service)
 	service.client = clientFor(func(request *http.Request) *http.Response {
 		requests++
 		return stringResponse(request, http.StatusOK, "")
@@ -892,6 +901,7 @@ func TestUpdaterRejectsSizeMismatchBeforeSignatureCheck(t *testing.T) {
 	release := testRelease("2.5.8", payload)
 	verifyCalls := 0
 	service := NewUpdaterService()
+	isolateUpdater(t, service)
 	service.verifyInstaller = func(string) error { verifyCalls++; return nil }
 	service.client = clientFor(func(request *http.Request) *http.Response {
 		return bytesResponse(request, http.StatusOK, append(payload, '!'))
@@ -909,6 +919,7 @@ func TestUpdaterRejectsUntrustedAuthenticodePublisher(t *testing.T) {
 	payload := []byte("payload")
 	release := testRelease("2.5.8", payload)
 	service := NewUpdaterService()
+	isolateUpdater(t, service)
 	service.verifyInstaller = func(string) error { return errors.New("unexpected publisher") }
 	service.client = clientFor(func(request *http.Request) *http.Response {
 		return bytesResponse(request, http.StatusOK, payload)

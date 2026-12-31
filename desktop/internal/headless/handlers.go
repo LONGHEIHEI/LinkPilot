@@ -81,10 +81,18 @@ var phase1Handlers = map[string]func(*Server, context.Context, json.RawMessage) 
 	"appearance.snapshot":            (*Server).handleAppearanceSnapshot,
 	"appearance.update":              (*Server).handleAppearanceUpdate,
 	"appearance.importWallpaper":     (*Server).handleAppearanceImportWallpaper,
+	"updater.backups":                (*Server).handleUpdaterBackups,
 	"updater.check":                  (*Server).handleUpdaterCheck,
+	"updater.clearHistory":           (*Server).handleUpdaterClearHistory,
+	"updater.deleteBackup":           (*Server).handleUpdaterDeleteBackup,
 	"updater.download":               (*Server).handleUpdaterDownload,
+	"updater.healthCheck":            (*Server).handleUpdaterHealthCheck,
+	"updater.history":                (*Server).handleUpdaterHistory,
 	"updater.launchInstaller":        (*Server).handleUpdaterLaunchInstaller,
+	"updater.partials":               (*Server).handleUpdaterPartials,
 	"updater.progress":               (*Server).handleUpdaterProgress,
+	"updater.recoveryStatus":         (*Server).handleUpdaterRecoveryStatus,
+	"updater.restoreBackup":          (*Server).handleUpdaterRestoreBackup,
 	"host.openDirectory":             (*Server).handleHostOpenDirectory,
 	"host.openURL":                   (*Server).handleHostOpenURL,
 	"host.quit":                      (*Server).handleHostQuit,
@@ -1462,9 +1470,28 @@ func (s *Server) handleUpdaterCheck(ctx context.Context, params json.RawMessage)
 	return result, nil, nil
 }
 
+func (s *Server) handleUpdaterHealthCheck(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		Release *services.ReleaseInfo `json:"release"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	result, err := s.services.Updater.CheckHealth(ctx, payload.Release)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, contextRPCError(ctx), nil
+		}
+		return nil, s.serviceError(ctx, err, "updater"), nil
+	}
+	return result, nil, nil
+}
+
 func (s *Server) handleUpdaterDownload(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
 	var payload struct {
-		Release services.ReleaseInfo `json:"release"`
+		Release         services.ReleaseInfo `json:"release"`
+		SkipHealthCheck bool                 `json:"skip_health_check"`
+		Restart         bool                 `json:"restart"`
 	}
 	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
 		return nil, rpcErr, nil
@@ -1472,8 +1499,12 @@ func (s *Server) handleUpdaterDownload(ctx context.Context, params json.RawMessa
 	if strings.TrimSpace(payload.Release.TagName) == "" {
 		return nil, rpcError(CodeInvalidParams, "invalid_params", "release is required", nil), nil
 	}
-	path, err := awaitOp(ctx, func() (string, error) {
-		return s.services.Updater.Download(payload.Release)
+	// DownloadWithOptions is cancel-aware: waiting for it to return before
+	// replying guarantees partial-state cleanup has finished when a request is
+	// canceled or times out.
+	result, err := s.services.Updater.DownloadWithOptions(ctx, payload.Release, services.DownloadOptions{
+		SkipHealthCheck: payload.SkipHealthCheck,
+		Restart:         payload.Restart,
 	})
 	if err != nil {
 		if ctx.Err() != nil {
@@ -1481,7 +1512,7 @@ func (s *Server) handleUpdaterDownload(ctx context.Context, params json.RawMessa
 		}
 		return nil, s.serviceError(ctx, err, "updater"), nil
 	}
-	return map[string]any{"path": path}, nil, nil
+	return result, nil, nil
 }
 
 func (s *Server) handleUpdaterLaunchInstaller(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
@@ -1507,6 +1538,104 @@ func (s *Server) handleUpdaterProgress(ctx context.Context, params json.RawMessa
 		return nil, rpcErr, nil
 	}
 	return s.services.Updater.Progress(), nil, nil
+}
+
+func (s *Server) handleUpdaterHistory(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var ignored struct{}
+	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	result, err := s.services.Updater.History()
+	if err != nil {
+		return nil, s.serviceError(ctx, err, "updater"), nil
+	}
+	return result, nil, nil
+}
+
+func (s *Server) handleUpdaterClearHistory(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var ignored struct{}
+	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	result, err := s.services.Updater.ClearHistory()
+	if err != nil {
+		return nil, s.serviceError(ctx, err, "updater"), nil
+	}
+	return result, nil, nil
+}
+
+func (s *Server) handleUpdaterBackups(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var ignored struct{}
+	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	result, err := s.services.Updater.Backups()
+	if err != nil {
+		return nil, s.serviceError(ctx, err, "updater"), nil
+	}
+	return result, nil, nil
+}
+
+func (s *Server) handleUpdaterRestoreBackup(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		ID string `json:"id"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	id := strings.TrimSpace(payload.ID)
+	if id == "" || len(id) > 128 {
+		return nil, rpcError(CodeInvalidParams, "invalid_params", "id is required", nil), nil
+	}
+	result, err := s.services.Updater.RestoreBackup(id)
+	if err != nil {
+		return nil, s.serviceError(ctx, err, "updater"), nil
+	}
+	if result.RestoredSettings && s.services.Settings != nil {
+		return result, nil, func() { s.emitSettingsChanged(s.services.Settings.Get()) }
+	}
+	return result, nil, nil
+}
+
+func (s *Server) handleUpdaterDeleteBackup(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		ID string `json:"id"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	id := strings.TrimSpace(payload.ID)
+	if id == "" || len(id) > 128 {
+		return nil, rpcError(CodeInvalidParams, "invalid_params", "id is required", nil), nil
+	}
+	if err := s.services.Updater.DeleteBackup(id); err != nil {
+		return nil, s.serviceError(ctx, err, "updater"), nil
+	}
+	return map[string]any{"ok": true}, nil, nil
+}
+
+func (s *Server) handleUpdaterPartials(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var ignored struct{}
+	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	result, err := s.services.Updater.Partials()
+	if err != nil {
+		return nil, s.serviceError(ctx, err, "updater"), nil
+	}
+	return result, nil, nil
+}
+
+func (s *Server) handleUpdaterRecoveryStatus(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var ignored struct{}
+	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	result, err := s.services.Updater.RecoveryStatus()
+	if err != nil {
+		return nil, s.serviceError(ctx, err, "updater"), nil
+	}
+	return result, nil, nil
 }
 
 // ---- host / system ------------------------------------------------------
