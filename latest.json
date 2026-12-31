@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
-  "version": "0.1.24",
-  "name": "LinkPilot 0.1.24",
-  "notes": "## LinkPilot 0.1.24\n\n本次更新新增应用内更新管理（阶段 2）：更新前健康检查与显式跳过、断点续传、有界更新历史、更新前配置备份与恢复，以及安装失败/中断后的恢复流程；未安装或未启用任何插件时，现有行为保持不变。\n\n### 更新前健康检查\n\n- 下载前并发探测通过校验的官方安装包镜像（统一 5 秒超时，HEAD 失败回退 Range GET），返回各镜像延迟与脱敏错误，支持重试。\n- 健康检查失败不会硬阻断下载或安装：界面提供“仍要下载（跳过检查）”显式覆盖；本地已下载且校验通过的安装包可离线直接安装，安装入口不执行网络检查。\n\n### 可续传下载与断点缓存\n\n- 下载支持 HTTP Range 断点续传，按版本标签保存 partial 与校验前缀 SHA-256；服务端忽略 Range、返回 416 或返回非法 Content-Range 时安全重启并回退到从头下载。\n- 断点缓存最多保留 4 份、最长 7 天并自动清理；下载完成或失败时保留/删除 partial，并在最终安装包上执行 SHA-256、大小与 Authenticode 校验。\n\n### 更新历史与恢复\n\n- 新增有界更新历史（最多 50 条、4 MiB），记录版本、阶段、耗时、脱敏错误摘要与恢复动作，支持清空；同一目标版本连续失败 3 次后显示暂停自动重试/阻断元数据提示（仍可手动下载或安装本地安装包）。\n- 安装前自动备份允许列表内的 LinkPilot 配置（`settings.json`、`appearance.json`、`blocked_domains.json`、`hotspot.dat`、`local_doh_chrome_policy.json`、`mtu-originals.json`），最多保留 5 份，支持手动恢复与删除；恢复设置后自动重新加载设置并广播 `settings.changed`。\n- 新增更新日志/恢复助手（`--run-update`）与启动恢复：安装失败或中断时自动回滚配置、写入恢复通知；安装成功后重启应用，重启失败时保留手动启动提示。\n\n### IPC、CPUI 与文档\n\n- headless 新增 8 个更新管理方法：`updater.healthCheck`、`updater.history`、`updater.clearHistory`、`updater.backups`、`updater.restoreBackup`、`updater.deleteBackup`、`updater.partials`、`updater.recoveryStatus`；`updater.download` 扩展选项与结果字段，`updater.progress` 扩展阶段/续传/可重试字段。\n- Rust `linkpilot-ipc` 新增对应 wire 类型、校验（备份 ID、发布标签）、客户端方法、mock 后端支持与契约测试。\n- CPUI「系统设置 → 关于与更新」新增健康检查/重试/跳过下载、断点缓存、恢复通知、更新历史与备份恢复/删除控件，并提供中英双语与确认对话框。\n- 新增 `docs/update-management.md` 并同步 README、UI 文档与协议方法计数（合并插件方法后共 111 个方法 / 11 个事件主题）。\n\n### 验证\n\n- 合并前在功能分支完成 Go 服务/headless 定向测试、Rust workspace 测试与文档校验，并在合并后通过 `go build ./...`、`linkpilot-ipc` 测试与 `release-version -check`。\n- 完整构建、打包与发布产物由 `v0.1.24` 标签触发的 GitHub Actions 发布工作流验证。\n",
+  "version": "0.1.25",
+  "name": "LinkPilot 0.1.25",
+  "notes": "## LinkPilot 0.1.25\n\n本次更新新增分流配置分析与规则测试工具（阶段 3）：规则冲突检测与优先级可视化、域名/进程最终出站模拟，以及已保存配置与草稿的规则差异对比；所有工具均为只读，不会保存或应用草稿配置、不会改变引擎状态或访问网络/真实进程。\n\n### 路由分析、模拟与差异\n\n- Go `RoutingRuleService` 新增 `Analyze` / `Simulate` / `Diff`，复用既有规则规范化、排序、规则集加载与 `routing.testMatch` canonical 匹配路径，不复制第二套匹配语义。\n- 规则冲突检测覆盖重复、遮蔽与重叠（`duplicate` / `shadowed` / `overlap` / `rule_set_overlap`），带严重级别、原因、涉及规则序号/规则集、处理建议与截断标记；规则优先级列表按 canonical 评估顺序展示并标注冲突徽标。\n- `routing.simulate` 支持域名/URL、IP、进程名/路径与端口输入，输出规范化输入、命中规则轨迹或默认出站回退，以及按实际评估顺序的步骤解释（不访问网络或真实进程）。\n- `routing.diff` 比较基线（已保存配置或显式 before）与草稿（after），按规则 `id` 与规范化身份配对，返回新增/删除/修改/重排摘要及前后冲突增减。\n- headless 新增 `routing.analyze`、`routing.simulate`、`routing.diff` 三个方法，方法白名单从 111 增至 114，事件主题保持 11 个。\n- Rust `linkpilot-ipc` 新增对应 wire 类型、输入校验、客户端方法、mock 后端支持与契约/回环测试。\n- CPUI 路由页新增可折叠「配置分析与规则测试」面板：草稿变更防抖刷新、本地输入校验、过期请求丢弃，以及中英双语的加载/空/错误状态与冲突、差异、模拟结果视图。\n- 新增 `docs/routing-tools.md`，同步更新 `docs/README.md`、`docs/update-management.md` 与 `ui/README.md` 的方法计数和测试说明。\n\n### 已知限制与验证\n\n- 规则集重叠分析仅使用保守的单字段描述符近似，不展开复杂/嵌套规则集。\n- `routing.diff` 的字段级变更不包含 `priority`（priority 仍参与排序与重排检测）。\n- CPUI 面板通过单元测试、源码守卫与编译验证，未做真实桌面会话的可视化端到端验证。\n- 合并前在功能分支完成 Go 定向测试与 Rust IPC/UI 定向测试；完整构建、打包与发布产物由 `v0.1.25` 标签触发的 GitHub Actions 发布工作流验证。\n",
   "installer": {
-    "name": "LinkPilot-Setup-0.1.24.exe",
-    "size": 44381143,
-    "sha256": "647f424e7d0d4ab5e26913666552f12b4e856eb61ea1133d75db202fefcfc19d",
+    "name": "LinkPilot-Setup-0.1.25.exe",
+    "size": 44746972,
+    "sha256": "70e80b7bfd8fe888e26768a77faa8daa79c04b606142906f45568b0b31519a19",
     "urls": [
-      "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/v0.1.24/LinkPilot-Setup-0.1.24.exe",
-      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.24/LinkPilot-Setup-0.1.24.exe"
+      "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/v0.1.25/LinkPilot-Setup-0.1.25.exe",
+      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.25/LinkPilot-Setup-0.1.25.exe"
     ]
   }
 }
