@@ -1063,6 +1063,9 @@ pub const PHASE1_METHODS: &[&str] = &[
     "plugins.uninstall",
     "plugins.previewRules",
     "plugins.applyRules",
+    "plugins.previewConfig",
+    "plugins.applyConfig",
+    "plugins.restoreConfig",
     "plugins.logs",
     "plugins.trustedKeys",
     "plugins.trustKey",
@@ -1286,6 +1289,68 @@ pub struct PluginRoutingApplyResult {
     #[serde(default, deserialize_with = "null_as_default")]
     pub rules: Vec<PluginRoutingRule>,
     pub snapshot: RoutingSnapshot,
+}
+
+/// One proposed config file from a plugin's `config.files` hook preview.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginConfigPreviewFile {
+    pub target: String,
+    pub display_path: String,
+    pub content: String,
+    pub exists: bool,
+    pub applied: bool,
+    pub status: String,
+    pub differs_from_current: bool,
+    pub backup_available: bool,
+}
+
+/// `plugins.previewConfig` result: read-only config file proposals.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginConfigPreview {
+    pub plugin_id: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub files: Vec<PluginConfigPreviewFile>,
+}
+
+/// One target written by `plugins.applyConfig`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginConfigApplyFile {
+    pub target: String,
+    pub display_path: String,
+    pub changed: bool,
+    pub backup_created: bool,
+}
+
+/// `plugins.applyConfig` result: explicit config apply summary.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginConfigApplyResult {
+    pub plugin_id: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub files: Vec<PluginConfigApplyFile>,
+}
+
+/// One target handled by `plugins.restoreConfig`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginConfigRestoreFile {
+    pub target: String,
+    pub display_path: String,
+    pub restored: bool,
+    pub restored_original: bool,
+    pub removed_file: bool,
+}
+
+/// `plugins.restoreConfig` result: restored/removed targets summary.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginConfigRestoreResult {
+    pub plugin_id: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub files: Vec<PluginConfigRestoreFile>,
 }
 
 /// `plugins.logs` result.

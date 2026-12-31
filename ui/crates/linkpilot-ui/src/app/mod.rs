@@ -41,7 +41,8 @@ use linkpilot_ipc::{
     BackendEvent, BlockedDomainSnapshot, DNSCacheSnapshot, DNSClearRecordsResult,
     DNSDeleteCacheEntryResult, DNSRecord, DNSRecordsQuery, DNSRecordsSnapshot, DNSStatusSnapshot,
     DNSTestResolveResult, EngineSnapshot, EventNotification, HandshakeResult, IpcError,
-    LogEntryEvent, Outbound, PluginInfo, PluginRoutingApplyResult, PluginRoutingPreview,
+    LogEntryEvent, Outbound, PluginConfigApplyResult, PluginConfigPreview,
+    PluginConfigRestoreResult, PluginInfo, PluginRoutingApplyResult, PluginRoutingPreview,
     PluginTrustedKey, RoutingRule, RoutingSnapshot, RoutingTestMatchResult, SettingsSnapshot,
     SystemAbout, TrafficClosedConnection, TrafficStatsSnapshot, WriteQueue,
 };

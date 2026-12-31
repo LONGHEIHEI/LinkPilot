@@ -620,6 +620,13 @@ impl UiApp {
                 request,
             } => self.plugins_handle_preview(&id, &outbound, request, result),
             OpTag::PluginApplyRules { .. } => self.plugins_handle_apply(result),
+            OpTag::PluginPreviewConfig { id, request } => {
+                self.plugins_handle_preview_config(&id, request, result)
+            }
+            OpTag::PluginApplyConfig { id, .. } => self.plugins_handle_apply_config(&id, result),
+            OpTag::PluginRestoreConfig { id, .. } => {
+                self.plugins_handle_restore_config(&id, result)
+            }
             OpTag::PluginLogs { id, request, .. } => self.plugins_handle_logs(&id, request, result),
             OpTag::PluginTrustKey { .. } => self.plugins_handle_trust(result),
             OpTag::PluginUntrustKey { key_id } => self.plugins_handle_untrust(&key_id, result),

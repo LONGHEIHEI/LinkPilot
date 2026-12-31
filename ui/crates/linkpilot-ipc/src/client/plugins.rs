@@ -91,6 +91,47 @@ impl BackendClient {
         )
     }
 
+    pub fn plugins_preview_config(&self, id: &str) -> Result<PluginConfigPreview, IpcError> {
+        let id = id.trim();
+        validate_plugin_id(id).map_err(IpcError::Validation)?;
+        self.phase1(
+            "plugins.previewConfig",
+            json!({"id": id}),
+            Some(Duration::from_secs(30)),
+        )
+    }
+
+    pub fn plugins_apply_config(
+        &self,
+        id: &str,
+        force: bool,
+    ) -> Result<PluginConfigApplyResult, IpcError> {
+        let id = id.trim();
+        validate_plugin_id(id).map_err(IpcError::Validation)?;
+        self.phase1(
+            "plugins.applyConfig",
+            json!({"id": id, "force": force}),
+            Some(Duration::from_secs(30)),
+        )
+    }
+
+    pub fn plugins_restore_config(
+        &self,
+        id: &str,
+        target: Option<&str>,
+        force: bool,
+    ) -> Result<PluginConfigRestoreResult, IpcError> {
+        let id = id.trim();
+        validate_plugin_id(id).map_err(IpcError::Validation)?;
+        let target = target.unwrap_or("").trim();
+        validate_plugin_config_target(target).map_err(IpcError::Validation)?;
+        self.phase1(
+            "plugins.restoreConfig",
+            json!({"id": id, "target": target, "force": force}),
+            Some(Duration::from_secs(30)),
+        )
+    }
+
     pub fn plugins_logs(&self, id: &str, tail_bytes: Option<usize>) -> Result<String, IpcError> {
         let id = id.trim();
         validate_plugin_id(id).map_err(IpcError::Validation)?;

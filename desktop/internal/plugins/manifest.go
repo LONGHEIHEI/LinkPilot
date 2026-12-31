@@ -16,7 +16,7 @@ const (
 	// host and out-of-process plugins.
 	ProtocolVersion = "linkpilot-plugin-v1"
 	// HostAPIVersion is the host contract this build implements.
-	HostAPIVersion = "1.0.0"
+	HostAPIVersion = "1.1.0"
 	// ManifestName is the required manifest file at the package root.
 	ManifestName = "plugin.json"
 	// SchemaVersion is the only manifest schema version understood in v1.
@@ -28,8 +28,10 @@ const (
 	maxHookTimeoutMS     = 30000
 
 	HookRoutingRules = "routing.rules"
+	HookConfigFiles  = "config.files"
 
-	PermissionStorage = "storage"
+	PermissionStorage     = "storage"
+	PermissionConfigFiles = "config_files"
 )
 
 var (
@@ -37,9 +39,15 @@ var (
 	configKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 	runtimeArgMax    = 16
 	runtimeArgLen    = 256
-	hookMethodByHook = map[string]string{HookRoutingRules: "hooks/routing.rules"}
-	knownPermissions = map[string]struct{}{PermissionStorage: {}}
-	pluginCapKinds   = map[string]struct{}{"hook": {}}
+	hookMethodByHook = map[string]string{
+		HookRoutingRules: "hooks/routing.rules",
+		HookConfigFiles:  "hooks/config.files",
+	}
+	knownPermissions = map[string]struct{}{
+		PermissionStorage:     {},
+		PermissionConfigFiles: {},
+	}
+	pluginCapKinds = map[string]struct{}{"hook": {}}
 )
 
 // RuntimeSpec declares the out-of-process executable shipped inside a package.
@@ -269,6 +277,11 @@ func validateManifest(manifest *Manifest) error {
 			return fmt.Errorf("重复声明权限：%q", permission)
 		}
 		seenPermissions[permission] = struct{}{}
+	}
+	if _, configHook := seenCapabilities[HookConfigFiles]; configHook {
+		if _, allowed := seenPermissions[PermissionConfigFiles]; !allowed {
+			return errors.New("声明 config.files 钩子必须同时声明 config_files 权限")
+		}
 	}
 	if manifest.ConfigSchema != nil {
 		if manifest.ConfigSchema.Type != "object" {

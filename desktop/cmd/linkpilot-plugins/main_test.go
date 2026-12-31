@@ -52,6 +52,123 @@ func buildCLIReferencePlugin(t *testing.T) string {
 	return directory
 }
 
+func buildCLIPluginPackage(t *testing.T, sourceName, commandName string) string {
+	t.Helper()
+	_, currentFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve test file path")
+	}
+	repoRoot := filepath.Clean(filepath.Join(filepath.Dir(currentFile), "..", "..", ".."))
+	pluginSource := filepath.Join(repoRoot, "plugins", sourceName)
+	goBinary, err := exec.LookPath("go")
+	if err != nil {
+		goBinary = filepath.Join(runtime.GOROOT(), "bin", "go")
+		if runtime.GOOS == "windows" {
+			goBinary += ".exe"
+		}
+	}
+	directory := filepath.Join(t.TempDir(), sourceName)
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		t.Fatalf("mkdir plugin package: %v", err)
+	}
+	binaryName := commandName
+	if runtime.GOOS == "windows" {
+		binaryName += ".exe"
+	}
+	command := exec.Command(goBinary, "build", "-o", filepath.Join(directory, binaryName), ".")
+	command.Dir = pluginSource
+	if combined, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("build %s plugin: %v\n%s", sourceName, err, combined)
+	}
+	manifest, err := os.ReadFile(filepath.Join(pluginSource, "plugin.json"))
+	if err != nil {
+		t.Fatalf("read %s manifest: %v", sourceName, err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "plugin.json"), manifest, 0o644); err != nil {
+		t.Fatalf("write %s manifest: %v", sourceName, err)
+	}
+	return directory
+}
+
+func TestCLIConfigCommands(t *testing.T) {
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
+	dataDir := t.TempDir()
+	configRoot := filepath.Join(t.TempDir(), "config-root")
+	if err := os.MkdirAll(configRoot, 0o755); err != nil {
+		t.Fatalf("mkdir config root: %v", err)
+	}
+	packageDir := buildCLIPluginPackage(t, "npm-registry", "npm-registry")
+	const id = "linkpilot.npm-registry"
+	invoke := func(args ...string) error {
+		full := append([]string{"--data-dir", dataDir, "--config-root", configRoot}, args...)
+		return run(full)
+	}
+	if err := invoke("install", packageDir); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if err := invoke("enable", id); err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+	npmrcPath := filepath.Join(configRoot, ".npmrc")
+	original := "registry=https://original.example/\n"
+	if err := os.WriteFile(npmrcPath, []byte(original), 0o600); err != nil {
+		t.Fatalf("seed npmrc: %v", err)
+	}
+	if err := invoke("preview-config", id); err != nil {
+		t.Fatalf("preview-config: %v", err)
+	}
+	if current, _ := os.ReadFile(npmrcPath); string(current) != original {
+		t.Fatalf("preview-config mutated file: %q", current)
+	}
+	if err := invoke("apply-config", id); err != nil {
+		t.Fatalf("apply-config: %v", err)
+	}
+	applied := "registry=https://registry.npmmirror.com/\n"
+	if current, _ := os.ReadFile(npmrcPath); string(current) != applied {
+		t.Fatalf("apply-config wrote wrong content: %q", current)
+	}
+	backupPath := filepath.Join(dataDir, "plugins", "config", "backups", id, "npmrc.bak")
+	if backup, err := os.ReadFile(backupPath); err != nil || string(backup) != original {
+		t.Fatalf("backup missing or wrong: %q err=%v", backup, err)
+	}
+	if err := invoke("apply-config", id); err != nil {
+		t.Fatalf("idempotent apply-config: %v", err)
+	}
+	if err := os.WriteFile(npmrcPath, []byte("drifted\n"), 0o600); err != nil {
+		t.Fatalf("drift npmrc: %v", err)
+	}
+	if err := invoke("apply-config", id); err == nil {
+		t.Fatal("expected apply-config conflict without --force")
+	}
+	if err := invoke("apply-config", id, "--force"); err != nil {
+		t.Fatalf("forced apply-config: %v", err)
+	}
+	if current, _ := os.ReadFile(npmrcPath); string(current) != applied {
+		t.Fatalf("forced apply-config wrote wrong content: %q", current)
+	}
+	if err := os.WriteFile(npmrcPath, []byte("drifted again\n"), 0o600); err != nil {
+		t.Fatalf("drift npmrc again: %v", err)
+	}
+	if err := invoke("restore-config", id, "--target", "npmrc"); err == nil {
+		t.Fatal("expected restore-config conflict without --force")
+	}
+	if err := invoke("restore-config", id, "--target", "npmrc", "--force"); err != nil {
+		t.Fatalf("restore-config: %v", err)
+	}
+	if current, _ := os.ReadFile(npmrcPath); string(current) != original {
+		t.Fatalf("restore-config did not restore original: %q", current)
+	}
+	if _, err := os.Stat(backupPath); !os.IsNotExist(err) {
+		t.Fatalf("backup should be removed after restore: %v", err)
+	}
+	if err := invoke("restore-config", id); err != nil {
+		t.Fatalf("no-op restore-config: %v", err)
+	}
+	if err := invoke("restore-config", id, "--target", "../evil"); err == nil {
+		t.Fatal("expected invalid restore target to fail")
+	}
+}
+
 func TestCLIEndToEndWithReferencePlugin(t *testing.T) {
 	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
 	dataDir := t.TempDir()

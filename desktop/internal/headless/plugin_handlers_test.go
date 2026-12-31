@@ -57,6 +57,115 @@ func buildHeadlessReferencePlugin(t *testing.T) string {
 	return directory
 }
 
+func buildHeadlessPluginPackage(t *testing.T, sourceName, commandName string) string {
+	t.Helper()
+	_, currentFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve test file path")
+	}
+	repoRoot := filepath.Clean(filepath.Join(filepath.Dir(currentFile), "..", "..", ".."))
+	pluginSource := filepath.Join(repoRoot, "plugins", sourceName)
+	goBinary, err := exec.LookPath("go")
+	if err != nil {
+		goBinary = filepath.Join(runtime.GOROOT(), "bin", "go")
+		if runtime.GOOS == "windows" {
+			goBinary += ".exe"
+		}
+	}
+	directory := filepath.Join(t.TempDir(), sourceName)
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		t.Fatalf("mkdir plugin package: %v", err)
+	}
+	binaryName := commandName
+	if runtime.GOOS == "windows" {
+		binaryName += ".exe"
+	}
+	command := exec.Command(goBinary, "build", "-o", filepath.Join(directory, binaryName), ".")
+	command.Dir = pluginSource
+	if combined, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("build %s plugin: %v\n%s", sourceName, err, combined)
+	}
+	manifest, err := os.ReadFile(filepath.Join(pluginSource, "plugin.json"))
+	if err != nil {
+		t.Fatalf("read %s manifest: %v", sourceName, err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "plugin.json"), manifest, 0o644); err != nil {
+		t.Fatalf("write %s manifest: %v", sourceName, err)
+	}
+	return directory
+}
+
+func TestPluginsHandlersConfigFiles(t *testing.T) {
+	srv, _ := newTestServices(t)
+	configRoot := filepath.Join(t.TempDir(), "config-root")
+	if err := os.MkdirAll(configRoot, 0o755); err != nil {
+		t.Fatalf("mkdir config root: %v", err)
+	}
+	custom, err := services.NewPluginServiceWithOptions(srv.Settings, srv.Routing, services.PluginServiceOptions{
+		Root:       filepath.Join(t.TempDir(), "plugins"),
+		ConfigRoot: configRoot,
+	})
+	if err != nil {
+		t.Fatalf("NewPluginServiceWithOptions: %v", err)
+	}
+	srv.Plugins.Close()
+	srv.Plugins = custom
+	session := startSession(t, NewServer(srv, nil))
+	session.handshake()
+	const id = "linkpilot.npm-registry"
+	packageDir := buildHeadlessPluginPackage(t, "npm-registry", "npm-registry")
+
+	var installed plugins.PluginInfo
+	decodeResult(t, session.call(1, "plugins.install", map[string]any{"source": packageDir}, 0), &installed)
+	if installed.Manifest.ID != id {
+		t.Fatalf("unexpected installed plugin: %+v", installed)
+	}
+	// Disabled plugin must fail preview/apply through the service error path.
+	expectRPCError(t, session.call(2, "plugins.previewConfig", map[string]any{"id": id}, 0), CodeServiceError, "service_error")
+	decodeResult(t, session.call(3, "plugins.enable", map[string]any{"id": id}, 0), &installed)
+
+	npmrcPath := filepath.Join(configRoot, ".npmrc")
+	original := "registry=https://original.example/\n"
+	if err := os.WriteFile(npmrcPath, []byte(original), 0o600); err != nil {
+		t.Fatalf("seed npmrc: %v", err)
+	}
+	var preview services.PluginConfigPreview
+	decodeResult(t, session.call(4, "plugins.previewConfig", map[string]any{"id": id}, 0), &preview)
+	if preview.PluginID != id || len(preview.Files) != 1 {
+		t.Fatalf("unexpected preview: %+v", preview)
+	}
+	file := preview.Files[0]
+	if file.Target != "npmrc" || file.Status != "pending" || !file.Exists || !file.DiffersFromCurrent || file.Content != "registry=https://registry.npmmirror.com/\n" {
+		t.Fatalf("unexpected preview file: %+v", file)
+	}
+	if current, _ := os.ReadFile(npmrcPath); string(current) != original {
+		t.Fatalf("preview mutated package config: %q", current)
+	}
+
+	var applied services.PluginConfigApplyResult
+	decodeResult(t, session.call(5, "plugins.applyConfig", map[string]any{"id": id}, 0), &applied)
+	if len(applied.Files) != 1 || !applied.Files[0].Changed || !applied.Files[0].BackupCreated {
+		t.Fatalf("unexpected apply result: %+v", applied)
+	}
+	if current, _ := os.ReadFile(npmrcPath); string(current) != file.Content {
+		t.Fatalf("npmrc not applied: %q", current)
+	}
+
+	// Drifted file refuses restore without force, then succeeds with force.
+	if err := os.WriteFile(npmrcPath, []byte("drifted\n"), 0o600); err != nil {
+		t.Fatalf("drift npmrc: %v", err)
+	}
+	expectRPCError(t, session.call(6, "plugins.restoreConfig", map[string]any{"id": id}, 0), CodeServiceError, "service_error")
+	var restored services.PluginConfigRestoreResult
+	decodeResult(t, session.call(7, "plugins.restoreConfig", map[string]any{"id": id, "target": "npmrc", "force": true}, 0), &restored)
+	if len(restored.Files) != 1 || !restored.Files[0].Restored || !restored.Files[0].RestoredOriginal {
+		t.Fatalf("unexpected restore result: %+v", restored)
+	}
+	if current, _ := os.ReadFile(npmrcPath); string(current) != original {
+		t.Fatalf("npmrc not restored: %q", current)
+	}
+}
+
 func TestPluginsHandlersAdvertisedAndValidateParams(t *testing.T) {
 	srv, _ := newTestServices(t)
 	session := startSession(t, NewServer(srv, nil))
@@ -68,7 +177,8 @@ func TestPluginsHandlersAdvertisedAndValidateParams(t *testing.T) {
 	for _, method := range []string{
 		"plugins.list", "plugins.inspect", "plugins.install", "plugins.enable",
 		"plugins.disable", "plugins.configure", "plugins.uninstall",
-		"plugins.previewRules", "plugins.applyRules", "plugins.logs",
+		"plugins.previewRules", "plugins.applyRules", "plugins.previewConfig",
+		"plugins.applyConfig", "plugins.restoreConfig", "plugins.logs",
 		"plugins.trustedKeys", "plugins.trustKey", "plugins.untrustKey",
 	} {
 		if !containsString(hs.Methods, method) {
@@ -93,6 +203,11 @@ func TestPluginsHandlersAdvertisedAndValidateParams(t *testing.T) {
 		{"plugins.previewRules", map[string]any{"id": testReferencePluginID}},
 		{"plugins.previewRules", map[string]any{"id": testReferencePluginID, "outbound": "di\trect"}},
 		{"plugins.applyRules", map[string]any{"id": testReferencePluginID}},
+		{"plugins.previewConfig", map[string]any{}},
+		{"plugins.previewConfig", map[string]any{"id": "Bad ID"}},
+		{"plugins.applyConfig", map[string]any{"id": testReferencePluginID, "force": "yes"}},
+		{"plugins.restoreConfig", map[string]any{"id": testReferencePluginID, "target": "../npmrc"}},
+		{"plugins.restoreConfig", map[string]any{"id": testReferencePluginID, "force": 1}},
 		{"plugins.logs", map[string]any{"id": testReferencePluginID, "tail_bytes": -1}},
 		{"plugins.logs", map[string]any{"id": testReferencePluginID, "tail_bytes": pluginLogTailMax + 1}},
 		{"plugins.trustKey", map[string]any{"key_id": "", "public_key": "AAAA"}},

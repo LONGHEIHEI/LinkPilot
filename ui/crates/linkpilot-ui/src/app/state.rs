@@ -420,6 +420,30 @@ pub(crate) struct PluginsUi {
     pub uninstall_error: String,
     pub apply_target: Option<(String, String)>,
     pub untrust_target: Option<(String, String)>,
+    pub files_preview: Option<PluginConfigPreview>,
+    pub files_for_id: String,
+    pub files_preview_loading: bool,
+    pub files_preview_error: String,
+    pub files_request: u64,
+    pub files_apply_result: Option<PluginConfigApplyResult>,
+    pub files_restore_result: Option<PluginConfigRestoreResult>,
+    pub files_action_error: String,
+    pub files_applying: bool,
+    pub files_restoring: bool,
+    pub files_apply_target: Option<PluginConfigDialogTarget>,
+    pub files_apply_force: bool,
+    pub files_restore_target: Option<PluginConfigDialogTarget>,
+    pub files_restore_force: bool,
+}
+
+/// Confirmation dialog target for `config.files` apply/restore. An empty
+/// `target` means restoring every managed target for the plugin.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PluginConfigDialogTarget {
+    pub id: String,
+    pub name: String,
+    pub target: String,
+    pub display: String,
 }
 
 impl Default for PluginsUi {
@@ -469,6 +493,20 @@ impl Default for PluginsUi {
             uninstall_error: String::new(),
             apply_target: None,
             untrust_target: None,
+            files_preview: None,
+            files_for_id: String::new(),
+            files_preview_loading: false,
+            files_preview_error: String::new(),
+            files_request: 0,
+            files_apply_result: None,
+            files_restore_result: None,
+            files_action_error: String::new(),
+            files_applying: false,
+            files_restoring: false,
+            files_apply_target: None,
+            files_apply_force: false,
+            files_restore_target: None,
+            files_restore_force: false,
         }
     }
 }
@@ -994,6 +1032,19 @@ pub(crate) enum OpTag {
         id: String,
         outbound: String,
     },
+    PluginPreviewConfig {
+        id: String,
+        request: u64,
+    },
+    PluginApplyConfig {
+        id: String,
+        force: bool,
+    },
+    PluginRestoreConfig {
+        id: String,
+        target: Option<String>,
+        force: bool,
+    },
     PluginLogs {
         id: String,
         tail_bytes: Option<usize>,
@@ -1086,6 +1137,9 @@ impl OpTag {
             OpTag::PluginUninstall { .. } => "plugins.uninstall",
             OpTag::PluginPreviewRules { .. } => "plugins.previewRules",
             OpTag::PluginApplyRules { .. } => "plugins.applyRules",
+            OpTag::PluginPreviewConfig { .. } => "plugins.previewConfig",
+            OpTag::PluginApplyConfig { .. } => "plugins.applyConfig",
+            OpTag::PluginRestoreConfig { .. } => "plugins.restoreConfig",
             OpTag::PluginLogs { .. } => "plugins.logs",
             OpTag::PluginTrustKey { .. } => "plugins.trustKey",
             OpTag::PluginUntrustKey { .. } => "plugins.untrustKey",

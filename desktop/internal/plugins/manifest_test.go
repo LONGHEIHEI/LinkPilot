@@ -169,6 +169,17 @@ func TestParseManifestValidationRules(t *testing.T) {
 		"method mismatch": func(m map[string]any) {
 			m["capabilities"].([]map[string]any)[0]["method"] = "hooks/other"
 		},
+		"config.files without permission": func(m map[string]any) {
+			m["capabilities"] = []map[string]any{{
+				"name": "config.files", "kind": "hook", "method": "hooks/config.files", "timeout_ms": 5000,
+			}}
+		},
+		"config.files wrong method": func(m map[string]any) {
+			m["permissions"] = []string{"config_files"}
+			m["capabilities"] = []map[string]any{{
+				"name": "config.files", "kind": "hook", "method": "hooks/routing.rules", "timeout_ms": 5000,
+			}}
+		},
 		"unknown capability kind": func(m map[string]any) {
 			m["capabilities"].([]map[string]any)[0]["kind"] = "event"
 		},
@@ -228,6 +239,32 @@ func TestParseManifestValidationRules(t *testing.T) {
 				t.Fatal("expected a readable error")
 			}
 		})
+	}
+}
+
+func TestParseManifestAcceptsConfigFilesHookWithPermission(t *testing.T) {
+	manifest := testManifest(t, testManifestOptions{
+		Permissions: []string{"config_files"},
+		ExtraJSON: map[string]any{
+			"capabilities": []map[string]any{
+				{"name": "routing.rules", "kind": "hook", "method": "hooks/routing.rules", "timeout_ms": 5000},
+				{"name": "config.files", "kind": "hook", "method": "hooks/config.files", "timeout_ms": 5000},
+			},
+		},
+	})
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	parsed, err := ParseManifest(data)
+	if err != nil {
+		t.Fatalf("ParseManifest: %v", err)
+	}
+	if _, ok := parsed.HookCapability(HookConfigFiles); !ok {
+		t.Fatal("config.files capability missing")
+	}
+	if !parsed.Compatible() {
+		t.Fatal("host API 1.1.0 must satisfy >=1.0.0 <2.0.0")
 	}
 }
 
