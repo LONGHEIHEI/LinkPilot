@@ -173,6 +173,7 @@ func main() {
 	})
 	desktopHost = desktop
 	updaterService := services.NewUpdaterServiceWithSettings(settingsService, desktop.Quit)
+	_, _ = updaterService.RecoverPendingUpdate()
 	diagnosticsService = services.NewDiagnosticsService(
 		settingsService, adapterService, desktop, supportLogs,
 	)

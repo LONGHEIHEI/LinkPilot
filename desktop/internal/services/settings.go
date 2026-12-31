@@ -579,6 +579,12 @@ func (s *SettingsService) saveRuleSets(sets []RuleSet) error {
 	return s.commitLocked(next)
 }
 
+// ReloadFromDisk re-reads settings.json after an external process (such as an
+// update backup restore) replaced configuration files on disk.
+func (s *SettingsService) ReloadFromDisk() error {
+	return s.reload()
+}
+
 func (s *SettingsService) reload() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

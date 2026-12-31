@@ -28,6 +28,10 @@ pub(crate) enum LoadKind {
     Logs,
     About,
     Updater,
+    UpdateHistory,
+    UpdateBackups,
+    UpdatePartials,
+    UpdateRecovery,
     Appearance,
     Plugins,
     PluginTrustedKeys,
@@ -117,6 +121,10 @@ impl LoadKind {
             LoadKind::Logs => "logs",
             LoadKind::About => "about",
             LoadKind::Updater => "updater",
+            LoadKind::UpdateHistory => "update-history",
+            LoadKind::UpdateBackups => "update-backups",
+            LoadKind::UpdatePartials => "update-partials",
+            LoadKind::UpdateRecovery => "update-recovery",
             LoadKind::Appearance => "appearance",
             LoadKind::Plugins => "plugins",
             LoadKind::PluginTrustedKeys => "plugin-trusted-keys",
@@ -824,6 +832,13 @@ pub(crate) enum EngineBusy {
     Restart,
 }
 
+/// Which confirmation dialog owns a pre-update backup action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum UpdateBackupPending {
+    Restore(String),
+    Delete(String),
+}
+
 #[derive(Clone, Debug)]
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum OpTag {
@@ -986,6 +1001,17 @@ pub(crate) enum OpTag {
     UpdaterCheck,
     UpdaterDownload {
         release: Value,
+        skip_health_check: bool,
+    },
+    UpdaterHealthCheck {
+        release: Option<Value>,
+    },
+    UpdaterClearHistory,
+    UpdaterRestoreBackup {
+        id: String,
+    },
+    UpdaterDeleteBackup {
+        id: String,
     },
     UpdaterLaunchInstaller {
         path: String,
@@ -1122,6 +1148,10 @@ impl OpTag {
             OpTag::AppearanceImportWallpaper { .. } => "appearance.importWallpaper",
             OpTag::UpdaterCheck => "updater.check",
             OpTag::UpdaterDownload { .. } => "updater.download",
+            OpTag::UpdaterHealthCheck { .. } => "updater.healthCheck",
+            OpTag::UpdaterClearHistory => "updater.clearHistory",
+            OpTag::UpdaterRestoreBackup { .. } => "updater.restoreBackup",
+            OpTag::UpdaterDeleteBackup { .. } => "updater.deleteBackup",
             OpTag::UpdaterLaunchInstaller { .. } => "updater.launchInstaller",
             OpTag::HostOpenDirectory { .. } => "host.openDirectory",
             OpTag::HostOpenUrl { .. } => "host.openURL",

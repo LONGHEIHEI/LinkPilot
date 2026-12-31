@@ -149,6 +149,59 @@ pub fn validate_required(field: &str, value: &str) -> Result<(), String> {
 
 /// Maximum DNS history records accepted by `dns.exportRecords`.
 pub const MAX_DNS_EXPORT_RECORDS: usize = 300;
+/// Maximum accepted pre-update backup identifier length in bytes.
+///
+/// Mirrors Go's `^backup-[A-Za-z0-9][A-Za-z0-9._-]{0,88}$`.
+pub const MAX_UPDATE_BACKUP_ID_LEN: usize = 96;
+/// Maximum accepted release tag length in bytes for updater downloads.
+pub const MAX_UPDATE_TAG_LEN: usize = 128;
+
+/// Validates an allowlisted pre-update configuration backup identifier.
+pub fn validate_update_backup_id(id: &str) -> Result<(), String> {
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return Err("id is required".into());
+    }
+    if trimmed.len() > MAX_UPDATE_BACKUP_ID_LEN {
+        return Err(format!(
+            "backup id is longer than {MAX_UPDATE_BACKUP_ID_LEN} bytes"
+        ));
+    }
+    let Some(rest) = trimmed.strip_prefix("backup-") else {
+        return Err("backup id must start with backup-".into());
+    };
+    let bytes = rest.as_bytes();
+    if bytes.is_empty() {
+        return Err("backup id is invalid".into());
+    }
+    let valid_tail = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-');
+    if !bytes[0].is_ascii_alphanumeric() || !bytes[1..].iter().copied().all(valid_tail) {
+        return Err("backup id is invalid".into());
+    }
+    Ok(())
+}
+
+/// Validates a release tag before requesting `updater.download` so unsafe tags
+/// never become partial-download directory names or reach the backend.
+pub fn validate_update_release_tag(tag: &str) -> Result<(), String> {
+    let trimmed = tag.trim();
+    if trimmed.is_empty() {
+        return Err("release is required".into());
+    }
+    if trimmed.len() > MAX_UPDATE_TAG_LEN {
+        return Err(format!(
+            "release tag is longer than {MAX_UPDATE_TAG_LEN} bytes"
+        ));
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '/' | '\\' | ':' | '\0'))
+    {
+        return Err("release tag is invalid".into());
+    }
+    Ok(())
+}
+
 /// Maximum accepted DNS history filter substring length in bytes.
 pub const MAX_DNS_RECORDS_QUERY_LEN: usize = 256;
 /// Maximum traffic rows accepted by `engine.exportTrafficStats`.

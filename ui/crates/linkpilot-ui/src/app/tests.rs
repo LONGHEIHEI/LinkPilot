@@ -1720,6 +1720,10 @@ fn startup_loads_defer_page_specific_snapshots() {
         LoadKind::Diagnostics,
         LoadKind::Logs,
         LoadKind::Updater,
+        LoadKind::UpdateHistory,
+        LoadKind::UpdateBackups,
+        LoadKind::UpdatePartials,
+        LoadKind::UpdateRecovery,
     ] {
         assert!(!STARTUP_LOADS.contains(&deferred));
     }
@@ -1763,6 +1767,10 @@ fn startup_loads_defer_page_specific_snapshots() {
     for marker in [
         "self.start_load(LoadKind::About);",
         "self.start_load(LoadKind::Updater);",
+        "self.start_load(LoadKind::UpdateHistory);",
+        "self.start_load(LoadKind::UpdateBackups);",
+        "self.start_load(LoadKind::UpdatePartials);",
+        "self.start_load(LoadKind::UpdateRecovery);",
     ] {
         assert!(about_arm.contains(marker), "About tab missing {marker}");
     }
@@ -1773,7 +1781,14 @@ fn startup_loads_defer_page_specific_snapshots() {
     for marker in ["OpTag::McpStatus", "OpTag::McpPending"] {
         assert!(mcp_arm.contains(marker), "MCP tab missing {marker}");
     }
-    for forbidden in ["LoadKind::About", "LoadKind::Updater"] {
+    for forbidden in [
+        "LoadKind::About",
+        "LoadKind::Updater",
+        "LoadKind::UpdateHistory",
+        "LoadKind::UpdateBackups",
+        "LoadKind::UpdatePartials",
+        "LoadKind::UpdateRecovery",
+    ] {
         assert!(
             !load_settings.contains(forbidden),
             "enter Settings should defer {forbidden} until its tab opens"

@@ -75,7 +75,9 @@ func diagnosticResultKey(snapshot services.DiagnosticSnapshot) string {
 }
 
 func updaterProgressKey(progress services.UpdateProgress) string {
-	return fmt.Sprintf("%s|%d|%d|%s", progress.State, progress.Downloaded, progress.Total, progress.Message)
+	return fmt.Sprintf("%s|%d|%d|%s|%s|%t|%t|%t",
+		progress.State, progress.Downloaded, progress.Total, progress.Message,
+		progress.Stage, progress.Resumed, progress.FromPartial, progress.Retryable)
 }
 
 // logFileState captures the cheap stat result for app.log. The JSON payload is

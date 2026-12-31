@@ -1,6 +1,7 @@
 //! Write-queue completion and operation result handling.
 
 use super::*;
+use crate::design::{excerpt, SUMMARY_MAX_CHARS};
 
 impl UiApp {
     pub(crate) fn finish_queue_key(&mut self) {
@@ -513,13 +514,101 @@ impl UiApp {
                     }
                 }
             }
-            OpTag::UpdaterDownload { .. } => match decode_reply::<String>(result) {
-                Ok(path) => {
+            OpTag::UpdaterDownload { .. } => match decode_reply::<UpdateDownloadResult>(result) {
+                Ok(download) => {
+                    let path = download.path.clone();
+                    let resumed = download.resumed || download.from_partial;
                     self.update_downloaded_path = Some(path.clone());
+                    self.update_download_result = Some(download);
+                    self.update_err = None;
                     self.ok_toast("LinkPilot 安装包已下载", "LinkPilot installer downloaded");
+                    if resumed {
+                        self.ok_toast("已从断点续传下载", "Resumed partial download");
+                    }
                     self.push_toast(path, ToastKind::Success);
+                    self.start_load(LoadKind::UpdateHistory);
+                    self.start_load(LoadKind::UpdatePartials);
+                    self.start_load(LoadKind::UpdateRecovery);
                 }
-                Err(error) => self.toast_error(error),
+                Err(error) => {
+                    self.update_err = Some(error.clone());
+                    self.toast_error(error);
+                    self.start_load(LoadKind::UpdateHistory);
+                    self.start_load(LoadKind::UpdatePartials);
+                    self.start_load(LoadKind::UpdateRecovery);
+                }
+            },
+            OpTag::UpdaterHealthCheck { .. } => {
+                match decode_reply::<UpdateHealthCheckResult>(result) {
+                    Ok(health) => {
+                        let ok = health.ok;
+                        let failed_message = health.message.clone();
+                        self.update_health = Some(health);
+                        self.update_health_err = None;
+                        if ok {
+                            self.ok_toast("更新前检查通过", "Pre-update health check passed");
+                        } else {
+                            self.push_toast(
+                                tr(
+                                    self.lang,
+                                    "更新前检查未通过，可重试或跳过检查后下载",
+                                    "Pre-update health check failed; retry or download anyway",
+                                )
+                                .to_string(),
+                                ToastKind::Warning,
+                            );
+                            if !failed_message.trim().is_empty() {
+                                self.push_toast(
+                                    excerpt(&failed_message, SUMMARY_MAX_CHARS),
+                                    ToastKind::Warning,
+                                );
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        self.update_health = None;
+                        self.update_health_err = Some(error.clone());
+                        self.toast_error(error);
+                    }
+                }
+            }
+            OpTag::UpdaterClearHistory => match decode_reply::<UpdateHistorySnapshot>(result) {
+                Ok(snapshot) => {
+                    self.update_history = Some(snapshot);
+                    self.update_history_err = None;
+                    self.ok_toast("更新历史已清除", "Update history cleared");
+                }
+                Err(error) => {
+                    self.update_history_err = Some(error.clone());
+                    self.toast_error(error);
+                }
+            },
+            OpTag::UpdaterRestoreBackup { .. } => {
+                match decode_reply::<UpdateRestoreResult>(result) {
+                    Ok(restored) => {
+                        self.ok_toast("已恢复备份配置", "Backup configuration restored");
+                        self.push_toast(
+                            format!(
+                                "{}: {}",
+                                tr(self.lang, "已恢复文件", "Restored files"),
+                                restored.restored_files.len()
+                            ),
+                            ToastKind::Success,
+                        );
+                        if restored.restored_settings {
+                            self.start_load(LoadKind::Settings);
+                        }
+                        self.start_load(LoadKind::UpdateBackups);
+                    }
+                    Err(error) => self.toast_error(error),
+                }
+            }
+            OpTag::UpdaterDeleteBackup { .. } => match result {
+                Ok(_) => {
+                    self.ok_toast("备份已删除", "Backup deleted");
+                    self.start_load(LoadKind::UpdateBackups);
+                }
+                Err(error) => self.toast_error(describe_error(&error)),
             },
             OpTag::UpdaterLaunchInstaller { .. } => match result {
                 Ok(_) => self.ok_toast(

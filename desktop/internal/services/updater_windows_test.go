@@ -341,6 +341,7 @@ func TestUpdaterAcceptsUnsignedInstallerFromBothOfficialMirrors(t *testing.T) {
 		t.Run(target, func(t *testing.T) {
 			requested := make([]string, 0, 2)
 			service := NewUpdaterServiceForEdition(EditionCPUI)
+			isolateUpdater(t, service)
 			service.verifyInstaller = verifyDownloadedInstallerAuthenticity
 			service.client = clientFor(func(request *http.Request) *http.Response {
 				requested = append(requested, request.URL.String())
@@ -383,6 +384,7 @@ func TestUpdaterRejectsTamperedInstallerFromBothOfficialMirrors(t *testing.T) {
 		t.Run(target, func(t *testing.T) {
 			verifyCalls := 0
 			service := NewUpdaterServiceForEdition(EditionCPUI)
+			isolateUpdater(t, service)
 			service.verifyInstaller = func(string) error {
 				verifyCalls++
 				return nil
@@ -574,6 +576,7 @@ func TestVerifyCurrentProcessNotElevatedMatchesToken(t *testing.T) {
 
 func TestUpdaterSerializesInstallAndDownload(t *testing.T) {
 	s := NewUpdaterService(func() {})
+	s.dataDir = t.TempDir()
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	done := make(chan error, 1)

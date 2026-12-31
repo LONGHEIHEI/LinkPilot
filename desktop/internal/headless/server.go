@@ -256,10 +256,18 @@ func (s *Server) SupportedMethods() []string {
 		"system.shutdown",
 		"tun.latest",
 		"tun.preflight",
+		"updater.backups",
 		"updater.check",
+		"updater.clearHistory",
+		"updater.deleteBackup",
 		"updater.download",
+		"updater.healthCheck",
+		"updater.history",
 		"updater.launchInstaller",
+		"updater.partials",
 		"updater.progress",
+		"updater.recoveryStatus",
+		"updater.restoreBackup",
 		"wfp.repair",
 	}
 	sort.Strings(methods)

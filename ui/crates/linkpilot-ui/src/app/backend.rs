@@ -59,6 +59,10 @@ pub(crate) fn fetch(client: &BackendClient, kind: LoadKind) -> Result<Value, Ipc
         LoadKind::Logs => client.diagnostics_logs(),
         LoadKind::About => enc("system.about", client.system_about()),
         LoadKind::Updater => client.updater_progress(),
+        LoadKind::UpdateHistory => enc("updater.history", client.updater_history()),
+        LoadKind::UpdateBackups => enc("updater.backups", client.updater_backups()),
+        LoadKind::UpdatePartials => enc("updater.partials", client.updater_partials()),
+        LoadKind::UpdateRecovery => enc("updater.recoveryStatus", client.updater_recovery_status()),
         LoadKind::Appearance => enc("appearance.snapshot", client.appearance_snapshot()),
         LoadKind::Plugins => enc("plugins.list", client.plugins_list()),
         LoadKind::PluginTrustedKeys => enc("plugins.trustedKeys", client.plugins_trusted_keys()),
@@ -345,8 +349,29 @@ pub(crate) fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcEr
             client.appearance_import_wallpaper(path, payload.as_deref()),
         ),
         OpTag::UpdaterCheck => client.updater_check(),
-        OpTag::UpdaterDownload { release } => {
-            enc("updater.download", client.updater_download(release))
+        OpTag::UpdaterDownload {
+            release,
+            skip_health_check,
+        } => enc(
+            "updater.download",
+            client.updater_download_with_options(
+                release,
+                &UpdateDownloadOptions {
+                    skip_health_check: *skip_health_check,
+                    restart: false,
+                },
+            ),
+        ),
+        OpTag::UpdaterHealthCheck { release } => enc(
+            "updater.healthCheck",
+            client.updater_health_check(release.as_ref()),
+        ),
+        OpTag::UpdaterClearHistory => enc("updater.clearHistory", client.updater_clear_history()),
+        OpTag::UpdaterRestoreBackup { id } => {
+            enc("updater.restoreBackup", client.updater_restore_backup(id))
+        }
+        OpTag::UpdaterDeleteBackup { id } => {
+            enc_unit("updater.deleteBackup", client.updater_delete_backup(id))
         }
         OpTag::UpdaterLaunchInstaller { path } => enc_unit(
             "updater.launchInstaller",

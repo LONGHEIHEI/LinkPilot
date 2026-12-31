@@ -44,7 +44,7 @@ use linkpilot_ipc::{
     LogEntryEvent, Outbound, PluginConfigApplyResult, PluginConfigPreview,
     PluginConfigRestoreResult, PluginInfo, PluginRoutingApplyResult, PluginRoutingPreview,
     PluginTrustedKey, RoutingRule, RoutingSnapshot, RoutingTestMatchResult, SettingsSnapshot,
-    SystemAbout, TrafficClosedConnection, TrafficStatsSnapshot, WriteQueue,
+    SystemAbout, TrafficClosedConnection, TrafficStatsSnapshot, UpdateDownloadOptions, WriteQueue,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
