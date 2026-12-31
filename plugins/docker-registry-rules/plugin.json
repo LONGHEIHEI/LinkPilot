@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "id": "linkpilot.docker-registry-rules",
+  "name": "Docker Registry Rules",
+  "version": "1.0.0",
+  "description": "为 Docker Hub、GHCR、Quay、Kubernetes 镜像仓库和公共 ECR 提供可选的域名分流规则。",
+  "author": "LinkPilot",
+  "license": "AGPL-3.0",
+  "host_api": ">=1.0.0 <2.0.0",
+  "runtime": {
+    "type": "executable",
+    "command": "docker-registry-rules"
+  },
+  "capabilities": [
+    {
+      "name": "routing.rules",
+      "kind": "hook",
+      "method": "hooks/routing.rules",
+      "timeout_ms": 5000
+    }
+  ],
+  "permissions": [],
+  "config_schema": {
+    "type": "object",
+    "title": "镜像仓库域名规则",
+    "properties": {
+      "include_docker_hub": {
+        "type": "boolean",
+        "default": true,
+        "title": "包含 Docker Hub",
+        "description": "docker.io、registry-1.docker.io 及其认证与 CDN 域名。"
+      },
+      "include_ghcr": {
+        "type": "boolean",
+        "default": true,
+        "title": "包含 GitHub Container Registry",
+        "description": "ghcr.io 与 pkg-containers.githubusercontent.com。"
+      },
+      "include_quay": {
+        "type": "boolean",
+        "default": true,
+        "title": "包含 Quay.io",
+        "description": "quay.io 与 cdn.quay.io。"
+      },
+      "include_k8s": {
+        "type": "boolean",
+        "default": true,
+        "title": "包含 Kubernetes 镜像仓库",
+        "description": "registry.k8s.io、k8s.gcr.io 与 gcr.io。"
+      },
+      "include_public_ecr": {
+        "type": "boolean",
+        "default": true,
+        "title": "包含公共 ECR",
+        "description": "public.ecr.aws 与 ecr.aws。"
+      },
+      "extra_domains": {
+        "type": "array",
+        "default": [],
+        "title": "附加域名",
+        "description": "额外包含的域名，最多 64 个。",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253
+        },
+        "maxItems": 64
+      }
+    }
+  }
+}

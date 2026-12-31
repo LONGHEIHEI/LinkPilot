@@ -169,6 +169,12 @@ func (s *SettingsService) StartupErrorPath() string {
 	return s.path
 }
 
+// DataDirectory returns the resolved LinkPilot user data directory. It is the
+// single source for services that persist auxiliary state next to settings.json.
+func DataDirectory() string {
+	return settingsDirectory()
+}
+
 func settingsDirectory() string {
 	if configured := envcompat.Getenv("DATA_DIR"); configured != "" {
 		if expanded, err := filepath.Abs(os.ExpandEnv(configured)); err == nil {

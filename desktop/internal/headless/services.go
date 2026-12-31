@@ -23,6 +23,7 @@ type Services struct {
 	Diagnostics    *services.DiagnosticsService
 	Routing        *services.RoutingRuleService
 	RuleSets       *services.RuleSetService
+	Plugins        *services.PluginService
 	MTU            *services.MTUService
 	Appearance     *services.AppearanceService
 	Updater        *services.UpdaterService
@@ -61,6 +62,7 @@ func NewServicesWithEdition(edition services.Edition) *Services {
 	)
 	routing := services.NewRoutingRuleService(settings, adapters, host)
 	ruleSets := services.NewRuleSetService(settings, adapters)
+	pluginService := services.NewPluginService(settings, routing)
 	mtu := services.NewMTUService(engine, settings)
 	appearance := services.NewAppearanceService()
 
@@ -74,6 +76,7 @@ func NewServicesWithEdition(edition services.Edition) *Services {
 		Diagnostics:    diagnostics,
 		Routing:        routing,
 		RuleSets:       ruleSets,
+		Plugins:        pluginService,
 		MTU:            mtu,
 		Appearance:     appearance,
 		Host:           host,
@@ -113,6 +116,9 @@ func (s *Services) requestQuit() {
 func (s *Services) Shutdown() {
 	if s == nil {
 		return
+	}
+	if s.Plugins != nil {
+		s.Plugins.Close()
 	}
 	if s.AI != nil {
 		s.AI.Shutdown()

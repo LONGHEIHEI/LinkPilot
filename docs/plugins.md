@@ -1,0 +1,292 @@
+# 插件平台与开发集成规范（v1）
+
+LinkPilot 的插件平台把扩展能力限制在**独立进程 + 显式声明 + 宿主校验**的边界内。插件以独立可执行文件运行，只通过标准输入/输出上的 JSONL（每行一个 JSON-RPC 2.0 消息）与宿主通信；插件不能直接调用 LinkPilot 内核、修改路由、启动 TUN 或绕过 IPC 写入设置。所有跨边界输出都由宿主按规范解析、校验并决定是否采用。
+
+本文档对应实现：`desktop/internal/plugins`（平台核心）、`desktop/internal/services/plugin_service.go`（路由领域接入）、`desktop/cmd/linkpilot-plugins`（命令行产品入口）、`plugins/sdk/go`（Go 插件 SDK）与 `plugins/docker-registry-rules`（参考插件）。协议独立文档见 [`protocol/plugins/v1/README.md`](../protocol/plugins/v1/README.md)。
+
+## 1. 当前交付范围与已知边界
+
+v1 交付并验证了以下路径：
+
+- 严格插件包与 `plugin.json` 清单校验、包摘要、可选 Ed25519 签名与信任库。
+- 插件生命周期管理：发现、安装/升级、启用、停用、配置（含运行中重启与回滚）、卸载、幂等语义、日志、私有存储。
+- 独立进程运行时：JSONL JSON-RPC、超时、消息大小上限、协议违规隔离、崩溃隔离与重启预算、干净退出。
+- 最小权限模型：插件默认只能被创建和调用，唯一显式权限是 `storage`；不允许隐式访问宿主文件或网络语义。
+- 一个声明式钩子 `routing.rules`：由插件产出域名/IP 规则，宿主用规范路由解析器校验，仅经用户显式“预览/合并”后才进入用户分流规则。
+- 参考插件 **Docker Registry Rules**（`linkpilot.docker-registry-rules`），以及 Go 插件 SDK。
+- 管理入口：`desktop/cmd/linkpilot-plugins` CLI（`list`、`inspect`、`install`、`enable`、`disable`、`configure`、`uninstall`、`preview-rules`、`apply-rules`、`logs`、`trust-key`、`trust-list`、`untrust-key`）。
+
+尚未接入的部分（明确不在本次范围，避免误解）：
+
+- **Rust CPUI 页面与 headless JSONL IPC 的插件方法**尚未添加；当前产品路径为 Go 后端服务与 `linkpilot-plugins` CLI。`PluginService` 已挂入 `desktop/internal/headless` 的 `Services.Plugins`，关闭时会停止所有插件进程，供后续 IPC/UI 复用。
+- v1 仅支持 `routing.rules` 钩子和 `storage` 权限；没有文件、网络、系统调用代理类权限，也没有自动下载或自动更新插件的市场通道。
+- 插件是普通操作系统可执行文件，以当前用户权限运行；平台提供的是**进程隔离、协议校验与最小宿主能力**，不是操作系统级沙箱。对不可信插件请结合签名、来源审查与系统权限控制。
+- 没有任何插件时，既有路由、DNS、连接与设置行为保持不变；平台不会自动启用或自动应用任何插件规则。
+
+## 2. 快速开始（CLI）
+
+以下命令都以隔离数据目录为例，不触碰真实用户配置：
+
+```powershell
+# 构建参考插件为包目录（目录内必须有 plugin.json，可执行文件名与 manifest 的 runtime.command 一致）
+cd plugins/docker-registry-rules
+go build -o docker-registry-rules.exe .
+
+# 使用隔离数据目录管理插件（Windows 可省略可执行文件后缀，宿主会解析 .exe）
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile list
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile install C:\temp\docker-registry-rules-package
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile enable linkpilot.docker-registry-rules
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile preview-rules linkpilot.docker-registry-rules --outbound direct
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile apply-rules linkpilot.docker-registry-rules --outbound direct
+```
+
+`--data-dir` 会设置 `LINKPILOT_DATA_DIR`，插件根目录为 `<data-dir>/plugins`；快照、路由规则和设置仍由既有 `SettingsService` 持久化在同一个数据目录中。`--json` 让命令输出 JSON；`--require-signature` 拒绝未签名或签名不受信任的包（也可用环境变量 `LINKPILOT_PLUGIN_REQUIRE_SIGNATURE=1/true/yes/on`）。
+
+## 3. 插件包格式
+
+一个插件包可以是 zip 文件或未打包目录，**根目录必须直接包含 `plugin.json`**（不支持任意外层包裹目录）。条目路径一律使用正斜杠 `/` 的相对路径。
+
+### 3.1 限制与安全校验
+
+| 项目 | 限制 / 规则 |
+| --- | --- |
+| 文件数量 | 最多 256 个（zip 条目计数） |
+| 总大小 | 解压后最多 32 MiB |
+| 单文件 | 最多 16 MiB |
+| `plugin.json` | 最多 64 KiB，UTF-8，只允许一个 JSON 对象，拒绝未知字段 |
+| `signature.json` | 可选，最多 8 KiB |
+| 路径 | 拒绝绝对路径、`..` 路径穿越、反斜杠、空路径段、控制字符、Windows 保留名（`CON`、`NUL`、`COM1` 等）、符号链接/非普通文件、加密 zip |
+| 重复条目 | 大小写不敏感判重（兼容 Windows 文件系统） |
+| 运行时文件 | `runtime.command` 必须存在于包内；无 `.exe` 后缀时会在包内解析 `command.exe` |
+
+校验在写入磁盘前完成；失败不会留下部分安装目录或状态记录。安装时写入 `.staging/` 后重命名到最终目录。
+
+### 3.2 包摘要与完整性
+
+- 包摘要 `digest`：对所有包内文件（排除 `signature.json`）按相对路径排序，逐项写入 `路径\n文件SHA-256\n` 再做 SHA-256，得到十六进制摘要。路径/内容任意变化都会改变摘要。
+- 已安装目录在每次启动插件进程前重新计算摘要并与 `state.json` 中记录比对；不一致直接拒绝启动（“插件文件已被修改，完整性校验失败；请重新安装该插件”）。
+- 同一版本重复安装：摘要相同则幂等返回原记录；摘要不同则拒绝并要求提升版本号。低版本安装视为降级并拒绝。
+
+## 4. `plugin.json` 清单
+
+严格解码（未知字段一律报错），字段如下：
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `schema_version` | integer | 是 | 当前仅支持 `1` |
+| `id` | string | 是 | 3–64 字符，仅小写字母、数字、`.`、`-`、`_`，以字母或数字开头/结尾，不含 `..` |
+| `name` | string | 是 | 非空，最多 80 字节，不含控制字符/换行 |
+| `version` | string | 是 | 完整 SemVer 2.0（`major.minor.patch[-prerelease][+build]`），禁止 `v` 前缀 |
+| `description` | string | 是 | 非空，最多 500 字节 |
+| `author` | string | 是 | 非空，最多 120 字节 |
+| `license` | string | 否 | 最多 80 字节 |
+| `homepage` | string | 否 | 必须是 `http://` 或 `https://`，最多 300 字节 |
+| `host_api` | string | 是 | 宿主 API 兼容范围，见 4.2 |
+| `runtime` | object | 是 | `type` 仅支持 `"executable"`；`command` 为包内相对路径（最多 4 层，禁止 `\`、`:`、绝对路径、`..`，不能指向清单/签名文件）；`args` 最多 16 个、每个最多 256 字节 |
+| `capabilities` | array | 是 | 至少 1 个、最多 16 个；仅支持 `kind: "hook"`（省略时默认 `hook`）与钩子 `routing.rules`（方法名必须为 `hooks/routing.rules`）；`timeout_ms` 范围 100–30000，默认 5000；同一钩子不可重复 |
+| `permissions` | array | 是 | 可省略为 `[]`；最多 8 项且不能重复；当前唯一已知权限是 `storage` |
+| `config_schema` | object | 否 | 小型 JSON Schema 子集，顶层必须是 `object`，见第 5 节 |
+
+示例（参考插件 `plugins/docker-registry-rules/plugin.json` 的精简形态）：
+
+```json
+{
+  "schema_version": 1,
+  "id": "linkpilot.docker-registry-rules",
+  "name": "Docker Registry Rules",
+  "version": "1.0.0",
+  "description": "为 Docker Hub、GHCR、Quay、Kubernetes 镜像仓库和公共 ECR 提供可选的域名分流规则。",
+  "author": "LinkPilot",
+  "license": "AGPL-3.0",
+  "host_api": ">=1.0.0 <2.0.0",
+  "runtime": {
+    "type": "executable",
+    "command": "docker-registry-rules"
+  },
+  "capabilities": [
+    {
+      "name": "routing.rules",
+      "kind": "hook",
+      "method": "hooks/routing.rules",
+      "timeout_ms": 5000
+    }
+  ],
+  "permissions": [],
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "include_docker_hub": { "type": "boolean", "default": true }
+    }
+  }
+}
+```
+
+### 4.1 版本与兼容策略
+
+- 插件版本遵循 SemVer 2.0 优先级：预发布版本低于对应正式版本；构建元数据不参与比较但保留在字符串中。
+- 宿主当前实现的 `HostAPIVersion` 为 `1.0.0`。`host_api` 支持 `>=`、`<=`、`>`、`<`、`=` 与裸版本（等价 `=`），以空白或逗号分隔多个条件（全部满足才兼容，最多 8 个条件）。
+- 安装和启用时都会检查 `host_api`；不兼容时拒绝并提示宿主当前版本。
+- 废弃策略：v1 宿主 API 内不删除既有字段或方法；新增能力通过提高宿主版本与新增可选字段/新方法向前兼容。破坏性变更必须提升 `HostAPIVersion` 主版本，并通过 `host_api` 让旧插件显式不兼容，而不是静默改变语义。
+
+### 4.2 `config_schema` 子集
+
+支持的关键字：`type`（`object`、`array`、`string`、`integer`、`number`、`boolean`）、`title`、`description`、`properties`、`required`、`additionalProperties`、`items`、`minLength`/`maxLength`、`minItems`/`maxItems`、`minimum`/`maximum`、`enum`、`default`。
+
+约束：
+
+- 未知关键字/字段直接拒绝；对象默认拒绝额外属性（`additionalProperties` 默认 `false`）。
+- 对象属性名必须是小写蛇形 `^[a-z][a-z0-9_]{0,63}$`；每层属性最多 64 个、节点最多 256 个、嵌套层级最多 8 层；`required` 必须引用已声明属性且不重复。
+- 声明了 `default` 时会在校验阶段按类型验证；配置保存/加载时应用默认值、规范化数字并拒绝错误类型或未知键。字符串按 Unicode 字符数限制长度（最大 65536），数组最多 1024 项。
+- 未声明 `config_schema` 的插件只能接受空对象配置。
+
+## 5. 运行机制与协议
+
+完整线协议见 [`protocol/plugins/v1/README.md`](../protocol/plugins/v1/README.md)，要点如下：
+
+- **进程模型**：插件是独立子进程，工作目录为插件安装目录，环境变量仅保留 `SYSTEMROOT`、`WINDIR`、`COMSPEC`、`PATHEXT`、`TEMP`、`TMP`、`HOME`、`LANG`、`LC_ALL`，并附加 `LINKPILOT_PLUGIN_ID` 与 `LINKPILOT_PLUGIN_VERSION`。标准输出专用于协议，日志诊断必须写标准错误或调用 `host/log`。
+- **消息格式**：每行一个 UTF-8 JSON 对象，JSON-RPC 2.0；单行最大 1 MiB（含超限行会终止进程并按协议违规处理）。
+- **启动握手**：宿主按需启动进程并发送 `plugin.initialize`（协议版本、宿主 API、插件 ID/版本/权限、完整配置、可用宿主方法）；超时 10 秒，失败则终止进程且不让插件进入启用状态。
+- **钩子调用**：`hooks/routing.rules`，参数 `{ "config": <完整配置>, "context": {} }`，超时取清单 `timeout_ms`；超时立即终止进程并记录错误。
+- **宿主反向方法**：插件可调用 `host/log`（任何插件可用）与 `host/storage.get` / `host/storage.set`（仅当清单声明 `storage` 权限，否则返回错误码 `-32003` 与 `permission_denied` 文案）。
+- **私有存储**：存储键名需匹配 `^[A-Za-z0-9._-]{1,128}$`；单个值最多 64 KiB 的合法 JSON；每个插件的存储文件最多 256 KiB；无权限时不会创建文件。
+- **退出与崩溃隔离**：宿主先发送 `plugin.shutdown`（超时 2 秒），随后关闭标准输入；等待 3 秒仍未退出则强制结束。插件写坏 JSON、缺少必需字段或超长行会被判定为协议违规并终止进程；插件返回应用级错误（JSON-RPC `error`）不会杀进程。
+- **重启策略**：启用的插件在进程退出后会在下次钩子调用时自动重启；滚动 60 秒窗口内最多启动 3 次，超出后暂停自动重启并报错 `插件多次异常退出，已暂停自动重启；请禁用后重新启用`。显式禁用再启用会重置预算。
+- **日志**：`<plugins>/logs/<id>.log` 记录生命周期、钩子错误与 `[log]`/`[stderr]` 输出；单个日志超过 512 KiB 轮转到 `.1`，只保留一个历史文件。
+- **并发**：同一插件的启动/停止/钩子调用通过运行时互斥串行化；状态快照使用独立锁，列表/详情不会阻塞在慢钩子上；已停用/卸载的运行时不会再被在途钩子重新拉起。
+
+## 6. 权限、输出校验与信任边界
+
+### 6.1 最小权限
+
+- 插件只能在清单声明的范围内被调用：钩子必须在 `capabilities` 中声明，宿主只向插件暴露已授权的宿主方法。
+- 唯一权限 `storage` 控制插件私有存储读写；插件没有宿主设置、路由写入、文件系统、网络或进程控制 API。
+- 插件进程与 LinkPilot 以相同用户权限运行。宿主限制的是**插件通过协议能请求宿主做什么**与**宿主接受什么输出**；不是操作系统级隔离。不要把来源不可信的插件当作沙箱代码运行。
+
+### 6.2 输出校验
+
+- 宿主对 `routing.rules` 输出执行严格解码：未知字段、缺失 `rules`、多余 JSON 内容、超过 256 条规则或 256 KiB 输出一律拒绝。
+- 规则仅允许 `domain` 与 `ip`（及别名 `domain_suffix`、`ip_cidr`），禁止插件产出 `process_name`、`outbound`、`disabled`、`priority` 等字段。
+- 值交给引擎/路由服务共用的规范函数 `normalizeRule` 校验与规范化：域名小写、去尾部点、去通配前缀、IDNA 转 ASCII；IP/CIDR 规范为网络地址；非法域名/协议/端口/路径/IP 直接报错。重复规则按规范身份去重并排序。
+- 插件无法直接写入路由：`PreviewRoutingRules` 只读；`ApplyRoutingRules` 在 `routingMutationMu` 下合并现有规则并调用既有 `saveOrderedUnlocked`（内部经 `refreshSingBoxRuleSetsAndCommit` 提交），保持与手动编辑/导入相同的规则集刷新语义。现有规则始终优先：同匹配同出口计为重复，同匹配不同出口计为冲突，均不覆盖用户规则。
+
+### 6.3 签名与信任
+
+- 插件包可附带 `signature.json`：
+
+  ```json
+  {
+    "version": 1,
+    "algorithm": "ed25519",
+    "key_id": "example-key",
+    "signature": "<base64 Ed25519 签名>"
+  }
+  ```
+
+- 签名内容为对 `linkpilot-plugin-v1\n<包digest>`（UTF-8）的 Ed25519 签名；摘要本身不包含 `signature.json`。任何包内文件变动都会使签名校验失败。
+- 受信任公钥保存在 `<plugins>/trusted_keys.json`（通过 `trust-key`/`untrust-key`/`trust-list` 管理），`key_id` 需匹配 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`；公钥为 32 字节 Ed25519 公钥的标准 Base64。
+- 默认允许未签名包（仍会校验已提供签名的有效性）；开启 `--require-signature` 或 `LINKPILOT_PLUGIN_REQUIRE_SIGNATURE` 后，只有使用受信任密钥签名且校验通过的包才能安装。签名文件存在但格式错误、密钥未信任或校验失败时，即使未开启强制签名也会拒绝安装。
+- 信任锚由用户显式维护；本平台不内置任何第三方发布者密钥，也不自动从网络获取密钥或插件。
+
+## 7. 数据目录布局
+
+插件根目录默认为 `<data-dir>/plugins`，可通过 `PluginServiceOptions.Root` 或 CLI `--data-dir` 覆盖：
+
+```text
+<data-dir>/plugins/
+  state.json                 # schema version=1，插件启用状态、版本、摘要、签名 key_id、配置
+  trusted_keys.json          # schema version=1，受信任签名公钥
+  installed/<id>/<version>/  # 已解包插件包（根 plugin.json）
+  logs/<id>.log              # 插件日志，512 KiB 轮转到 .log.1
+  storage/<id>.json          # 插件私有存储（仅 storage 权限可读写）
+  .staging/                  # 安装暂存目录，提交/失败后清理
+```
+
+`state.json` 与 `trusted_keys.json` 严格解码且带版本号；状态写入采用临时文件原子替换。启动管理器时会把 `installed/<id>/<version>` 中未记录在 `state.json` 的完整包发现为已安装（禁用状态），并清理没有对应版本目录的失效记录；已启用记录若安装文件缺失会被标记并拒绝启动。
+
+## 8. 生命周期语义
+
+| 操作 | 行为 |
+| --- | --- |
+| `install <zip|dir>` | 校验包/清单/宿主要求/签名/摘要；新插件以禁用状态安装并应用配置默认值；升级保留启用状态与既有配置，停止旧运行时，切换后清理旧版本目录；同版本同摘要幂等；同版本不同摘要与降级拒绝；任一校验失败不落盘 |
+| `enable <id>` | 校验安装文件与 `host_api`，重新校验并规范化配置，启动并初始化进程；失败保持禁用并返回错误；对已启用插件幂等返回 |
+| `disable <id>` | 停用运行时（优雅退出→关 stdin→超时强制结束），持久化 `enabled=false`；对已禁用或停用状态幂等；插件进程不会在后台残留 |
+| `configure <id> <json|->` | 按 `config_schema` 严格校验并应用默认值；配置相同则幂等不重启；运行中的插件先停旧进程再以新配置启动，初始化失败保留旧配置与旧进程状态（回滚）；禁用插件仅保存配置 |
+| `uninstall <id>` | 停止并移除运行时、状态记录、安装目录、日志与私有存储；未安装时幂等成功 |
+| 进程退出 | 非主动退出记录最近错误与日志；下次钩子调用按重启预算自动拉起；启用状态不会因崩溃自动改为禁用 |
+| `Close` | 管理器或 `PluginService` 关闭时退休并停止全部运行时；不删除任何持久化数据 |
+
+## 9. `routing.rules` 钩子与参考插件
+
+### 9.1 钩子契约
+
+- 请求：方法 `hooks/routing.rules`，参数 `{ "config": { ... }, "context": {} }`。
+- 成功响应 `result`：
+
+  ```json
+  {
+    "rules": [
+      { "match_type": "domain", "value": "docker.io" },
+      { "match_type": "ip", "value": "192.0.2.0/24" }
+    ]
+  }
+  ```
+
+- 插件返回未知字段、非法值或超过上限会被宿主拒绝；应用级错误以 JSON-RPC `error` 返回，在 UI/CLI 中显示为“插件执行失败：…”。
+- 预览/应用的目标出口由宿主指定（`direct`、`aggregation`、`reject` 或已选中且可用的 `nic_*`），插件不决定出口。预览不落盘；应用仅合并新增规则并返回新增/重复/冲突数量与最新 `RoutingSnapshot`。
+
+### 9.2 参考插件：Docker Registry Rules
+
+- 插件 ID：`linkpilot.docker-registry-rules`，版本 `1.0.0`，命令 `docker-registry-rules`（Windows 安装包内解析为 `.exe`），不声明任何权限（纯计算、无存储/日志副作用）。
+- 默认规则 14 条，覆盖 Docker Hub（`docker.io`、`registry-1.docker.io`、`index.docker.io`、`auth.docker.io`、`production.cloudflare.docker.com`）、GHCR（`ghcr.io`、`pkg-containers.githubusercontent.com`）、Quay（`quay.io`、`cdn.quay.io`）、Kubernetes 仓库（`registry.k8s.io`、`k8s.gcr.io`、`gcr.io`）与公共 ECR（`public.ecr.aws`、`ecr.aws`）。
+- 配置项均为布尔开关（默认 `true`）：`include_docker_hub`、`include_ghcr`、`include_quay`、`include_k8s`、`include_public_ecr`；`extra_domains` 为字符串数组（默认 `[]`，最多 64 项），会去空白、小写、去尾部点并去重，拒绝包含协议/路径/端口等非法字符的值。
+- 插件输出始终按域名排序；宿主再加一层规范校验与去重。参考插件只读，不会自行修改路由或调用外部网络。
+
+## 10. Go 插件 SDK 与开发者流程
+
+`plugins/sdk/go` 是仅依赖标准库的 Go SDK（模块 `github.com/LONGHEIHEI/LinkPilot/plugins/sdk/go`，包名 `pluginsdk`）：
+
+```go
+package main
+
+import (
+    "context"
+    pluginsdk "github.com/LONGHEIHEI/LinkPilot/plugins/sdk/go"
+)
+
+type plugin struct{}
+
+func (plugin) Initialize(ctx context.Context, host *pluginsdk.HostClient, params pluginsdk.InitializeParams) error {
+    return nil
+}
+
+func (plugin) Handle(ctx context.Context, hook string, params pluginsdk.HookParams) (any, error) {
+    if hook != "routing.rules" {
+        return nil, fmt.Errorf("不支持的钩子：%s", hook)
+    }
+    return map[string]any{"rules": []map[string]string{{"match_type": "domain", "value": "example.com"}}}, nil
+}
+
+func (plugin) Shutdown(ctx context.Context) error { return nil }
+
+func main() { pluginsdk.MustServe(plugin{}) }
+```
+
+SDK 负责 JSONL 读写、并发请求分发、`plugin.initialize`/`plugin.shutdown` 生命周期、`HostClient.Log`/`StorageGet`/`StorageSet` 宿主调用，以及在标准输出只写协议消息（诊断信息写标准错误）。插件**不得**向标准输出打印日志或调试文本。
+
+本地开发与验证：
+
+```powershell
+# SDK 与参考插件独立模块（各自有 go.mod；参考插件用 replace ../sdk/go 引用本地 SDK）
+cd plugins/sdk/go
+go test ./...
+cd ../docker-registry-rules
+go test ./...
+go build -o docker-registry-rules.exe .
+
+# 平台核心、路由服务接入与 CLI 定向测试（desktop/ 下）
+cd ../../desktop
+go test ./internal/plugins ./internal/services -run 'TestPlugin|TestValidatePluginRoutingOutput|TestNormalizeRoutingRules' -count=1
+go test ./cmd/linkpilot-plugins -count=1
+```
+
+新增钩子或权限时必须同步更新：协议文档（`protocol/plugins/v1/README.md`）、`desktop/internal/plugins` 的清单/运行时常量与输出校验、`desktop/internal/services` 的领域接入、`protocol/plugins/v1` 契约示例、`plugins/sdk/go` 支持、CLI/UI/headless IPC（若产品面需要）与相应测试；禁止在 UI 或 desktop 另写一套规则匹配/DNS 策略近似逻辑。
