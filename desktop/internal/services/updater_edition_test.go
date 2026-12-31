@@ -481,6 +481,7 @@ func TestCPUIUpdaterDownloadUsesOnlyCPUIInstallerAndVerifiesDigest(t *testing.T)
 	var mu sync.Mutex
 	requested := make([]string, 0)
 	service := NewUpdaterServiceForEdition(EditionCPUI)
+	isolateUpdater(t, service)
 	service.verifyInstaller = func(string) error { return nil }
 	service.client = clientFor(func(request *http.Request) *http.Response {
 		mu.Lock()
@@ -517,6 +518,7 @@ func TestCPUIUpdaterDigestAndDownloadFailuresAreFailClosed(t *testing.T) {
 
 	t.Run("sha256 mismatch", func(t *testing.T) {
 		service := NewUpdaterServiceForEdition(EditionCPUI)
+		isolateUpdater(t, service)
 		verifyCalls := 0
 		service.verifyInstaller = func(string) error { verifyCalls++; return nil }
 		service.client = clientFor(func(request *http.Request) *http.Response {
@@ -536,6 +538,7 @@ func TestCPUIUpdaterDigestAndDownloadFailuresAreFailClosed(t *testing.T) {
 
 	t.Run("all mirrors unavailable", func(t *testing.T) {
 		service := NewUpdaterServiceForEdition(EditionCPUI)
+		isolateUpdater(t, service)
 		service.verifyInstaller = func(string) error { return nil }
 		attempts := 0
 		service.client = clientFor(func(request *http.Request) *http.Response {
@@ -554,6 +557,7 @@ func TestCPUIUpdaterDigestAndDownloadFailuresAreFailClosed(t *testing.T) {
 	t.Run("wails release rejected before network", func(t *testing.T) {
 		wailsRelease := testRelease("2.5.8", payload)
 		service := NewUpdaterServiceForEdition(EditionCPUI)
+		isolateUpdater(t, service)
 		requests := 0
 		service.client = clientFor(func(request *http.Request) *http.Response {
 			requests++

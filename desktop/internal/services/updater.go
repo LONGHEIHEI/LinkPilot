@@ -107,9 +107,18 @@ type UpdaterService struct {
 	verifyInstaller     func(string) error
 	downloadIdleTimeout time.Duration
 	quit                func()
-	mu                  sync.RWMutex
-	progress            UpdateProgress
-	operationActive     bool
+	// dataDir defaults to DataDirectory() lazily; tests inject a temp dir.
+	dataDir         string
+	now             func() time.Time
+	healthTimeout   time.Duration
+	healthCheck     func(context.Context, []string) []UpdateHealthEndpoint
+	storeMu         sync.Mutex
+	mu              sync.RWMutex
+	progress        UpdateProgress
+	operationActive bool
+	// activePartialTag protects a partial currently being appended from being
+	// pruned or listed by concurrent RPC calls.
+	activePartialTag string
 }
 
 func NewUpdaterService(quit ...func()) *UpdaterService {
@@ -127,6 +136,7 @@ func NewUpdaterServiceForEdition(edition Edition, quit ...func()) *UpdaterServic
 		},
 		verifyInstaller:     verifyDownloadedInstallerAuthenticity,
 		downloadIdleTimeout: installerIdleTimeout,
+		healthTimeout:       defaultUpdateHealthTimeout,
 		progress:            UpdateProgress{State: "idle"},
 	}
 	if len(quit) > 0 {
@@ -146,10 +156,14 @@ func NewUpdaterServiceWithSettingsForEdition(settings *SettingsService, edition 
 }
 
 type UpdateProgress struct {
-	State      string `json:"state"`
-	Downloaded int64  `json:"downloaded"`
-	Total      int64  `json:"total"`
-	Message    string `json:"message,omitempty"`
+	State       string `json:"state"`
+	Downloaded  int64  `json:"downloaded"`
+	Total       int64  `json:"total"`
+	Message     string `json:"message,omitempty"`
+	Stage       string `json:"stage,omitempty"`
+	Resumed     bool   `json:"resumed,omitempty"`
+	FromPartial bool   `json:"from_partial,omitempty"`
+	Retryable   bool   `json:"retryable,omitempty"`
 }
 
 func (s *UpdaterService) Progress() UpdateProgress {
@@ -162,6 +176,18 @@ func (s *UpdaterService) setProgress(progress UpdateProgress) {
 	s.mu.Lock()
 	s.progress = progress
 	s.mu.Unlock()
+}
+
+func (s *UpdaterService) setActivePartialTag(tag string) {
+	s.mu.Lock()
+	s.activePartialTag = tag
+	s.mu.Unlock()
+}
+
+func (s *UpdaterService) activePartial() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.activePartialTag
 }
 
 func (s *UpdaterService) Check() (UpdateCheckResult, error) {
@@ -455,151 +481,269 @@ func sameReleaseMetadata(left ReleaseInfo, right ReleaseInfo) bool {
 }
 
 func (s *UpdaterService) Download(release ReleaseInfo) (string, error) {
+	result, err := s.DownloadWithOptions(context.Background(), release, DownloadOptions{})
+	return result.Path, err
+}
+
+// DownloadWithOptions downloads a validated installer with pre-update health
+// checking, HTTP Range resume and persisted update state. Callers that have
+// already completed their own explicit health check override can pass
+// SkipHealthCheck; InstallAndQuit never performs a network check so an
+// already-downloaded local installer remains usable offline.
+func (s *UpdaterService) DownloadWithOptions(ctx context.Context, release ReleaseInfo, options DownloadOptions) (UpdateDownloadResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	result := UpdateDownloadResult{}
 	if !s.beginOperation() {
-		return "", errors.New("更新操作正在进行，请勿重复操作")
+		return result, errors.New("更新操作正在进行，请勿重复操作")
 	}
 	defer s.endOperation()
-	s.setProgress(UpdateProgress{State: "starting", Total: release.InstallerSize})
+	started := s.updateNow()
+	s.setProgress(UpdateProgress{State: "starting", Total: release.InstallerSize, Stage: "starting"})
 	if err := validateReleaseInfoForEdition(release, s.edition); err != nil {
-		return "", s.failDownload(err)
+		return result, s.finishDownloadFailure(release, started, "validate", "failed", err, false, false, false, "metadata_invalid")
 	}
 	expectedDigest, _ := normalizeSHA256(release.InstallerDigest)
-	directory, err := os.MkdirTemp("", "LinkPilotUpdate-")
-	if err != nil {
-		return "", s.failDownload(fmt.Errorf("创建更新临时目录失败：%w", err))
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = os.RemoveAll(directory)
+	tag := normalizeTagName(release.TagName)
+	dataDir := s.updateDataDir()
+	// Starting a new download attempt explicitly clears any previous recovery
+	// notice; a new failure will record a fresh one.
+	s.storeMu.Lock()
+	_ = clearRecoveryStateAt(dataDir)
+	s.storeMu.Unlock()
+	if !options.SkipHealthCheck {
+		s.setProgress(UpdateProgress{
+			State: "network_check", Total: release.InstallerSize,
+			Stage: "network_check", Message: "正在检查更新源连接",
+		})
+		health, healthErr := s.CheckHealth(ctx, &release)
+		if healthErr != nil {
+			if ctx.Err() != nil {
+				return result, s.finishDownloadFailure(release, started, "network_check", "canceled",
+					fmt.Errorf("下载已取消：%w", ctx.Err()), true, false, false, "download_canceled")
+			}
+			return result, s.finishDownloadFailure(release, started, "network_check", "failed",
+				fmt.Errorf("更新前网络检查失败：%v", healthErr), false, false, false, "network_check_failed")
 		}
-	}()
-	target := filepath.Join(directory, release.InstallerName)
-	partial := target + ".part"
+		if !health.OK {
+			message := fmt.Sprintf("更新源网络检查未通过：%s。请检查网络后重试，或跳过检查继续下载；已下载到本地的安装包可直接安装", health.Message)
+			return result, s.finishDownloadFailure(release, started, "network_check", "failed",
+				errors.New(message), true, false, false, "retry_network")
+		}
+		if ctx.Err() != nil {
+			return result, s.finishDownloadFailure(release, started, "network_check", "canceled",
+				fmt.Errorf("下载已取消：%w", ctx.Err()), true, false, false, "download_canceled")
+		}
+	}
+	s.setActivePartialTag(tag)
+	defer s.setActivePartialTag("")
+	if options.Restart {
+		if err := s.removePartial(tag); err != nil {
+			return result, s.finishDownloadFailure(release, started, "download", "failed", err, true, false, false, "retry_download")
+		}
+	}
+	s.prunePartials(tag)
+	state := s.loadPartialState(release, tag, expectedDigest)
+	if state == nil {
+		state = &partialResumeState{offset: 0, hasher: sha256.New()}
+	}
+	fromPartial := state.offset > 0
+	partialPath := mustPartialPath(dataDir, tag)
+	if state.offset == release.InstallerSize && partialPath != "" {
+		s.setProgress(UpdateProgress{
+			State: "verifying", Downloaded: release.InstallerSize, Total: release.InstallerSize,
+			Stage: "verifying", FromPartial: fromPartial,
+		})
+		if verifyErr := s.verifyInstaller(partialPath); verifyErr != nil {
+			_ = s.removePartial(tag)
+			return result, s.finishDownloadFailure(release, started, "verify", "failed",
+				fmt.Errorf("Authenticode 验证失败：%w", verifyErr), false, false, fromPartial, "download_rejected")
+		}
+		target, copyErr := s.copyPartialToTempInstaller(partialPath, release.InstallerName)
+		if copyErr != nil {
+			return result, s.finishDownloadFailure(release, started, "commit", "failed",
+				fmt.Errorf("提交安装包失败：%w", copyErr), true, false, fromPartial, "resume_available")
+		}
+		_ = s.removePartial(tag)
+		result = UpdateDownloadResult{
+			Path: target, Resumed: fromPartial, FromPartial: fromPartial,
+			Size: release.InstallerSize, SHA256: expectedDigest,
+		}
+		s.setProgress(UpdateProgress{
+			State: "ready", Downloaded: release.InstallerSize, Total: release.InstallerSize,
+			Stage: "ready", Resumed: fromPartial, FromPartial: fromPartial,
+		})
+		return result, nil
+	}
 	attemptFailures := make([]string, 0, len(release.InstallerURLs))
 	for _, mirrorURL := range release.InstallerURLs {
-		_ = os.Remove(partial)
-		s.setProgress(UpdateProgress{State: "downloading", Total: release.InstallerSize, Message: updateMirrorLabel(mirrorURL)})
-		ctx, cancel := context.WithTimeout(context.Background(), installerDownloadTimeout)
-		written, integrityFailure, attemptErr := s.downloadInstallerMirror(
-			ctx, mirrorURL, partial, release.InstallerSize, expectedDigest,
+		label := updateMirrorLabel(mirrorURL)
+		s.setProgress(UpdateProgress{
+			State: "downloading", Downloaded: state.offset, Total: release.InstallerSize,
+			Message: label, Stage: "downloading", Resumed: state.offset > 0,
+			FromPartial: fromPartial, Retryable: true,
+		})
+		attemptCtx, cancel := context.WithTimeout(ctx, installerDownloadTimeout)
+		nextState, usedRange, integrityFailure, attemptErr := s.downloadInstallerMirror(
+			attemptCtx, mirrorURL, release, tag, expectedDigest, state, fromPartial,
 		)
 		cancel()
+		if nextState != nil {
+			state = nextState
+		}
 		if attemptErr != nil {
-			label := updateMirrorLabel(mirrorURL)
 			if integrityFailure {
-				_ = os.Remove(partial)
-				return "", s.failDownload(fmt.Errorf(
+				wrapped := fmt.Errorf(
 					"检测到官方更新镜像内容或签名不一致，已拒绝安装：%s: %s",
 					label, attemptErr.Error(),
-				))
+				)
+				return result, s.finishDownloadFailure(release, started, "verify", "failed",
+					wrapped, false, false, fromPartial, "download_rejected")
+			}
+			if ctx.Err() != nil {
+				return result, s.finishDownloadFailure(release, started, "download", "canceled",
+					fmt.Errorf("下载已取消：%w", ctx.Err()), true, state.offset > 0, fromPartial, "download_canceled")
 			}
 			attemptFailures = append(attemptFailures, label+": "+attemptErr.Error())
 			continue
 		}
-		if err := os.Rename(partial, target); err != nil {
-			_ = os.Remove(partial)
-			return "", s.failDownload(fmt.Errorf("提交安装包失败：%w", err))
+		partialPath = mustPartialPath(dataDir, tag)
+		if partialPath == "" {
+			return result, s.finishDownloadFailure(release, started, "commit", "failed",
+				errors.New("已下载的安装包临时文件不存在"), true, usedRange, fromPartial, "resume_available")
 		}
-		committed = true
-		s.setProgress(UpdateProgress{State: "ready", Downloaded: written, Total: release.InstallerSize})
-		return target, nil
+		target, copyErr := s.copyPartialToTempInstaller(partialPath, release.InstallerName)
+		if copyErr != nil {
+			return result, s.finishDownloadFailure(release, started, "commit", "failed",
+				fmt.Errorf("提交安装包失败：%w", copyErr), true, usedRange, fromPartial, "resume_available")
+		}
+		_ = s.removePartial(tag)
+		result = UpdateDownloadResult{
+			Path: target, Resumed: usedRange, FromPartial: fromPartial,
+			Size: release.InstallerSize, SHA256: expectedDigest,
+		}
+		s.setProgress(UpdateProgress{
+			State: "ready", Downloaded: release.InstallerSize, Total: release.InstallerSize,
+			Stage: "ready", Resumed: usedRange, FromPartial: fromPartial,
+		})
+		return result, nil
 	}
 	message := "所有官方更新镜像均下载失败"
 	if len(attemptFailures) > 0 {
 		message += "：" + strings.Join(attemptFailures, "；")
 	}
-	return "", s.failDownload(errors.New(message))
+	retained := state != nil && state.offset > 0 && state.offset < release.InstallerSize
+	action := "retry_download"
+	if retained {
+		action = "resume_available"
+		message += "；已保留断点，可重试继续下载"
+	}
+	return result, s.finishDownloadFailure(release, started, "download", "failed",
+		errors.New(message), true, false, fromPartial, action)
 }
 
-func (s *UpdaterService) downloadInstallerMirror(
-	ctx context.Context,
-	mirrorURL string,
-	partial string,
-	expectedSize int64,
-	expectedDigest string,
-) (int64, bool, error) {
-	// Bound a stalled connection/body separately from the total download time.
-	// A slow but progressing transfer can still use the full download budget.
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	idleTimeout := s.downloadIdleTimeout
-	if idleTimeout <= 0 {
-		idleTimeout = installerIdleTimeout
+func (s *UpdaterService) finishDownloadFailure(
+	release ReleaseInfo,
+	started time.Time,
+	stage string,
+	outcome string,
+	failure error,
+	retryable bool,
+	resumed bool,
+	fromPartial bool,
+	action string,
+) error {
+	dataDir := s.updateDataDir()
+	now := s.updateNow()
+	tag := normalizeTagName(release.TagName)
+	if tag == "" {
+		tag = strings.TrimSpace(release.TagName)
 	}
-	idleError := errors.New("下载源长时间无响应，已停止本次下载")
-	idle := time.AfterFunc(idleTimeout, func() { cancel(idleError) })
-	defer idle.Stop()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, mirrorURL, nil)
-	if err != nil {
-		return 0, false, err
+	if tag == "" {
+		tag = "vunknown"
 	}
-	request.Header.Set("User-Agent", "LinkPilot-Updater")
-	response, err := s.client.Do(request)
-	if err != nil {
-		if cause := context.Cause(ctx); cause != nil {
-			return 0, false, fmt.Errorf("连接或下载失败：%w", cause)
+	message := ""
+	if failure != nil {
+		message = failure.Error()
+	}
+	summary := sanitizeUpdateErrorSummary(dataDir, message)
+	digest, _ := normalizeSHA256(release.InstallerDigest)
+	s.storeMu.Lock()
+	attempt := failedUpdateAttemptsAt(dataDir, tag) + 1
+	allowedRetry := retryable && attempt < updateMaxAttempts
+	blocked := attempt >= updateMaxAttempts
+	historyID := newUpdateID("update", now)
+	entry := UpdateHistoryEntry{
+		ID:              historyID,
+		Operation:       "download",
+		FromVersion:     CurrentVersion,
+		ToVersion:       tag,
+		StartedAt:       started,
+		FinishedAt:      now,
+		Stage:           stage,
+		Outcome:         outcome,
+		ErrorSummary:    summary,
+		DurationMS:      maxInt64(0, now.Sub(started).Milliseconds()),
+		InstallerName:   release.InstallerName,
+		InstallerSize:   release.InstallerSize,
+		InstallerSHA256: digest,
+		Resumed:         resumed,
+		Retryable:       allowedRetry,
+		RecoveryAction:  action,
+		Attempt:         attempt,
+	}
+	_ = appendUpdateHistoryAt(dataDir, entry)
+	if outcome == "failed" {
+		recoveryMessage := summary
+		switch action {
+		case "resume_available":
+			recoveryMessage += "；已保留断点，可重试继续下载"
+		case "download_rejected":
+			recoveryMessage += "；已清理未通过校验的下载数据"
+		case "retry_network":
+			recoveryMessage += "；请检查网络后重试，或跳过检查继续下载"
+		case "download_retry":
+			recoveryMessage += "；可重试下载"
+		case "retry_download":
+			recoveryMessage += "；可重试下载"
+		case "metadata_invalid":
+			recoveryMessage += "；请重新检查更新"
 		}
-		return 0, false, fmt.Errorf("连接或下载失败：%w", err)
-	}
-	defer response.Body.Close()
-	idle.Reset(idleTimeout)
-	if response.StatusCode != http.StatusOK {
-		return 0, false, fmt.Errorf("HTTP %d", response.StatusCode)
-	}
-	if response.ContentLength > 0 && response.ContentLength != expectedSize {
-		return 0, false, fmt.Errorf(
-			"Content-Length 不一致（预期 %d，实际 %d）",
-			expectedSize, response.ContentLength,
-		)
-	}
-	stream, err := os.OpenFile(partial, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		return 0, false, fmt.Errorf("创建安装包文件失败：%w", err)
-	}
-	hash := sha256.New()
-	writer := &updateProgressWriter{
-		writer: io.MultiWriter(stream, hash),
-		onWrite: func(written int64) {
-			idle.Reset(idleTimeout)
-			s.setProgress(UpdateProgress{
-				State: "downloading", Downloaded: written, Total: expectedSize, Message: updateMirrorLabel(mirrorURL),
-			})
-		},
-	}
-	written, copyErr := io.Copy(writer, io.LimitReader(response.Body, expectedSize+1))
-	idle.Stop()
-	closeErr := stream.Close()
-	if copyErr != nil {
-		_ = os.Remove(partial)
-		if cause := context.Cause(ctx); cause != nil {
-			return written, false, fmt.Errorf("下载中断：%w", cause)
+		if blocked {
+			recoveryMessage += "；该版本已多次失败，已暂停自动重试，请手动处理"
 		}
-		return written, false, fmt.Errorf("下载中断：%w", copyErr)
+		state := UpdateRecoveryState{
+			SchemaVersion: updateSchemaVersion,
+			ID:            historyID,
+			RecordedAt:    now,
+			FromVersion:   CurrentVersion,
+			ToVersion:     tag,
+			Stage:         stage,
+			Outcome:       "failed",
+			Action:        action,
+			Message:       sanitizeUpdateErrorSummary(dataDir, recoveryMessage),
+			Retryable:     allowedRetry,
+			Blocked:       blocked,
+			Attempt:       attempt,
+		}
+		_ = writeRecoveryStateAt(dataDir, state)
 	}
-	if closeErr != nil {
-		_ = os.Remove(partial)
-		return written, false, fmt.Errorf("保存安装包失败：%w", closeErr)
+	s.storeMu.Unlock()
+	progressState := "failed"
+	if stage == "network_check" {
+		progressState = "network_check_failed"
 	}
-	if written != expectedSize {
-		_ = os.Remove(partial)
-		return written, false, fmt.Errorf("大小校验失败（预期 %d，实际 %d）", expectedSize, written)
-	}
-	if actual := hex.EncodeToString(hash.Sum(nil)); actual != expectedDigest {
-		_ = os.Remove(partial)
-		return written, true, errors.New("SHA-256 校验失败")
-	}
-	s.setProgress(UpdateProgress{State: "verifying", Downloaded: written, Total: expectedSize})
-	if err := s.verifyInstaller(partial); err != nil {
-		_ = os.Remove(partial)
-		return written, true, fmt.Errorf("Authenticode 验证失败：%w", err)
-	}
-	return written, false, nil
-}
-
-func (s *UpdaterService) failDownload(err error) error {
-	s.setProgress(UpdateProgress{State: "failed", Message: err.Error()})
-	return err
+	s.setProgress(UpdateProgress{
+		State:       progressState,
+		Total:       release.InstallerSize,
+		Message:     message,
+		Stage:       stage,
+		Resumed:     resumed,
+		FromPartial: fromPartial,
+		Retryable:   allowedRetry,
+	})
+	return failure
 }
 
 // InstallAndQuit launches the verified update helper and then leaves the
@@ -615,15 +759,148 @@ func (s *UpdaterService) InstallAndQuit(installerPath string) error {
 		s.endOperation()
 		return errors.New("应用退出清理尚未初始化")
 	}
-	s.setProgress(UpdateProgress{State: "installing"})
-	if err := s.launchInstaller(installerPath, os.Getpid()); err != nil {
-		s.setProgress(UpdateProgress{State: "failed", Message: err.Error()})
-		s.endOperation()
-		return err
+	s.setProgress(UpdateProgress{State: "installing", Stage: "install"})
+	dataDir := s.updateDataDir()
+	now := s.updateNow()
+	toVersion := versionFromInstallerFileName(filepath.Base(installerPath))
+	attempt := 0
+	s.storeMu.Lock()
+	attempt = failedUpdateAttemptsAt(dataDir, toVersion) + 1
+	s.storeMu.Unlock()
+	backup, backupErr := s.createBackup(CurrentVersion, toVersion)
+	if backupErr != nil {
+		return s.failInstallBeforeLaunch(fmt.Errorf("创建更新前配置备份失败：%w", backupErr), "install", false)
 	}
-	s.setProgress(UpdateProgress{State: "installing"})
+	backupID := ""
+	if backup != nil {
+		backupID = backup.ID
+	}
+	s.storeMu.Lock()
+	_ = clearRecoveryStateAt(dataDir)
+	s.storeMu.Unlock()
+	absolutePath, absErr := filepath.Abs(installerPath)
+	if absErr != nil {
+		absolutePath = installerPath
+	}
+	size, digest := installerFileMetadata(absolutePath)
+	pending := UpdatePendingJournal{
+		SchemaVersion:   updateSchemaVersion,
+		ID:              newUpdateID("pending", now),
+		HistoryID:       newUpdateID("update", now),
+		CreatedAt:       now,
+		FromVersion:     CurrentVersion,
+		ToVersion:       toVersion,
+		InstallerPath:   absolutePath,
+		InstallerName:   filepath.Base(installerPath),
+		InstallerSize:   size,
+		InstallerSHA256: digest,
+		BackupID:        backupID,
+		Attempt:         attempt,
+	}
+	s.storeMu.Lock()
+	pendingErr := writePendingAt(dataDir, pending)
+	var historyErr error
+	if pendingErr == nil {
+		historyErr = appendUpdateHistoryAt(dataDir, UpdateHistoryEntry{
+			ID:              pending.HistoryID,
+			Operation:       "install",
+			FromVersion:     pending.FromVersion,
+			ToVersion:       pending.ToVersion,
+			StartedAt:       now,
+			Stage:           "install",
+			Outcome:         "installing",
+			InstallerName:   pending.InstallerName,
+			InstallerSize:   pending.InstallerSize,
+			InstallerSHA256: pending.InstallerSHA256,
+			BackupID:        pending.BackupID,
+			Retryable:       attempt < updateMaxAttempts,
+			Attempt:         attempt,
+		})
+		if historyErr != nil {
+			_ = clearPendingAt(dataDir)
+		}
+	}
+	s.storeMu.Unlock()
+	if pendingErr != nil {
+		return s.failInstallBeforeLaunch(fmt.Errorf("记录更新待处理状态失败：%w", pendingErr), "install", false)
+	}
+	if historyErr != nil {
+		return s.failInstallBeforeLaunch(fmt.Errorf("记录更新历史失败：%w", historyErr), "install", false)
+	}
+	s.setProgress(UpdateProgress{State: "installing", Stage: "install"})
+	if err := s.launchInstaller(installerPath, os.Getpid()); err != nil {
+		s.storeMu.Lock()
+		state := resolveFailedUpdateAt(dataDir, &pending, "launch", err, s.updateNow(), true)
+		s.storeMu.Unlock()
+		s.reloadSettingsAfterRestore(state)
+		s.setProgress(UpdateProgress{
+			State:     "failed",
+			Total:     pending.InstallerSize,
+			Message:   state.Message,
+			Stage:     "launch",
+			Retryable: state.Retryable,
+		})
+		s.endOperation()
+		return errors.New(state.Message)
+	}
+	s.setProgress(UpdateProgress{State: "installing", Stage: "install"})
 	s.quit()
 	return nil
+}
+
+func (s *UpdaterService) failInstallBeforeLaunch(err error, stage string, retryable bool) error {
+	s.setProgress(UpdateProgress{
+		State:     "failed",
+		Message:   err.Error(),
+		Stage:     stage,
+		Retryable: retryable,
+	})
+	s.endOperation()
+	return err
+}
+
+func (s *UpdaterService) reloadSettingsAfterRestore(state UpdateRecoveryState) {
+	if s.settings == nil || state.Action != "restored_backup" || state.Outcome != "rolled_back" {
+		return
+	}
+	_ = s.settings.ReloadFromDisk()
+}
+
+func versionFromInstallerFileName(name string) string {
+	lower := strings.ToLower(name)
+	if !strings.HasSuffix(lower, ".exe") {
+		return "unknown"
+	}
+	stem := name[:len(name)-len(".exe")]
+	for _, prefix := range []string{cpuiInstallerNamePrefix, wailsInstallerNamePrefix} {
+		if len(stem) <= len(prefix) || !strings.EqualFold(stem[:len(prefix)], prefix) {
+			continue
+		}
+		version := stem[len(prefix):]
+		tag := normalizeTagName(version)
+		if version != "" && versionKey(tag) != nil {
+			return tag
+		}
+	}
+	return "unknown"
+}
+
+func installerFileMetadata(path string) (int64, string) {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 0 {
+		return 0, ""
+	}
+	size := info.Size()
+	file, err := os.Open(path)
+	if err != nil {
+		return size, ""
+	}
+	defer file.Close()
+	hasher := sha256.New()
+	if _, err := io.Copy(hasher, file); err != nil {
+		return size, ""
+	}
+	return size, hex.EncodeToString(hasher.Sum(nil))
 }
 
 func (s *UpdaterService) beginOperation() bool {

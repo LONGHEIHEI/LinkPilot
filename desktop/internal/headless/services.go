@@ -84,6 +84,10 @@ func NewServicesWithEdition(edition services.Edition) *Services {
 	result.Updater = services.NewUpdaterServiceWithSettingsForEdition(settings, edition, func() {
 		result.requestQuit()
 	})
+	// Resolve an interrupted update before serving any UI or IPC request so a
+	// pending journal can never trigger repeated restart loops or leave the
+	// pre-update config backup unrestored.
+	_, _ = result.Updater.RecoverPendingUpdate()
 	result.AI = services.NewAIService(settings, adapters, engine, routing, diagnostics, tun, supportLogs)
 	return result
 }
