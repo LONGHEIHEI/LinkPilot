@@ -29,6 +29,8 @@ pub(crate) enum LoadKind {
     About,
     Updater,
     Appearance,
+    Plugins,
+    PluginTrustedKeys,
 }
 
 /// Requests shared by every page when connecting or pressing Refresh.
@@ -116,6 +118,8 @@ impl LoadKind {
             LoadKind::About => "about",
             LoadKind::Updater => "updater",
             LoadKind::Appearance => "appearance",
+            LoadKind::Plugins => "plugins",
+            LoadKind::PluginTrustedKeys => "plugin-trusted-keys",
         }
     }
 }
@@ -369,6 +373,104 @@ pub(crate) struct RulesetsUi {
     pub entries_seq: u64,
     pub delete_target: Option<RuleSet>,
     pub delete_error: String,
+}
+
+pub(crate) struct PluginsUi {
+    pub plugins: Vec<PluginInfo>,
+    pub loading: bool,
+    pub loaded_once: bool,
+    pub load_error: String,
+    pub keys: Vec<PluginTrustedKey>,
+    pub keys_loading: bool,
+    pub keys_loaded_once: bool,
+    pub keys_error: String,
+    pub selected_id: String,
+    pub busy_id: String,
+    pub action_error: String,
+    pub install_path: String,
+    pub install_error: String,
+    pub installing: bool,
+    pub config_draft: HashMap<String, String>,
+    pub config_for_id: String,
+    pub config_error: String,
+    pub config_saving: bool,
+    pub outbound: String,
+    pub preview: Option<PluginRoutingPreview>,
+    pub preview_diff: PluginRuleDiff,
+    pub preview_for_id: String,
+    pub preview_outbound: String,
+    pub preview_loading: bool,
+    pub preview_error: String,
+    pub preview_request: u64,
+    pub apply_result: Option<PluginRoutingApplyResult>,
+    pub apply_error: String,
+    pub applying: bool,
+    pub logs: String,
+    pub logs_for_id: String,
+    pub logs_loading: bool,
+    pub logs_error: String,
+    pub logs_request: u64,
+    pub key_id_draft: String,
+    pub public_key_draft: String,
+    pub key_comment_draft: String,
+    pub key_error: String,
+    pub key_trusting: bool,
+    pub untrust_busy_key: String,
+    pub uninstall_target: Option<(String, String)>,
+    pub uninstall_error: String,
+    pub apply_target: Option<(String, String)>,
+    pub untrust_target: Option<(String, String)>,
+}
+
+impl Default for PluginsUi {
+    fn default() -> Self {
+        Self {
+            plugins: Vec::new(),
+            loading: true,
+            loaded_once: false,
+            load_error: String::new(),
+            keys: Vec::new(),
+            keys_loading: true,
+            keys_loaded_once: false,
+            keys_error: String::new(),
+            selected_id: String::new(),
+            busy_id: String::new(),
+            action_error: String::new(),
+            install_path: String::new(),
+            install_error: String::new(),
+            installing: false,
+            config_draft: HashMap::new(),
+            config_for_id: String::new(),
+            config_error: String::new(),
+            config_saving: false,
+            outbound: "aggregation".into(),
+            preview: None,
+            preview_diff: PluginRuleDiff::default(),
+            preview_for_id: String::new(),
+            preview_outbound: String::new(),
+            preview_loading: false,
+            preview_error: String::new(),
+            preview_request: 0,
+            apply_result: None,
+            apply_error: String::new(),
+            applying: false,
+            logs: String::new(),
+            logs_for_id: String::new(),
+            logs_loading: false,
+            logs_error: String::new(),
+            logs_request: 0,
+            key_id_draft: String::new(),
+            public_key_draft: String::new(),
+            key_comment_draft: String::new(),
+            key_error: String::new(),
+            key_trusting: false,
+            untrust_busy_key: String::new(),
+            uninstall_target: None,
+            uninstall_error: String::new(),
+            apply_target: None,
+            untrust_target: None,
+        }
+    }
 }
 
 impl Default for RulesetsUi {
@@ -867,6 +969,44 @@ pub(crate) enum OpTag {
         id: String,
         allow: bool,
     },
+    PluginInstall {
+        source: String,
+    },
+    PluginEnable {
+        id: String,
+    },
+    PluginDisable {
+        id: String,
+    },
+    PluginConfigure {
+        id: String,
+        config: Value,
+    },
+    PluginUninstall {
+        id: String,
+    },
+    PluginPreviewRules {
+        id: String,
+        outbound: String,
+        request: u64,
+    },
+    PluginApplyRules {
+        id: String,
+        outbound: String,
+    },
+    PluginLogs {
+        id: String,
+        tail_bytes: Option<usize>,
+        request: u64,
+    },
+    PluginTrustKey {
+        key_id: String,
+        public_key: String,
+        comment: String,
+    },
+    PluginUntrustKey {
+        key_id: String,
+    },
 }
 
 impl OpTag {
@@ -939,6 +1079,16 @@ impl OpTag {
             OpTag::McpDisable => "mcp.disable",
             OpTag::McpPending => "mcp.pending",
             OpTag::McpDecide { .. } => "mcp.decide",
+            OpTag::PluginInstall { .. } => "plugins.install",
+            OpTag::PluginEnable { .. } => "plugins.enable",
+            OpTag::PluginDisable { .. } => "plugins.disable",
+            OpTag::PluginConfigure { .. } => "plugins.configure",
+            OpTag::PluginUninstall { .. } => "plugins.uninstall",
+            OpTag::PluginPreviewRules { .. } => "plugins.previewRules",
+            OpTag::PluginApplyRules { .. } => "plugins.applyRules",
+            OpTag::PluginLogs { .. } => "plugins.logs",
+            OpTag::PluginTrustKey { .. } => "plugins.trustKey",
+            OpTag::PluginUntrustKey { .. } => "plugins.untrustKey",
         }
     }
 }

@@ -24,7 +24,17 @@ struct State {
     cancels: Mutex<HashMap<u64, CancelFlag>>,
     scheduling: Mutex<MockScheduling>,
     scheduling_save_calls: AtomicU64,
+    plugins: Mutex<MockPlugins>,
 }
+
+#[derive(Default)]
+struct MockPlugins {
+    installed: Vec<Value>,
+    keys: Vec<Value>,
+    logs: HashMap<String, String>,
+}
+
+const MOCK_PLUGIN_ID: &str = "linkpilot.mock-plugin";
 
 struct MockScheduling {
     mode: String,
@@ -1435,8 +1445,425 @@ fn phase1_result(
             }
             Ok(json!({"ok": true}))
         }
+        "plugins.list" => mock_plugins_list(state),
+        "plugins.inspect" => mock_plugins_inspect(state, &params),
+        "plugins.install" => mock_plugins_install(state, &params),
+        "plugins.enable" => mock_plugins_set_enabled(state, &params, true),
+        "plugins.disable" => mock_plugins_set_enabled(state, &params, false),
+        "plugins.configure" => mock_plugins_configure(state, &params),
+        "plugins.uninstall" => mock_plugins_uninstall(state, &params),
+        "plugins.previewRules" => mock_plugins_preview(state, &params),
+        "plugins.applyRules" => mock_plugins_apply(state, &params),
+        "plugins.logs" => mock_plugins_logs(state, &params),
+        "plugins.trustedKeys" => {
+            let plugins = state.plugins.lock().unwrap();
+            Ok(json!({"keys": plugins.keys.clone()}))
+        }
+        "plugins.trustKey" => mock_plugins_trust_key(state, &params),
+        "plugins.untrustKey" => mock_plugins_untrust_key(state, &params),
         _ => Err((-32601, "method_not_found", "unknown method")),
     }
+}
+
+fn mock_plugin_id_ok(raw: &str) -> bool {
+    let id = raw.trim();
+    (3..=64).contains(&id.len())
+        && !id.contains("..")
+        && id.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'_')
+        })
+        && id
+            .as_bytes()
+            .first()
+            .map(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            .unwrap_or(false)
+        && id
+            .as_bytes()
+            .last()
+            .map(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            .unwrap_or(false)
+}
+
+fn mock_plugin_id(params: &Value) -> Result<String, (i32, &'static str, &'static str)> {
+    let id = params
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if !mock_plugin_id_ok(id) {
+        return Err((-32602, "invalid_params", "invalid plugin id"));
+    }
+    Ok(id.to_string())
+}
+
+fn mock_plugin_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "enabled_demo": {"type": "boolean", "title": "Enable demo rules", "description": "Include the built-in demo domains.", "default": true},
+            "api_token": {"type": "string", "title": "API token", "description": "Optional token passed to the plugin.", "minLength": 1, "maxLength": 64, "default": "demo"},
+            "timeout_seconds": {"type": "integer", "title": "Timeout (seconds)", "minimum": 1, "maximum": 120, "default": 10},
+            "ratio": {"type": "number", "title": "Sampling ratio", "minimum": 0, "maximum": 1, "default": 0.5},
+            "mode": {"type": "string", "title": "Rule mode", "enum": ["strict", "balanced"], "default": "balanced"},
+            "extra_domains": {"type": "array", "title": "Extra domains", "items": {"type": "string", "minLength": 1, "maxLength": 253}, "maxItems": 8, "default": ["example.org"]}
+        }
+    })
+}
+
+fn mock_plugin_default_config() -> Value {
+    json!({
+        "enabled_demo": true,
+        "api_token": "demo",
+        "timeout_seconds": 10,
+        "ratio": 0.5,
+        "mode": "balanced",
+        "extra_domains": ["example.org"]
+    })
+}
+
+fn mock_plugin_info(enabled: bool, status: &str, config: Value) -> Value {
+    json!({
+        "manifest": {
+            "schema_version": 1,
+            "id": MOCK_PLUGIN_ID,
+            "name": "Mock Routing Plugin",
+            "version": "1.0.0",
+            "description": "In-repo mock plugin used by UI previews and IPC tests.",
+            "author": "LinkPilot",
+            "license": "MIT",
+            "homepage": "https://example.invalid/plugins/mock",
+            "host_api": ">=1.0.0 <2.0.0",
+            "runtime": {"type": "executable", "command": "mock-plugin", "args": []},
+            "capabilities": [{"name": "routing.rules", "kind": "hook", "method": "hooks/routing.rules", "timeout_ms": 5000}],
+            "permissions": [],
+            "config_schema": mock_plugin_schema()
+        },
+        "enabled": enabled,
+        "config": config,
+        "digest": "mock-digest",
+        "installed_at": "2026-01-01T00:00:00Z",
+        "key_id": "mock-release-key",
+        "status": status,
+        "pid": if enabled { 4242 } else { 0 },
+        "restarts": 0,
+        "signed": true
+    })
+}
+
+fn mock_plugin_find<'a>(plugins: &'a MockPlugins, id: &str) -> Option<&'a Value> {
+    plugins
+        .installed
+        .iter()
+        .find(|item| item["manifest"]["id"].as_str() == Some(id))
+}
+
+fn mock_plugin_find_mut<'a>(plugins: &'a mut MockPlugins, id: &str) -> Option<&'a mut Value> {
+    plugins
+        .installed
+        .iter_mut()
+        .find(|item| item["manifest"]["id"].as_str() == Some(id))
+}
+
+fn mock_plugins_list(state: &State) -> Result<Value, (i32, &'static str, &'static str)> {
+    let plugins = state.plugins.lock().unwrap();
+    Ok(json!({"plugins": plugins.installed.clone()}))
+}
+
+fn mock_plugins_inspect(
+    state: &State,
+    params: &Value,
+) -> Result<Value, (i32, &'static str, &'static str)> {
+    let id = mock_plugin_id(params)?;
+    let plugins = state.plugins.lock().unwrap();
+    mock_plugin_find(&plugins, &id).cloned().ok_or((
+        -32011,
+        "service_error",
+        "plugin not installed",
+    ))
+}
+
+fn mock_plugins_install(
+    state: &State,
+    params: &Value,
+) -> Result<Value, (i32, &'static str, &'static str)> {
+    if !path_ok(params.get("source")) {
+        return Err((-32602, "invalid_params", "source path is required"));
+    }
+    let mut plugins = state.plugins.lock().unwrap();
+    if let Some(existing) = mock_plugin_find(&plugins, MOCK_PLUGIN_ID) {
+        return Ok(existing.clone());
+    }
+    let info = mock_plugin_info(false, "disabled", mock_plugin_default_config());
+    plugins.installed.push(info.clone());
+    plugins.logs.insert(
+        MOCK_PLUGIN_ID.to_string(),
+        "2026-01-01T00:00:00Z installed from local package\n2026-01-01T00:00:01Z waiting for enable\n".into(),
+    );
+    Ok(info)
+}
+
+fn mock_plugins_set_enabled(
+    state: &State,
+    params: &Value,
+    enabled: bool,
+) -> Result<Value, (i32, &'static str, &'static str)> {
+    let id = mock_plugin_id(params)?;
+    let mut plugins = state.plugins.lock().unwrap();
+    let updated = {
+        let info = mock_plugin_find_mut(&mut plugins, &id).ok_or((
+            -32011,
+            "service_error",
+            "plugin not installed",
+        ))?;
+        info["enabled"] = json!(enabled);
+        info["status"] = json!(if enabled { "running" } else { "disabled" });
+        info["pid"] = json!(if enabled { 4242 } else { 0 });
+        info.clone()
+    };
+    if enabled {
+        plugins
+            .logs
+            .entry(id)
+            .or_default()
+            .push_str("2026-01-01T00:00:02Z plugin enabled\n");
+    }
+    Ok(updated)
+}
+
+fn mock_plugins_configure(
+    state: &State,
+    params: &Value,
+) -> Result<Value, (i32, &'static str, &'static str)> {
+    let id = mock_plugin_id(params)?;
+    let config = params
+        .get("config")
+        .filter(|value| value.is_object())
+        .cloned()
+        .ok_or((-32602, "invalid_params", "config must be a JSON object"))?;
+    let mut plugins = state.plugins.lock().unwrap();
+    let updated = {
+        let info = mock_plugin_find_mut(&mut plugins, &id).ok_or((
+            -32011,
+            "service_error",
+            "plugin not installed",
+        ))?;
+        let mut merged = info["config"].clone();
+        if let (Some(target), Some(source)) = (merged.as_object_mut(), config.as_object()) {
+            for (key, value) in source {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+        info["config"] = merged;
+        if info["enabled"].as_bool().unwrap_or(false) {
+            info["pid"] = json!(4243);
+        }
+        info.clone()
+    };
+    plugins
+        .logs
+        .entry(id)
+        .or_default()
+        .push_str("2026-01-01T00:00:03Z configuration updated\n");
+    Ok(updated)
+}
+
+fn mock_plugins_uninstall(
+    state: &State,
+    params: &Value,
+) -> Result<Value, (i32, &'static str, &'static str)> {
+    let id = mock_plugin_id(params)?;
+    let mut plugins = state.plugins.lock().unwrap();
+    plugins
+        .installed
+        .retain(|item| item["manifest"]["id"].as_str() != Some(id.as_str()));
+    plugins.logs.remove(&id);
+    Ok(json!({"id": id, "uninstalled": true}))
+}
+
+fn mock_plugin_rules(info: &Value, outbound: &str) -> Vec<Value> {
+    let config = &info["config"];
+    let include_demo = config["enabled_demo"].as_bool().unwrap_or(true);
+    let mut domains: Vec<String> = Vec::new();
+    if include_demo {
+        domains.push("mock-registry.example.com".into());
+        domains.push("cdn.mock-registry.example.com".into());
+    }
+    if let Some(extra) = config["extra_domains"].as_array() {
+        for value in extra {
+            if let Some(domain) = value.as_str().map(str::trim).filter(|v| !v.is_empty()) {
+                if !domains.iter().any(|existing| existing == domain) {
+                    domains.push(domain.to_string());
+                }
+            }
+        }
+    }
+    domains
+        .into_iter()
+        .map(|domain| {
+            json!({
+                "match_type": "domain",
+                "value": domain,
+                "outbound": outbound
+            })
+        })
+        .collect()
+}
+
+fn mock_plugins_preview(
+    state: &State,
+    params: &Value,
+) -> Result<Value, (i32, &'static str, &'static str)> {
+    let id = mock_plugin_id(params)?;
+    let outbound = params
+        .get("outbound")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if outbound.is_empty() || outbound.len() > 128 || outbound.chars().any(char::is_control) {
+        return Err((-32602, "invalid_params", "outbound is required"));
+    }
+    let plugins = state.plugins.lock().unwrap();
+    let info =
+        mock_plugin_find(&plugins, &id).ok_or((-32011, "service_error", "plugin not installed"))?;
+    if !info["enabled"].as_bool().unwrap_or(false) {
+        return Err((-32011, "service_error", "plugin is not enabled"));
+    }
+    let rules = mock_plugin_rules(info, outbound);
+    Ok(json!({"plugin_id": id, "outbound": outbound, "rules": rules}))
+}
+
+fn mock_plugins_apply(
+    state: &State,
+    params: &Value,
+) -> Result<Value, (i32, &'static str, &'static str)> {
+    let preview = mock_plugins_preview(state, params)?;
+    let id = preview["plugin_id"].as_str().unwrap_or("").to_string();
+    let outbound = preview["outbound"].as_str().unwrap_or("").to_string();
+    let rules = preview["rules"].as_array().cloned().unwrap_or_default();
+    let snapshot_rules: Vec<Value> = rules
+        .iter()
+        .map(|rule| {
+            json!({
+                "match_type": rule["match_type"],
+                "value": rule["value"],
+                "outbound": rule["outbound"],
+                "disabled": false,
+                "priority": 0
+            })
+        })
+        .collect();
+    Ok(json!({
+        "plugin_id": id,
+        "outbound": outbound,
+        "added": rules.len(),
+        "duplicate": 0,
+        "conflict": 0,
+        "rules": rules,
+        "snapshot": {
+            "revision": "mock-plugin-apply",
+            "match_order": ["process", "domain", "ip"],
+            "rules": snapshot_rules,
+            "outbounds": [
+                {"id": "direct", "label": "Direct"},
+                {"id": "aggregation", "label": "Aggregation"}
+            ],
+            "restart_required": false
+        }
+    }))
+}
+
+fn mock_plugins_logs(
+    state: &State,
+    params: &Value,
+) -> Result<Value, (i32, &'static str, &'static str)> {
+    let id = mock_plugin_id(params)?;
+    let tail = params
+        .get("tail_bytes")
+        .and_then(Value::as_u64)
+        .unwrap_or(65536);
+    if tail == 0 || tail > 4 * 1024 * 1024 {
+        return Err((-32602, "invalid_params", "invalid tail_bytes"));
+    }
+    let plugins = state.plugins.lock().unwrap();
+    let info =
+        mock_plugin_find(&plugins, &id).ok_or((-32011, "service_error", "plugin not installed"))?;
+    let enabled = info["enabled"].as_bool().unwrap_or(false);
+    let log = plugins.logs.get(&id).cloned().unwrap_or_else(|| {
+        if enabled {
+            "2026-01-01T00:00:00Z plugin ready\n".into()
+        } else {
+            String::new()
+        }
+    });
+    let bytes = log.as_bytes();
+    let start = bytes.len().saturating_sub(tail as usize);
+    let text = String::from_utf8_lossy(&bytes[start..]).to_string();
+    Ok(json!({"id": id, "log": text}))
+}
+
+fn mock_plugins_trust_key(
+    state: &State,
+    params: &Value,
+) -> Result<Value, (i32, &'static str, &'static str)> {
+    let key_id = params
+        .get("key_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let public_key = params
+        .get("public_key")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if key_id.is_empty() || key_id.len() > 64 || public_key.is_empty() {
+        return Err((-32602, "invalid_params", "invalid key_id or public_key"));
+    }
+    let comment = params
+        .get("comment")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let mut plugins = state.plugins.lock().unwrap();
+    let entry = json!({
+        "key_id": key_id,
+        "public_key": public_key,
+        "comment": comment,
+        "added_at": "2026-01-01T00:00:00Z"
+    });
+    if let Some(existing) = plugins
+        .keys
+        .iter_mut()
+        .find(|item| item["key_id"].as_str() == Some(key_id))
+    {
+        *existing = entry;
+    } else {
+        plugins.keys.push(entry);
+    }
+    plugins
+        .keys
+        .sort_by(|a, b| a["key_id"].as_str().cmp(&b["key_id"].as_str()));
+    Ok(json!({"keys": plugins.keys.clone()}))
+}
+
+fn mock_plugins_untrust_key(
+    state: &State,
+    params: &Value,
+) -> Result<Value, (i32, &'static str, &'static str)> {
+    let key_id = params
+        .get("key_id")
+        .or_else(|| params.get("id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if key_id.is_empty() || key_id.len() > 64 {
+        return Err((-32602, "invalid_params", "invalid key_id"));
+    }
+    let mut plugins = state.plugins.lock().unwrap();
+    plugins
+        .keys
+        .retain(|item| item["key_id"].as_str() != Some(key_id));
+    Ok(json!({"keys": plugins.keys.clone()}))
 }
 
 fn mock_scheduling_delay() {
@@ -1606,7 +2033,11 @@ fn handle(
                         "appearance.importWallpaper",
                         "updater.check", "updater.download", "updater.launchInstaller", "updater.progress",
                         "host.openDirectory", "host.openURL", "host.quit",
-                        "mcp.status", "mcp.enable", "mcp.disable", "mcp.pending", "mcp.decide"
+                        "mcp.status", "mcp.enable", "mcp.disable", "mcp.pending", "mcp.decide",
+                        "plugins.list", "plugins.inspect", "plugins.install", "plugins.enable",
+                        "plugins.disable", "plugins.configure", "plugins.uninstall",
+                        "plugins.previewRules", "plugins.applyRules", "plugins.logs",
+                        "plugins.trustedKeys", "plugins.trustKey", "plugins.untrustKey"
                     ],
                     "events": [
                         "engine.status", "blockedDomains.changed", "logs.changed", "logs.entry", "ruleSets.changed",

@@ -1,0 +1,308 @@
+package headless
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/plugins"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/services"
+)
+
+const testReferencePluginID = "linkpilot.docker-registry-rules"
+
+// buildHeadlessReferencePlugin builds the repository's Go reference plugin
+// into a package directory using only the local Go toolchain.
+func buildHeadlessReferencePlugin(t *testing.T) string {
+	t.Helper()
+	_, currentFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve test file path")
+	}
+	repoRoot := filepath.Clean(filepath.Join(filepath.Dir(currentFile), "..", "..", ".."))
+	pluginSource := filepath.Join(repoRoot, "plugins", "docker-registry-rules")
+	goBinary, err := exec.LookPath("go")
+	if err != nil {
+		goBinary = filepath.Join(runtime.GOROOT(), "bin", "go")
+		if runtime.GOOS == "windows" {
+			goBinary += ".exe"
+		}
+	}
+	directory := filepath.Join(t.TempDir(), testReferencePluginID)
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		t.Fatalf("mkdir plugin package: %v", err)
+	}
+	commandName := "docker-registry-rules"
+	if runtime.GOOS == "windows" {
+		commandName += ".exe"
+	}
+	output := filepath.Join(directory, commandName)
+	command := exec.Command(goBinary, "build", "-o", output, ".")
+	command.Dir = pluginSource
+	if combined, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("build reference plugin: %v\n%s", err, combined)
+	}
+	manifest, err := os.ReadFile(filepath.Join(pluginSource, "plugin.json"))
+	if err != nil {
+		t.Fatalf("read reference manifest: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "plugin.json"), manifest, 0o644); err != nil {
+		t.Fatalf("write reference manifest: %v", err)
+	}
+	return directory
+}
+
+func TestPluginsHandlersAdvertisedAndValidateParams(t *testing.T) {
+	srv, _ := newTestServices(t)
+	session := startSession(t, NewServer(srv, nil))
+	handshake := session.handshake()
+	var hs struct {
+		Methods []string `json:"methods"`
+	}
+	decodeResult(t, handshake, &hs)
+	for _, method := range []string{
+		"plugins.list", "plugins.inspect", "plugins.install", "plugins.enable",
+		"plugins.disable", "plugins.configure", "plugins.uninstall",
+		"plugins.previewRules", "plugins.applyRules", "plugins.logs",
+		"plugins.trustedKeys", "plugins.trustKey", "plugins.untrustKey",
+	} {
+		if !containsString(hs.Methods, method) {
+			t.Fatalf("handshake methods missing %s", method)
+		}
+	}
+
+	invalidCalls := []struct {
+		method string
+		params any
+	}{
+		{"plugins.inspect", map[string]any{}},
+		{"plugins.inspect", map[string]any{"id": "Bad ID"}},
+		{"plugins.enable", map[string]any{"id": "ab"}},
+		{"plugins.disable", map[string]any{"id": "a..b"}},
+		{"plugins.uninstall", map[string]any{"id": "toolong-" + string(make([]byte, 64))}},
+		{"plugins.install", map[string]any{"source": "  "}},
+		{"plugins.install", map[string]any{"source": "bad\x00path"}},
+		{"plugins.configure", map[string]any{"id": testReferencePluginID}},
+		{"plugins.configure", map[string]any{"id": testReferencePluginID, "config": nil}},
+		{"plugins.configure", map[string]any{"id": testReferencePluginID, "config": []any{1}}},
+		{"plugins.previewRules", map[string]any{"id": testReferencePluginID}},
+		{"plugins.previewRules", map[string]any{"id": testReferencePluginID, "outbound": "di\trect"}},
+		{"plugins.applyRules", map[string]any{"id": testReferencePluginID}},
+		{"plugins.logs", map[string]any{"id": testReferencePluginID, "tail_bytes": -1}},
+		{"plugins.logs", map[string]any{"id": testReferencePluginID, "tail_bytes": pluginLogTailMax + 1}},
+		{"plugins.trustKey", map[string]any{"key_id": "", "public_key": "AAAA"}},
+		{"plugins.trustKey", map[string]any{"key_id": "release-key", "public_key": "not-base64"}},
+		{"plugins.untrustKey", map[string]any{"key_id": "bad key"}},
+	}
+	for index, call := range invalidCalls {
+		msg := session.call(100+index, call.method, call.params, 0)
+		if msg.Error == nil || msg.Error.Code != CodeInvalidParams || msg.Error.Data["kind"] != "invalid_params" {
+			t.Fatalf("%s(%v): expected invalid_params, got %+v", call.method, call.params, msg.Error)
+		}
+	}
+
+	// Empty list and trusted keys return stable array wrappers, not null.
+	var list struct {
+		Plugins []plugins.PluginInfo `json:"plugins"`
+	}
+	decodeResult(t, session.call(200, "plugins.list", nil, 0), &list)
+	if list.Plugins == nil || len(list.Plugins) != 0 {
+		t.Fatalf("expected empty plugin list, got %+v", list)
+	}
+	var keys struct {
+		Keys []plugins.TrustedKeyInfo `json:"keys"`
+	}
+	decodeResult(t, session.call(201, "plugins.trustedKeys", nil, 0), &keys)
+	if keys.Keys == nil || len(keys.Keys) != 0 {
+		t.Fatalf("expected empty trusted key list, got %+v", keys)
+	}
+
+	// Uninstalling an unknown valid id is idempotent success.
+	var uninstalled map[string]any
+	decodeResult(t, session.call(202, "plugins.uninstall", map[string]any{"id": "not.installed"}, 0), &uninstalled)
+	if uninstalled["uninstalled"] != true || uninstalled["id"] != "not.installed" {
+		t.Fatalf("unexpected uninstall result: %+v", uninstalled)
+	}
+}
+
+func TestPluginsHandlersLifecycleRoutingAndKeys(t *testing.T) {
+	srv, _ := newTestServices(t)
+	session := startSession(t, NewServer(srv, nil))
+	session.handshake()
+	packageDir := buildHeadlessReferencePlugin(t)
+
+	var installed plugins.PluginInfo
+	decodeResult(t, session.call(10, "plugins.install", map[string]any{"source": packageDir}, 0), &installed)
+	if installed.Manifest.ID != testReferencePluginID || installed.Enabled || installed.Status != "disabled" {
+		t.Fatalf("unexpected installed plugin: %+v", installed)
+	}
+
+	var list struct {
+		Plugins []plugins.PluginInfo `json:"plugins"`
+	}
+	decodeResult(t, session.call(11, "plugins.list", nil, 0), &list)
+	if len(list.Plugins) != 1 || list.Plugins[0].Manifest.ID != testReferencePluginID {
+		t.Fatalf("unexpected list: %+v", list)
+	}
+
+	var inspected plugins.PluginInfo
+	decodeResult(t, session.call(12, "plugins.inspect", map[string]any{"id": testReferencePluginID}, 0), &inspected)
+	if inspected.Manifest.ID != testReferencePluginID || inspected.Config["include_docker_hub"] != true {
+		t.Fatalf("unexpected inspect: %+v", inspected)
+	}
+
+	// Schema-invalid configuration is rejected as a service error without persisting.
+	expectRPCError(t, session.call(13, "plugins.configure", map[string]any{
+		"id": testReferencePluginID, "config": map[string]any{"unknown_key": true},
+	}, 0), CodeServiceError, "service_error")
+
+	// Preview is refused while disabled and must not mutate routing.
+	expectRPCError(t, session.call(14, "plugins.previewRules", map[string]any{
+		"id": testReferencePluginID, "outbound": "direct",
+	}, 0), CodeServiceError, "service_error")
+
+	logsResult := session.call(15, "plugins.logs", map[string]any{"id": testReferencePluginID}, 0)
+	var logs map[string]any
+	decodeResult(t, logsResult, &logs)
+	if logs["id"] != testReferencePluginID {
+		t.Fatalf("unexpected logs result: %+v", logs)
+	}
+
+	var enabled plugins.PluginInfo
+	decodeResult(t, session.call(16, "plugins.enable", map[string]any{"id": testReferencePluginID}, 0), &enabled)
+	if !enabled.Enabled || enabled.Status != "running" || enabled.PID == 0 {
+		t.Fatalf("unexpected enabled plugin: %+v", enabled)
+	}
+
+	var configured plugins.PluginInfo
+	decodeResult(t, session.call(17, "plugins.configure", map[string]any{
+		"id": testReferencePluginID,
+		"config": map[string]any{
+			"include_docker_hub": false,
+			"extra_domains":      []any{"extra.example.com"},
+		},
+	}, 0), &configured)
+	if configured.Config["include_docker_hub"] != false || !configured.Enabled {
+		t.Fatalf("unexpected configured plugin: %+v", configured)
+	}
+
+	var before services.RoutingSnapshot
+	decodeResult(t, session.call(18, "routing.snapshot", nil, 0), &before)
+	if len(before.Rules) != 0 {
+		t.Fatalf("expected no routing rules before apply, got %+v", before.Rules)
+	}
+
+	var preview services.PluginRoutingPreview
+	decodeResult(t, session.call(19, "plugins.previewRules", map[string]any{
+		"id": testReferencePluginID, "outbound": "direct",
+	}, 0), &preview)
+	variableCount := 0
+	sawExtra := false
+	for _, rule := range preview.Rules {
+		if rule.MatchType != "domain" || rule.Outbound != "direct" {
+			t.Fatalf("unexpected preview rule: %+v", rule)
+		}
+		if rule.Value == "extra.example.com" {
+			sawExtra = true
+		}
+		if rule.Value == "docker.io" {
+			t.Fatalf("include_docker_hub=false should exclude docker.io")
+		}
+		if rule.Value != "extra.example.com" {
+			variableCount++
+		}
+	}
+	if !sawExtra || variableCount == 0 {
+		t.Fatalf("unexpected preview rules: %+v", preview.Rules)
+	}
+
+	var afterPreview services.RoutingSnapshot
+	decodeResult(t, session.call(20, "routing.snapshot", nil, 0), &afterPreview)
+	if len(afterPreview.Rules) != 0 {
+		t.Fatalf("preview must not mutate routing rules: %+v", afterPreview.Rules)
+	}
+
+	applyMsg, events := session.callWithEvents(21, "plugins.applyRules", map[string]any{
+		"id": testReferencePluginID, "outbound": "direct",
+	}, 0)
+	var applied services.PluginRoutingApplyResult
+	decodeResult(t, applyMsg, &applied)
+	if applied.Added != len(preview.Rules) || applied.Duplicate != 0 || applied.Conflict != 0 || len(applied.Snapshot.Rules) != applied.Added {
+		t.Fatalf("unexpected apply result: %+v", applied)
+	}
+	sawRoutingEvent := false
+	for _, event := range events {
+		topic, _ := eventTopic(t, event)
+		if topic == "routing.changed" {
+			sawRoutingEvent = true
+		}
+	}
+	if !sawRoutingEvent {
+		t.Fatalf("applyRules should emit routing.changed, got %d events", len(events))
+	}
+
+	var afterApply services.RoutingSnapshot
+	decodeResult(t, session.call(22, "routing.snapshot", nil, 0), &afterApply)
+	if len(afterApply.Rules) != applied.Added {
+		t.Fatalf("saved rules after apply: %+v", afterApply.Rules)
+	}
+
+	var appliedAgain services.PluginRoutingApplyResult
+	decodeResult(t, session.call(23, "plugins.applyRules", map[string]any{
+		"id": testReferencePluginID, "outbound": "direct",
+	}, 0), &appliedAgain)
+	if appliedAgain.Added != 0 || appliedAgain.Duplicate != len(preview.Rules) || len(appliedAgain.Rules) != 0 {
+		t.Fatalf("unexpected second apply result: %+v", appliedAgain)
+	}
+
+	logsResult = session.call(24, "plugins.logs", map[string]any{"id": testReferencePluginID, "tail_bytes": 4096}, 0)
+	decodeResult(t, logsResult, &logs)
+	if text, _ := logs["log"].(string); text == "" {
+		t.Fatalf("expected non-empty plugin log")
+	}
+
+	var disabled plugins.PluginInfo
+	decodeResult(t, session.call(25, "plugins.disable", map[string]any{"id": testReferencePluginID}, 0), &disabled)
+	if disabled.Enabled {
+		t.Fatalf("expected disabled plugin: %+v", disabled)
+	}
+
+	// Trust key CRUD with a generated Ed25519 public key.
+	publicKey, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encodedKey := base64.StdEncoding.EncodeToString(publicKey)
+	var trustResult struct {
+		Keys []plugins.TrustedKeyInfo `json:"keys"`
+	}
+	decodeResult(t, session.call(26, "plugins.trustKey", map[string]any{
+		"key_id": "test-release", "public_key": encodedKey, "comment": "unit test",
+	}, 0), &trustResult)
+	if len(trustResult.Keys) != 1 || trustResult.Keys[0].KeyID != "test-release" || trustResult.Keys[0].Comment != "unit test" {
+		t.Fatalf("unexpected trust result: %+v", trustResult)
+	}
+	decodeResult(t, session.call(27, "plugins.trustedKeys", nil, 0), &trustResult)
+	if len(trustResult.Keys) != 1 {
+		t.Fatalf("unexpected trusted keys: %+v", trustResult)
+	}
+	decodeResult(t, session.call(28, "plugins.untrustKey", map[string]any{"key_id": "test-release"}, 0), &trustResult)
+	if len(trustResult.Keys) != 0 {
+		t.Fatalf("expected key removed: %+v", trustResult)
+	}
+
+	var uninstalled map[string]any
+	decodeResult(t, session.call(29, "plugins.uninstall", map[string]any{"id": testReferencePluginID}, 0), &uninstalled)
+	if uninstalled["uninstalled"] != true {
+		t.Fatalf("unexpected uninstall result: %+v", uninstalled)
+	}
+	decodeResult(t, session.call(30, "plugins.list", nil, 0), &list)
+	if len(list.Plugins) != 0 {
+		t.Fatalf("expected empty list after uninstall, got %+v", list.Plugins)
+	}
+}

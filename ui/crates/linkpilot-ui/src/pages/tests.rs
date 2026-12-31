@@ -1657,3 +1657,76 @@ fn connections_default_sort_shows_newest_created_first_and_keeps_other_sorts() {
         "Created 2:23:05 PM"
     );
 }
+
+#[test]
+fn plugins_page_wires_management_surfaces_and_confirmed_dialogs() {
+    let src = include_str!("plugins.rs");
+    for marker in [
+        "page_header_with(ui, lang, page, |ui| {",
+        "self.load_plugins();",
+        "group_surface(ui, |ui| {",
+        "// Installed plugins list.",
+        "\"Install local plugin\"",
+        "\"Enable\"",
+        "\"Disable\"",
+        "\"Uninstall\"",
+        "config_schema",
+        "plugin_config_schema(",
+        "plugin_config_from_draft(",
+        "plugin_has_routing_rules(&plugin)",
+        "plugin_status_tone(",
+        "plugin_status_label(lang,",
+        "self.plugins_select(&id);",
+        "self.plugins_enable_start(id);",
+        "self.plugins_disable_start(id);",
+        "self.plugins_configure_start(id, config);",
+        "self.plugins_start_preview(id, outbound);",
+        "self.plugins_start_logs(id);",
+        "self.plugins_trust_start(key_id, public_key, comment);",
+        "self.plugins_install_start(source);",
+        "self.plugins_uninstall_start(target.0);",
+        "self.plugins_apply_start(target.0, target.1);",
+        "self.plugins_untrust_start(target.0);",
+        "ui.dialog(DIALOG_UNINSTALL)",
+        "ui.dialog(DIALOG_APPLY_RULES)",
+        "ui.dialog(DIALOG_UNTRUST_KEY)",
+        "dialog_theme(&ui.theme())",
+        "ui.dialog_dismissed(DIALOG_UNINSTALL)",
+        "ui.dialog_dismissed(DIALOG_APPLY_RULES)",
+        "ui.dialog_dismissed(DIALOG_UNTRUST_KEY)",
+        "ui.open_dialog(DIALOG_UNINSTALL)",
+        "ui.open_dialog(DIALOG_APPLY_RULES)",
+        "ui.open_dialog(DIALOG_UNTRUST_KEY)",
+        "validate_plugin_key_id(&key_id_draft)",
+        "validate_plugin_public_key(&public_key_draft)",
+        "validate_plugin_outbound(outbound).is_ok()",
+    ] {
+        assert!(
+            src.contains(marker),
+            "plugins page missing marker: {marker}"
+        );
+    }
+    for marker in [
+        "\"Installed plugins\"",
+        "\"No plugins installed\"",
+        "\"No log output yet.\"",
+        "\"No trusted keys yet\"",
+        "\"Preview rules\"",
+        "\"Apply rules\"",
+        "\"Refresh logs\"",
+        "\"Trust key\"",
+        "\"Routing rules\"",
+        "\"Trusted signing keys\"",
+        "Plugin disabled; enable it before previewing or merging rules.",
+        "Plugin disabled; enable it before running hooks, previewing or merging rules.",
+    ] {
+        assert!(
+            src.contains(marker),
+            "plugins page missing bilingual/state text: {marker}"
+        );
+    }
+    assert!(
+        !src.contains(".small()"),
+        "plugins page must not shrink controls below the default action height"
+    );
+}

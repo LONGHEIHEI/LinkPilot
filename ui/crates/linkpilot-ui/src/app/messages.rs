@@ -501,6 +501,8 @@ impl UiApp {
                     self.appearance_err = Some(error);
                 }
             },
+            LoadKind::Plugins => self.plugins_apply_list(result),
+            LoadKind::PluginTrustedKeys => self.plugins_apply_keys(result),
         }
     }
 

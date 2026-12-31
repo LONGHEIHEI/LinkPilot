@@ -2,7 +2,7 @@
 
 LinkPilot 的插件平台把扩展能力限制在**独立进程 + 显式声明 + 宿主校验**的边界内。插件以独立可执行文件运行，只通过标准输入/输出上的 JSONL（每行一个 JSON-RPC 2.0 消息）与宿主通信；插件不能直接调用 LinkPilot 内核、修改路由、启动 TUN 或绕过 IPC 写入设置。所有跨边界输出都由宿主按规范解析、校验并决定是否采用。
 
-本文档对应实现：`desktop/internal/plugins`（平台核心）、`desktop/internal/services/plugin_service.go`（路由领域接入）、`desktop/cmd/linkpilot-plugins`（命令行产品入口）、`plugins/sdk/go`（Go 插件 SDK）、`plugins/sdk/rust`（Rust 插件 SDK）、`plugins/docker-registry-rules`（Go 参考插件）与 `plugins/examples/rust-routing-rules`（Rust 示例插件）。协议独立文档见 [`protocol/plugins/v1/README.md`](../protocol/plugins/v1/README.md)。
+本文档对应实现：`desktop/internal/plugins`（平台核心）、`desktop/internal/services/plugin_service.go`（路由领域接入）、`desktop/internal/headless/plugin_handlers.go`（headless JSONL IPC）、`desktop/cmd/linkpilot-plugins`（命令行产品入口）、`ui/crates/linkpilot-ipc` 与 `ui/crates/linkpilot-ui`（Rust IPC 客户端与 CPUI 插件管理页）、`plugins/sdk/go`（Go 插件 SDK）、`plugins/sdk/rust`（Rust 插件 SDK）、`plugins/docker-registry-rules`（Go 参考插件）与 `plugins/examples/rust-routing-rules`（Rust 示例插件）。协议独立文档见 [`protocol/plugins/v1/README.md`](../protocol/plugins/v1/README.md)。
 
 ## 1. 当前交付范围与已知边界
 
@@ -14,12 +14,12 @@ v1 交付并验证了以下路径：
 - 最小权限模型：插件默认只能被创建和调用，唯一显式权限是 `storage`；不允许隐式访问宿主文件或网络语义。
 - 一个声明式钩子 `routing.rules`：由插件产出域名/IP 规则，宿主用规范路由解析器校验，仅经用户显式“预览/合并”后才进入用户分流规则。
 - 参考插件 **Docker Registry Rules**（`linkpilot.docker-registry-rules`）与 Go 插件 SDK，Rust 示例插件 **Rust Routing Rules**（`linkpilot.rust-routing-rules`）与零依赖 Rust 插件 SDK，证明 v1 线协议与语言无关。
-- 管理入口：`desktop/cmd/linkpilot-plugins` CLI（`list`、`inspect`、`install`、`enable`、`disable`、`configure`、`uninstall`、`preview-rules`、`apply-rules`、`logs`、`trust-key`、`trust-list`、`untrust-key`）。
+- 管理入口：`desktop/cmd/linkpilot-plugins` CLI（`list`、`inspect`、`install`、`enable`、`disable`、`configure`、`uninstall`、`preview-rules`、`apply-rules`、`logs`、`trust-key`、`trust-list`、`untrust-key`）、headless JSONL IPC（`plugins.*`，见第 11 节）与 Rust CPUI「插件管理」页。
+- Rust CPUI 插件管理页与 headless JSONL IPC 已接入同一 `PluginService`：支持本地目录/zip 安装、启停、按 `config_schema` 生成配置表单、只读预览与显式确认应用分流规则、日志查看、签名信任密钥管理；页面不直接执行网络或系统变更。`PluginService` 挂载在 `desktop/internal/headless` 的 `Services.Plugins`，关闭时会停止所有插件进程。
 
 尚未接入的部分（明确不在本次范围，避免误解）：
 
-- **Rust CPUI 页面与 headless JSONL IPC 的插件方法**尚未添加；当前产品路径为 Go 后端服务与 `linkpilot-plugins` CLI。`PluginService` 已挂入 `desktop/internal/headless` 的 `Services.Plugins`，关闭时会停止所有插件进程，供后续 IPC/UI 复用。
-- v1 仅支持 `routing.rules` 钩子和 `storage` 权限；没有文件、网络、系统调用代理类权限，也没有自动下载或自动更新插件的市场通道。
+- v1 仅支持 `routing.rules` 钩子和 `storage` 权限；没有文件、网络、系统调用代理类权限，也没有自动下载或自动更新插件的市场通道。IPC/CPUI 安装只接受本地目录或 zip 路径，不接受 URL，也不自动下载或更新插件。
 - 插件是普通操作系统可执行文件，以当前用户权限运行；平台提供的是**进程隔离、协议校验与最小宿主能力**，不是操作系统级沙箱。对不可信插件请结合签名、来源审查与系统权限控制。
 - 没有任何插件时，既有路由、DNS、连接与设置行为保持不变；平台不会自动启用或自动应用任何插件规则。
 
@@ -351,5 +351,45 @@ cargo test --manifest-path plugins/sdk/rust/Cargo.toml --offline
 cargo test --manifest-path plugins/examples/rust-routing-rules/Cargo.toml --offline
 cargo build --manifest-path plugins/examples/rust-routing-rules/Cargo.toml --release --offline
 ```
+
+## 11. Headless JSONL IPC 与 CPUI 插件管理
+
+### 11.1 Headless JSONL 方法
+
+`desktop/internal/headless/plugin_handlers.go` 在现有 JSONL JSON-RPC 服务上注册以下方法（请求与响应均为 `snake_case`）：
+
+| 方法 | 请求参数 | 响应 |
+| --- | --- | --- |
+| `plugins.list` | `{}` | `{"plugins": [PluginInfo...]}` |
+| `plugins.inspect` | `{"id"}` | `PluginInfo` |
+| `plugins.install` | `{"source"}` | `PluginInfo`；`source` 为本地插件目录或 zip 路径 |
+| `plugins.enable` | `{"id"}` | `PluginInfo` |
+| `plugins.disable` | `{"id"}` | `PluginInfo` |
+| `plugins.configure` | `{"id", "config"}` | `PluginInfo`；`config` 为严格 JSON 对象 |
+| `plugins.uninstall` | `{"id"}` | `{"id", "uninstalled": true}` |
+| `plugins.previewRules` | `{"id", "outbound"}` | `PluginRoutingPreview`（只读，不落盘） |
+| `plugins.applyRules` | `{"id", "outbound"}` | `PluginRoutingApplyResult`（新增/重复/冲突数量、规则与最新 `RoutingSnapshot`） |
+| `plugins.logs` | `{"id", "tail_bytes"?}` | `{"id", "log"}` |
+| `plugins.trustedKeys` | `{}` | `{"keys": [TrustedKeyInfo...]}` |
+| `plugins.trustKey` | `{"key_id", "public_key", "comment"?}` | `{"keys": [TrustedKeyInfo...]}` |
+| `plugins.untrustKey` | `{"key_id"}`（兼容旧字段 `id`） | `{"keys": [TrustedKeyInfo...]}` |
+
+约束与错误语义：
+
+- 请求校验失败返回 `CodeInvalidParams`（`data.kind = "invalid_params"`）：插件 ID 需匹配 `^[a-z0-9]([a-z0-9._-]{1,62}[a-z0-9])?$`、长度 3–64 且不含 `..`；`key_id` 需匹配 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`；`source` 必须是非空本地路径（无 NUL，最长 4096）；`outbound` 非空、最长 128 且不含控制字符；`config` 必须是单个 JSON 对象且不超过 1 MiB（数字保留精度）；`tail_bytes` 默认 64 KiB，范围 1–4194304；签名公钥必须为 32 字节 Ed25519 公钥的标准 Base64。
+- 领域错误经 `serviceError` 映射为 `CodeServiceError`，保持路径脱敏与面向用户的错误信息；不会吞掉服务错误或返回原始敏感路径。
+- `plugins.previewRules` 只读且不改变任何设置或路由；`plugins.applyRules` 只在显式调用时合并规则，且仅当 `added > 0` 时补发 `routing.changed` 与 `settings.changed` 事件。现有规则始终优先，重复/冲突不会覆盖用户规则；不存在任何隐式路由变更。
+- `plugins.install` 仅走本地路径校验与 `PluginService.Install`，不发起网络请求、不下载 URL，安装后的插件默认停用。
+
+### 11.2 Rust IPC 与 CPUI
+
+- `ui/crates/linkpilot-ipc` 提供插件 wire 类型、客户端方法（`plugins_list`、`plugins_trusted_keys` 解包为 `Vec`；其余方法与上表响应一致）、本地校验辅助（与 headless 校验保持一致）、mock backend 支持与生命周期/校验测试。
+- `ui/crates/linkpilot-ui` 新增「插件管理」页（`Page::Plugins`，键 `plugins`，别名 `plugin`/`extensions`，位于诊断与设置之间）：
+  - 已安装列表展示名称、版本、描述、状态/启用状态与错误摘要；覆盖加载、空列表、错误重试、停用与崩溃/出错状态提示。
+  - 本地路径安装（目录或 zip），安装失败显示详情；启停、卸载（确认弹窗）与配置保存均通过 IPC 完成并在操作中/失败时保持可用状态。
+  - 配置表单由 `config_schema` 的受支持子集动态生成（布尔、字符串/枚举、整数、小数、字符串数组），本地校验规则与 Go 后端一致；未渲染的自定义配置键尽力原样保留，最终仍由后端严格校验。
+  - 分流规则区提供出口输入、只读预览与新增/重复/冲突统计差异；只有用户在确认弹窗中显式确认后才调用 `plugins.applyRules`。若路由页存在未保存本地编辑，应用后提示刷新核对而不是覆盖本地草稿。
+  - 日志区按需读取尾部日志；签名信任密钥区支持新增、列出与确认取消信任。
+  - 所有可见文案使用 `tr(lang, zh, en)` 双语；页面仅通过 IPC 请求后端操作，不在 UI 进程执行网络或系统变更。
 
 新增钩子或权限时必须同步更新：协议文档（`protocol/plugins/v1/README.md`）、`desktop/internal/plugins` 的清单/运行时常量与输出校验、`desktop/internal/services` 的领域接入、`protocol/plugins/v1` 契约示例、`plugins/sdk/go` 与 `plugins/sdk/rust` 支持、CLI/UI/headless IPC（若产品面需要）与相应测试；禁止在 UI 或 desktop 另写一套规则匹配/DNS 策略近似逻辑。

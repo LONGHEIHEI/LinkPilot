@@ -27,6 +27,7 @@ pub(crate) fn util_source() -> String {
         include_str!("util/time.rs"),
         include_str!("util/traffic.rs"),
         include_str!("util/dns.rs"),
+        include_str!("util/plugins.rs"),
         include_str!("util/routing_match.rs"),
     ])
 }
@@ -47,6 +48,7 @@ pub(crate) fn main_source() -> String {
         include_str!("app/appearance_ui.rs"),
         include_str!("app/messages.rs"),
         include_str!("app/operations.rs"),
+        include_str!("app/plugins.rs"),
         include_str!("app/shell.rs"),
         include_str!("app/controls.rs"),
         include_str!("app/throttle.rs"),
@@ -62,6 +64,7 @@ pub(crate) fn pages_source() -> String {
         include_str!("pages/rulesets.rs"),
         include_str!("pages/overview.rs"),
         include_str!("pages/blocked.rs"),
+        include_str!("pages/plugins.rs"),
         include_str!("pages/mod.rs"),
     ])
 }

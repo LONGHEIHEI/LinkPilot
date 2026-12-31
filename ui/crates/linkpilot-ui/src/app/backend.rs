@@ -60,6 +60,8 @@ pub(crate) fn fetch(client: &BackendClient, kind: LoadKind) -> Result<Value, Ipc
         LoadKind::About => enc("system.about", client.system_about()),
         LoadKind::Updater => client.updater_progress(),
         LoadKind::Appearance => enc("appearance.snapshot", client.appearance_snapshot()),
+        LoadKind::Plugins => enc("plugins.list", client.plugins_list()),
+        LoadKind::PluginTrustedKeys => enc("plugins.trustedKeys", client.plugins_trusted_keys()),
     }
 }
 
@@ -361,5 +363,54 @@ pub(crate) fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcEr
         OpTag::McpDisable => enc_unit("mcp.disable", client.mcp_disable()),
         OpTag::McpPending => enc("mcp.pending", client.mcp_pending()),
         OpTag::McpDecide { id, allow } => enc_unit("mcp.decide", client.mcp_decide(id, *allow)),
+        OpTag::PluginInstall { source } => enc("plugins.install", client.plugins_install(source)),
+        OpTag::PluginEnable { id } => enc("plugins.enable", client.plugins_enable(id)),
+        OpTag::PluginDisable { id } => enc("plugins.disable", client.plugins_disable(id)),
+        OpTag::PluginConfigure { id, config } => {
+            enc("plugins.configure", client.plugins_configure(id, config))
+        }
+        OpTag::PluginUninstall { id } => {
+            enc_unit("plugins.uninstall", client.plugins_uninstall(id))
+        }
+        OpTag::PluginPreviewRules {
+            id,
+            outbound,
+            request,
+        } => {
+            let preview = client.plugins_preview_rules(id, outbound)?;
+            let existing = client
+                .routing_snapshot()
+                .map(|snapshot| snapshot.rules)
+                .unwrap_or_default();
+            let mut value = serde_json::to_value(preview).map_err(|error| {
+                IpcError::Protocol(format!("serialize plugins.previewRules: {error}"))
+            })?;
+            if let Some(map) = value.as_object_mut() {
+                map.insert("request".into(), json!(request));
+                map.insert(
+                    "existing_rules".into(),
+                    serde_json::to_value(existing).unwrap_or_else(|_| json!([])),
+                );
+            }
+            Ok(value)
+        }
+        OpTag::PluginApplyRules { id, outbound } => enc(
+            "plugins.applyRules",
+            client.plugins_apply_rules(id, outbound),
+        ),
+        OpTag::PluginLogs { id, tail_bytes, .. } => {
+            enc("plugins.logs", client.plugins_logs(id, *tail_bytes))
+        }
+        OpTag::PluginTrustKey {
+            key_id,
+            public_key,
+            comment,
+        } => enc(
+            "plugins.trustKey",
+            client.plugins_trust_key(key_id, public_key, comment),
+        ),
+        OpTag::PluginUntrustKey { key_id } => {
+            enc("plugins.untrustKey", client.plugins_untrust_key(key_id))
+        }
     }
 }

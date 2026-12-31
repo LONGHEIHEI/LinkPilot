@@ -793,7 +793,8 @@ fn sidebar_renders_unified_navigation_without_group_labels() {
 fn rulesets_page_is_hidden_from_sidebar_but_still_routable() {
     assert!(Page::ALL.contains(&Page::RuleSets));
     assert!(!Page::SIDEBAR.contains(&Page::RuleSets));
-    assert_eq!(Page::SIDEBAR.len(), 8);
+    assert!(Page::SIDEBAR.contains(&Page::Plugins));
+    assert_eq!(Page::SIDEBAR.len(), 9);
     for alias in ["rulesets", "rules", "rule-sets", "rule_sets"] {
         assert_eq!(
             initial_page_and_tab(Some(alias)),
