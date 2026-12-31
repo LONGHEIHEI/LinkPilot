@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
-  "version": "0.1.22",
-  "name": "LinkPilot 0.1.22",
-  "notes": "## LinkPilot 0.1.22\n\n本次更新新增插件扩展平台与 CPUI“插件管理”页面；未启用任何插件时，现有行为保持不变。\n\n### 插件扩展平台\n\n- 新增进程外 JSONL JSON-RPC 插件平台（`desktop/internal/plugins`）：严格的 `plugin.json`/配置 schema 与路径安全包校验、可选 Ed25519 签名信任库、生命周期/状态/存储/日志、超时/崩溃/重启隔离、最小权限（仅存储）、`routing.rules` 钩子及宿主侧校验，仅支持预览与显式应用。\n- 新增 Go 插件 SDK（`plugins/sdk/go`）、零依赖 Rust SDK（`plugins/sdk/rust`）、参考插件 Docker Registry Rules（`plugins/docker-registry-rules`）与 Rust 路由规则示例插件（`plugins/examples/rust-routing-rules`）。\n- 新增 `linkpilot-plugins` CLI 与 headless IPC 方法：`plugins.list`、`inspect`、`install`、`enable`、`disable`、`configure`、`uninstall`、`previewRules`、`applyRules`、`logs`、`trustedKeys`、`trustKey`、`untrustKey`。\n- 新增 Rust CPUI“插件管理”页面：列表/详情、启停、按配置 schema 生成配置表单、从本地路径安装、卸载确认、日志、签名信任密钥、路由规则预览与确认应用；提供双语文本与加载/空/错误状态。\n- 安装仅接受本地目录或 zip，不进行网络下载；默认不启用任何插件。\n- 新增文档：`docs/plugins.md`、`protocol/plugins/v1/README.md`、`plugins/README.md` 及 README 插件章节。\n",
+  "version": "0.1.23",
+  "name": "LinkPilot 0.1.23",
+  "notes": "## LinkPilot 0.1.23\n\n本次更新新增插件 `config.files` 配置文件管理能力与四个内置插件；未安装或未启用任何插件时，现有行为保持不变。\n\n### 插件配置文件管理（`config.files`）\n\n- 插件协议在 v1 内新增宿主 API `1.1.0`（向后兼容 `1.0.0` 插件）：新增 `config.files` 钩子与 `config_files` 权限，仅允许 `npmrc`、`pip_conf`、`uv_toml`、`cargo_config` 四个白名单目标，由宿主固定映射用户配置路径，插件不能提供路径或自行改文件。\n- 新增插件配置生命周期服务（`desktop/internal/services`）：只读预览、显式应用（首次应用自动备份、原子写入）、配置漂移冲突时拒绝应用（除非显式强制）以及显式恢复；维护受管状态与备份，并严格校验插件输出。\n- 新增 `linkpilot-plugins` CLI `preview-config` / `apply-config` / `restore-config`，headless IPC `plugins.previewConfig` / `applyConfig` / `restoreConfig`，以及 Rust IPC 类型/客户端/mock。\n- 新增 Rust CPUI“插件管理”页配置文件区域：预览、应用、恢复、确认提示、强制选项与双语文案。\n\n### 内置插件\n\n- GitHub Download & Web（`plugins/github-download`）：提供 GitHub 域名规则组（含 GitHub 网页加速）。\n- Git Clone Accelerator（`plugins/git-clone`）。\n- NPM Registry（`plugins/npm-registry`）：支持 `npmrc` 配置文件与可选分流规则。\n- Package Mirrors（`plugins/pkg-mirrors`）：支持 `pip_conf` / `uv_toml` / `cargo_config` 与可选分流规则。\n\n### 文档\n\n- 更新插件平台文档、协议 v1 契约与插件目录说明，补充 `config.files` 生命周期与内置插件介绍。\n",
   "installer": {
-    "name": "LinkPilot-Setup-0.1.22.exe",
-    "size": 44052924,
-    "sha256": "db5b70c7874e17c9ef91fc83477b96728bf5f0cb2d4cb349a77807e5ddc179af",
+    "name": "LinkPilot-Setup-0.1.23.exe",
+    "size": 44156680,
+    "sha256": "9d73730aa9fb1155c5423b9463f592dfa3f03b80144b74e34297e60b2a4c6504",
     "urls": [
-      "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/v0.1.22/LinkPilot-Setup-0.1.22.exe",
-      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.22/LinkPilot-Setup-0.1.22.exe"
+      "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/v0.1.23/LinkPilot-Setup-0.1.23.exe",
+      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.23/LinkPilot-Setup-0.1.23.exe"
     ]
   }
 }
