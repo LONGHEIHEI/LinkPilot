@@ -815,36 +815,39 @@ func manualRoutingCandidates(rules []RoutingRule) []routingCandidate {
 // first match wins at runtime, so an exception must sort ahead of the broader
 // match it carves out of.
 func sortCandidates(candidates []routingCandidate) {
-	rank := map[string]int{MatchProcess: 0, MatchDomain: 1, MatchIP: 2}
 	sort.SliceStable(candidates, func(i, j int) bool {
-		left, right := candidates[i], candidates[j]
-		if left.Priority != right.Priority {
-			return left.Priority > right.Priority
-		}
-		if rank[left.MatchType] != rank[right.MatchType] {
-			return rank[left.MatchType] < rank[right.MatchType]
-		}
-		if left.MatchType == MatchDomain {
-			// A child domain is an exception to its parent, just as a narrower
-			// CIDR is an exception to a broader IP rule. Sort it first before
-			// rule-set generation computes exclusions between outbounds.
-			leftDepth := strings.Count(strings.TrimPrefix(left.Value, "."), ".")
-			rightDepth := strings.Count(strings.TrimPrefix(right.Value, "."), ".")
-			if leftDepth != rightDepth {
-				return leftDepth > rightDepth
-			}
-		}
-		if left.MatchType == MatchIP {
-			_, leftNetwork, _ := net.ParseCIDR(left.Value)
-			_, rightNetwork, _ := net.ParseCIDR(right.Value)
-			leftBits, _ := leftNetwork.Mask.Size()
-			rightBits, _ := rightNetwork.Mask.Size()
-			if leftBits != rightBits {
-				return leftBits > rightBits
-			}
-		}
-		return strings.ToLower(left.Value) < strings.ToLower(right.Value)
+		return routingCandidateLess(candidates[i], candidates[j])
 	})
+}
+
+func routingCandidateLess(left, right routingCandidate) bool {
+	rank := map[string]int{MatchProcess: 0, MatchDomain: 1, MatchIP: 2}
+	if left.Priority != right.Priority {
+		return left.Priority > right.Priority
+	}
+	if rank[left.MatchType] != rank[right.MatchType] {
+		return rank[left.MatchType] < rank[right.MatchType]
+	}
+	if left.MatchType == MatchDomain {
+		// A child domain is an exception to its parent, just as a narrower
+		// CIDR is an exception to a broader IP rule. Sort it first before
+		// rule-set generation computes exclusions between outbounds.
+		leftDepth := strings.Count(strings.TrimPrefix(left.Value, "."), ".")
+		rightDepth := strings.Count(strings.TrimPrefix(right.Value, "."), ".")
+		if leftDepth != rightDepth {
+			return leftDepth > rightDepth
+		}
+	}
+	if left.MatchType == MatchIP {
+		_, leftNetwork, _ := net.ParseCIDR(left.Value)
+		_, rightNetwork, _ := net.ParseCIDR(right.Value)
+		leftBits, _ := leftNetwork.Mask.Size()
+		rightBits, _ := rightNetwork.Mask.Size()
+		if leftBits != rightBits {
+			return leftBits > rightBits
+		}
+	}
+	return strings.ToLower(left.Value) < strings.ToLower(right.Value)
 }
 
 func singBoxHeadlessRule(rule RoutingRule) map[string]any {

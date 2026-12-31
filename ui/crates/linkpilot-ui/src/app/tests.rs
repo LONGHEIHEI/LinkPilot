@@ -3103,3 +3103,402 @@ fn reset_backend_state_clears_recent_events_and_page() {
     assert!(app.events.is_empty());
     assert_eq!(app.diagnostics_ui.events_page, 0);
 }
+
+fn routing_tool_draft(
+    id: &str,
+    match_type: &str,
+    value: &str,
+    outbound: &str,
+    validating: bool,
+    error: Option<&str>,
+) -> DraftRoutingRule {
+    DraftRoutingRule {
+        id: id.into(),
+        rule: RoutingRule {
+            disabled: false,
+            priority: 0,
+            match_type: match_type.into(),
+            value: value.into(),
+            outbound: outbound.into(),
+        },
+        validating,
+        error: error.map(str::to_string),
+        dirty: false,
+    }
+}
+
+#[test]
+fn routing_tools_defaults_and_reset_preserve_request_counters() {
+    let mut app = UiApp::new(None, None);
+    assert!(app.routing_tools_ui.open);
+    assert!(app.routing_tools_ui.baseline.is_none());
+    assert!(app.routing_tools_ui.analyze.is_none());
+    assert!(app.routing_tools_ui.diff.is_none());
+    assert!(app.routing_tools_ui.sim.is_none());
+    assert_eq!(app.routing_tools_ui.drafts_request, 0);
+    assert_eq!(app.routing_tools_ui.sim_request, 0);
+
+    {
+        let ui = &mut app.routing_tools_ui;
+        ui.open = false;
+        ui.baseline = Some(RoutingDiffConfigInput::default());
+        ui.drafts_generation = 4;
+        ui.drafts_request = 7;
+        ui.analyze_loading = true;
+        ui.analyze_error = "stale".into();
+        ui.diff_loading = true;
+        ui.diff_error = "stale".into();
+        ui.sim_domain = "example.com".into();
+        ui.sim_process = "chrome.exe".into();
+        ui.sim_generation = 9;
+        ui.sim_request = 11;
+        ui.sim_loading = true;
+        ui.sim_error = "stale".into();
+    }
+    app.routing_tools_reset();
+    let ui = &app.routing_tools_ui;
+    assert!(ui.open);
+    assert!(ui.baseline.is_none());
+    assert_eq!(ui.drafts_generation, 5);
+    assert_eq!(ui.drafts_request, 8);
+    assert_eq!(ui.sim_generation, 10);
+    assert_eq!(ui.sim_request, 12);
+    assert!(!ui.analyze_loading);
+    assert!(ui.analyze_error.is_empty());
+    assert!(!ui.diff_loading);
+    assert!(ui.diff_error.is_empty());
+    assert!(!ui.sim_loading);
+    assert!(ui.sim_error.is_empty());
+    assert!(ui.sim_domain.is_empty());
+    assert!(ui.sim_process.is_empty());
+}
+
+#[test]
+fn routing_tools_blocked_drafts_and_invalid_simulation_input_localize_errors() {
+    let mut app = UiApp::new(None, None);
+    let message = tr(
+        app.lang,
+        "请先完成当前列表中的规则校验",
+        "Finish validating the current rules first",
+    )
+    .to_string();
+
+    app.routing_apply_rules(
+        vec![routing_tool_draft(
+            "r1",
+            "domain",
+            "example.com",
+            "direct",
+            true,
+            None,
+        )],
+        false,
+    );
+    app.routing_tools_ui.sim_domain = "example.com".into();
+    app.routing_tools_refresh_drafts();
+    let ui = &app.routing_tools_ui;
+    assert_eq!(ui.analyze_error, message);
+    assert!(ui.analyze.is_none());
+    assert!(!ui.analyze_loading);
+    assert_eq!(ui.diff_error, message);
+    assert!(ui.diff.is_none());
+    assert!(!ui.diff_loading);
+    assert_eq!(ui.sim_error, message);
+    assert!(ui.sim.is_none());
+    assert!(!ui.sim_loading);
+
+    app.routing_tools_run_simulation();
+    assert_eq!(app.routing_tools_ui.sim_error, message);
+
+    // Validation errors and blank values also block the tools.
+    app.routing_apply_rules(
+        vec![routing_tool_draft(
+            "r1",
+            "domain",
+            "example.com",
+            "direct",
+            false,
+            Some("bad rule"),
+        )],
+        false,
+    );
+    assert!(app.routing_tools_drafts_blocked());
+    app.routing_apply_rules(
+        vec![routing_tool_draft(
+            "r1", "domain", "   ", "direct", false, None,
+        )],
+        false,
+    );
+    assert!(app.routing_tools_drafts_blocked());
+
+    app.routing_apply_rules(
+        vec![routing_tool_draft(
+            "r1",
+            "domain",
+            "example.com",
+            "direct",
+            false,
+            None,
+        )],
+        false,
+    );
+    assert!(!app.routing_tools_drafts_blocked());
+
+    // Invalid simulation input is rejected locally before any backend call.
+    app.routing_tools_ui.sim_domain = "example.com".into();
+    app.routing_tools_ui.sim_port = "0".into();
+    app.routing_tools_run_simulation();
+    assert_eq!(
+        app.routing_tools_ui.sim_error,
+        tr(
+            app.lang,
+            "端口必须是 1–65535 的整数",
+            "Port must be an integer from 1 to 65535",
+        )
+    );
+    assert!(!app.routing_tools_ui.sim_loading);
+    assert!(app.routing_tools_ui.sim.is_none());
+
+    // An empty input clears the previous simulation state and error.
+    app.routing_tools_ui.sim_domain.clear();
+    app.routing_tools_ui.sim_port.clear();
+    app.routing_tools_ui.sim_error = "stale".into();
+    let before = app.routing_tools_ui.sim_request;
+    app.routing_tools_run_simulation();
+    assert_eq!(app.routing_tools_ui.sim_request, before + 1);
+    assert!(app.routing_tools_ui.sim_error.is_empty());
+    assert!(app.routing_tools_ui.sim.is_none());
+    assert!(!app.routing_tools_ui.sim_loading);
+}
+
+#[test]
+fn routing_tools_timers_and_input_changes_invalidate_stale_requests() {
+    let mut app = UiApp::new(None, None);
+    app.routing_tools_ui.sim_domain = "example.com".into();
+    app.routing_tools_ui.sim_generation = 4;
+    app.routing_tools_ui.sim_request = 7;
+    app.routing_tools_ui.sim_loading = true;
+    app.routing_tools_ui.sim = Some(RoutingSimulateResult::default());
+    app.routing_tools_ui.sim_error = "old".into();
+
+    app.routing_tools_sim_input_changed();
+    let ui = &app.routing_tools_ui;
+    assert_eq!(ui.sim_request, 8);
+    assert_eq!(ui.sim_generation, 5);
+    assert!(!ui.sim_loading);
+    assert!(ui.sim.is_none());
+    assert!(ui.sim_error.is_empty());
+
+    // Clearing the input invalidates pending work without scheduling another run.
+    app.routing_tools_ui.sim_domain.clear();
+    app.routing_tools_sim_input_changed();
+    let ui = &app.routing_tools_ui;
+    assert_eq!(ui.sim_request, 9);
+    assert_eq!(ui.sim_generation, 6);
+
+    app.routing_tools_ui.drafts_generation = 2;
+    app.routing_tools_ui.sim_generation = 2;
+    app.routing_tools_ui.sim_process = "chrome.exe".into();
+    app.routing_tools_drafts_changed();
+    assert_eq!(app.routing_tools_ui.drafts_generation, 3);
+    assert_eq!(app.routing_tools_ui.sim_generation, 3);
+
+    app.routing_tools_ui.sim_process.clear();
+    app.routing_tools_drafts_changed();
+    let ui = &app.routing_tools_ui;
+    assert_eq!(ui.drafts_generation, 4);
+    assert_eq!(ui.sim_generation, 3);
+}
+
+#[test]
+fn routing_tools_done_handlers_guard_requests_and_decode_errors() {
+    let mut app = UiApp::new(None, None);
+    app.routing_tools_ui.drafts_request = 3;
+    app.routing_tools_ui.sim_request = 5;
+    app.routing_tools_ui.analyze_loading = true;
+    app.routing_tools_ui.diff_loading = true;
+    app.routing_tools_ui.sim_loading = true;
+
+    app.routing_tools_analyze_done(2, Ok(json!({"config_source": "saved"})));
+    assert!(app.routing_tools_ui.analyze.is_none());
+    assert!(app.routing_tools_ui.analyze_loading);
+
+    app.routing_tools_analyze_done(
+        3,
+        Ok(json!({
+            "config_source": "draft",
+            "match_order": ["domain"],
+            "default_outbound": "aggregation"
+        })),
+    );
+    assert!(!app.routing_tools_ui.analyze_loading);
+    assert_eq!(
+        app.routing_tools_ui.analyze.as_ref().unwrap().config_source,
+        "draft"
+    );
+    assert!(app.routing_tools_ui.analyze_error.is_empty());
+
+    app.routing_tools_analyze_done(3, Ok(json!({"config_source": 42})));
+    assert!(app.routing_tools_ui.analyze.is_none());
+    assert!(app
+        .routing_tools_ui
+        .analyze_error
+        .starts_with("decode error:"));
+
+    app.routing_tools_diff_done(2, Ok(json!({})));
+    assert!(app.routing_tools_ui.diff_loading);
+    app.routing_tools_diff_done(
+        3,
+        Ok(json!({
+            "before_source": "saved",
+            "after_source": "draft",
+            "rules": [{
+                "status": "added",
+                "after": {
+                    "match_type": "domain",
+                    "value": "example.com",
+                    "outbound": "direct"
+                },
+                "after_index": 1
+            }]
+        })),
+    );
+    assert!(!app.routing_tools_ui.diff_loading);
+    let diff = app.routing_tools_ui.diff.as_ref().unwrap();
+    assert_eq!(diff.rules.len(), 1);
+    assert_eq!(diff.rules[0].status, "added");
+    assert!(app.routing_tools_ui.diff_error.is_empty());
+    app.routing_tools_diff_done(3, Err(IpcError::Protocol("diff boom".into())));
+    assert!(app.routing_tools_ui.diff.is_none());
+    assert!(app.routing_tools_ui.diff_error.contains("diff boom"));
+
+    app.routing_tools_simulate_done(4, Ok(json!({"config_source": "draft"})));
+    assert!(app.routing_tools_ui.sim_loading);
+    app.routing_tools_simulate_done(
+        5,
+        Ok(json!({
+            "config_source": "draft",
+            "matched": true,
+            "matched_by": "rule",
+            "outbound": "direct",
+            "default_outbound": "aggregation",
+            "match_order": ["domain"],
+            "rule_index": 1,
+            "reason_code": "manual_rule"
+        })),
+    );
+    assert!(!app.routing_tools_ui.sim_loading);
+    assert_eq!(
+        app.routing_tools_ui.sim.as_ref().unwrap().config_source,
+        "draft"
+    );
+    assert!(app.routing_tools_ui.sim_error.is_empty());
+    app.routing_tools_simulate_done(5, Ok(json!({"config_source": 7})));
+    assert!(app.routing_tools_ui.sim.is_none());
+    assert!(app.routing_tools_ui.sim_error.starts_with("decode error:"));
+}
+
+#[test]
+fn routing_tools_baseline_snapshots_labels_and_op_tags() {
+    assert_eq!(
+        OpTag::RoutingAnalyze {
+            config: RoutingConfigInput::default(),
+            request: 0
+        }
+        .label(),
+        "routing.analyze"
+    );
+    assert_eq!(
+        OpTag::RoutingSimulate {
+            config: RoutingConfigInput::default(),
+            domain: String::new(),
+            ip: String::new(),
+            process_name: String::new(),
+            port: None,
+            request: 0
+        }
+        .label(),
+        "routing.simulate"
+    );
+    assert_eq!(
+        OpTag::RoutingDiff {
+            before: RoutingDiffConfigInput::default(),
+            after: RoutingDiffConfigInput::default(),
+            request: 0
+        }
+        .label(),
+        "routing.diff"
+    );
+
+    let mut app = UiApp::new(None, None);
+    app.routing_ui.rules = vec![
+        routing_tool_draft("r1", "domain", "Example.com", "direct", false, None),
+        routing_tool_draft("r2", "ip", "203.0.113.0/24", "reject", false, None),
+    ];
+    app.routing_ui.rules[1].rule.disabled = true;
+    app.routing_ui.rules[1].rule.priority = 5;
+    app.routing_ui.match_order = "domain,ip,process".into();
+
+    let order = vec![
+        "domain".to_string(),
+        "ip".to_string(),
+        "process".to_string(),
+    ];
+    let config = app.routing_tools_draft_config();
+    assert_eq!(config.match_order.as_deref(), Some(order.as_slice()));
+    assert!(config.default_outbound.is_none());
+    assert!(config.rule_sets.is_none());
+    let rules = config.rules.unwrap();
+    assert_eq!(rules.len(), 2);
+    assert_eq!(rules[1].match_type, "ip");
+    assert!(rules[1].disabled);
+    assert_eq!(rules[1].priority, 5);
+
+    let diff = app.routing_tools_draft_diff_config();
+    assert_eq!(diff.match_order.as_deref(), Some(order.as_slice()));
+    let diff_rules = diff.rules.unwrap();
+    assert_eq!(diff_rules[0].id, "r1");
+    assert_eq!(diff_rules[0].value, "Example.com");
+    assert!(diff_rules[1].disabled);
+    assert_eq!(diff_rules[1].priority, 5);
+
+    let baseline =
+        UiApp::routing_tools_baseline_from_drafts(&app.routing_ui.rules, "domain,ip,process");
+    assert_eq!(baseline.match_order.as_deref(), Some(order.as_slice()));
+    let baseline_rules = baseline.rules.unwrap();
+    assert_eq!(baseline_rules[0].id, "r1");
+    assert_eq!(baseline_rules[1].id, "r2");
+    assert!(baseline_rules[1].disabled);
+
+    let saved_rules = app.routing_ui.rules.clone();
+    app.routing_tools_set_baseline_from_saved(
+        &saved_rules,
+        &["ip".into(), "process".into(), "domain".into()],
+    );
+    assert_eq!(
+        app.routing_tools_ui
+            .baseline
+            .as_ref()
+            .unwrap()
+            .match_order
+            .as_deref(),
+        Some(
+            &[
+                "ip".to_string(),
+                "process".to_string(),
+                "domain".to_string()
+            ][..]
+        )
+    );
+
+    // Unsupported order strings normalize to the default order.
+    app.routing_ui.match_order = " ip , domain ".into();
+    assert_eq!(
+        app.routing_tools_draft_config().match_order,
+        Some(vec![
+            "process".to_string(),
+            "domain".to_string(),
+            "ip".to_string()
+        ])
+    );
+}

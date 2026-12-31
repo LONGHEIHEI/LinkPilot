@@ -621,6 +621,7 @@ impl UiApp {
             }
         }
 
+        self.routing_tools_panel(ui);
         self.routing_dialogs(ui);
     }
 }

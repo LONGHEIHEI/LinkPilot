@@ -165,6 +165,13 @@ impl UiApp {
                     }
                 }
             }
+            OpTag::RoutingAnalyze { request, .. } => {
+                self.routing_tools_analyze_done(request, result)
+            }
+            OpTag::RoutingSimulate { request, .. } => {
+                self.routing_tools_simulate_done(request, result)
+            }
+            OpTag::RoutingDiff { request, .. } => self.routing_tools_diff_done(request, result),
             OpTag::RoutingListProcessChoices => self.routing_processes_done(result),
             OpTag::RoutingMeta { request, quiet } => self.routing_meta_done(request, quiet, result),
             OpTag::RoutingPreviewBatch { request, .. } => {

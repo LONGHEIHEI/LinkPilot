@@ -936,3 +936,89 @@ fn connections_page_has_no_embedded_traffic_statistics_view() {
         );
     }
 }
+
+#[test]
+fn routing_tools_panel_exposes_analysis_diff_and_simulation() {
+    let src = crate::test_sources::pages_parity_source();
+    let routing = src
+        .split("pub(crate) fn page_routing(")
+        .nth(1)
+        .expect("page_routing exists");
+    let panel_pos = routing
+        .find("self.routing_tools_panel(ui);")
+        .expect("routing page renders the tools panel");
+    let dialogs_pos = routing
+        .find("self.routing_dialogs(ui);")
+        .expect("routing page renders dialogs");
+    assert!(
+        panel_pos < dialogs_pos,
+        "routing tools panel should render before dialogs"
+    );
+
+    let tools = src
+        .split("//! Read-only routing analysis, diff and simulation panel.")
+        .nth(1)
+        .expect("routing tools panel source exists")
+        .split("//! Rule Sets panel renderer")
+        .next()
+        .expect("routing tools source precedes rulesets");
+    for marker in [
+        "pub(super) fn routing_tools_panel(",
+        "ui.collapsible(",
+        ".open(&mut open)",
+        "配置分析与规则测试",
+        "Configuration analysis & rule testing",
+        "冲突与优先级",
+        "Conflicts & priority",
+        "与已保存配置的差异",
+        "Diff against saved configuration",
+        "规则模拟",
+        "Rule simulation",
+        "域名或 URL（可选）",
+        "Domain or URL (optional)",
+        "进程名或路径（可选）",
+        "Process name or path (optional)",
+        "sim_domain",
+        "sim_ip",
+        "sim_process",
+        "sim_port",
+        "routing_analysis_view(",
+        "routing_diff_view(",
+        "routing_simulation_view(",
+        "routing_conflicts_table(",
+        "routing_diff_changes_table(",
+        "routing_test_match_result_view(",
+        "routing_tools_sim_input_changed(",
+        "routing_config_source_label(",
+        "routing_conflict_subject_label(",
+        "routing_diff_change_label(",
+        "routing_simulation_step_target_label(",
+        "loading_row(",
+        "loading_spinner(",
+        "notice_auto(",
+        "empty_state(",
+        "info_tip(",
+        "field_label(",
+        "summary_cell(",
+        "tag_selectable(",
+        "status_text(",
+    ] {
+        assert!(
+            tools.contains(marker),
+            "routing tools panel missing {marker}"
+        );
+    }
+    for removed in [
+        "view_tabs",
+        "view_sets",
+        "规则集订阅",
+        "规则订阅",
+        "rule_sets_panel",
+        "\u{5b9e}\u{65f6}\u{901f}\u{7387}",
+    ] {
+        assert!(
+            !tools.contains(removed),
+            "routing tools panel exposes removed marker {removed}"
+        );
+    }
+}

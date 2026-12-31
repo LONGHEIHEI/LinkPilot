@@ -109,6 +109,7 @@ impl UiApp {
             blocked_page: 0,
             routing_ui: RoutingUi::default(),
             routing_test_ui: RoutingTestUi::default(),
+            routing_tools_ui: RoutingToolsUi::default(),
             rulesets_ui: RulesetsUi::default(),
             plugins_ui: PluginsUi::default(),
             diagnostics: None,
@@ -249,6 +250,7 @@ impl UiApp {
         self.blocked_err = None;
         self.routing_ui = RoutingUi::default();
         self.routing_test_ui = RoutingTestUi::default();
+        self.routing_tools_reset();
         self.rulesets_ui = RulesetsUi::default();
         self.plugins_ui = PluginsUi::default();
         self.diagnostics = None;

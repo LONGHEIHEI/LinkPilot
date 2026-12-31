@@ -360,6 +360,54 @@ pub(crate) struct RoutingTestUi {
     pub error: String,
 }
 
+pub(crate) struct RoutingToolsUi {
+    pub open: bool,
+    pub baseline: Option<RoutingDiffConfigInput>,
+    pub drafts_generation: u64,
+    pub drafts_request: u64,
+    pub analyze_loading: bool,
+    pub analyze: Option<RoutingAnalyzeResult>,
+    pub analyze_error: String,
+    pub diff_loading: bool,
+    pub diff: Option<RoutingDiffResult>,
+    pub diff_error: String,
+    pub sim_domain: String,
+    pub sim_ip: String,
+    pub sim_process: String,
+    pub sim_port: String,
+    pub sim_generation: u64,
+    pub sim_request: u64,
+    pub sim_loading: bool,
+    pub sim: Option<RoutingSimulateResult>,
+    pub sim_error: String,
+}
+
+impl Default for RoutingToolsUi {
+    fn default() -> Self {
+        Self {
+            open: true,
+            baseline: None,
+            drafts_generation: 0,
+            drafts_request: 0,
+            analyze_loading: false,
+            analyze: None,
+            analyze_error: String::new(),
+            diff_loading: false,
+            diff: None,
+            diff_error: String::new(),
+            sim_domain: String::new(),
+            sim_ip: String::new(),
+            sim_process: String::new(),
+            sim_port: String::new(),
+            sim_generation: 0,
+            sim_request: 0,
+            sim_loading: false,
+            sim: None,
+            sim_error: String::new(),
+        }
+    }
+}
+
 pub(crate) struct RulesetsUi {
     pub sets: Vec<RuleSet>,
     pub loading: bool,
@@ -886,6 +934,23 @@ pub(crate) enum OpTag {
         process_name: String,
         port: Option<u16>,
     },
+    RoutingAnalyze {
+        config: RoutingConfigInput,
+        request: u64,
+    },
+    RoutingSimulate {
+        config: RoutingConfigInput,
+        domain: String,
+        ip: String,
+        process_name: String,
+        port: Option<u16>,
+        request: u64,
+    },
+    RoutingDiff {
+        before: RoutingDiffConfigInput,
+        after: RoutingDiffConfigInput,
+        request: u64,
+    },
     RoutingListProcessChoices,
     RoutingMeta {
         request: Option<u64>,
@@ -1112,6 +1177,9 @@ impl OpTag {
             OpTag::RoutingSave { .. } => "routing.save",
             OpTag::RoutingValidate { .. } => "routing.validate",
             OpTag::RoutingTestMatch { .. } => "routing.testMatch",
+            OpTag::RoutingAnalyze { .. } => "routing.analyze",
+            OpTag::RoutingSimulate { .. } => "routing.simulate",
+            OpTag::RoutingDiff { .. } => "routing.diff",
             OpTag::RoutingListProcessChoices => "routing.listProcessChoices",
             OpTag::RoutingMeta { .. } => "routing.snapshot",
             OpTag::RoutingPreviewBatch { .. } => "routing.previewBatch",

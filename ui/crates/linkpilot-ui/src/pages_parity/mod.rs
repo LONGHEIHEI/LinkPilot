@@ -10,6 +10,7 @@ mod connections_rows;
 mod connections_stats;
 mod routing;
 mod routing_dialogs;
+mod routing_tools;
 mod rulesets;
 mod traffic;
 

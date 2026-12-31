@@ -1515,6 +1515,336 @@ fn routing_test_match_round_trips_and_validates_input() {
 }
 
 #[test]
+fn routing_tools_analyze_simulate_diff_round_trip_and_validate() {
+    use linkpilot_ipc::{
+        RoutingConfigInput, RoutingDiffConfigInput, RoutingDiffRule, RoutingRule,
+        RoutingRuleSetInput,
+    };
+
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    client.handshake();
+
+    let rule = |match_type: &str, value: &str, outbound: &str| RoutingRule {
+        disabled: false,
+        priority: 0,
+        match_type: match_type.into(),
+        value: value.into(),
+        outbound: outbound.into(),
+    };
+    let draft = RoutingConfigInput {
+        rules: Some(vec![
+            rule("domain", "example.com", "direct"),
+            rule("domain", "example.com", "nic_ethernet"),
+            rule("domain", "*.Sample.COM.", "direct"),
+            rule("domain", "api.sample.com", "nic_ethernet"),
+            RoutingRule {
+                disabled: true,
+                priority: 10,
+                match_type: "ip".into(),
+                value: "203.0.113.0/24".into(),
+                outbound: "reject".into(),
+            },
+        ]),
+        match_order: Some(vec!["process".into(), "domain".into(), "ip".into()]),
+        default_outbound: Some("aggregation".into()),
+        rule_sets: Some(vec![RoutingRuleSetInput {
+            id: "ads".into(),
+            name: "Ads".into(),
+            url: "https://example.com/ads.srs".into(),
+            outbound: "reject".into(),
+            priority: 5,
+            disabled: false,
+        }]),
+    };
+
+    let analyzed = client
+        .routing_analyze(Some(&draft))
+        .expect("routing.analyze draft");
+    assert_eq!(analyzed.config_source, "draft");
+    assert_eq!(analyzed.default_outbound, "aggregation");
+    assert_eq!(analyzed.match_order, ["process", "domain", "ip"]);
+    assert_eq!(analyzed.rules.len(), 5);
+    assert!(analyzed.rules[0].evaluated);
+    assert!(analyzed.rules[1].evaluated);
+    assert!(analyzed.rules[2].evaluated);
+    assert!(analyzed.rules[3].evaluated);
+    assert_eq!(analyzed.rules[4].priority, 10);
+    assert!(!analyzed.rules[4].evaluated);
+    assert!(!analyzed.rules[0].conflict_ids.is_empty());
+    assert_eq!(analyzed.rule_sets.len(), 1);
+    assert_eq!(analyzed.rule_sets[0].id, "ads");
+    assert_eq!(analyzed.rule_sets[0].status, "active");
+    assert_eq!(analyzed.rule_sets[0].evaluation_order, 1);
+    assert_eq!(analyzed.conflict_counts.total, 2);
+    assert_eq!(analyzed.conflict_counts.error_count, 2);
+    assert_eq!(analyzed.conflict_counts.warning_count, 0);
+    assert_eq!(analyzed.conflict_counts.duplicate_count, 1);
+    assert_eq!(analyzed.conflict_counts.shadowed_count, 1);
+    let duplicate = analyzed
+        .conflicts
+        .iter()
+        .find(|conflict| conflict.code == "duplicate_different_outbound")
+        .expect("duplicate conflict");
+    assert_eq!(duplicate.kind, "duplicate");
+    assert_eq!(duplicate.severity, "error");
+    assert_eq!(duplicate.resolution, "remove_or_match_outbound");
+    assert_eq!(duplicate.rule_index, 2);
+    assert_eq!(duplicate.other_rule_index, 1);
+    assert_eq!(duplicate.outbound, "nic_ethernet");
+    assert_eq!(duplicate.other_outbound, "direct");
+    let shadowed = analyzed
+        .conflicts
+        .iter()
+        .find(|conflict| conflict.code == "shadowed_by_earlier")
+        .expect("shadowed conflict");
+    assert_eq!(shadowed.rule_index, 4);
+    assert_eq!(shadowed.other_rule_index, 3);
+    assert_eq!(
+        shadowed.other_rule.as_ref().map(|r| r.value.as_str()),
+        Some("*.Sample.COM.")
+    );
+    assert!(!analyzed.conflicts_truncated);
+
+    let saved = client.routing_analyze(None).expect("routing.analyze saved");
+    assert_eq!(saved.config_source, "saved");
+    assert_eq!(saved.rules.len(), 1);
+    assert_eq!(saved.conflict_counts.total, 0);
+    assert!(saved.conflicts.is_empty());
+
+    let simulated = client
+        .routing_simulate(
+            Some(&draft),
+            " https://WWW.Example.COM:8443/path ",
+            "",
+            "C:\\Tools\\Browser.EXE",
+            Some(8443),
+        )
+        .expect("routing.simulate draft");
+    assert!(simulated.result.matched);
+    assert_eq!(simulated.result.matched_by, "rule");
+    assert_eq!(simulated.result.outbound, "direct");
+    assert_eq!(simulated.result.default_outbound, "aggregation");
+    assert_eq!(simulated.result.rule_index, 1);
+    assert_eq!(
+        simulated
+            .result
+            .rule
+            .as_ref()
+            .map(|rule| rule.value.as_str()),
+        Some("example.com")
+    );
+    assert_eq!(simulated.result.reason_code, "manual_rule");
+    assert!(simulated.result.port_ignored);
+    assert_eq!(simulated.config_source, "draft");
+    assert_eq!(simulated.normalized_input.domain, "www.example.com");
+    assert_eq!(simulated.normalized_input.process_name, "Browser.EXE");
+    assert_eq!(simulated.normalized_input.port, Some(8443));
+    assert!(simulated.normalized_input.ip.is_empty());
+    assert_eq!(simulated.steps.len(), 2);
+    assert_eq!(simulated.steps[0].kind, "rule_set");
+    assert_eq!(simulated.steps[0].outcome, "no_match");
+    assert_eq!(simulated.steps[0].rule_set_id, "ads");
+    assert_eq!(simulated.steps[0].sequence, 1);
+    assert_eq!(simulated.steps[1].kind, "rule");
+    assert_eq!(simulated.steps[1].outcome, "matched");
+    assert_eq!(simulated.steps[1].rule_index, 1);
+    assert_eq!(simulated.steps[1].sequence, 2);
+
+    let fallback = client
+        .routing_simulate(None, "nothing.test", "", "", None)
+        .expect("routing.simulate default");
+    assert!(!fallback.result.matched);
+    assert_eq!(fallback.result.matched_by, "default");
+    assert_eq!(fallback.result.outbound, "aggregation");
+    assert_eq!(fallback.result.reason_code, "default");
+    assert!(fallback.result.rule.is_none());
+    assert!(!fallback.result.port_ignored);
+    assert_eq!(fallback.config_source, "saved");
+    assert_eq!(fallback.steps.len(), 1);
+    assert_eq!(fallback.steps[0].kind, "default");
+    assert_eq!(fallback.steps[0].outcome, "default");
+    assert_eq!(fallback.steps[0].outbound, "aggregation");
+
+    let bad_rule = RoutingConfigInput {
+        rules: Some(vec![rule("bogus", "example.com", "direct")]),
+        ..Default::default()
+    };
+    assert!(matches!(
+        client.routing_analyze(Some(&bad_rule)),
+        Err(IpcError::Validation(_))
+    ));
+    for (domain, ip, process, port) in [
+        ("", "", "", None),
+        ("ftp://example.com", "", "", None),
+        ("https://user:demo-password@example.com", "", "", None),
+        ("https://example.com:8443", "", "", Some(443)),
+        ("", "", "C:\\tools\\", None),
+    ] {
+        assert!(
+            matches!(
+                client.routing_simulate(Some(&draft), domain, ip, process, port),
+                Err(IpcError::Validation(_))
+            ),
+            "expected validation error for {domain:?}/{ip:?}/{process:?}/{port:?}"
+        );
+    }
+
+    let diff_rule = |id: &str, match_type: &str, value: &str, outbound: &str| RoutingDiffRule {
+        id: id.into(),
+        disabled: false,
+        priority: 0,
+        match_type: match_type.into(),
+        value: value.into(),
+        outbound: outbound.into(),
+    };
+    let before = RoutingDiffConfigInput {
+        rules: Some(vec![
+            diff_rule("a", "domain", "example.com", "direct"),
+            diff_rule("b", "ip", "203.0.113.0/24", "nic_ethernet"),
+            diff_rule("c", "domain", "old.test", "direct"),
+            diff_rule("e", "domain", "remove.test", "direct"),
+        ]),
+        match_order: Some(vec!["process".into(), "domain".into(), "ip".into()]),
+        default_outbound: Some("aggregation".into()),
+        rule_sets: None,
+    };
+    let after = RoutingDiffConfigInput {
+        rules: Some(vec![
+            diff_rule("a", "domain", "example.org", "nic_ethernet"),
+            diff_rule("c", "domain", "old.test", "direct"),
+            diff_rule("b", "ip", "203.0.113.0/24", "nic_ethernet"),
+            diff_rule("d", "domain", "new.test", "direct"),
+        ]),
+        match_order: Some(vec!["domain".into(), "process".into(), "ip".into()]),
+        default_outbound: Some("reject".into()),
+        rule_sets: None,
+    };
+    let diff = client
+        .routing_diff(Some(&before), &after)
+        .expect("routing.diff");
+    assert_eq!(diff.before_source, "draft");
+    assert_eq!(diff.after_source, "draft");
+    assert_eq!(diff.before.rule_count, 4);
+    assert_eq!(diff.after.rule_count, 4);
+    assert_eq!(diff.before.match_order, ["process", "domain", "ip"]);
+    assert_eq!(diff.after.match_order, ["domain", "process", "ip"]);
+    assert_eq!(diff.after.default_outbound, "reject");
+    assert!(diff.match_order_changed);
+    assert!(diff.default_outbound_changed);
+    assert!(diff.reordered);
+    assert_eq!(diff.added_count, 1);
+    assert_eq!(diff.removed_count, 1);
+    assert_eq!(diff.modified_count, 1);
+    assert!(!diff.rules_truncated);
+    let added = diff
+        .rules
+        .iter()
+        .find(|change| change.status == "added")
+        .unwrap();
+    assert_eq!(added.id, "d");
+    assert_eq!(
+        added.after.as_ref().map(|r| r.value.as_str()),
+        Some("new.test")
+    );
+    assert_eq!(added.after_index, 4);
+    assert!(added.before.is_none());
+    let removed = diff
+        .rules
+        .iter()
+        .find(|change| change.status == "removed")
+        .unwrap();
+    assert_eq!(removed.id, "e");
+    assert_eq!(removed.before_index, 4);
+    assert!(removed.after.is_none());
+    let modified = diff
+        .rules
+        .iter()
+        .find(|change| change.status == "modified")
+        .unwrap();
+    assert_eq!(modified.id, "a");
+    assert_eq!(modified.changes, ["value", "outbound"]);
+    assert_eq!(modified.before_index, 1);
+    assert_eq!(modified.after_index, 1);
+    assert_eq!(diff.moved_count, 1);
+    assert_eq!(diff.moved.len(), 1);
+    assert_eq!(diff.moved[0].id, "b");
+    assert_eq!(diff.moved[0].before_index, 2);
+    assert_eq!(diff.moved[0].after_index, 3);
+    assert_eq!(diff.conflicts.new_count, 0);
+    assert_eq!(diff.conflicts.resolved_count, 0);
+
+    let before_conflict = RoutingDiffConfigInput {
+        rules: Some(vec![diff_rule("a", "domain", "example.com", "direct")]),
+        match_order: None,
+        default_outbound: None,
+        rule_sets: None,
+    };
+    let after_conflict = RoutingDiffConfigInput {
+        rules: Some(vec![
+            diff_rule("a", "domain", "example.com", "direct"),
+            diff_rule("x", "domain", "example.com", "aggregation"),
+        ]),
+        match_order: None,
+        default_outbound: None,
+        rule_sets: None,
+    };
+    let introduced = client
+        .routing_diff(Some(&before_conflict), &after_conflict)
+        .expect("routing.diff introduced conflict");
+    assert_eq!(introduced.conflicts.before.total, 0);
+    assert_eq!(introduced.conflicts.after.total, 1);
+    assert_eq!(introduced.conflicts.new_count, 1);
+    assert_eq!(introduced.conflicts.resolved_count, 0);
+    assert_eq!(introduced.conflicts.new_conflicts.len(), 1);
+    assert_eq!(
+        introduced.conflicts.new_conflicts[0].code,
+        "duplicate_different_outbound"
+    );
+    assert!(!introduced.conflicts.truncated);
+    let resolved = client
+        .routing_diff(Some(&after_conflict), &before_conflict)
+        .expect("routing.diff resolved conflict");
+    assert_eq!(resolved.conflicts.new_count, 0);
+    assert_eq!(resolved.conflicts.resolved_count, 1);
+    assert_eq!(resolved.conflicts.resolved_conflicts.len(), 1);
+    assert_eq!(
+        resolved.conflicts.resolved_conflicts[0].code,
+        "duplicate_different_outbound"
+    );
+
+    let duplicate_ids = RoutingDiffConfigInput {
+        rules: Some(vec![
+            diff_rule("dup", "domain", "example.com", "direct"),
+            diff_rule("dup", "domain", "example.org", "direct"),
+        ]),
+        match_order: None,
+        default_outbound: None,
+        rule_sets: None,
+    };
+    assert!(matches!(
+        client.routing_diff(None, &duplicate_ids),
+        Err(IpcError::Validation(_))
+    ));
+    let bad_after = RoutingDiffConfigInput {
+        rules: Some(vec![diff_rule(
+            "a".repeat(129).as_str(),
+            "domain",
+            "example.com",
+            "direct",
+        )]),
+        match_order: None,
+        default_outbound: None,
+        rule_sets: None,
+    };
+    assert!(matches!(
+        client.routing_diff(None, &bad_after),
+        Err(IpcError::Validation(_))
+    ));
+
+    client.shutdown();
+}
+
+#[test]
 fn dns_clear_cache_returns_mock_result() {
     let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
     let result = client.dns_clear_cache().expect("dns.clearCache");

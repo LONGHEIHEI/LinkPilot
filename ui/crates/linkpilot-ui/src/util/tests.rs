@@ -4,9 +4,9 @@ use super::*;
 use crate::design::DNS_RECORDS_PAGE_SIZE;
 use linkpilot_ipc::{
     AdapterView, AppSettings, BlockedDomainEntry, DNSCacheEntry, DNSRecord, DNSRecordsSnapshot,
-    DNSTestResolveResult, DnsDomainRule, EventNotification, LogEntryEvent, Outbound, RoutingRule,
-    RoutingTestMatchResult, RoutingTestRuleSetIssue, TrafficClosedConnection, TrafficRatePoint,
-    TrafficTotals,
+    DNSTestResolveResult, DnsDomainRule, EventNotification, LogEntryEvent, Outbound,
+    RoutingConflict, RoutingRule, RoutingSimulationStep, RoutingTestMatchResult,
+    RoutingTestRuleSetIssue, TrafficClosedConnection, TrafficRatePoint, TrafficTotals,
 };
 use serde_json::json;
 
@@ -1619,4 +1619,308 @@ fn notification_event_entry_extracts_message_and_level() {
     });
     assert_eq!(engine.level, EventLevel::Success);
     assert_eq!(engine.message, "running · tun");
+}
+
+#[test]
+fn routing_tools_simulation_field_parser_normalizes_and_localizes_errors() {
+    let parsed = parse_routing_tools_sim_fields(
+        Lang::En,
+        "  https://EXAMPLE.com:8443/path?x=1 ",
+        " 203.0.113.9 ",
+        r" C:\Tools\chrome.exe ",
+        " 8443 ",
+    )
+    .expect("valid URL, IP, process path and matching port");
+    assert_eq!(
+        parsed,
+        (
+            "https://EXAMPLE.com:8443/path?x=1".to_string(),
+            "203.0.113.9".to_string(),
+            r"C:\Tools\chrome.exe".to_string(),
+            Some(8443),
+        )
+    );
+    assert_eq!(
+        parse_routing_tools_sim_fields(Lang::Zh, " example.com ", "", "", "  ").unwrap(),
+        (
+            "example.com".to_string(),
+            String::new(),
+            String::new(),
+            None
+        )
+    );
+    assert_eq!(
+        parse_routing_tools_sim_fields(Lang::En, "", "", "chrome.exe", "443").unwrap(),
+        (
+            String::new(),
+            String::new(),
+            "chrome.exe".to_string(),
+            Some(443)
+        )
+    );
+
+    let empty = parse_routing_tools_sim_fields(Lang::En, " ", " ", " ", "").unwrap_err();
+    assert_eq!(empty, "Enter a domain or URL, IP, or process name");
+    let empty_zh = parse_routing_tools_sim_fields(Lang::Zh, "", "", "", "").unwrap_err();
+    assert_eq!(empty_zh, "请至少填写域名/URL、IP 或进程名之一");
+
+    for port in ["0", "65536", "12a", "-1", "443.0"] {
+        let error =
+            parse_routing_tools_sim_fields(Lang::En, "example.com", "", "", port).unwrap_err();
+        assert_eq!(error, "Port must be an integer from 1 to 65535");
+    }
+    assert_eq!(
+        parse_routing_tools_sim_fields(Lang::Zh, "example.com", "", "", "0").unwrap_err(),
+        "端口必须是 1–65535 的整数"
+    );
+
+    let cases = [
+        (
+            "https://example.com/a b",
+            "",
+            "",
+            "",
+            "URL cannot contain whitespace or control characters",
+        ),
+        (
+            "ftp://example.com/",
+            "",
+            "",
+            "",
+            "Only HTTP and HTTPS URLs are supported",
+        ),
+        (
+            "https://user@example.com/",
+            "",
+            "",
+            "",
+            "URL cannot contain credentials",
+        ),
+        ("https://", "", "", "", "URL is missing a host"),
+        (
+            "https://example.com:8443/",
+            "",
+            "",
+            "9443",
+            "URL port does not match the port field",
+        ),
+        (
+            "https://203.0.113.7/",
+            "203.0.113.8",
+            "",
+            "",
+            "URL host IP does not match the IP field",
+        ),
+        ("", "999.1.1.1", "", "", "Enter a valid single IP address"),
+        (
+            "example.com/path",
+            "",
+            "",
+            "",
+            "Invalid domain; do not include a scheme, port, path or wildcard",
+        ),
+        (
+            "",
+            "",
+            r"C:\Tools\",
+            "",
+            "Process path must point to an executable file",
+        ),
+        (
+            "",
+            "",
+            r"C:\Tools\bad:name.exe",
+            "",
+            "Process name cannot contain a path, colon or control characters",
+        ),
+    ];
+    for (domain, ip, process, port, expected) in cases {
+        let error =
+            parse_routing_tools_sim_fields(Lang::En, domain, ip, process, port).unwrap_err();
+        assert_eq!(
+            error, expected,
+            "input: {domain:?} {ip:?} {process:?} {port:?}"
+        );
+    }
+}
+
+#[test]
+fn routing_tools_labels_cover_sources_conflicts_steps_and_diffs() {
+    assert_eq!(routing_config_source_label(Lang::Zh, "saved"), "已保存配置");
+    assert_eq!(
+        routing_config_source_label(Lang::En, "draft"),
+        "Draft configuration"
+    );
+    assert_eq!(routing_config_source_label(Lang::En, "custom"), "custom");
+
+    assert_eq!(routing_conflict_severity_label(Lang::En, "error"), "Error");
+    assert_eq!(routing_conflict_severity_label(Lang::Zh, "warning"), "警告");
+    assert_eq!(
+        routing_conflict_kind_label(Lang::En, "duplicate"),
+        "Duplicate"
+    );
+    assert_eq!(
+        routing_conflict_kind_label(Lang::En, "rule_set_overlap"),
+        "Rule set overlap"
+    );
+    assert_eq!(
+        routing_conflict_code_label(Lang::En, "duplicate_different_outbound"),
+        "Duplicate rule with a different outbound"
+    );
+    assert_eq!(
+        routing_conflict_resolution_label(Lang::En, "reorder_or_narrow"),
+        "Reorder or narrow the match"
+    );
+    assert_eq!(
+        routing_conflict_resolution_label(Lang::Zh, "merge_or_remove"),
+        "合并或删除"
+    );
+
+    let outbounds = vec![Outbound {
+        id: "nic_wifi".into(),
+        label: "Wi-Fi".into(),
+    }];
+    let rule = RoutingRule {
+        match_type: "domain".into(),
+        value: " example.com ".into(),
+        outbound: "nic_wifi".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        routing_rule_brief(Lang::En, &rule),
+        r#"domain "example.com""#
+    );
+    assert_eq!(
+        routing_rule_summary_label(Lang::En, &rule, &outbounds),
+        r#"domain "example.com" → Wi-Fi"#
+    );
+    let disabled = RoutingRule {
+        disabled: true,
+        outbound: "nic_ethernet".into(),
+        ..rule.clone()
+    };
+    assert_eq!(
+        routing_rule_summary_label(Lang::En, &disabled, &outbounds),
+        r#"domain "example.com" → ethernet (disabled)"#
+    );
+
+    let conflict = RoutingConflict {
+        rule_set_name: "Ads".into(),
+        rule_set_priority: 2,
+        entry_kind: "domain_suffix".into(),
+        entry_value: "ads.example".into(),
+        rule_index: 1,
+        rule: Some(rule.clone()),
+        ..Default::default()
+    };
+    assert_eq!(
+        routing_conflict_subject_label(Lang::En, &conflict),
+        r#"Rule set "Ads" (#2) domain suffix "ads.example" ↔ Manual rule #1 · domain "example.com""#
+    );
+    let fallback_set = RoutingConflict {
+        rule_set_id: "set-1".into(),
+        other_rule_index: 3,
+        ..Default::default()
+    };
+    assert_eq!(
+        routing_conflict_subject_label(Lang::En, &fallback_set),
+        r#"Rule set "set-1" ↔ Manual rule #3"#
+    );
+
+    assert_eq!(routing_rule_set_status_label(Lang::En, "active"), "Active");
+    assert_eq!(
+        routing_rule_set_status_label(Lang::En, "not_downloaded"),
+        "Not downloaded"
+    );
+
+    assert_eq!(
+        routing_simulation_step_kind_label(Lang::Zh, "rule_set"),
+        "规则集"
+    );
+    assert_eq!(
+        routing_simulation_outcome_label(Lang::En, "carved_out_by_manual_rule"),
+        "Excepted by manual rule"
+    );
+
+    let blocked_step = RoutingSimulationStep {
+        sequence: 1,
+        kind: "rule_set".into(),
+        outcome: "blocked_by_higher_rule_set".into(),
+        outbound: "direct".into(),
+        rule_set_id: "s1".into(),
+        rule_set_name: "Ads".into(),
+        rule_set_priority: 3,
+        entry_kind: "domain".into(),
+        entry_value: "ads.example".into(),
+        blocked_by_rule_set_name: "Priority".into(),
+        blocked_by_rule_set_index: 2,
+        ..Default::default()
+    };
+    assert_eq!(
+        routing_simulation_step_target_label(Lang::En, &blocked_step),
+        r#"Rule set "Ads" (#3) · exact domain "ads.example""#
+    );
+    assert_eq!(
+        routing_simulation_step_detail_label(Lang::En, &blocked_step, &outbounds),
+        "Blocked by higher-priority rule set (Priority #2) · → Direct"
+    );
+    let matched_step = RoutingSimulationStep {
+        sequence: 2,
+        kind: "rule".into(),
+        outcome: "matched".into(),
+        outbound: "nic_wifi".into(),
+        rule_index: 2,
+        rule: Some(rule.clone()),
+        ..Default::default()
+    };
+    assert_eq!(
+        routing_simulation_step_target_label(Lang::En, &matched_step),
+        r#"Manual rule #2 · domain "example.com""#
+    );
+    assert_eq!(
+        routing_simulation_step_detail_label(Lang::En, &matched_step, &outbounds),
+        "Matched → Wi-Fi"
+    );
+    let earlier_step = RoutingSimulationStep {
+        kind: "rule".into(),
+        outcome: "blocked_by_earlier_rule".into(),
+        outbound: "nic_ethernet".into(),
+        rule_index: 1,
+        blocked_by_rule_index: 1,
+        ..Default::default()
+    };
+    assert_eq!(
+        routing_simulation_step_detail_label(Lang::En, &earlier_step, &outbounds),
+        "Blocked by earlier rule #1 · → ethernet"
+    );
+    let default_step = RoutingSimulationStep {
+        kind: "default".into(),
+        outcome: "default".into(),
+        outbound: "aggregation".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        routing_simulation_step_target_label(Lang::En, &default_step),
+        "Default outbound"
+    );
+    assert_eq!(
+        routing_simulation_step_detail_label(Lang::En, &default_step, &outbounds),
+        "Default fallback → Multi-NIC Aggregation"
+    );
+    let no_match = RoutingSimulationStep {
+        outcome: "no_match".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        routing_simulation_step_detail_label(Lang::En, &no_match, &outbounds),
+        "No match"
+    );
+
+    assert_eq!(routing_diff_status_label(Lang::En, "modified"), "Modified");
+    assert_eq!(routing_diff_change_label(Lang::Zh, "disabled"), "启用状态");
+    assert_eq!(routing_diff_change_label(Lang::En, "outbound"), "Outbound");
+    assert_eq!(routing_diff_position_label(2, 3), "#2 → #3");
+    assert_eq!(routing_diff_position_label(2, 0), "#2 → —");
+    assert_eq!(routing_diff_position_label(0, 3), "— → #3");
+    assert_eq!(routing_diff_position_label(0, 0), "—");
 }

@@ -773,7 +773,7 @@ impl UiApp {
     }
 }
 
-fn routing_test_match_result_view(
+pub(super) fn routing_test_match_result_view(
     ui: &mut Ui<'_>,
     lang: Lang,
     result: &RoutingTestMatchResult,
