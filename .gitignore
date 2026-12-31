@@ -50,5 +50,8 @@ coverage.out
 /.appdata/
 /.tools/
 
+# Rust build output for plugin SDK and example crates
+/plugins/**/target/
+
 # Runtime configuration is stored in the user's profile.
 /config.json
