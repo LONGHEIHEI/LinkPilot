@@ -1,0 +1,784 @@
+package services
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/plugins"
+)
+
+const (
+	pluginConfigTargetNpmRC       = "npmrc"
+	pluginConfigTargetPipConf     = "pip_conf"
+	pluginConfigTargetUVToml      = "uv_toml"
+	pluginConfigTargetCargoConfig = "cargo_config"
+
+	pluginConfigOutputMaxBytes = 128 << 10
+	pluginConfigFileMaxBytes   = 64 << 10
+	pluginConfigFilesMax       = 16
+	pluginConfigStateVersion   = 1
+	pluginConfigDirName        = "config"
+)
+
+var (
+	pluginConfigTargetPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{1,31}$`)
+	pluginConfigTargetNames   = map[string]struct{}{
+		pluginConfigTargetNpmRC:       {},
+		pluginConfigTargetPipConf:     {},
+		pluginConfigTargetUVToml:      {},
+		pluginConfigTargetCargoConfig: {},
+	}
+)
+
+// PluginConfigFile is one validated config-file proposal from a plugin's
+// config.files hook. The host maps Target to a fixed allowlisted user config
+// path; plugins never provide paths.
+type PluginConfigFile struct {
+	Target  string `json:"target"`
+	Content string `json:"content"`
+}
+
+// PluginConfigPreviewFile describes one proposed config file without exposing
+// the current user file content (which may contain credentials).
+type PluginConfigPreviewFile struct {
+	Target             string `json:"target"`
+	DisplayPath        string `json:"display_path"`
+	Content            string `json:"content"`
+	Exists             bool   `json:"exists"`
+	Applied            bool   `json:"applied"`
+	Status             string `json:"status"`
+	DiffersFromCurrent bool   `json:"differs_from_current"`
+	BackupAvailable    bool   `json:"backup_available"`
+}
+
+// PluginConfigPreview is the read-only result of previewing config.files.
+type PluginConfigPreview struct {
+	PluginID string                    `json:"plugin_id"`
+	Files    []PluginConfigPreviewFile `json:"files"`
+}
+
+// PluginConfigApplyFile reports what happened to one target during apply.
+type PluginConfigApplyFile struct {
+	Target        string `json:"target"`
+	DisplayPath   string `json:"display_path"`
+	Changed       bool   `json:"changed"`
+	BackupCreated bool   `json:"backup_created"`
+}
+
+// PluginConfigApplyResult reports an explicit config.files apply.
+type PluginConfigApplyResult struct {
+	PluginID string                  `json:"plugin_id"`
+	Files    []PluginConfigApplyFile `json:"files"`
+}
+
+// PluginConfigRestoreFile reports what happened to one target during restore.
+type PluginConfigRestoreFile struct {
+	Target           string `json:"target"`
+	DisplayPath      string `json:"display_path"`
+	Restored         bool   `json:"restored"`
+	RestoredOriginal bool   `json:"restored_original"`
+	RemovedFile      bool   `json:"removed_file"`
+}
+
+// PluginConfigRestoreResult reports an explicit config.files restore.
+type PluginConfigRestoreResult struct {
+	PluginID string                    `json:"plugin_id"`
+	Files    []PluginConfigRestoreFile `json:"files"`
+}
+
+type pluginConfigFilesOutput struct {
+	Files *[]pluginConfigFileWire `json:"files"`
+}
+
+type pluginConfigFileWire struct {
+	Target  string `json:"target"`
+	Content string `json:"content"`
+}
+
+type pluginConfigState struct {
+	Version int                            `json:"version"`
+	Targets map[string]pluginConfigManaged `json:"targets"`
+}
+
+type pluginConfigManaged struct {
+	AppliedDigest   string `json:"applied_digest"`
+	OriginalExisted bool   `json:"original_existed"`
+	AppliedAt       string `json:"applied_at"`
+}
+
+// ValidatePluginConfigFilesOutput strictly decodes and validates a
+// config.files hook result. Target names are checked against the host
+// allowlist; content must be non-empty UTF-8 text within size limits.
+func ValidatePluginConfigFilesOutput(raw json.RawMessage) ([]PluginConfigFile, error) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil, errors.New("插件返回了空结果")
+	}
+	if len(raw) > pluginConfigOutputMaxBytes {
+		return nil, fmt.Errorf("插件配置输出超过 %d KiB 上限", pluginConfigOutputMaxBytes>>10)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	var output pluginConfigFilesOutput
+	if err := decoder.Decode(&output); err != nil {
+		return nil, fmt.Errorf("插件返回的配置格式无效：%w", err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, errors.New("插件返回的配置格式无效：包含多余内容")
+	}
+	if output.Files == nil {
+		return nil, errors.New("插件返回的配置格式无效：缺少 files 数组")
+	}
+	if len(*output.Files) > pluginConfigFilesMax {
+		return nil, fmt.Errorf("插件返回的配置文件数量超过 %d 个上限", pluginConfigFilesMax)
+	}
+	files := make([]PluginConfigFile, 0, len(*output.Files))
+	seen := map[string]struct{}{}
+	for index, item := range *output.Files {
+		if len(item.Target) == 0 || len(item.Target) > 32 || !pluginConfigTargetPattern.MatchString(item.Target) {
+			return nil, fmt.Errorf("插件返回的第 %d 个配置目标名称无效：%q", index+1, item.Target)
+		}
+		if _, allowed := pluginConfigTargetNames[item.Target]; !allowed {
+			return nil, fmt.Errorf("插件返回的第 %d 个配置目标不受支持：%q", index+1, item.Target)
+		}
+		if _, duplicate := seen[item.Target]; duplicate {
+			return nil, fmt.Errorf("插件返回了重复的配置目标：%s", item.Target)
+		}
+		seen[item.Target] = struct{}{}
+		if len(item.Content) == 0 {
+			return nil, fmt.Errorf("配置目标 %s 的内容不能为空", item.Target)
+		}
+		if len(item.Content) > pluginConfigFileMaxBytes {
+			return nil, fmt.Errorf("配置目标 %s 的内容超过 %d KiB 上限", item.Target, pluginConfigFileMaxBytes>>10)
+		}
+		if !utf8.ValidString(item.Content) {
+			return nil, fmt.Errorf("配置目标 %s 的内容必须是有效的 UTF-8 文本", item.Target)
+		}
+		for _, r := range item.Content {
+			if r == '\n' || r == '\r' || r == '\t' {
+				continue
+			}
+			if r < 0x20 || r == 0x7f {
+				return nil, fmt.Errorf("配置目标 %s 的内容包含不允许的控制字符", item.Target)
+			}
+		}
+		files = append(files, PluginConfigFile{Target: item.Target, Content: item.Content})
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Target < files[j].Target })
+	return files, nil
+}
+
+func (s *PluginService) invokeConfigFilesHook(ctx context.Context, id string) ([]PluginConfigFile, error) {
+	manager, err := s.requireManager()
+	if err != nil {
+		return nil, err
+	}
+	info, err := manager.Get(id)
+	if err != nil {
+		return nil, err
+	}
+	result, err := manager.InvokeHook(ctx, id, plugins.HookConfigFiles, map[string]any{
+		"config":  info.Config,
+		"context": map[string]any{},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return ValidatePluginConfigFilesOutput(result)
+}
+
+func pluginConfigDisplayPath(target string) string {
+	switch target {
+	case pluginConfigTargetNpmRC:
+		return "~/.npmrc"
+	case pluginConfigTargetCargoConfig:
+		return "~/.cargo/config.toml"
+	case pluginConfigTargetPipConf:
+		switch runtime.GOOS {
+		case "windows":
+			return "%APPDATA%/pip/pip.ini"
+		case "darwin":
+			return "~/Library/Application Support/pip/pip.conf"
+		default:
+			return "~/.config/pip/pip.conf"
+		}
+	case pluginConfigTargetUVToml:
+		switch runtime.GOOS {
+		case "windows":
+			return "%APPDATA%/uv/uv.toml"
+		case "darwin":
+			return "~/Library/Application Support/uv/uv.toml"
+		default:
+			return "~/.config/uv/uv.toml"
+		}
+	default:
+		return target
+	}
+}
+
+// resolvePluginConfigTargetPath maps an allowlisted target ID to its user
+// config path. configRoot overrides the user home/config directories for tests
+// and isolated CLI runs; it never comes from plugin output.
+func resolvePluginConfigTargetPath(target, configRoot string) (string, string, error) {
+	if _, allowed := pluginConfigTargetNames[target]; !allowed {
+		return "", "", fmt.Errorf("不支持的配置目标：%s", target)
+	}
+	display := pluginConfigDisplayPath(target)
+	root := strings.TrimSpace(configRoot)
+	if root != "" {
+		switch target {
+		case pluginConfigTargetNpmRC:
+			return filepath.Join(root, ".npmrc"), display, nil
+		case pluginConfigTargetCargoConfig:
+			return filepath.Join(root, ".cargo", "config.toml"), display, nil
+		case pluginConfigTargetPipConf:
+			name := "pip.conf"
+			if runtime.GOOS == "windows" {
+				name = "pip.ini"
+			}
+			return filepath.Join(root, "pip", name), display, nil
+		case pluginConfigTargetUVToml:
+			return filepath.Join(root, "uv", "uv.toml"), display, nil
+		}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", "", fmt.Errorf("无法定位用户目录：%w", err)
+	}
+	switch target {
+	case pluginConfigTargetNpmRC:
+		return filepath.Join(home, ".npmrc"), display, nil
+	case pluginConfigTargetCargoConfig:
+		return filepath.Join(home, ".cargo", "config.toml"), display, nil
+	}
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return "", "", fmt.Errorf("无法定位用户配置目录：%w", err)
+	}
+	switch target {
+	case pluginConfigTargetPipConf:
+		name := "pip.conf"
+		if runtime.GOOS == "windows" {
+			name = "pip.ini"
+		}
+		return filepath.Join(configDir, "pip", name), display, nil
+	case pluginConfigTargetUVToml:
+		return filepath.Join(configDir, "uv", "uv.toml"), display, nil
+	}
+	return "", "", fmt.Errorf("不支持的配置目标：%s", target)
+}
+
+func (s *PluginService) configStatePath(id string) string {
+	return filepath.Join(s.manager.Root(), pluginConfigDirName, "managed", id+".json")
+}
+
+func (s *PluginService) configBackupPath(id, target string) string {
+	return filepath.Join(s.manager.Root(), pluginConfigDirName, "backups", id, target+".bak")
+}
+
+func (s *PluginService) loadConfigState(id string) (pluginConfigState, error) {
+	state := pluginConfigState{Version: pluginConfigStateVersion, Targets: map[string]pluginConfigManaged{}}
+	data, err := os.ReadFile(s.configStatePath(id))
+	if errors.Is(err, os.ErrNotExist) {
+		return state, nil
+	}
+	if err != nil {
+		return state, fmt.Errorf("读取已应用配置记录失败：%w", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&state); err != nil {
+		return pluginConfigState{}, fmt.Errorf("解析已应用配置记录失败：%w", err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		return pluginConfigState{}, errors.New("解析已应用配置记录失败：包含多余内容")
+	}
+	if state.Version != pluginConfigStateVersion {
+		return pluginConfigState{}, fmt.Errorf("不支持的已应用配置记录版本：%d", state.Version)
+	}
+	if state.Targets == nil {
+		state.Targets = map[string]pluginConfigManaged{}
+	}
+	for target := range state.Targets {
+		if _, allowed := pluginConfigTargetNames[target]; !allowed {
+			return pluginConfigState{}, fmt.Errorf("已应用配置记录包含未知目标：%s", target)
+		}
+	}
+	return state, nil
+}
+
+func (s *PluginService) saveConfigState(id string, state pluginConfigState) error {
+	state.Version = pluginConfigStateVersion
+	if state.Targets == nil {
+		state.Targets = map[string]pluginConfigManaged{}
+	}
+	data, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return fmt.Errorf("序列化已应用配置记录失败：%w", err)
+	}
+	if err := writePluginConfigAtomic(s.configStatePath(id), append(data, '\n'), 0o600); err != nil {
+		return fmt.Errorf("保存已应用配置记录失败：%w", err)
+	}
+	return nil
+}
+
+func writePluginConfigAtomic(path string, data []byte, perm os.FileMode) error {
+	directory := filepath.Dir(path)
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(directory, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tempName := temp.Name()
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.Remove(tempName)
+		}
+	}()
+	if _, err := temp.Write(data); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Chmod(perm); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tempName, path); err != nil {
+		return err
+	}
+	committed = true
+	return nil
+}
+
+func pluginConfigDigest(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func validatePluginConfigTargetFile(path, display string) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("检查配置文件 %s 失败：%w", display, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("配置文件 %s 是符号链接，出于安全考虑拒绝读写", display)
+	}
+	if info.IsDir() || !info.Mode().IsRegular() {
+		return fmt.Errorf("配置文件 %s 不是普通文件", display)
+	}
+	return nil
+}
+
+func readPluginConfigCurrent(path, display string) ([]byte, bool, error) {
+	if err := validatePluginConfigTargetFile(path, display); err != nil {
+		return nil, false, err
+	}
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("读取配置文件 %s 失败：%w", display, err)
+	}
+	if info.Size() > pluginConfigFileMaxBytes {
+		return nil, false, fmt.Errorf("现有配置文件 %s 超过 %d KiB 上限，拒绝自动覆盖", display, pluginConfigFileMaxBytes>>10)
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("读取配置文件 %s 失败：%w", display, err)
+	}
+	return data, true, nil
+}
+
+// PreviewConfig runs a plugin's config.files hook and reports the proposed
+// files and their status without writing anything or exposing current file
+// contents.
+func (s *PluginService) PreviewConfig(ctx context.Context, id string) (PluginConfigPreview, error) {
+	if _, err := s.requireManager(); err != nil {
+		return PluginConfigPreview{}, err
+	}
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	files, err := s.invokeConfigFilesHook(ctx, id)
+	if err != nil {
+		return PluginConfigPreview{}, err
+	}
+	state, err := s.loadConfigState(id)
+	if err != nil {
+		return PluginConfigPreview{}, err
+	}
+	preview := PluginConfigPreview{PluginID: id, Files: make([]PluginConfigPreviewFile, 0, len(files))}
+	for _, file := range files {
+		path, display, err := resolvePluginConfigTargetPath(file.Target, s.configRoot)
+		if err != nil {
+			return PluginConfigPreview{}, err
+		}
+		current, exists, err := readPluginConfigCurrent(path, display)
+		if err != nil {
+			return PluginConfigPreview{}, err
+		}
+		record, applied := state.Targets[file.Target]
+		status := "pending"
+		if applied {
+			if exists && pluginConfigDigest(current) == record.AppliedDigest {
+				status = "applied"
+			} else {
+				status = "drifted"
+			}
+		}
+		backupAvailable := false
+		if applied && record.OriginalExisted {
+			if info, statErr := os.Stat(s.configBackupPath(id, file.Target)); statErr == nil && info.Mode().IsRegular() {
+				backupAvailable = true
+			}
+		}
+		preview.Files = append(preview.Files, PluginConfigPreviewFile{
+			Target:             file.Target,
+			DisplayPath:        display,
+			Content:            file.Content,
+			Exists:             exists,
+			Applied:            applied,
+			Status:             status,
+			DiffersFromCurrent: !exists || !bytes.Equal(current, []byte(file.Content)),
+			BackupAvailable:    backupAvailable,
+		})
+	}
+	return preview, nil
+}
+
+type configApplyPlan struct {
+	file           PluginConfigFile
+	path           string
+	display        string
+	current        []byte
+	exists         bool
+	previousRecord pluginConfigManaged
+	hadPrevious    bool
+	changed        bool
+	backupCreated  bool
+	originalExists bool
+	desiredDigest  string
+	backupData     []byte
+	appliedWritten bool
+}
+
+// ApplyConfig explicitly applies a plugin's config.files proposals to the
+// allowlisted user config targets. Existing files are backed up once and can
+// be restored with RestoreConfig. A target modified since the last apply (or
+// since the original backup) is a conflict unless force is true.
+func (s *PluginService) ApplyConfig(ctx context.Context, id string, force bool) (PluginConfigApplyResult, error) {
+	if _, err := s.requireManager(); err != nil {
+		return PluginConfigApplyResult{}, err
+	}
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	files, err := s.invokeConfigFilesHook(ctx, id)
+	if err != nil {
+		return PluginConfigApplyResult{}, err
+	}
+	state, err := s.loadConfigState(id)
+	if err != nil {
+		return PluginConfigApplyResult{}, err
+	}
+	plans := make([]configApplyPlan, 0, len(files))
+	for _, file := range files {
+		path, display, err := resolvePluginConfigTargetPath(file.Target, s.configRoot)
+		if err != nil {
+			return PluginConfigApplyResult{}, err
+		}
+		current, exists, err := readPluginConfigCurrent(path, display)
+		if err != nil {
+			return PluginConfigApplyResult{}, err
+		}
+		previous, hadPrevious := state.Targets[file.Target]
+		if hadPrevious && exists && pluginConfigDigest(current) != previous.AppliedDigest && !force {
+			knownOriginal := false
+			if previous.OriginalExisted {
+				if backup, backupErr := os.ReadFile(s.configBackupPath(id, file.Target)); backupErr == nil {
+					knownOriginal = pluginConfigDigest(current) == pluginConfigDigest(backup)
+				}
+			}
+			if !knownOriginal {
+				return PluginConfigApplyResult{}, fmt.Errorf("配置文件 %s 在插件上次应用后已被修改；如需覆盖请显式使用强制应用", display)
+			}
+		}
+		plan := configApplyPlan{
+			file:           file,
+			path:           path,
+			display:        display,
+			current:        current,
+			exists:         exists,
+			previousRecord: previous,
+			hadPrevious:    hadPrevious,
+			changed:        !exists || !bytes.Equal(current, []byte(file.Content)),
+			desiredDigest:  pluginConfigDigest([]byte(file.Content)),
+		}
+		if !hadPrevious {
+			plan.originalExists = exists
+			if exists {
+				plan.backupData = append([]byte(nil), current...)
+			}
+		}
+		plans = append(plans, plan)
+	}
+
+	// Create first-time backups before touching any target so a backup failure
+	// aborts without changing user config.
+	createdBackups := make([]string, 0, len(plans))
+	for index := range plans {
+		plan := &plans[index]
+		if plan.hadPrevious || !plan.originalExists {
+			continue
+		}
+		backupPath := s.configBackupPath(id, plan.file.Target)
+		if err := writePluginConfigAtomic(backupPath, plan.backupData, 0o600); err != nil {
+			for _, created := range createdBackups {
+				_ = os.Remove(created)
+			}
+			return PluginConfigApplyResult{}, fmt.Errorf("备份配置文件 %s 失败：%w", plan.display, err)
+		}
+		plan.backupCreated = true
+		createdBackups = append(createdBackups, backupPath)
+	}
+
+	rollback := func(appliedCount int, stateBefore pluginConfigState, createdBackups []string) {
+		for index := appliedCount - 1; index >= 0; index-- {
+			plan := plans[index]
+			if !plan.appliedWritten {
+				continue
+			}
+			if plan.exists {
+				_ = writePluginConfigAtomic(plan.path, plan.current, 0o600)
+			} else {
+				_ = os.Remove(plan.path)
+			}
+		}
+		for _, backupPath := range createdBackups {
+			_ = os.Remove(backupPath)
+		}
+		_ = s.saveConfigState(id, stateBefore)
+	}
+
+	stateBefore := pluginConfigState{
+		Version: state.Version,
+		Targets: make(map[string]pluginConfigManaged, len(state.Targets)),
+	}
+	for target, record := range state.Targets {
+		stateBefore.Targets[target] = record
+	}
+	result := PluginConfigApplyResult{PluginID: id, Files: make([]PluginConfigApplyFile, 0, len(plans))}
+	appliedCount := 0
+	for index := range plans {
+		plan := &plans[index]
+		if plan.changed {
+			if err := writePluginConfigAtomic(plan.path, []byte(plan.file.Content), 0o600); err != nil {
+				rollback(appliedCount, stateBefore, createdBackups)
+				return PluginConfigApplyResult{}, fmt.Errorf("写入配置文件 %s 失败：%w", plan.display, err)
+			}
+			plan.appliedWritten = true
+		}
+		appliedCount = index + 1
+		originalExisted := plan.originalExists
+		if plan.hadPrevious {
+			originalExisted = plan.previousRecord.OriginalExisted
+		}
+		state.Targets[plan.file.Target] = pluginConfigManaged{
+			AppliedDigest:   plan.desiredDigest,
+			OriginalExisted: originalExisted,
+			AppliedAt:       time.Now().UTC().Format(time.RFC3339),
+		}
+		result.Files = append(result.Files, PluginConfigApplyFile{
+			Target:        plan.file.Target,
+			DisplayPath:   plan.display,
+			Changed:       plan.changed,
+			BackupCreated: plan.backupCreated,
+		})
+	}
+	if err := s.saveConfigState(id, state); err != nil {
+		rollback(appliedCount, stateBefore, createdBackups)
+		return PluginConfigApplyResult{}, err
+	}
+	return result, nil
+}
+
+type configRestorePlan struct {
+	target           string
+	display          string
+	path             string
+	record           pluginConfigManaged
+	current          []byte
+	exists           bool
+	original         []byte
+	restoredOriginal bool
+	removedFile      bool
+	applied          bool
+}
+
+// RestoreConfig restores the original user config files backed up by
+// ApplyConfig. target may be empty to restore every managed target. It is
+// idempotent for targets with no record. Files drifted since the last apply
+// require force.
+func (s *PluginService) RestoreConfig(ctx context.Context, id, target string, force bool) (PluginConfigRestoreResult, error) {
+	if _, err := s.requireManager(); err != nil {
+		return PluginConfigRestoreResult{}, err
+	}
+	target = strings.TrimSpace(target)
+	if target != "" {
+		if _, allowed := pluginConfigTargetNames[target]; !allowed {
+			return PluginConfigRestoreResult{}, fmt.Errorf("不支持的配置目标：%s", target)
+		}
+	}
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	state, err := s.loadConfigState(id)
+	if err != nil {
+		return PluginConfigRestoreResult{}, err
+	}
+	targets := []string{}
+	if target != "" {
+		targets = append(targets, target)
+	} else {
+		for name := range state.Targets {
+			targets = append(targets, name)
+		}
+		sort.Strings(targets)
+	}
+	result := PluginConfigRestoreResult{PluginID: id, Files: make([]PluginConfigRestoreFile, 0, len(targets))}
+	plans := make([]configRestorePlan, 0, len(targets))
+	for _, name := range targets {
+		path, display, err := resolvePluginConfigTargetPath(name, s.configRoot)
+		if err != nil {
+			return PluginConfigRestoreResult{}, err
+		}
+		record, managed := state.Targets[name]
+		if !managed {
+			result.Files = append(result.Files, PluginConfigRestoreFile{
+				Target:      name,
+				DisplayPath: display,
+				Restored:    false,
+			})
+			continue
+		}
+		current, exists, err := readPluginConfigCurrent(path, display)
+		if err != nil {
+			return PluginConfigRestoreResult{}, err
+		}
+		var original []byte
+		if record.OriginalExisted {
+			backup, err := os.ReadFile(s.configBackupPath(id, name))
+			if err != nil {
+				return PluginConfigRestoreResult{}, fmt.Errorf("读取配置文件 %s 的原始备份失败：%w", display, err)
+			}
+			if len(backup) > pluginConfigFileMaxBytes {
+				return PluginConfigRestoreResult{}, fmt.Errorf("配置文件 %s 的原始备份超过大小上限", display)
+			}
+			original = backup
+		}
+		if exists && pluginConfigDigest(current) != record.AppliedDigest && !force {
+			alreadyOriginal := record.OriginalExisted && pluginConfigDigest(current) == pluginConfigDigest(original)
+			if !alreadyOriginal {
+				return PluginConfigRestoreResult{}, fmt.Errorf("配置文件 %s 在插件应用后已被修改；如需覆盖请显式使用强制恢复", display)
+			}
+		}
+		plan := configRestorePlan{
+			target:           name,
+			display:          display,
+			path:             path,
+			record:           record,
+			current:          current,
+			exists:           exists,
+			original:         original,
+			restoredOriginal: record.OriginalExisted,
+			removedFile:      !record.OriginalExisted && exists,
+		}
+		plans = append(plans, plan)
+	}
+
+	stateBefore := pluginConfigState{
+		Version: state.Version,
+		Targets: make(map[string]pluginConfigManaged, len(state.Targets)),
+	}
+	for name, record := range state.Targets {
+		stateBefore.Targets[name] = record
+	}
+	appliedPlans := make([]configRestorePlan, 0, len(plans))
+	backupsToRemove := make([]string, 0, len(plans))
+	for index := range plans {
+		plan := &plans[index]
+		if plan.restoredOriginal {
+			if err := writePluginConfigAtomic(plan.path, plan.original, 0o600); err != nil {
+				s.rollbackConfigRestore(id, appliedPlans, stateBefore)
+				return PluginConfigRestoreResult{}, fmt.Errorf("恢复配置文件 %s 失败：%w", plan.display, err)
+			}
+		} else if plan.exists {
+			if err := os.Remove(plan.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				s.rollbackConfigRestore(id, appliedPlans, stateBefore)
+				return PluginConfigRestoreResult{}, fmt.Errorf("移除插件生成的配置文件 %s 失败：%w", plan.display, err)
+			}
+		}
+		delete(state.Targets, plan.target)
+		backupsToRemove = append(backupsToRemove, s.configBackupPath(id, plan.target))
+		plan.applied = true
+		appliedPlans = append(appliedPlans, *plan)
+		result.Files = append(result.Files, PluginConfigRestoreFile{
+			Target:           plan.target,
+			DisplayPath:      plan.display,
+			Restored:         true,
+			RestoredOriginal: plan.restoredOriginal,
+			RemovedFile:      plan.removedFile,
+		})
+	}
+	if len(appliedPlans) > 0 {
+		if err := s.saveConfigState(id, state); err != nil {
+			s.rollbackConfigRestore(id, appliedPlans, stateBefore)
+			return PluginConfigRestoreResult{}, err
+		}
+		for _, backupPath := range backupsToRemove {
+			_ = os.Remove(backupPath)
+		}
+	}
+	return result, nil
+}
+
+func (s *PluginService) rollbackConfigRestore(id string, applied []configRestorePlan, stateBefore pluginConfigState) {
+	for index := len(applied) - 1; index >= 0; index-- {
+		plan := applied[index]
+		if plan.exists {
+			_ = writePluginConfigAtomic(plan.path, plan.current, 0o600)
+		} else {
+			_ = os.Remove(plan.path)
+		}
+	}
+	_ = s.saveConfigState(id, stateBefore)
+}

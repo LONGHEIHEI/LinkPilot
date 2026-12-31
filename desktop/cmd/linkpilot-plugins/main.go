@@ -62,6 +62,7 @@ type globalOptions struct {
 	dataDir          string
 	requireSignature bool
 	jsonOutput       bool
+	configRoot       string
 }
 
 func main() {
@@ -72,7 +73,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, `用法：linkpilot-plugins [--data-dir DIR] [--require-signature] [--json] <命令> [参数]
+	fmt.Fprintln(os.Stderr, `用法：linkpilot-plugins [--data-dir DIR] [--require-signature] [--json] [--config-root DIR] <命令> [参数]
 
 命令：
   list                                            列出已安装插件
@@ -84,10 +85,17 @@ func usage() {
   uninstall <id>                                  卸载插件并删除其私有数据
   preview-rules <id> --outbound <outbound>        预演 routing.rules 钩子结果（不写入）
   apply-rules <id> --outbound <outbound>          将钩子规则合并到用户分流规则
+  preview-config <id>                             预演 config.files 配置建议（不写入用户配置）
+  apply-config <id> [--force]                     显式写入 config.files 配置建议（写入前自动备份）
+  restore-config <id> [--target 目标] [--force]   恢复 config.files 写入前的用户配置
   logs <id> [--tail 字节数]                       查看插件日志尾部
   trust-key <key-id> --public-key <base64> [--comment 文本]
   trust-list                                      列出受信任的签名密钥
-  untrust-key <key-id>                            移除受信任密钥`)
+  untrust-key <key-id>                            移除受信任密钥
+
+  --config-root DIR                               仅用于测试/隔离：覆盖用户主目录与配置目录
+                                                   （npmrc：<DIR>/.npmrc；cargo：<DIR>/.cargo/config.toml；
+                                                   pip/uv：<DIR>/pip|uv/...）`)
 }
 
 func run(args []string) error {
@@ -97,6 +105,7 @@ func run(args []string) error {
 	globalFlags.StringVar(&global.dataDir, "data-dir", "", "LinkPilot 数据目录")
 	globalFlags.BoolVar(&global.requireSignature, "require-signature", false, "拒绝未签名的插件包")
 	globalFlags.BoolVar(&global.jsonOutput, "json", false, "输出 JSON")
+	globalFlags.StringVar(&global.configRoot, "config-root", "", "覆盖用户配置目录（仅测试/隔离）")
 	if err := globalFlags.Parse(args); err != nil {
 		usage()
 		return err
@@ -116,6 +125,7 @@ func run(args []string) error {
 	routing := services.NewRoutingRuleService(settings, adapters, cliDesktopHost{})
 	pluginService, err := services.NewPluginServiceWithOptions(settings, routing, services.PluginServiceOptions{
 		RequireSignature: global.requireSignature,
+		ConfigRoot:       global.configRoot,
 	})
 	if err != nil {
 		return err
@@ -143,6 +153,12 @@ func run(args []string) error {
 		return commandPreviewRules(pluginService, global, commandArgs)
 	case "apply-rules":
 		return commandApplyRules(pluginService, global, commandArgs)
+	case "preview-config":
+		return commandPreviewConfig(pluginService, global, commandArgs)
+	case "apply-config":
+		return commandApplyConfig(pluginService, global, commandArgs)
+	case "restore-config":
+		return commandRestoreConfig(pluginService, global, commandArgs)
 	case "logs":
 		return commandLogs(pluginService, global, commandArgs)
 	case "trust-key":
@@ -421,6 +437,142 @@ func commandApplyRules(service *services.PluginService, global globalOptions, ar
 		result.PluginID, result.Outbound, result.Added, result.Duplicate, result.Conflict)
 	for _, rule := range result.Rules {
 		fmt.Printf("  + %s %s -> %s\n", rule.MatchType, rule.Value, rule.Outbound)
+	}
+	return nil
+}
+
+func extractBoolFlag(args []string, name string) (bool, []string, error) {
+	long := "--" + name
+	short := "-" + name
+	found := false
+	rest := make([]string, 0, len(args))
+	for _, arg := range args {
+		if arg == "--" {
+			rest = append(rest, arg)
+			break
+		}
+		if arg == long || arg == short {
+			if found {
+				return false, nil, fmt.Errorf("--%s 只能指定一次", name)
+			}
+			found = true
+			continue
+		}
+		if strings.HasPrefix(arg, long+"=") || strings.HasPrefix(arg, short+"=") {
+			if found {
+				return false, nil, fmt.Errorf("--%s 只能指定一次", name)
+			}
+			_, value, _ := strings.Cut(arg, "=")
+			parsed, err := strconv.ParseBool(value)
+			if err != nil {
+				return false, nil, fmt.Errorf("--%s 必须是布尔值", name)
+			}
+			found = parsed
+			continue
+		}
+		rest = append(rest, arg)
+	}
+	return found, rest, nil
+}
+
+func commandPreviewConfig(service *services.PluginService, global globalOptions, args []string) error {
+	id, err := requireOneArg(args, "preview-config")
+	if err != nil {
+		return err
+	}
+	preview, err := service.PreviewConfig(context.Background(), id)
+	if err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(preview)
+	}
+	if len(preview.Files) == 0 {
+		fmt.Printf("插件 %s 没有提供配置建议。\n", preview.PluginID)
+		return nil
+	}
+	fmt.Printf("插件 %s 的配置建议（预览只读，尚未写入）：\n", preview.PluginID)
+	for _, file := range preview.Files {
+		fmt.Printf("\n[%s] %s\n状态：%s\t现有文件：%t\t将变更：%t\t可恢复备份：%t\n",
+			file.Target, file.DisplayPath, file.Status, file.Exists, file.DiffersFromCurrent, file.BackupAvailable)
+		fmt.Print(file.Content)
+		if !strings.HasSuffix(file.Content, "\n") {
+			fmt.Println()
+		}
+	}
+	return nil
+}
+
+func commandApplyConfig(service *services.PluginService, global globalOptions, args []string) error {
+	force, rest, err := extractBoolFlag(args, "force")
+	if err != nil {
+		return err
+	}
+	id, err := requireOneArg(rest, "apply-config")
+	if err != nil {
+		return err
+	}
+	result, err := service.ApplyConfig(context.Background(), id, force)
+	if err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(result)
+	}
+	if len(result.Files) == 0 {
+		fmt.Printf("插件 %s 没有可写入的配置建议。\n", result.PluginID)
+		return nil
+	}
+	fmt.Printf("已显式应用插件 %s 的配置：\n", result.PluginID)
+	for _, file := range result.Files {
+		backup := ""
+		if file.BackupCreated {
+			backup = "，已备份原文件"
+		}
+		changed := "内容未变化"
+		if file.Changed {
+			changed = "已写入"
+		}
+		fmt.Printf("  [%s] %s：%s%s\n", file.Target, file.DisplayPath, changed, backup)
+	}
+	return nil
+}
+
+func commandRestoreConfig(service *services.PluginService, global globalOptions, args []string) error {
+	force, rest, err := extractBoolFlag(args, "force")
+	if err != nil {
+		return err
+	}
+	target, rest, _, err := extractOption(rest, "target")
+	if err != nil {
+		return err
+	}
+	id, err := requireOneArg(rest, "restore-config")
+	if err != nil {
+		return err
+	}
+	result, err := service.RestoreConfig(context.Background(), id, target, force)
+	if err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(result)
+	}
+	if len(result.Files) == 0 {
+		fmt.Printf("插件 %s 没有已应用的配置需要恢复。\n", result.PluginID)
+		return nil
+	}
+	fmt.Printf("已处理插件 %s 的配置恢复：\n", result.PluginID)
+	for _, file := range result.Files {
+		if !file.Restored {
+			fmt.Printf("  [%s] %s：未应用过该目标，无需恢复\n", file.Target, file.DisplayPath)
+			continue
+		}
+		action := "已移除插件生成的配置文件"
+		if file.RestoredOriginal {
+			action = "已恢复原始配置"
+		}
+		fmt.Printf("  [%s] %s：%s\n", file.Target, file.DisplayPath, action)
 	}
 	return nil
 }

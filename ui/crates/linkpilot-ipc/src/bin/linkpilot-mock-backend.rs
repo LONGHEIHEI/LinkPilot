@@ -32,6 +32,7 @@ struct MockPlugins {
     installed: Vec<Value>,
     keys: Vec<Value>,
     logs: HashMap<String, String>,
+    config_applied: std::collections::HashSet<String>,
 }
 
 const MOCK_PLUGIN_ID: &str = "linkpilot.mock-plugin";
@@ -1454,6 +1455,9 @@ fn phase1_result(
         "plugins.uninstall" => mock_plugins_uninstall(state, &params),
         "plugins.previewRules" => mock_plugins_preview(state, &params),
         "plugins.applyRules" => mock_plugins_apply(state, &params),
+        "plugins.previewConfig" => mock_plugins_preview_config(state, &params),
+        "plugins.applyConfig" => mock_plugins_apply_config(state, &params),
+        "plugins.restoreConfig" => mock_plugins_restore_config(state, &params),
         "plugins.logs" => mock_plugins_logs(state, &params),
         "plugins.trustedKeys" => {
             let plugins = state.plugins.lock().unwrap();
@@ -1534,8 +1538,11 @@ fn mock_plugin_info(enabled: bool, status: &str, config: Value) -> Value {
             "homepage": "https://example.invalid/plugins/mock",
             "host_api": ">=1.0.0 <2.0.0",
             "runtime": {"type": "executable", "command": "mock-plugin", "args": []},
-            "capabilities": [{"name": "routing.rules", "kind": "hook", "method": "hooks/routing.rules", "timeout_ms": 5000}],
-            "permissions": [],
+            "capabilities": [
+                {"name": "routing.rules", "kind": "hook", "method": "hooks/routing.rules", "timeout_ms": 5000},
+                {"name": "config.files", "kind": "hook", "method": "hooks/config.files", "timeout_ms": 5000}
+            ],
+            "permissions": ["config_files"],
             "config_schema": mock_plugin_schema()
         },
         "enabled": enabled,
@@ -1677,6 +1684,7 @@ fn mock_plugins_uninstall(
         .installed
         .retain(|item| item["manifest"]["id"].as_str() != Some(id.as_str()));
     plugins.logs.remove(&id);
+    plugins.config_applied.remove(&id);
     Ok(json!({"id": id, "uninstalled": true}))
 }
 
@@ -1769,6 +1777,92 @@ fn mock_plugins_apply(
             ],
             "restart_required": false
         }
+    }))
+}
+
+fn mock_plugins_preview_config(
+    state: &State,
+    params: &Value,
+) -> Result<Value, (i32, &'static str, &'static str)> {
+    let id = mock_plugin_id(params)?;
+    let plugins = state.plugins.lock().unwrap();
+    let info =
+        mock_plugin_find(&plugins, &id).ok_or((-32011, "service_error", "plugin not installed"))?;
+    if !info["enabled"].as_bool().unwrap_or(false) {
+        return Err((-32011, "service_error", "plugin is not enabled"));
+    }
+    let applied = plugins.config_applied.contains(&id);
+    Ok(json!({
+        "plugin_id": id,
+        "files": [{
+            "target": "npmrc",
+            "display_path": "~/.npmrc",
+            "content": "registry=https://registry.npmmirror.com/\n",
+            "exists": applied,
+            "applied": applied,
+            "status": if applied { "applied" } else { "pending" },
+            "differs_from_current": !applied,
+            "backup_available": false
+        }]
+    }))
+}
+
+fn mock_plugins_apply_config(
+    state: &State,
+    params: &Value,
+) -> Result<Value, (i32, &'static str, &'static str)> {
+    let id = mock_plugin_id(params)?;
+    let force = params
+        .get("force")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let _ = force;
+    let mut plugins = state.plugins.lock().unwrap();
+    let enabled = mock_plugin_find(&plugins, &id)
+        .map(|info| info["enabled"].as_bool().unwrap_or(false))
+        .ok_or((-32011, "service_error", "plugin not installed"))?;
+    if !enabled {
+        return Err((-32011, "service_error", "plugin is not enabled"));
+    }
+    let changed = plugins.config_applied.insert(id.clone());
+    Ok(json!({
+        "plugin_id": id,
+        "files": [{
+            "target": "npmrc",
+            "display_path": "~/.npmrc",
+            "changed": changed,
+            "backup_created": false
+        }]
+    }))
+}
+
+fn mock_plugins_restore_config(
+    state: &State,
+    params: &Value,
+) -> Result<Value, (i32, &'static str, &'static str)> {
+    let id = mock_plugin_id(params)?;
+    let target = params
+        .get("target")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if !target.is_empty() && target != "npmrc" {
+        return Err((-32011, "service_error", "unsupported config target"));
+    }
+    let mut plugins = state.plugins.lock().unwrap();
+    if mock_plugin_find(&plugins, &id).is_none() {
+        return Err((-32011, "service_error", "plugin not installed"));
+    }
+    let was_applied = plugins.config_applied.remove(&id);
+    Ok(json!({
+        "plugin_id": id,
+        "files": [{
+            "target": "npmrc",
+            "display_path": "~/.npmrc",
+            "restored": was_applied,
+            "restored_original": false,
+            "removed_file": was_applied
+        }]
     }))
 }
 
@@ -2036,7 +2130,8 @@ fn handle(
                         "mcp.status", "mcp.enable", "mcp.disable", "mcp.pending", "mcp.decide",
                         "plugins.list", "plugins.inspect", "plugins.install", "plugins.enable",
                         "plugins.disable", "plugins.configure", "plugins.uninstall",
-                        "plugins.previewRules", "plugins.applyRules", "plugins.logs",
+                        "plugins.previewRules", "plugins.applyRules", "plugins.previewConfig",
+                        "plugins.applyConfig", "plugins.restoreConfig", "plugins.logs",
                         "plugins.trustedKeys", "plugins.trustKey", "plugins.untrustKey"
                     ],
                     "events": [

@@ -33,7 +33,7 @@ Request params:
 ```json
 {
   "protocol": "linkpilot-plugin-v1",
-  "host_api": "1.0.0",
+  "host_api": "1.1.0",
   "plugin": {
     "id": "linkpilot.docker-registry-rules",
     "version": "1.0.0",
@@ -58,9 +58,12 @@ stdin EOF as a shutdown signal as well.
 ## Hooks
 
 Declared in `plugin.json` under `capabilities` with `kind: "hook"`, a known
-hook `name`, and the fixed method name. The hook timeout comes from
-`timeout_ms` (100–30000, default 5000); on timeout the host kills the process
-and reports a timeout error.
+hook `name`, and the fixed method name. Known hooks in host API `1.1.0` are
+`routing.rules` (`hooks/routing.rules`) and `config.files`
+(`hooks/config.files`). Declaring `config.files` also requires the
+`config_files` permission in `plugin.json`; validation fails otherwise. The
+hook timeout comes from `timeout_ms` (100–30000, default 5000); on timeout the
+host kills the process and reports a timeout error.
 
 ### `routing.rules` → method `hooks/routing.rules`
 
@@ -107,12 +110,65 @@ Rules:
 Example transcript:
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"plugin.initialize","params":{"protocol":"linkpilot-plugin-v1","host_api":"1.0.0","plugin":{"id":"linkpilot.docker-registry-rules","version":"1.0.0","permissions":[]},"config":{"include_docker_hub":true},"host_methods":["host/log"]}}
+{"jsonrpc":"2.0","id":1,"method":"plugin.initialize","params":{"protocol":"linkpilot-plugin-v1","host_api":"1.1.0","plugin":{"id":"linkpilot.docker-registry-rules","version":"1.0.0","permissions":[]},"config":{"include_docker_hub":true},"host_methods":["host/log"]}}
 {"jsonrpc":"2.0","id":1,"result":{}}
 {"jsonrpc":"2.0","id":2,"method":"hooks/routing.rules","params":{"config":{"include_docker_hub":true},"context":{}}}
 {"jsonrpc":"2.0","id":2,"result":{"rules":[{"match_type":"domain","value":"docker.io"}]}}
 {"jsonrpc":"2.0","id":3,"method":"plugin.shutdown","params":{}}
 {"jsonrpc":"2.0","id":3,"result":{}}
+```
+
+### `config.files` → method `hooks/config.files`
+
+Requires host API `1.1.0` or later, capability `config.files`, and permission
+`config_files`. Request params are identical in shape to `routing.rules`:
+
+```json
+{
+  "config": { "registry": "npmmirror", "manage_npmrc": true },
+  "context": {}
+}
+```
+
+Response result (strict schema; unknown fields are rejected by the host):
+
+```json
+{
+  "files": [
+    {
+      "target": "npmrc",
+      "content": "registry=https://registry.npmmirror.com/\n"
+    }
+  ]
+}
+```
+
+Rules:
+
+- `files` must be present and an array; an empty array is valid (the plugin
+  proposes no config files for the current configuration).
+- Each item has only `target` (string) and `content` (string). Plugins never
+  provide filesystem paths, commands, or arbitrary configuration targets.
+- `target` must be unique within the response, match
+  `^[a-z][a-z0-9_]{1,31}$`, and be one of the host allowlist:
+  `npmrc` (`~/.npmrc`), `pip_conf` (pip config file), `uv_toml` (uv config
+  file), `cargo_config` (`~/.cargo/config.toml`). Exact platform paths and the
+  isolated `--config-root` mapping are host-owned (see `docs/plugins.md` §9.4).
+- `content` must be non-empty valid UTF-8 text of at most 64 KiB. Control
+  characters are rejected except `\n`, `\r`, and `\t`. At most 16 files and
+  128 KiB of raw result JSON are accepted.
+- Output is only a proposal. The host never writes user files from
+  `plugin.initialize`, `hooks/config.files` itself, or `plugin.configure`;
+  users explicitly invoke preview, then apply or restore. The host performs
+  preview (read-only, never returns existing user file content), first-time
+  backups, atomic writes, drift/conflict detection, rollback and restore under
+  its own lock. See `docs/plugins.md` §9.4 for full lifecycle semantics and
+  data layout.
+- Example transcript fragment:
+
+```json
+{"jsonrpc":"2.0","id":4,"method":"hooks/config.files","params":{"config":{"registry":"npmmirror","manage_npmrc":true},"context":{}}}
+{"jsonrpc":"2.0","id":4,"result":{"files":[{"target":"npmrc","content":"registry=https://registry.npmmirror.com/\n"}]}}
 ```
 
 ## Host reverse methods
@@ -158,11 +214,20 @@ and otherwise ignored in v1. Unknown host methods return `-32601`.
 
 - `protocol` is `linkpilot-plugin-v1`. `host_api` uses SemVer 2.0 constraints
   (`>=`, `<=`, `>`, `<`, `=`, whitespace/comma separated). The current host
-  implements `1.0.0`.
+  implements `1.1.0`.
+- Host API version history (additive within `linkpilot-plugin-v1`):
+  - `1.0.0`: `routing.rules` hook (`routing.rules` capability) and `storage`
+    permission with `host/storage.get` / `host/storage.set`; `host/log`.
+  - `1.1.0`: adds `config.files` hook (`config.files` capability) and
+    `config_files` permission; requires `config_files` when the hook is
+    declared. Existing `1.0.0` plugins remain compatible and need no changes
+    unless they use the new hook; plugins that require the new hook should
+    declare e.g. `host_api: ">=1.1.0 <2.0.0"`.
 - Within `linkpilot-plugin-v1`, existing methods, required fields and semantics
-  are not removed or changed. New optional fields/methods may be added in a
-  minor host API release; plugins declare compatibility via `plugin.json`'s
-  `host_api`.
+  are not removed or changed. New optional fields/hooks/permissions may be
+  added in a minor host API release; plugins declare compatibility via
+  `plugin.json`'s `host_api`. The host rejects `host_api` constraints that do
+  not include its implemented version at install and enable time.
 - Breaking changes require a new major `HostAPIVersion` (and a new protocol
   identifier if the framing/wire contract changes) plus updated protocol
   fixtures, Go host, Go and Rust SDKs, CLI/UI surfaces and contract tests.

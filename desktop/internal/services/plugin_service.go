@@ -10,6 +10,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/plugins"
 )
@@ -25,16 +26,22 @@ const (
 type PluginServiceOptions struct {
 	Root             string
 	RequireSignature bool
+	// ConfigRoot overrides the user home/config directory for config.files
+	// targets. It is intended for tests and isolated CLI runs; production
+	// callers leave it empty so real user config paths are resolved.
+	ConfigRoot string
 }
 
 // PluginService connects the generic plugin manager to LinkPilot's routing
 // domain. Network semantics stay canonical: plugin rules pass through
 // normalizeRule/normalizeRulesStrict and RoutingRuleService's own save path.
 type PluginService struct {
-	settings *SettingsService
-	routing  *RoutingRuleService
-	manager  *plugins.Manager
-	initErr  error
+	settings   *SettingsService
+	routing    *RoutingRuleService
+	manager    *plugins.Manager
+	configRoot string
+	configMu   sync.Mutex
+	initErr    error
 }
 
 // NewPluginService creates the service rooted at <data-dir>/plugins. Errors are
@@ -61,7 +68,12 @@ func NewPluginServiceWithOptions(settings *SettingsService, routing *RoutingRule
 	if err != nil {
 		return nil, err
 	}
-	return &PluginService{settings: settings, routing: routing, manager: manager}, nil
+	return &PluginService{
+		settings:   settings,
+		routing:    routing,
+		manager:    manager,
+		configRoot: strings.TrimSpace(options.ConfigRoot),
+	}, nil
 }
 
 func (s *PluginService) requireManager() (*plugins.Manager, error) {

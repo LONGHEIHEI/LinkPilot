@@ -313,6 +313,25 @@ pub fn validate_plugin_config(config: &serde_json::Value) -> Result<(), String> 
     Ok(())
 }
 
+/// Validates an optional plugin config target ID (`^[a-z][a-z0-9_]{1,31}$`).
+/// An empty string means "all targets" for restore and is accepted here.
+pub fn validate_plugin_config_target(target: &str) -> Result<(), String> {
+    let target = target.trim();
+    if target.is_empty() {
+        return Ok(());
+    }
+    let bytes = target.as_bytes();
+    if !(2..=32).contains(&bytes.len())
+        || !bytes[0].is_ascii_lowercase()
+        || !bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
+    {
+        return Err("invalid config target".into());
+    }
+    Ok(())
+}
+
 /// Validates a base64-encoded raw 32-byte Ed25519 public key.
 pub fn validate_plugin_public_key(encoded: &str) -> Result<(), String> {
     let trimmed = encoded.trim();
@@ -502,6 +521,16 @@ mod tests {
 
         assert!(validate_plugin_config(&serde_json::json!({"a": 1})).is_ok());
         assert!(validate_plugin_config(&serde_json::json!({})).is_ok());
+        assert!(validate_plugin_config_target("").is_ok());
+        assert!(validate_plugin_config_target("npmrc").is_ok());
+        assert!(validate_plugin_config_target("cargo_config").is_ok());
+        assert!(validate_plugin_config_target("pip_conf").is_ok());
+        assert!(validate_plugin_config_target("uv_toml").is_ok());
+        assert!(validate_plugin_config_target("a").is_err());
+        assert!(validate_plugin_config_target("Bad").is_err());
+        assert!(validate_plugin_config_target("../npmrc").is_err());
+        assert!(validate_plugin_config_target("npm-rc").is_err());
+        assert!(validate_plugin_config_target(&"a".repeat(33)).is_err());
         assert!(validate_plugin_config(&serde_json::json!([])).is_err());
         assert!(validate_plugin_config(&serde_json::json!("text")).is_err());
         let oversized = serde_json::json!({"blob": "x".repeat(PLUGIN_CONFIG_MAX_BYTES)});

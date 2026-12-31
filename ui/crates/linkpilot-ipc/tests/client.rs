@@ -1995,6 +1995,44 @@ fn mock_plugin_lifecycle_round_trips_typed_results() {
     assert!(log.contains("plugin enabled"));
     assert!(log.contains("configuration updated"));
 
+    // config.files preview/apply/restore round-trips typed results.
+    let config_preview = client
+        .plugins_preview_config("linkpilot.mock-plugin")
+        .expect("plugins.previewConfig");
+    assert_eq!(config_preview.plugin_id, "linkpilot.mock-plugin");
+    assert_eq!(config_preview.files.len(), 1);
+    let config_file = &config_preview.files[0];
+    assert_eq!(config_file.target, "npmrc");
+    assert_eq!(config_file.display_path, "~/.npmrc");
+    assert_eq!(config_file.status, "pending");
+    assert!(config_file.content.contains("registry="));
+
+    let config_applied = client
+        .plugins_apply_config("linkpilot.mock-plugin", false)
+        .expect("plugins.applyConfig");
+    assert_eq!(config_applied.plugin_id, "linkpilot.mock-plugin");
+    assert_eq!(config_applied.files.len(), 1);
+    assert!(config_applied.files[0].changed);
+
+    let config_after = client
+        .plugins_preview_config("linkpilot.mock-plugin")
+        .expect("plugins.previewConfig after apply");
+    assert_eq!(config_after.files[0].status, "applied");
+    assert!(config_after.files[0].applied);
+    assert!(!config_after.files[0].differs_from_current);
+
+    let config_restored = client
+        .plugins_restore_config("linkpilot.mock-plugin", Some("npmrc"), false)
+        .expect("plugins.restoreConfig");
+    assert_eq!(config_restored.files.len(), 1);
+    assert!(config_restored.files[0].restored);
+    assert!(config_restored.files[0].removed_file);
+
+    let config_restored_all = client
+        .plugins_restore_config("linkpilot.mock-plugin", None, true)
+        .expect("plugins.restoreConfig all");
+    assert_eq!(config_restored_all.files.len(), 1);
+
     let public_key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
     let keys = client
         .plugins_trust_key("mock-release", public_key, "Mock signer")
@@ -2034,5 +2072,9 @@ fn mock_plugin_lifecycle_round_trips_typed_results() {
         .plugins_logs("linkpilot.mock-plugin", Some(0))
         .expect_err("zero tail must be rejected");
     assert_eq!(invalid_tail.kind_label(), "validation_error");
+    let invalid_target = client
+        .plugins_restore_config("linkpilot.mock-plugin", Some("../npmrc"), false)
+        .expect_err("invalid config target must be rejected");
+    assert_eq!(invalid_target.kind_label(), "validation_error");
     client.shutdown();
 }

@@ -787,3 +787,247 @@ fn plugin_uninstall_clears_target_on_success_and_keeps_it_on_error() {
     assert!(app.plugins_ui.uninstall_target.is_none());
     assert!(app.plugin_selected().is_none());
 }
+
+#[test]
+fn plugin_config_preview_apply_restore_handlers_update_state() {
+    let mut app = loaded_app();
+    app.plugins_ui.files_request = 5;
+    app.plugins_ui.files_preview_loading = true;
+    app.handle_done(
+        OpTag::PluginPreviewConfig {
+            id: "linkpilot.beta".into(),
+            request: 4,
+        },
+        Ok(json!({
+            "plugin_id": "linkpilot.beta",
+            "files": [{
+                "target": "npmrc",
+                "display_path": "~/.npmrc",
+                "content": "registry=https://registry.npmmirror.com/\n",
+                "exists": true,
+                "applied": false,
+                "status": "pending",
+                "differs_from_current": true,
+                "backup_available": false
+            }]
+        })),
+    );
+    assert!(app.plugins_ui.files_preview_loading);
+    assert!(app.plugins_ui.files_preview.is_none());
+
+    app.handle_done(
+        OpTag::PluginPreviewConfig {
+            id: "linkpilot.beta".into(),
+            request: 5,
+        },
+        Ok(json!({
+            "plugin_id": "linkpilot.beta",
+            "files": [{
+                "target": "npmrc",
+                "display_path": "~/.npmrc",
+                "content": "registry=https://registry.npmmirror.com/\n",
+                "exists": true,
+                "applied": false,
+                "status": "pending",
+                "differs_from_current": true,
+                "backup_available": false
+            }]
+        })),
+    );
+    assert!(!app.plugins_ui.files_preview_loading);
+    assert_eq!(app.plugins_ui.files_for_id, "linkpilot.beta");
+    let preview = app
+        .plugins_ui
+        .files_preview
+        .as_ref()
+        .expect("config preview");
+    assert_eq!(preview.files.len(), 1);
+    assert_eq!(preview.files[0].display_path, "~/.npmrc");
+    assert!(app.plugins_ui.files_preview_error.is_empty());
+
+    // Apply completes, closes its dialog, resets force, keeps the result
+    // notice, and asks for a fresh preview to update statuses.
+    app.plugins_ui.files_applying = true;
+    app.plugins_ui.files_apply_force = true;
+    app.plugins_ui.files_apply_target = Some(PluginConfigDialogTarget {
+        id: "linkpilot.beta".into(),
+        name: "Beta".into(),
+        ..Default::default()
+    });
+    app.handle_done(
+        OpTag::PluginApplyConfig {
+            id: "linkpilot.beta".into(),
+            force: false,
+        },
+        Ok(json!({
+            "plugin_id": "linkpilot.beta",
+            "files": [{
+                "target": "npmrc",
+                "display_path": "~/.npmrc",
+                "changed": true,
+                "backup_created": true
+            }]
+        })),
+    );
+    assert!(!app.plugins_ui.files_applying);
+    assert!(app.plugins_ui.files_apply_target.is_none());
+    assert!(!app.plugins_ui.files_apply_force);
+    assert!(app.plugins_ui.files_action_error.is_empty());
+    let applied = app
+        .plugins_ui
+        .files_apply_result
+        .as_ref()
+        .expect("apply result");
+    assert_eq!(applied.files.len(), 1);
+    assert!(applied.files[0].changed && applied.files[0].backup_created);
+    assert_eq!(
+        app.toasts.last().map(|(_, kind)| *kind),
+        Some(ToastKind::Success)
+    );
+    assert!(app.plugins_ui.files_preview.is_none());
+
+    // Apply failures keep the notice state and surface the error.
+    app.plugins_ui.files_applying = true;
+    app.plugins_ui.files_apply_target = Some(PluginConfigDialogTarget {
+        id: "linkpilot.beta".into(),
+        name: "Beta".into(),
+        ..Default::default()
+    });
+    app.handle_done(
+        OpTag::PluginApplyConfig {
+            id: "linkpilot.beta".into(),
+            force: false,
+        },
+        Err(IpcError::Protocol("apply config boom".into())),
+    );
+    assert!(!app.plugins_ui.files_applying);
+    assert!(app.plugins_ui.files_apply_target.is_none());
+    assert!(app
+        .plugins_ui
+        .files_action_error
+        .contains("apply config boom"));
+    assert!(app.plugins_ui.files_apply_result.is_some());
+    assert_eq!(
+        app.toasts.last().map(|(_, kind)| *kind),
+        Some(ToastKind::Error)
+    );
+
+    // Restore replaces the apply notice and clears dialog state.
+    app.plugins_ui.files_restoring = true;
+    app.plugins_ui.files_restore_force = true;
+    app.plugins_ui.files_restore_target = Some(PluginConfigDialogTarget {
+        id: "linkpilot.beta".into(),
+        name: "Beta".into(),
+        target: "npmrc".into(),
+        display: "~/.npmrc".into(),
+    });
+    app.handle_done(
+        OpTag::PluginRestoreConfig {
+            id: "linkpilot.beta".into(),
+            target: Some("npmrc".into()),
+            force: true,
+        },
+        Ok(json!({
+            "plugin_id": "linkpilot.beta",
+            "files": [{
+                "target": "npmrc",
+                "display_path": "~/.npmrc",
+                "restored": true,
+                "restored_original": true,
+                "removed_file": false
+            }]
+        })),
+    );
+    assert!(!app.plugins_ui.files_restoring);
+    assert!(app.plugins_ui.files_restore_target.is_none());
+    assert!(!app.plugins_ui.files_restore_force);
+    assert!(app.plugins_ui.files_apply_result.is_none());
+    let restored = app
+        .plugins_ui
+        .files_restore_result
+        .as_ref()
+        .expect("restore result");
+    assert!(restored.files[0].restored_original);
+    assert!(app.plugins_ui.files_action_error.is_empty());
+    assert_eq!(
+        app.toasts.last().map(|(_, kind)| *kind),
+        Some(ToastKind::Success)
+    );
+
+    // Preview failures clear stale preview content and keep the error.
+    app.plugins_ui.files_request = 9;
+    app.plugins_ui.files_preview_loading = true;
+    app.handle_done(
+        OpTag::PluginPreviewConfig {
+            id: "linkpilot.beta".into(),
+            request: 9,
+        },
+        Err(IpcError::Protocol("preview config boom".into())),
+    );
+    assert!(!app.plugins_ui.files_preview_loading);
+    assert!(app.plugins_ui.files_preview.is_none());
+    assert_eq!(app.plugins_ui.files_for_id, "linkpilot.beta");
+    assert!(app
+        .plugins_ui
+        .files_preview_error
+        .contains("preview config boom"));
+
+    // Selection changes and config saves invalidate stale config.files state.
+    app.plugins_ui.files_preview = Some(PluginConfigPreview {
+        plugin_id: "linkpilot.beta".into(),
+        files: Vec::new(),
+    });
+    app.plugins_ui.files_apply_result = Some(PluginConfigApplyResult::default());
+    app.plugins_ui.files_apply_force = true;
+    let request_before_reset = app.plugins_ui.files_request;
+    app.plugins_select("linkpilot.beta");
+    assert!(app.plugins_ui.files_preview.is_none());
+    assert!(app.plugins_ui.files_for_id.is_empty());
+    assert!(app.plugins_ui.files_apply_result.is_none());
+    assert!(!app.plugins_ui.files_apply_force);
+    assert!(app.plugins_ui.files_request > request_before_reset);
+
+    app.plugins_ui.files_preview = Some(PluginConfigPreview {
+        plugin_id: "linkpilot.alpha".into(),
+        files: Vec::new(),
+    });
+    app.plugins_ui.files_for_id = "linkpilot.alpha".into();
+    app.plugins_ui.config_saving = true;
+    app.handle_done(
+        OpTag::PluginConfigure {
+            id: "linkpilot.alpha".into(),
+            config: json!({}),
+        },
+        Ok(plugin_with_config("linkpilot.alpha", "Alpha", json!({}))),
+    );
+    assert!(app.plugins_ui.files_preview.is_none());
+    assert!(app.plugins_ui.files_for_id.is_empty());
+
+    // Disconnected starts fail early without toggling busy flags.
+    let mut disconnected = UiApp::new(None, None);
+    disconnected.plugins_start_preview_config("linkpilot.beta".into());
+    assert!(!disconnected.plugins_ui.files_preview_loading);
+    disconnected.plugins_apply_config_start("linkpilot.beta".into(), true);
+    assert!(!disconnected.plugins_ui.files_applying);
+    disconnected.plugins_restore_config_start("linkpilot.beta".into(), None, true);
+    assert!(!disconnected.plugins_ui.files_restoring);
+}
+
+#[test]
+fn plugin_config_file_helper_recognizes_config_files_capability() {
+    let mut plugin = plugin_json("linkpilot.files", "Files", true, "running");
+    plugin["manifest"]["capabilities"] = json!([
+        {
+            "name": "config.files",
+            "kind": "hook",
+            "method": "hooks/config.files",
+            "timeout_ms": 5000
+        }
+    ]);
+    let info: PluginInfo = decode_reply::<PluginInfo>(Ok(plugin)).expect("plugin info");
+    assert!(plugin_has_config_files(&info));
+    let plain: PluginInfo =
+        decode_reply::<PluginInfo>(Ok(plugin_json("linkpilot.plain", "Plain", true, "running")))
+            .expect("plugin info");
+    assert!(!plugin_has_config_files(&plain));
+}

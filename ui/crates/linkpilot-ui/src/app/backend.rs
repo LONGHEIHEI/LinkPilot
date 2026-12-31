@@ -398,6 +398,17 @@ pub(crate) fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcEr
             "plugins.applyRules",
             client.plugins_apply_rules(id, outbound),
         ),
+        OpTag::PluginPreviewConfig { id, .. } => {
+            enc("plugins.previewConfig", client.plugins_preview_config(id))
+        }
+        OpTag::PluginApplyConfig { id, force } => enc(
+            "plugins.applyConfig",
+            client.plugins_apply_config(id, *force),
+        ),
+        OpTag::PluginRestoreConfig { id, target, force } => enc(
+            "plugins.restoreConfig",
+            client.plugins_restore_config(id, target.as_deref(), *force),
+        ),
         OpTag::PluginLogs { id, tail_bytes, .. } => {
             enc("plugins.logs", client.plugins_logs(id, *tail_bytes))
         }

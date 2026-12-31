@@ -460,6 +460,33 @@ pub fn plugin_has_routing_rules(info: &PluginInfo) -> bool {
         .any(|capability| capability.name == "routing.rules")
 }
 
+/// Whether the installed manifest declares the `config.files` hook.
+pub fn plugin_has_config_files(info: &PluginInfo) -> bool {
+    info.manifest
+        .capabilities
+        .iter()
+        .any(|capability| capability.name == "config.files")
+}
+
+/// Localized label for a `config.files` preview target status.
+pub fn plugin_config_file_status_label(lang: Lang, status: &str) -> String {
+    match status.trim() {
+        "pending" => tr(lang, "待应用", "Pending").to_string(),
+        "applied" => tr(lang, "已应用", "Applied").to_string(),
+        "drifted" => tr(lang, "已被修改", "Modified").to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Tone for a `config.files` preview target status.
+pub fn plugin_config_file_status_tone(status: &str) -> cpui::Tone {
+    match status.trim() {
+        "applied" => cpui::Tone::Success,
+        "drifted" => cpui::Tone::Warning,
+        _ => cpui::Tone::Neutral,
+    }
+}
+
 /// Counts how a plugin's previewed rules would merge into the saved routing
 /// rules. Existing rules win: same match and outbound is a duplicate, same
 /// match with a different outbound is a conflict.

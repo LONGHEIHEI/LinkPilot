@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "id": "linkpilot.npm-registry",
+  "name": "NPM Registry",
+  "version": "1.0.0",
+  "description": "为 npm / pnpm 生成可预览、需显式应用的 .npmrc 镜像配置建议，并可选提供 npm registry 域名分流规则。",
+  "author": "LinkPilot",
+  "license": "AGPL-3.0",
+  "host_api": ">=1.1.0 <2.0.0",
+  "runtime": {
+    "type": "executable",
+    "command": "npm-registry"
+  },
+  "capabilities": [
+    {
+      "name": "routing.rules",
+      "kind": "hook",
+      "method": "hooks/routing.rules",
+      "timeout_ms": 5000
+    },
+    {
+      "name": "config.files",
+      "kind": "hook",
+      "method": "hooks/config.files",
+      "timeout_ms": 5000
+    }
+  ],
+  "permissions": [
+    "config_files"
+  ],
+  "config_schema": {
+    "type": "object",
+    "title": "NPM Registry 设置",
+    "properties": {
+      "registry": {
+        "type": "string",
+        "enum": [
+          "npmmirror",
+          "npmjs",
+          "custom"
+        ],
+        "default": "npmmirror",
+        "title": "默认 Registry",
+        "description": "npmmirror 使用 https://registry.npmmirror.com/；npmjs 使用 https://registry.npmjs.org/；custom 使用下方自定义地址。"
+      },
+      "custom_registry": {
+        "type": "string",
+        "default": "",
+        "maxLength": 512,
+        "title": "自定义 Registry 地址",
+        "description": "仅在默认 Registry 选择 custom 时必填，例如 https://registry.example.com/。"
+      },
+      "scoped_registries": {
+        "type": "array",
+        "default": [],
+        "title": "Scope 专用 Registry",
+        "description": "每行一项，格式为 @scope=https://registry.example.com/，最多 32 项。",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "maxItems": 32
+      },
+      "manage_npmrc": {
+        "type": "boolean",
+        "default": true,
+        "title": "生成 .npmrc 配置建议",
+        "description": "开启后 config.files 会建议写入 ~/.npmrc；必须由你在预览后显式应用，应用前自动备份原文件。"
+      },
+      "include_routing": {
+        "type": "boolean",
+        "default": true,
+        "title": "生成 Registry 域名分流规则",
+        "description": "为所选 Registry 与 Scope Registry 的域名生成 routing.rules 建议。"
+      },
+      "extra_domains": {
+        "type": "array",
+        "default": [],
+        "title": "附加路由域名",
+        "description": "额外包含的域名，最多 64 个。",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253
+        },
+        "maxItems": 64
+      }
+    }
+  }
+}

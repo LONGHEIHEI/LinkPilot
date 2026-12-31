@@ -2,6 +2,23 @@
 
 use super::*;
 
+fn plugins_reset_config_files(ui: &mut PluginsUi) {
+    ui.files_request = ui.files_request.wrapping_add(1);
+    ui.files_preview = None;
+    ui.files_for_id.clear();
+    ui.files_preview_loading = false;
+    ui.files_preview_error.clear();
+    ui.files_apply_result = None;
+    ui.files_restore_result = None;
+    ui.files_action_error.clear();
+    ui.files_applying = false;
+    ui.files_restoring = false;
+    ui.files_apply_target = None;
+    ui.files_apply_force = false;
+    ui.files_restore_target = None;
+    ui.files_restore_force = false;
+}
+
 impl UiApp {
     pub(crate) fn load_plugins(&mut self) {
         if !self.connected() {
@@ -47,6 +64,7 @@ impl UiApp {
                     ui.logs.clear();
                     ui.logs_for_id.clear();
                     ui.logs_error.clear();
+                    plugins_reset_config_files(ui);
                 }
                 self.plugins_sync_config_draft();
             }
@@ -95,6 +113,7 @@ impl UiApp {
             ui.logs.clear();
             ui.logs_for_id.clear();
             ui.logs_error.clear();
+            plugins_reset_config_files(ui);
         }
         if changed || self.plugins_ui.config_for_id != id {
             self.plugins_sync_config_draft();
@@ -155,6 +174,7 @@ impl UiApp {
             ui.logs.clear();
             ui.logs_for_id.clear();
             ui.logs_error.clear();
+            plugins_reset_config_files(ui);
         }
         if changed || self.plugins_ui.config_for_id != id {
             self.plugins_sync_config_draft();
@@ -367,6 +387,9 @@ impl UiApp {
                 self.plugins_ui.config_error.clear();
                 self.plugins_ui.action_error.clear();
                 self.plugins_store_info(info);
+                // Config changes alter the proposed config.files output, so any
+                // earlier preview/result for this plugin is stale.
+                plugins_reset_config_files(&mut self.plugins_ui);
                 self.plugins_sync_config_draft();
                 self.ok_toast("插件配置已保存", "Plugin configuration saved");
             }
@@ -405,6 +428,7 @@ impl UiApp {
                     ui.config_draft.clear();
                     ui.config_for_id.clear();
                     ui.config_error.clear();
+                    plugins_reset_config_files(ui);
                 }
                 if !ui.selected_id.is_empty() {
                     self.plugins_sync_config_draft();
@@ -580,6 +604,191 @@ impl UiApp {
             }
             Err(error) => {
                 self.plugins_ui.key_error = error.clone();
+                self.toast_error(error);
+            }
+        }
+    }
+
+    fn plugins_request_config_preview(&mut self, id: String, reset_results: bool) {
+        if !self.connected() {
+            self.plugins_ui.files_preview_loading = false;
+            return;
+        }
+        let request = {
+            let ui = &mut self.plugins_ui;
+            ui.files_request = ui.files_request.wrapping_add(1);
+            ui.files_preview_loading = true;
+            ui.files_preview = None;
+            ui.files_for_id = id.clone();
+            ui.files_preview_error.clear();
+            if reset_results {
+                ui.files_apply_result = None;
+                ui.files_restore_result = None;
+                ui.files_action_error.clear();
+            }
+            ui.files_request
+        };
+        self.start_op(OpTag::PluginPreviewConfig { id, request });
+    }
+
+    pub(crate) fn plugins_start_preview_config(&mut self, id: String) {
+        self.plugins_request_config_preview(id, true);
+    }
+
+    pub(crate) fn plugins_apply_config_start(&mut self, id: String, force: bool) {
+        if !self.plugins_require_connected()
+            || self.plugins_ui.files_applying
+            || self.plugins_ui.files_restoring
+        {
+            return;
+        }
+        self.plugins_ui.files_applying = true;
+        self.plugins_ui.files_action_error.clear();
+        self.start_op(OpTag::PluginApplyConfig { id, force });
+    }
+
+    pub(crate) fn plugins_restore_config_start(
+        &mut self,
+        id: String,
+        target: Option<String>,
+        force: bool,
+    ) {
+        if !self.plugins_require_connected()
+            || self.plugins_ui.files_applying
+            || self.plugins_ui.files_restoring
+        {
+            return;
+        }
+        self.plugins_ui.files_restoring = true;
+        self.plugins_ui.files_action_error.clear();
+        self.start_op(OpTag::PluginRestoreConfig { id, target, force });
+    }
+
+    /// Refreshes preview statuses after an apply/restore without discarding
+    /// the just-produced result notice. Disabled or uninstalled plugins cannot
+    /// run the hook, so their stale preview is dropped instead.
+    fn plugins_refresh_config_preview(&mut self, id: &str) {
+        let enabled = self
+            .plugins_ui
+            .plugins
+            .iter()
+            .any(|plugin| plugin.manifest.id == id && plugin.enabled);
+        if enabled && self.connected() {
+            self.plugins_request_config_preview(id.to_string(), false);
+        } else if self.plugins_ui.files_for_id == id {
+            self.plugins_ui.files_preview = None;
+        }
+    }
+
+    pub(crate) fn plugins_handle_preview_config(
+        &mut self,
+        id: &str,
+        request: u64,
+        result: Result<Value, IpcError>,
+    ) {
+        if request != self.plugins_ui.files_request {
+            return;
+        }
+        self.plugins_ui.files_preview_loading = false;
+        match decode_reply::<PluginConfigPreview>(result) {
+            Ok(preview) => {
+                let ui = &mut self.plugins_ui;
+                ui.files_preview = Some(preview);
+                ui.files_for_id = id.to_string();
+                ui.files_preview_error.clear();
+            }
+            Err(error) => {
+                let ui = &mut self.plugins_ui;
+                ui.files_preview = None;
+                ui.files_for_id = id.to_string();
+                ui.files_preview_error = error;
+            }
+        }
+    }
+
+    pub(crate) fn plugins_handle_apply_config(
+        &mut self,
+        id: &str,
+        result: Result<Value, IpcError>,
+    ) {
+        self.plugins_ui.files_applying = false;
+        self.plugins_ui.files_apply_target = None;
+        self.plugins_ui.files_apply_force = false;
+        match decode_reply::<PluginConfigApplyResult>(result) {
+            Ok(applied) => {
+                let changed = applied.files.iter().filter(|file| file.changed).count();
+                let backups = applied
+                    .files
+                    .iter()
+                    .filter(|file| file.backup_created)
+                    .count();
+                self.plugins_ui.files_apply_result = Some(applied);
+                self.plugins_ui.files_restore_result = None;
+                self.plugins_ui.files_action_error.clear();
+                let lang = self.lang;
+                self.push_toast(
+                    if lang == Lang::Zh {
+                        format!(
+                            "配置文件已应用：更新 {} 个，新建备份 {} 个",
+                            changed, backups
+                        )
+                    } else {
+                        format!(
+                            "Config files applied: {changed} updated, {backups} backups created"
+                        )
+                    },
+                    ToastKind::Success,
+                );
+                self.plugins_refresh_config_preview(id);
+            }
+            Err(error) => {
+                self.plugins_ui.files_action_error = error.clone();
+                self.toast_error(error);
+            }
+        }
+    }
+
+    pub(crate) fn plugins_handle_restore_config(
+        &mut self,
+        id: &str,
+        result: Result<Value, IpcError>,
+    ) {
+        self.plugins_ui.files_restoring = false;
+        self.plugins_ui.files_restore_target = None;
+        self.plugins_ui.files_restore_force = false;
+        match decode_reply::<PluginConfigRestoreResult>(result) {
+            Ok(restored) => {
+                let originals = restored
+                    .files
+                    .iter()
+                    .filter(|file| file.restored_original)
+                    .count();
+                let removed = restored
+                    .files
+                    .iter()
+                    .filter(|file| file.removed_file)
+                    .count();
+                self.plugins_ui.files_restore_result = Some(restored);
+                self.plugins_ui.files_apply_result = None;
+                self.plugins_ui.files_action_error.clear();
+                let lang = self.lang;
+                self.push_toast(
+                    if lang == Lang::Zh {
+                        format!(
+                            "配置文件已恢复：还原原始文件 {} 个，移除插件生成文件 {} 个",
+                            originals, removed
+                        )
+                    } else {
+                        format!(
+                            "Config files restored: {originals} originals restored, {removed} plugin-created files removed"
+                        )
+                    },
+                    ToastKind::Success,
+                );
+                self.plugins_refresh_config_preview(id);
+            }
+            Err(error) => {
+                self.plugins_ui.files_action_error = error.clone();
                 self.toast_error(error);
             }
         }

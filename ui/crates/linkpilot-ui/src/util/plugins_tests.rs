@@ -515,3 +515,39 @@ fn capabilities_label_routing_detection_and_config_json_text() {
         "{\"a\":1,\"b\":true}"
     );
 }
+
+#[test]
+fn config_files_detection_status_labels_and_tones() {
+    let capability = |name: &str| PluginCapability {
+        name: name.into(),
+        kind: "hook".into(),
+        method: format!("hooks/{name}"),
+        timeout_ms: 5000,
+    };
+    let plain = plugin_info(vec![capability("routing.rules")]);
+    assert!(!plugin_has_config_files(&plain));
+    let with_files = plugin_info(vec![capability("config.files")]);
+    assert!(plugin_has_config_files(&with_files));
+    assert!(!plugin_has_routing_rules(&with_files));
+
+    assert_eq!(
+        plugin_config_file_status_label(Lang::Zh, "pending"),
+        "待应用"
+    );
+    assert_eq!(
+        plugin_config_file_status_label(Lang::En, "pending"),
+        "Pending"
+    );
+    assert_eq!(
+        plugin_config_file_status_label(Lang::En, "applied"),
+        "Applied"
+    );
+    assert_eq!(
+        plugin_config_file_status_label(Lang::En, "drifted"),
+        "Modified"
+    );
+    assert_eq!(plugin_config_file_status_label(Lang::En, "other"), "other");
+    assert_eq!(plugin_config_file_status_tone("applied"), Tone::Success);
+    assert_eq!(plugin_config_file_status_tone("drifted"), Tone::Warning);
+    assert_eq!(plugin_config_file_status_tone("pending"), Tone::Neutral);
+}

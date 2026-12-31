@@ -21,8 +21,9 @@ const (
 )
 
 var (
-	pluginIDPattern  = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{1,62}[a-z0-9])?$`)
-	pluginKeyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	pluginIDPattern           = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{1,62}[a-z0-9])?$`)
+	pluginKeyPattern          = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	pluginConfigTargetPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{1,31}$`)
 )
 
 func invalidPluginID(id string) *RPCError {
@@ -267,6 +268,78 @@ func (s *Server) handlePluginsApplyRules(ctx context.Context, params json.RawMes
 		result.Snapshot = snapshot
 		s.emitRoutingChanged(snapshot)
 		s.emitSettingsChanged(s.services.Settings.Get())
+	}
+	return result, nil, nil
+}
+
+func validatePluginConfigTarget(raw string) (string, *RPCError) {
+	target := strings.TrimSpace(raw)
+	if target == "" {
+		return "", nil
+	}
+	if !pluginConfigTargetPattern.MatchString(target) {
+		return "", rpcError(CodeInvalidParams, "invalid_params", "invalid config target", nil)
+	}
+	return target, nil
+}
+
+func (s *Server) handlePluginsPreviewConfig(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	id, rpcErr := pluginIDParams(params)
+	if rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	preview, err := awaitOp(ctx, func() (services.PluginConfigPreview, error) {
+		return s.services.Plugins.PreviewConfig(ctx, id)
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	return preview, nil, nil
+}
+
+func (s *Server) handlePluginsApplyConfig(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		ID    string `json:"id"`
+		Force bool   `json:"force"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	id := strings.TrimSpace(payload.ID)
+	if rpcErr := invalidPluginID(id); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	result, err := awaitOp(ctx, func() (services.PluginConfigApplyResult, error) {
+		return s.services.Plugins.ApplyConfig(ctx, id, payload.Force)
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	return result, nil, nil
+}
+
+func (s *Server) handlePluginsRestoreConfig(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		ID     string `json:"id"`
+		Target string `json:"target"`
+		Force  bool   `json:"force"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	id := strings.TrimSpace(payload.ID)
+	if rpcErr := invalidPluginID(id); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	target, rpcErr := validatePluginConfigTarget(payload.Target)
+	if rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	result, err := awaitOp(ctx, func() (services.PluginConfigRestoreResult, error) {
+		return s.services.Plugins.RestoreConfig(ctx, id, target, payload.Force)
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
 	}
 	return result, nil, nil
 }
