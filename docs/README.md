@@ -10,6 +10,7 @@
 - [插件平台与开发集成规范](plugins.md)：独立进程 JSONL JSON-RPC 插件协议、`plugin.json` 清单与 `config_schema`、包安全与 Ed25519 签名信任、生命周期与崩溃隔离、最小权限（`storage`、`config_files`）、`routing.rules` 与 `config.files` 钩子（固定白名单目标、只读预览、首次应用前备份、显式应用/冲突检测/恢复）、SDK 与参考/示例插件、内置插件（Docker Registry Rules、GitHub Download & Web、Git Clone Accelerator、NPM Registry、Package Mirrors）、CLI/headless IPC/CPUI 入口、宿主 API `1.1.0` 兼容策略及当前交付边界（协议见 [`protocol/plugins/v1/README.md`](../protocol/plugins/v1/README.md)）。
 - [CPUI 仅 MCP 服务](mcp-only.md)：CPUI 与无头后端移除内置 AI 助手后保留的本机 MCP 服务（现位于系统设置的 MCP 服务标签）、Bearer 令牌、只读模式与写入审批队列，以及旧 Wails 前端移除后的历史边界说明。
 - [CPUI DNS 功能](cpui-dns-features.md)：独立域名解析页中的代理 DNS 模式、域指定 DNS 与地址族策略、DNS 重写/自动 Hosts、缓存查看与清空、解析历史筛选/分页/导出及测试解析对话框。
+- [应用内更新管理（阶段 2）](update-management.md)：更新前镜像健康检查与重试/显式跳过下载、HTTP Range 断点续传与 partials 管理、有界更新历史与脱敏/清空、更新前配置备份白名单与两阶段恢复/回滚、失败恢复与启动恢复、Windows 更新助手（`--run-update`）以及 `updater.*` IPC（合并后 111 方法）与 CPUI「关于与更新」页面集成、测试范围和未实机验证边界。
 - [浏览器安全 DNS 引导](browser-doh.md)：Chrome 关闭自身安全 DNS 时部分站点（如 `linux.do`）无法访问的原因、LinkPilot 仅服务端的本地回环 HTTPS DoH（手动配置 Chrome 安全 DNS 与信任 `root_ca.der`，默认关闭、按需同意）、旧版（v0.1.18/v0.1.19）拥有 Chrome 策略值的尽力清理、手动 Chrome 安全 DNS 配置步骤，以及绕过 LinkPilot DNS 规则/重写/缓存/出口绑定的边界。
 - [CPUI 诊断页最近事件与 `logs.changed` 修复](cpui-diagnostics-events.md)：`logs.entry` 结构化日志事件、`logs.changed` 合并节流与 UI 过滤/分页实现。
 - [AI 助手与外部 MCP（旧 Wails 历史说明）](AI_ASSISTANT.md)：模型接入、API 密钥的 DPAPI 加密存储、外部 MCP 数据边界；CPUI/无头后端已移除内置助手，仅保留 MCP，见 [mcp-only.md](mcp-only.md)。
