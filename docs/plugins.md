@@ -2,7 +2,7 @@
 
 LinkPilot 的插件平台把扩展能力限制在**独立进程 + 显式声明 + 宿主校验**的边界内。插件以独立可执行文件运行，只通过标准输入/输出上的 JSONL（每行一个 JSON-RPC 2.0 消息）与宿主通信；插件不能直接调用 LinkPilot 内核、修改路由、启动 TUN 或绕过 IPC 写入设置。所有跨边界输出都由宿主按规范解析、校验并决定是否采用。
 
-本文档对应实现：`desktop/internal/plugins`（平台核心）、`desktop/internal/services/plugin_service.go`（路由领域接入）、`desktop/internal/headless/plugin_handlers.go`（headless JSONL IPC）、`desktop/cmd/linkpilot-plugins`（命令行产品入口）、`ui/crates/linkpilot-ipc` 与 `ui/crates/linkpilot-ui`（Rust IPC 客户端与 CPUI 插件管理页）、`plugins/sdk/go`（Go 插件 SDK）、`plugins/sdk/rust`（Rust 插件 SDK）、`plugins/docker-registry-rules`（Go 参考插件）与 `plugins/examples/rust-routing-rules`（Rust 示例插件）。协议独立文档见 [`protocol/plugins/v1/README.md`](../protocol/plugins/v1/README.md)。
+本文档对应实现：`desktop/internal/plugins`（平台核心）、`desktop/internal/services/plugin_service.go` 与 `desktop/internal/services/plugin_config.go`（路由领域与 `config.files` 配置文件生命周期接入）、`desktop/internal/headless/plugin_handlers.go`（headless JSONL IPC）、`desktop/cmd/linkpilot-plugins`（命令行产品入口）、`ui/crates/linkpilot-ipc` 与 `ui/crates/linkpilot-ui`（Rust IPC 客户端与 CPUI 插件管理页）、`plugins/sdk/go`（Go 插件 SDK）、`plugins/sdk/rust`（Rust 插件 SDK）、`plugins/docker-registry-rules` 与 `plugins/examples/rust-routing-rules`（参考/示例插件）以及 `plugins/github-download`、`plugins/git-clone`、`plugins/npm-registry`、`plugins/pkg-mirrors`（内置功能插件）。协议独立文档见 [`protocol/plugins/v1/README.md`](../protocol/plugins/v1/README.md)。
 
 ## 1. 当前交付范围与已知边界
 
@@ -11,15 +11,22 @@ v1 交付并验证了以下路径：
 - 严格插件包与 `plugin.json` 清单校验、包摘要、可选 Ed25519 签名与信任库。
 - 插件生命周期管理：发现、安装/升级、启用、停用、配置（含运行中重启与回滚）、卸载、幂等语义、日志、私有存储。
 - 独立进程运行时：JSONL JSON-RPC、超时、消息大小上限、协议违规隔离、崩溃隔离与重启预算、干净退出。
-- 最小权限模型：插件默认只能被创建和调用，唯一显式权限是 `storage`；不允许隐式访问宿主文件或网络语义。
-- 一个声明式钩子 `routing.rules`：由插件产出域名/IP 规则，宿主用规范路由解析器校验，仅经用户显式“预览/合并”后才进入用户分流规则。
-- 参考插件 **Docker Registry Rules**（`linkpilot.docker-registry-rules`）与 Go 插件 SDK，Rust 示例插件 **Rust Routing Rules**（`linkpilot.rust-routing-rules`）与零依赖 Rust 插件 SDK，证明 v1 线协议与语言无关。
-- 管理入口：`desktop/cmd/linkpilot-plugins` CLI（`list`、`inspect`、`install`、`enable`、`disable`、`configure`、`uninstall`、`preview-rules`、`apply-rules`、`logs`、`trust-key`、`trust-list`、`untrust-key`）、headless JSONL IPC（`plugins.*`，见第 11 节）与 Rust CPUI「插件管理」页。
-- Rust CPUI 插件管理页与 headless JSONL IPC 已接入同一 `PluginService`：支持本地目录/zip 安装、启停、按 `config_schema` 生成配置表单、只读预览与显式确认应用分流规则、日志查看、签名信任密钥管理；页面不直接执行网络或系统变更。`PluginService` 挂载在 `desktop/internal/headless` 的 `Services.Plugins`，关闭时会停止所有插件进程。
+- 最小权限模型：插件默认只能被创建和调用，显式权限为 `storage`（插件私有存储）与 `config_files`（声明 `config.files` 钩子时必需）；插件不能自行指定或直接写入用户文件，也没有网络或系统调用代理权限。
+- 两个声明式钩子：
+  - `routing.rules`：由插件产出域名/IP 规则，宿主用规范路由解析器校验，仅经用户显式“预览/合并”后才进入用户分流规则。
+  - `config.files`：由插件产出目标配置建议（仅 `target` + `content`，不含路径），宿主映射到固定白名单用户配置路径；必须经用户显式“预览 → 应用”后才写入，写入前自动备份原文件，并支持冲突检测与恢复。
+- 参考/示例插件 **Docker Registry Rules**（`linkpilot.docker-registry-rules`）、**Rust Routing Rules**（`linkpilot.rust-routing-rules`）与 Go/Rust SDK（验证 v1 线协议与语言无关）；内置功能插件：
+  - **GitHub Download & Web**（`linkpilot.github-download`）：GitHub 网页/静态资源/API/下载/克隆域名规则。
+  - **Git Clone Accelerator**（`linkpilot.git-clone`）：常见 Git 托管平台克隆与归档域名规则。
+  - **NPM Registry**（`linkpilot.npm-registry`）：生成 `.npmrc` 配置建议与可选 registry 域名规则（需 host API `>=1.1.0`）。
+  - **Package Mirrors**（`linkpilot.pkg-mirrors`）：生成 pip/uv/cargo 配置建议与可选包镜像域名规则（需 host API `>=1.1.0`）。
+- 管理入口：`desktop/cmd/linkpilot-plugins` CLI（`list`、`inspect`、`install`、`enable`、`disable`、`configure`、`uninstall`、`preview-rules`、`apply-rules`、`preview-config`、`apply-config`、`restore-config`、`logs`、`trust-key`、`trust-list`、`untrust-key`）、headless JSONL IPC（`plugins.*`，见第 11 节）与 Rust CPUI「插件管理」页。
+- Rust CPUI 插件管理页与 headless JSONL IPC 已接入同一 `PluginService`：支持本地目录/zip 安装、启停、按 `config_schema` 生成配置表单、只读预览与显式确认应用分流规则、配置文件建议的只读预览/显式应用/确认恢复、日志查看、签名信任密钥管理；页面不直接执行网络或系统变更。`PluginService` 挂载在 `desktop/internal/headless` 的 `Services.Plugins`，关闭时会停止所有插件进程。
 
 尚未接入的部分（明确不在本次范围，避免误解）：
 
-- v1 仅支持 `routing.rules` 钩子和 `storage` 权限；没有文件、网络、系统调用代理类权限，也没有自动下载或自动更新插件的市场通道。IPC/CPUI 安装只接受本地目录或 zip 路径，不接受 URL，也不自动下载或更新插件。
+- v1 只支持 `routing.rules`、`config.files` 两个钩子与 `storage`、`config_files` 两个权限；`config.files` 只允许 4 个白名单目标（`npmrc`、`pip_conf`、`uv_toml`、`cargo_config`），不接受插件提供的任意路径、任意命令执行或任意系统文件修改；没有自动下载或自动更新插件的市场通道。IPC/CPUI 安装只接受本地目录或 zip 路径，不接受 URL。
+- 宿主 API `1.1.0` 在 `linkpilot-plugin-v1` 内向前兼容：既有 `1.0.0` 插件（仅 `routing.rules`）无需修改即可继续使用；`config.files` / `config_files` 是 `1.1.0` 新增能力，依赖它的插件必须在 `host_api` 中声明兼容范围（如 `>=1.1.0 <2.0.0`）。
 - 插件是普通操作系统可执行文件，以当前用户权限运行；平台提供的是**进程隔离、协议校验与最小宿主能力**，不是操作系统级沙箱。对不可信插件请结合签名、来源审查与系统权限控制。
 - 没有任何插件时，既有路由、DNS、连接与设置行为保持不变；平台不会自动启用或自动应用任何插件规则。
 
@@ -28,21 +35,27 @@ v1 交付并验证了以下路径：
 以下命令都以隔离数据目录为例，不触碰真实用户配置：
 
 ```powershell
-# 构建参考插件为包目录（目录内必须有 plugin.json，可执行文件名与 manifest 的 runtime.command 一致）
-cd plugins/docker-registry-rules
+# 构建参考插件（在 plugins/docker-registry-rules 目录；目录内必须有 plugin.json，可执行文件名与 manifest 的 runtime.command 一致）
 go build -o docker-registry-rules.exe .
 
-# 使用隔离数据目录管理插件（Windows 可省略可执行文件后缀，宿主会解析 .exe）
+# 以下 CLI 命令在仓库根目录执行；使用隔离数据目录（Windows 可省略可执行文件后缀，宿主会解析 .exe）
 desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile list
-desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile install C:\temp\docker-registry-rules-package
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile install plugins\docker-registry-rules
 desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile enable linkpilot.docker-registry-rules
 desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile preview-rules linkpilot.docker-registry-rules --outbound direct
 desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile apply-rules linkpilot.docker-registry-rules --outbound direct
+
+# 配置文件建议插件（先构建 plugins/npm-registry/npm-registry.exe；隔离用户配置根目录，不触碰真实 ~/.npmrc 等）
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile --config-root C:\temp\lp-configroot install plugins\npm-registry
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile --config-root C:\temp\lp-configroot enable linkpilot.npm-registry
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile --config-root C:\temp\lp-configroot preview-config linkpilot.npm-registry
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile --config-root C:\temp\lp-configroot apply-config linkpilot.npm-registry
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile --config-root C:\temp\lp-configroot restore-config linkpilot.npm-registry --target npmrc
 ```
 
 Rust 示例插件走同一套 CLI，只需把构建出的可执行文件与 `plugin.json` 放入同一包目录；具体命令见 9.3 与 `plugins/examples/rust-routing-rules/README.md`。
 
-`--data-dir` 会设置 `LINKPILOT_DATA_DIR`，插件根目录为 `<data-dir>/plugins`；快照、路由规则和设置仍由既有 `SettingsService` 持久化在同一个数据目录中。`--json` 让命令输出 JSON；`--require-signature` 拒绝未签名或签名不受信任的包（也可用环境变量 `LINKPILOT_PLUGIN_REQUIRE_SIGNATURE=1/true/yes/on`）。
+`--data-dir` 会设置 `LINKPILOT_DATA_DIR`，插件根目录为 `<data-dir>/plugins`；快照、路由规则和设置仍由既有 `SettingsService` 持久化在同一个数据目录中。`--json` 让命令输出 JSON；`--require-signature` 拒绝未签名或签名不受信任的包（也可用环境变量 `LINKPILOT_PLUGIN_REQUIRE_SIGNATURE=1/true/yes/on`）；`--config-root DIR` 仅用于测试/隔离，覆盖 `config.files` 的用户主目录/配置目录解析（见 9.4）。
 
 ## 3. 插件包格式
 
@@ -85,8 +98,8 @@ Rust 示例插件走同一套 CLI，只需把构建出的可执行文件与 `plu
 | `homepage` | string | 否 | 必须是 `http://` 或 `https://`，最多 300 字节 |
 | `host_api` | string | 是 | 宿主 API 兼容范围，见 4.2 |
 | `runtime` | object | 是 | `type` 仅支持 `"executable"`；`command` 为包内相对路径（最多 4 层，禁止 `\`、`:`、绝对路径、`..`，不能指向清单/签名文件）；`args` 最多 16 个、每个最多 256 字节 |
-| `capabilities` | array | 是 | 至少 1 个、最多 16 个；仅支持 `kind: "hook"`（省略时默认 `hook`）与钩子 `routing.rules`（方法名必须为 `hooks/routing.rules`）；`timeout_ms` 范围 100–30000，默认 5000；同一钩子不可重复 |
-| `permissions` | array | 是 | 可省略为 `[]`；最多 8 项且不能重复；当前唯一已知权限是 `storage` |
+| `capabilities` | array | 是 | 至少 1 个、最多 16 个；仅支持 `kind: "hook"`（省略时默认 `hook`）；已知钩子 `routing.rules`（方法名必须为 `hooks/routing.rules`）与 `config.files`（方法名必须为 `hooks/config.files`）；`timeout_ms` 范围 100–30000，默认 5000；同一钩子不可重复 |
+| `permissions` | array | 是 | 可省略为 `[]`；最多 8 项且不能重复；已知权限为 `storage` 与 `config_files`；声明 `config.files` 钩子时必须同时声明 `config_files` 权限，否则清单校验失败 |
 | `config_schema` | object | 否 | 小型 JSON Schema 子集，顶层必须是 `object`，见第 5 节 |
 
 示例（参考插件 `plugins/docker-registry-rules/plugin.json` 的精简形态）：
@@ -126,7 +139,7 @@ Rust 示例插件走同一套 CLI，只需把构建出的可执行文件与 `plu
 ### 4.1 版本与兼容策略
 
 - 插件版本遵循 SemVer 2.0 优先级：预发布版本低于对应正式版本；构建元数据不参与比较但保留在字符串中。
-- 宿主当前实现的 `HostAPIVersion` 为 `1.0.0`。`host_api` 支持 `>=`、`<=`、`>`、`<`、`=` 与裸版本（等价 `=`），以空白或逗号分隔多个条件（全部满足才兼容，最多 8 个条件）。
+- 宿主当前实现的 `HostAPIVersion` 为 `1.1.0`（`1.0.0` 增加 `routing.rules`；`1.1.0` 增加 `config.files` 钩子与 `config_files` 权限）。`host_api` 支持 `>=`、`<=`、`>`、`<`、`=` 与裸版本（等价 `=`），以空白或逗号分隔多个条件（全部满足才兼容，最多 8 个条件）。
 - 安装和启用时都会检查 `host_api`；不兼容时拒绝并提示宿主当前版本。
 - 废弃策略：v1 宿主 API 内不删除既有字段或方法；新增能力通过提高宿主版本与新增可选字段/新方法向前兼容。破坏性变更必须提升 `HostAPIVersion` 主版本，并通过 `host_api` 让旧插件显式不兼容，而不是静默改变语义。
 
@@ -148,7 +161,7 @@ Rust 示例插件走同一套 CLI，只需把构建出的可执行文件与 `plu
 - **进程模型**：插件是独立子进程，工作目录为插件安装目录，环境变量仅保留 `SYSTEMROOT`、`WINDIR`、`COMSPEC`、`PATHEXT`、`TEMP`、`TMP`、`HOME`、`LANG`、`LC_ALL`，并附加 `LINKPILOT_PLUGIN_ID` 与 `LINKPILOT_PLUGIN_VERSION`。标准输出专用于协议，日志诊断必须写标准错误或调用 `host/log`。
 - **消息格式**：每行一个 UTF-8 JSON 对象，JSON-RPC 2.0；单行最大 1 MiB（含超限行会终止进程并按协议违规处理）。
 - **启动握手**：宿主按需启动进程并发送 `plugin.initialize`（协议版本、宿主 API、插件 ID/版本/权限、完整配置、可用宿主方法）；超时 10 秒，失败则终止进程且不让插件进入启用状态。
-- **钩子调用**：`hooks/routing.rules`，参数 `{ "config": <完整配置>, "context": {} }`，超时取清单 `timeout_ms`；超时立即终止进程并记录错误。
+- **钩子调用**：`hooks/routing.rules` 与 `hooks/config.files`，参数均为 `{ "config": <完整配置>, "context": {} }`，超时取清单 `timeout_ms`；超时立即终止进程并记录错误。
 - **宿主反向方法**：插件可调用 `host/log`（任何插件可用）与 `host/storage.get` / `host/storage.set`（仅当清单声明 `storage` 权限，否则返回错误码 `-32003` 与 `permission_denied` 文案）。
 - **私有存储**：存储键名需匹配 `^[A-Za-z0-9._-]{1,128}$`；单个值最多 64 KiB 的合法 JSON；每个插件的存储文件最多 256 KiB；无权限时不会创建文件。
 - **退出与崩溃隔离**：宿主先发送 `plugin.shutdown`（超时 2 秒），随后关闭标准输入；等待 3 秒仍未退出则强制结束。插件写坏 JSON、缺少必需字段或超长行会被判定为协议违规并终止进程；插件返回应用级错误（JSON-RPC `error`）不会杀进程。
@@ -161,7 +174,8 @@ Rust 示例插件走同一套 CLI，只需把构建出的可执行文件与 `plu
 ### 6.1 最小权限
 
 - 插件只能在清单声明的范围内被调用：钩子必须在 `capabilities` 中声明，宿主只向插件暴露已授权的宿主方法。
-- 唯一权限 `storage` 控制插件私有存储读写；插件没有宿主设置、路由写入、文件系统、网络或进程控制 API。
+- `storage` 权限控制插件私有存储读写；`config_files` 权限是声明 `config.files` 钩子的前提，允许宿主调用该钩子并接受其配置建议，但插件本身仍没有文件系统、宿主设置、路由写入、网络或进程控制 API——配置预览、备份、写入与恢复全部由宿主的 `PluginService` 在固定白名单路径上完成。
+- `config.files` 钩子只接受插件返回的 `{ "files": [{ "target", "content" }] }`，不包含路径；目标名仅允许 `npmrc`、`pip_conf`、`uv_toml`、`cargo_config`，映射到宿主固定的用户配置路径，插件无法指定任意文件位置。
 - 插件进程与 LinkPilot 以相同用户权限运行。宿主限制的是**插件通过协议能请求宿主做什么**与**宿主接受什么输出**；不是操作系统级隔离。不要把来源不可信的插件当作沙箱代码运行。
 
 ### 6.2 输出校验
@@ -170,6 +184,8 @@ Rust 示例插件走同一套 CLI，只需把构建出的可执行文件与 `plu
 - 规则仅允许 `domain` 与 `ip`（及别名 `domain_suffix`、`ip_cidr`），禁止插件产出 `process_name`、`outbound`、`disabled`、`priority` 等字段。
 - 值交给引擎/路由服务共用的规范函数 `normalizeRule` 校验与规范化：域名小写、去尾部点、去通配前缀、IDNA 转 ASCII；IP/CIDR 规范为网络地址；非法域名/协议/端口/路径/IP 直接报错。重复规则按规范身份去重并排序。
 - 插件无法直接写入路由：`PreviewRoutingRules` 只读；`ApplyRoutingRules` 在 `routingMutationMu` 下合并现有规则并调用既有 `saveOrderedUnlocked`（内部经 `refreshSingBoxRuleSetsAndCommit` 提交），保持与手动编辑/导入相同的规则集刷新语义。现有规则始终优先：同匹配同出口计为重复，同匹配不同出口计为冲突，均不覆盖用户规则。
+- `config.files` 输出严格解码：未知字段、缺失 `files` 数组、超过 128 KiB 原始输出一律拒绝；最多 16 个文件、目标不可重复、目标必须在白名单内；`content` 必须是非空有效 UTF-8 文本、单个不超过 64 KiB，除 `\n`/`\r`/`\t` 外不允许控制字符。空 `files` 数组合法（表示当前配置不生成建议）。
+- 已有目标文件若是符号链接、目录或非普通文件会被拒绝；现有文件超过 64 KiB 也拒绝覆盖。写入采用同目录临时文件 + 原子替换，目标文件、备份与状态记录使用 `0o600` 权限（Windows 上由系统 ACL 决定）。
 
 ### 6.3 签名与信任
 
@@ -200,6 +216,8 @@ Rust 示例插件走同一套 CLI，只需把构建出的可执行文件与 `plu
   installed/<id>/<version>/  # 已解包插件包（根 plugin.json）
   logs/<id>.log              # 插件日志，512 KiB 轮转到 .log.1
   storage/<id>.json          # 插件私有存储（仅 storage 权限可读写）
+  config/managed/<id>.json   # config.files 已应用目标记录（schema version=1，digest/原始文件是否存在/应用时间）
+  config/backups/<id>/<target>.bak # config.files 首次应用前的原始文件备份（原始文件存在时）
   .staging/                  # 安装暂存目录，提交/失败后清理
 ```
 
@@ -213,7 +231,10 @@ Rust 示例插件走同一套 CLI，只需把构建出的可执行文件与 `plu
 | `enable <id>` | 校验安装文件与 `host_api`，重新校验并规范化配置，启动并初始化进程；失败保持禁用并返回错误；对已启用插件幂等返回 |
 | `disable <id>` | 停用运行时（优雅退出→关 stdin→超时强制结束），持久化 `enabled=false`；对已禁用或停用状态幂等；插件进程不会在后台残留 |
 | `configure <id> <json|->` | 按 `config_schema` 严格校验并应用默认值；配置相同则幂等不重启；运行中的插件先停旧进程再以新配置启动，初始化失败保留旧配置与旧进程状态（回滚）；禁用插件仅保存配置 |
-| `uninstall <id>` | 停止并移除运行时、状态记录、安装目录、日志与私有存储；未安装时幂等成功 |
+| `preview-config <id>` | 调用 `config.files` 钩子并只读计算目标状态（`pending`/`applied`/`drifted`），不写入任何用户文件，不返回现有用户文件内容（可能含凭据）；插件未启用或未声明钩子时报错 |
+| `apply-config <id> [--force]` | 调用 `config.files` 钩子并在锁内显式应用配置建议：首次应用前备份已存在原文件，原子写入白名单目标；任一目标写入/备份/状态保存失败则回滚本次全部改动；若目标在插件上次应用后（且不是已知原始备份）被修改则拒绝，需 `--force` |
+| `restore-config <id> [--target 目标] [--force]` | 恢复此前应用的目标：有原始备份的还原原内容，插件新建的文件则移除；目标被修改过且不是原内容时需 `--force`；无记录的目标幂等跳过；全部恢复失败时回滚已处理目标 |
+| `uninstall <id>` | 停止并移除运行时、状态记录、安装目录、日志与私有存储；未安装时幂等成功。**不会自动撤销**已应用到用户目录的 `config.files` 配置，也不会删除 `config/managed` 与 `config/backups` 记录；需要撤销时应在卸载前执行恢复 |
 | 进程退出 | 非主动退出记录最近错误与日志；下次钩子调用按重启预算自动拉起；启用状态不会因崩溃自动改为禁用 |
 | `Close` | 管理器或 `PluginService` 关闭时退休并停止全部运行时；不删除任何持久化数据 |
 
@@ -249,6 +270,68 @@ Rust 示例插件走同一套 CLI，只需把构建出的可执行文件与 `plu
 - 默认返回 11 条域名规则，分三组布尔开关（默认 `true`）：`include_crates`（`crates.io`、`index.crates.io`、`static.crates.io`、`docs.rs`）、`include_npm`（`registry.npmjs.org`、`registry.yarnpkg.com`、`cdn.jsdelivr.net`、`unpkg.com`、`esm.sh`）、`include_go`（`proxy.golang.org`、`sum.golang.org`）；`extra_domains` 为字符串数组（默认 `[]`，最多 64 项），规范化与校验规则与 Go 参考插件一致，总规则上限 128 条。
 - 初始化时调用一次 `host.log`（`info`），用于验证宿主反向方法；规则输出按域名排序，不访问网络、不读写私有存储。
 - 构建与测试：`cargo test --offline`、`cargo build --release --offline`；将 `plugin.json` 与 `target/release/rust-routing-rules.exe` 复制到同一临时包目录后，可用 `linkpilot-plugins` 以隔离 `--data-dir` 执行 `install` / `enable` / `preview-rules` / `logs` / `disable`。
+
+### 9.4 `config.files` 钩子契约与安全语义
+
+- 请求：方法 `hooks/config.files`，参数 `{ "config": { ... }, "context": {} }`；仅当清单同时声明能力 `config.files` 与权限 `config_files` 时才可调用（`host_api >=1.1.0`）。
+- 成功响应 `result`（严格模式，未知字段拒绝）：
+
+  ```json
+  {
+    "files": [
+      { "target": "npmrc", "content": "registry=https://registry.npmmirror.com/\n" }
+    ]
+  }
+  ```
+
+- 宿主白名单目标与固定路径（插件不能提供路径）：
+
+  | 目标 | 用户可见路径 / 实际路径 |
+  | --- | --- |
+  | `npmrc` | `~/.npmrc` |
+  | `cargo_config` | `~/.cargo/config.toml` |
+  | `pip_conf` | Windows `%APPDATA%/pip/pip.ini`；macOS `~/Library/Application Support/pip/pip.conf`；Linux `~/.config/pip/pip.conf` |
+  | `uv_toml` | Windows `%APPDATA%/uv/uv.toml`；macOS `~/Library/Application Support/uv/uv.toml`；Linux `~/.config/uv/uv.toml` |
+
+  `PluginServiceOptions.ConfigRoot` 与 CLI `--config-root DIR` 仅用于测试/隔离：把上述路径改写到 `<DIR>/.npmrc`、`<DIR>/.cargo/config.toml`、`<DIR>/pip/pip.ini`（或 `pip.conf`）、`<DIR>/uv/uv.toml`；生产路径绝不取自插件输出。
+
+- **预览**（`PreviewConfig` / `preview-config` / `plugins.previewConfig`）只读：调用钩子并返回 `{plugin_id, files: [{target, display_path, content, exists, applied, status, differs_from_current, backup_available}]}`。`status` 为 `pending`（从未应用）、`applied`（当前文件摘要等于上次应用摘要）或 `drifted`（应用后当前文件缺失或被修改）。预览不暴露现有用户文件内容（可能含 token/凭据），也不写入任何文件。
+- **应用**（`ApplyConfig` / `apply-config [--force]` / `plugins.applyConfig`）显式写入：重新调用钩子；对每个目标读取现有文件并规划变更；首次应用且原文件存在时，在改动任何目标前把原内容备份到 `<plugins>/config/backups/<id>/<target>.bak`；全部目标校验与备份完成后逐个原子写入，写入失败、备份失败或状态记录失败会回滚本次已写入文件/备份/状态。若某目标此前已应用且当前文件存在、摘要既不同于上次应用摘要也不同于已知原始备份（即应用后被用户修改），默认拒绝并提示需要强制；`force` 才会覆盖。返回 `{plugin_id, files: [{target, display_path, changed, backup_created}]}`。
+- **恢复**（`RestoreConfig` / `restore-config [--target 目标] [--force]` / `plugins.restoreConfig`）显式恢复：`target` 为空时恢复该插件所有已管理目标；有原始备份的还原原内容，插件新建的文件则移除；若当前文件在应用后被修改且不等于原始内容，默认拒绝，需 `force`；对未应用过的目标幂等返回 `restored: false`；部分失败会回滚已处理目标。恢复成功后删除对应备份并清除管理记录。返回 `{plugin_id, files: [{target, display_path, restored, restored_original, removed_file}]}`。
+- 管理状态保存在 `<plugins>/config/managed/<id>.json`（`version: 1`，记录各目标的 `applied_digest`、`original_existed`、`applied_at`）；该目录不参与插件包完整性校验。所有状态/备份/目标写入使用 `0o600` 临时文件原子替换；符号链接、目录、非普通文件或超过 64 KiB 的现有目标一律拒绝。插件没有任何自动应用路径，`Configure`、`Enable`、`Install` 都不会写入用户配置文件。
+
+### 9.5 内置插件：GitHub Download & Web
+
+- ID `linkpilot.github-download`，命令 `github-download`，`host_api >=1.0.0 <2.0.0`，只声明 `routing.rules`，不申请任何权限；只读输出域名规则，不修改路由或用户配置。
+- 4 个分组布尔开关（默认全部 `true`），跨分组去重并排序，`extra_domains` 默认 `[]` 最多 64 项，总规则上限 128 条：
+  - `include_web`：`github.com`、`github.githubassets.com`、`avatars.githubusercontent.com`、`camo.githubusercontent.com`、`user-images.githubusercontent.com`、`private-user-images.githubusercontent.com`、`gist.github.com`、`github.io`、`github.blog`、`github.dev`。
+  - `include_api`：`api.github.com`、`uploads.github.com`。
+  - `include_download`：`codeload.github.com`、`objects.githubusercontent.com`、`release-assets.githubusercontent.com`、`raw.githubusercontent.com`、`media.githubusercontent.com`、`github-releases.githubusercontent.com`、`lfs.github.com`、`objects-origin.githubusercontent.com`。
+  - `include_clone`：`github.com`、`codeload.github.com`（git clone / archive 入口）。
+- 输出出口仍由宿主/用户选择（`--outbound` 或 CPUI 预览）。
+
+### 9.6 内置插件：Git Clone Accelerator
+
+- ID `linkpilot.git-clone`，命令 `git-clone`，`host_api >=1.0.0 <2.0.0`，只声明 `routing.rules`，不申请任何权限；只读。
+- 5 个分组布尔开关（默认全部 `true`）与 `extra_domains`（默认 `[]` 最多 64 项，总规则上限 128 条）：`include_github`（`github.com`、`codeload.github.com`、`raw.githubusercontent.com`）、`include_gitlab`（`gitlab.com`）、`include_gitee`（`gitee.com`）、`include_bitbucket`（`bitbucket.org`）、`include_other_hosts`（`codeberg.org`、`gitea.com`、`git.sr.ht`、`sourceforge.net`）。
+
+### 9.7 内置插件：NPM Registry
+
+- ID `linkpilot.npm-registry`，命令 `npm-registry`，`host_api >=1.1.0 <2.0.0`，声明 `routing.rules` 与 `config.files` 钩子及 `config_files` 权限；插件只生成建议，不自行写入 `.npmrc` 或修改路由。
+- 配置项：
+  - `registry`（默认 `npmmirror`）：`npmmirror` → `https://registry.npmmirror.com/`，`npmjs` → `https://registry.npmjs.org/`，`custom` 使用 `custom_registry`。
+  - `custom_registry`：仅 `custom` 时必填；只允许 `http`/`https`、必须有主机名，拒绝空白/引号、URL 凭据、查询参数与片段，规范化补齐末尾 `/`（避免 token 进入生成文件或规则）。
+  - `scoped_registries`（默认 `[]` 最多 32 项）：每项 `@scope=https://registry.example.com/`；scope 需匹配 `^@[a-z0-9][a-z0-9._-]*$`（小写比较去重），URL 使用同一校验，按 scope 排序。
+  - `manage_npmrc`（默认 `true`）：通过 `config.files` 建议目标 `npmrc`，内容为 `registry=<默认 URL>` 加各 `@scope:registry=<URL>` 行。
+  - `include_routing`（默认 `true`）：通过 `routing.rules` 建议默认 registry 主机名、各 scope registry 主机名与 `extra_domains`（最多 64 项）的域名规则，去重排序，总上限 128 条。
+
+### 9.8 内置插件：Package Mirrors
+
+- ID `linkpilot.pkg-mirrors`，命令 `pkg-mirrors`，`host_api >=1.1.0 <2.0.0`，声明 `routing.rules` 与 `config.files` 钩子及 `config_files` 权限；插件只生成建议。
+- Python 配置：`python_mirror`（默认 `tuna`）支持 `tuna`（`https://pypi.tuna.tsinghua.edu.cn/simple`；路由 `pypi.tuna.tsinghua.edu.cn`、`mirrors.tuna.tsinghua.edu.cn`）、`aliyun`（`https://mirrors.aliyun.com/pypi/simple/`；`mirrors.aliyun.com`）、`ustc`（`https://pypi.mirrors.ustc.edu.cn/simple/`；`pypi.mirrors.ustc.edu.cn`、`mirrors.ustc.edu.cn`）、`official`（`https://pypi.org/simple`；`pypi.org`、`files.pythonhosted.org`、`pypi.python.org`）、`custom`（`python_custom_index`，仅 http/https，拒绝凭据/查询/片段/空白引号，仅对应主机名参与路由）。
+- Rust 配置：`rust_mirror`（默认 `rsproxy`）支持 `rsproxy`（`sparse+https://rsproxy.cn/index/`）、`ustc`（`sparse+https://mirrors.ustc.edu.cn/crates.io-index/`）、`tuna`（`sparse+https://mirrors.tuna.tsinghua.edu.cn/crates.io-index/`）、`official`（不替换源，仅输出说明注释；路由 `crates.io`、`index.crates.io`、`static.crates.io`）、`custom`（`rust_custom_registry`，可带 `sparse+` 前缀，规范化输出为 `sparse+http(s)://...`，仅主机名参与路由）。
+- 文件生成：`manage_pip`（默认 `true`）生成目标 `pip_conf` 的 `[global]\nindex-url = <index>\n`；`manage_uv`（默认 `true`）生成目标 `uv_toml` 的 `[[index]]\nurl = "<index>"\ndefault = true\n`；`manage_cargo`（默认 `true`）生成目标 `cargo_config` 的 `[source.crates-io]\nreplace-with = "linkpilot-mirror"` 与 `[source.linkpilot-mirror]\nregistry = "..."`（`official` 时仅为说明注释）。
+- 路由规则：`include_routing`（默认 `true`）为总开关，`include_python_routing` / `include_rust_routing`（默认 `true`）分别控制 Python/Rust 镜像域名，`extra_domains` 最多 64 项；去重排序，总上限 128 条。host 输出校验与 `routing.rules` 常规限制（256 条/256 KiB）同时生效。
 
 ## 10. Go 与 Rust 插件 SDK 与开发者流程
 
@@ -369,6 +452,9 @@ cargo build --manifest-path plugins/examples/rust-routing-rules/Cargo.toml --rel
 | `plugins.uninstall` | `{"id"}` | `{"id", "uninstalled": true}` |
 | `plugins.previewRules` | `{"id", "outbound"}` | `PluginRoutingPreview`（只读，不落盘） |
 | `plugins.applyRules` | `{"id", "outbound"}` | `PluginRoutingApplyResult`（新增/重复/冲突数量、规则与最新 `RoutingSnapshot`） |
+| `plugins.previewConfig` | `{"id"}` | `PluginConfigPreview`（只读；`files` 含目标、显示路径、建议内容、状态 `pending`/`applied`/`drifted`、是否与现文件不同、是否有备份） |
+| `plugins.applyConfig` | `{"id", "force"?}` | `PluginConfigApplyResult`（每个目标 `changed`/`backup_created`）；`force` 必须为布尔值，默认 `false` |
+| `plugins.restoreConfig` | `{"id", "target"?, "force"?}` | `PluginConfigRestoreResult`（每个目标 `restored`/`restored_original`/`removed_file`）；`target` 为空表示恢复全部已管理目标，否则必须是白名单目标名；`force` 默认 `false` |
 | `plugins.logs` | `{"id", "tail_bytes"?}` | `{"id", "log"}` |
 | `plugins.trustedKeys` | `{}` | `{"keys": [TrustedKeyInfo...]}` |
 | `plugins.trustKey` | `{"key_id", "public_key", "comment"?}` | `{"keys": [TrustedKeyInfo...]}` |
@@ -379,6 +465,7 @@ cargo build --manifest-path plugins/examples/rust-routing-rules/Cargo.toml --rel
 - 请求校验失败返回 `CodeInvalidParams`（`data.kind = "invalid_params"`）：插件 ID 需匹配 `^[a-z0-9]([a-z0-9._-]{1,62}[a-z0-9])?$`、长度 3–64 且不含 `..`；`key_id` 需匹配 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`；`source` 必须是非空本地路径（无 NUL，最长 4096）；`outbound` 非空、最长 128 且不含控制字符；`config` 必须是单个 JSON 对象且不超过 1 MiB（数字保留精度）；`tail_bytes` 默认 64 KiB，范围 1–4194304；签名公钥必须为 32 字节 Ed25519 公钥的标准 Base64。
 - 领域错误经 `serviceError` 映射为 `CodeServiceError`，保持路径脱敏与面向用户的错误信息；不会吞掉服务错误或返回原始敏感路径。
 - `plugins.previewRules` 只读且不改变任何设置或路由；`plugins.applyRules` 只在显式调用时合并规则，且仅当 `added > 0` 时补发 `routing.changed` 与 `settings.changed` 事件。现有规则始终优先，重复/冲突不会覆盖用户规则；不存在任何隐式路由变更。
+- `plugins.previewConfig` 只读；`plugins.applyConfig` 与 `plugins.restoreConfig` 只在显式调用时写入/恢复白名单用户配置文件；`force` 是严格布尔值；`target` 需匹配 `^[a-z][a-z0-9_]{1,31}$`，非白名单目标由服务返回 `CodeServiceError`（不会读写任意路径）。配置写入/恢复失败（如漂移冲突、符号链接、备份失败）通过 `serviceError` 保持可读错误信息并脱敏路径。
 - `plugins.install` 仅走本地路径校验与 `PluginService.Install`，不发起网络请求、不下载 URL，安装后的插件默认停用。
 
 ### 11.2 Rust IPC 与 CPUI
@@ -389,7 +476,8 @@ cargo build --manifest-path plugins/examples/rust-routing-rules/Cargo.toml --rel
   - 本地路径安装（目录或 zip），安装失败显示详情；启停、卸载（确认弹窗）与配置保存均通过 IPC 完成并在操作中/失败时保持可用状态。
   - 配置表单由 `config_schema` 的受支持子集动态生成（布尔、字符串/枚举、整数、小数、字符串数组），本地校验规则与 Go 后端一致；未渲染的自定义配置键尽力原样保留，最终仍由后端严格校验。
   - 分流规则区提供出口输入、只读预览与新增/重复/冲突统计差异；只有用户在确认弹窗中显式确认后才调用 `plugins.applyRules`。若路由页存在未保存本地编辑，应用后提示刷新核对而不是覆盖本地草稿。
+  - 当插件声明 `config.files` 时显示「系统配置文件」区：手动触发只读预览，展示目标显示路径、状态（待应用/已应用/已修改）、建议内容与标签、每目标恢复按钮及全部预览/应用/恢复操作；应用与恢复均需确认弹窗，并可在弹窗中勾选强制覆盖已修改文件；成功后刷新预览并保留结果提示，切换插件/刷新/保存配置/卸载时失效旧预览与状态。
   - 日志区按需读取尾部日志；签名信任密钥区支持新增、列出与确认取消信任。
   - 所有可见文案使用 `tr(lang, zh, en)` 双语；页面仅通过 IPC 请求后端操作，不在 UI 进程执行网络或系统变更。
 
-新增钩子或权限时必须同步更新：协议文档（`protocol/plugins/v1/README.md`）、`desktop/internal/plugins` 的清单/运行时常量与输出校验、`desktop/internal/services` 的领域接入、`protocol/plugins/v1` 契约示例、`plugins/sdk/go` 与 `plugins/sdk/rust` 支持、CLI/UI/headless IPC（若产品面需要）与相应测试；禁止在 UI 或 desktop 另写一套规则匹配/DNS 策略近似逻辑。
+新增钩子或权限时必须同步更新：协议文档（`protocol/plugins/v1/README.md`）、`desktop/internal/plugins` 的清单/运行时常量与输出校验、`desktop/internal/services` 的领域接入（如 `plugin_config.go` 的 `config.files` 生命周期）、`protocol/plugins/v1` 契约示例、`plugins/sdk/go` 与 `plugins/sdk/rust` 支持、CLI/UI/headless IPC（若产品面需要）与相应测试；禁止在 UI 或 desktop 另写一套规则匹配/DNS 策略/配置路径映射近似逻辑。`config.files` 目标白名单与路径映射的唯一事实来源是 `desktop/internal/services/plugin_config.go`；Rust IPC/CPUI 只消费后端返回的 `display_path`、状态与内容，不自行解析用户目录。
