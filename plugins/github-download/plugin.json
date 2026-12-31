@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "id": "linkpilot.github-download",
+  "name": "GitHub Download & Web",
+  "version": "1.0.0",
+  "description": "为 GitHub 网页、API、下载/Release、原始内容与 Git 克隆域名提供可分类的域名分流规则。",
+  "author": "LinkPilot",
+  "license": "AGPL-3.0",
+  "host_api": ">=1.0.0 <2.0.0",
+  "runtime": {
+    "type": "executable",
+    "command": "github-download"
+  },
+  "capabilities": [
+    {
+      "name": "routing.rules",
+      "kind": "hook",
+      "method": "hooks/routing.rules",
+      "timeout_ms": 5000
+    }
+  ],
+  "permissions": [],
+  "config_schema": {
+    "type": "object",
+    "title": "GitHub 域名规则",
+    "properties": {
+      "include_web": {
+        "type": "boolean",
+        "default": true,
+        "title": "包含 GitHub 网页与静态资源",
+        "description": "github.com、github.githubassets.com、gist.github.com、avatars/camo/user-images/private-user-images.githubusercontent.com、github.io、github.blog 等网页访问与静态资源域名。"
+      },
+      "include_api": {
+        "type": "boolean",
+        "default": true,
+        "title": "包含 GitHub API",
+        "description": "api.github.com 与 uploads.github.com。"
+      },
+      "include_download": {
+        "type": "boolean",
+        "default": true,
+        "title": "包含下载 / Release / Raw 资源",
+        "description": "codeload.github.com、objects.githubusercontent.com、release-assets.githubusercontent.com、raw.githubusercontent.com、media.githubusercontent.com、github-releases.githubusercontent.com、lfs.github.com 与 objects-origin.githubusercontent.com。"
+      },
+      "include_clone": {
+        "type": "boolean",
+        "default": true,
+        "title": "包含 Git 克隆入口",
+        "description": "github.com 与 codeload.github.com（用于 git clone / archive 下载）。"
+      },
+      "extra_domains": {
+        "type": "array",
+        "default": [],
+        "title": "附加域名",
+        "description": "额外包含的域名，最多 64 个。",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253
+        },
+        "maxItems": 64
+      }
+    }
+  }
+}

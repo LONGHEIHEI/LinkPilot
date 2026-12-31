@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "id": "linkpilot.git-clone",
+  "name": "Git Clone Accelerator",
+  "version": "1.0.0",
+  "description": "为 GitHub、GitLab、Gitee、Bitbucket 及其他 Git 托管平台的克隆与归档下载域名提供可分类的域名分流规则。",
+  "author": "LinkPilot",
+  "license": "AGPL-3.0",
+  "host_api": ">=1.0.0 <2.0.0",
+  "runtime": {
+    "type": "executable",
+    "command": "git-clone"
+  },
+  "capabilities": [
+    {
+      "name": "routing.rules",
+      "kind": "hook",
+      "method": "hooks/routing.rules",
+      "timeout_ms": 5000
+    }
+  ],
+  "permissions": [],
+  "config_schema": {
+    "type": "object",
+    "title": "Git 克隆加速域名规则",
+    "properties": {
+      "include_github": {
+        "type": "boolean",
+        "default": true,
+        "title": "包含 GitHub",
+        "description": "github.com、codeload.github.com 与 raw.githubusercontent.com。"
+      },
+      "include_gitlab": {
+        "type": "boolean",
+        "default": true,
+        "title": "包含 GitLab",
+        "description": "gitlab.com（含子域名）。"
+      },
+      "include_gitee": {
+        "type": "boolean",
+        "default": true,
+        "title": "包含 Gitee",
+        "description": "gitee.com（含子域名）。"
+      },
+      "include_bitbucket": {
+        "type": "boolean",
+        "default": true,
+        "title": "包含 Bitbucket",
+        "description": "bitbucket.org（含子域名）。"
+      },
+      "include_other_hosts": {
+        "type": "boolean",
+        "default": true,
+        "title": "包含其他常见 Git 托管平台",
+        "description": "codeberg.org、gitea.com、git.sr.ht 与 sourceforge.net。"
+      },
+      "extra_domains": {
+        "type": "array",
+        "default": [],
+        "title": "附加域名",
+        "description": "额外包含的域名（例如自建 Git 服务域名），最多 64 个。",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253
+        },
+        "maxItems": 64
+      }
+    }
+  }
+}

@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "id": "linkpilot.pkg-mirrors",
+  "name": "Package Mirrors",
+  "version": "1.0.0",
+  "description": "为 Python（pip / uv）与 Rust（cargo）生成可预览、需显式应用的镜像配置建议，并可选提供包镜像域名分流规则。",
+  "author": "LinkPilot",
+  "license": "AGPL-3.0",
+  "host_api": ">=1.1.0 <2.0.0",
+  "runtime": {
+    "type": "executable",
+    "command": "pkg-mirrors"
+  },
+  "capabilities": [
+    {
+      "name": "routing.rules",
+      "kind": "hook",
+      "method": "hooks/routing.rules",
+      "timeout_ms": 5000
+    },
+    {
+      "name": "config.files",
+      "kind": "hook",
+      "method": "hooks/config.files",
+      "timeout_ms": 5000
+    }
+  ],
+  "permissions": [
+    "config_files"
+  ],
+  "config_schema": {
+    "type": "object",
+    "title": "包镜像设置",
+    "properties": {
+      "python_mirror": {
+        "type": "string",
+        "enum": [
+          "tuna",
+          "aliyun",
+          "ustc",
+          "official",
+          "custom"
+        ],
+        "default": "tuna",
+        "title": "Python 镜像源",
+        "description": "选择 pip / uv 使用的 Python 包索引；custom 使用下方自定义索引地址。"
+      },
+      "python_custom_index": {
+        "type": "string",
+        "default": "",
+        "maxLength": 512,
+        "title": "自定义 Python 索引地址",
+        "description": "仅在 Python 镜像源选择 custom 时必填，例如 https://pypi.example.com/simple。"
+      },
+      "manage_pip": {
+        "type": "boolean",
+        "default": true,
+        "title": "生成 pip 配置建议",
+        "description": "开启后 config.files 会建议写入 pip 配置文件（pip.conf / pip.ini）；应用前自动备份原文件。"
+      },
+      "manage_uv": {
+        "type": "boolean",
+        "default": true,
+        "title": "生成 uv 配置建议",
+        "description": "开启后 config.files 会建议写入 uv.toml；应用前自动备份原文件。"
+      },
+      "manage_cargo": {
+        "type": "boolean",
+        "default": true,
+        "title": "生成 Cargo 配置建议",
+        "description": "开启后 config.files 会建议写入 ~/.cargo/config.toml；应用前自动备份原文件。"
+      },
+      "rust_mirror": {
+        "type": "string",
+        "enum": [
+          "rsproxy",
+          "ustc",
+          "tuna",
+          "official",
+          "custom"
+        ],
+        "default": "rsproxy",
+        "title": "Rust crates 镜像源",
+        "description": "选择 Cargo 使用的 crates.io 稀疏索引镜像；official 不替换源，仅给出说明；custom 使用下方自定义地址。"
+      },
+      "rust_custom_registry": {
+        "type": "string",
+        "default": "",
+        "maxLength": 512,
+        "title": "自定义 Cargo 索引地址",
+        "description": "仅在 Rust 镜像源选择 custom 时必填，例如 sparse+https://mirror.example.com/index/。"
+      },
+      "include_routing": {
+        "type": "boolean",
+        "default": true,
+        "title": "生成镜像域名分流规则",
+        "description": "总开关：关闭后不生成任何路由规则。"
+      },
+      "include_python_routing": {
+        "type": "boolean",
+        "default": true,
+        "title": "包含 Python 镜像域名",
+        "description": "为所选 Python 索引及官方 PyPI 资源域名生成路由规则。"
+      },
+      "include_rust_routing": {
+        "type": "boolean",
+        "default": true,
+        "title": "包含 Rust 镜像域名",
+        "description": "为所选 crates.io 镜像域名生成路由规则。"
+      },
+      "extra_domains": {
+        "type": "array",
+        "default": [],
+        "title": "附加路由域名",
+        "description": "额外包含的域名，最多 64 个。",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253
+        },
+        "maxItems": 64
+      }
+    }
+  }
+}
