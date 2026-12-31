@@ -1753,6 +1753,10 @@ fn phase1_typed_helpers_round_trip_against_mock() {
     assert_eq!(about.name, "LinkPilot");
     assert_eq!(about.protocol_version, PROTOCOL_VERSION);
     assert_eq!(about.license, "GPL-3.0");
+    let about_raw = client
+        .request("system.about", json!({}), None)
+        .expect("system.about raw");
+    assert!(about_raw.get("website").is_none());
 
     // MCP server and pending approvals.
     let status = client.mcp_status().expect("mcp.status");

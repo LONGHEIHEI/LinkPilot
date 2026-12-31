@@ -272,15 +272,22 @@ func TestPhase1HandshakeSettingsAppearanceAndHost(t *testing.T) {
 		Name            string `json:"name"`
 		Version         string `json:"version"`
 		ProtocolVersion int    `json:"protocol_version"`
-		Website         string `json:"website"`
 		Repository      string `json:"repository"`
 		Releases        string `json:"releases"`
 		License         string `json:"license"`
 	}
-	decodeResult(t, session.call(13, "system.about", nil, 0), &about)
+	aboutMsg := session.call(13, "system.about", nil, 0)
+	decodeResult(t, aboutMsg, &about)
 	if about.Name != "LinkPilot" || about.Version != services.CurrentVersion || about.ProtocolVersion != ProtocolVersion ||
-		about.Website != "https://linkpilot.com" || about.License != "GPL-3.0" || about.Repository == "" || about.Releases == "" {
+		about.License != "GPL-3.0" || about.Repository == "" || about.Releases == "" {
 		t.Fatalf("unexpected about: %+v", about)
+	}
+	var aboutFields map[string]any
+	if err := json.Unmarshal(aboutMsg.Result, &aboutFields); err != nil {
+		t.Fatalf("decode about fields: %v", err)
+	}
+	if _, ok := aboutFields["website"]; ok {
+		t.Fatalf("system.about must not expose website: %+v", aboutFields)
 	}
 	var autostart struct {
 		Enabled    bool `json:"enabled"`

@@ -1394,7 +1394,6 @@ fn phase1_result(
             "version": "0.1.0",
             "backend_version": "mock-0.1.0",
             "protocol_version": 1,
-            "website": "https://linkpilot.com",
             "repository": "https://github.com/LONGHEIHEI/LinkPilot",
             "releases": "https://github.com/LONGHEIHEI/LinkPilot/releases/latest",
             "license": "GPL-3.0"

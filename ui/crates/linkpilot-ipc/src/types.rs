@@ -1088,7 +1088,6 @@ pub struct SystemAbout {
     pub version: String,
     pub backend_version: String,
     pub protocol_version: i32,
-    pub website: String,
     pub repository: String,
     pub releases: String,
     pub license: String,

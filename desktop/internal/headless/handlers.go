@@ -1560,7 +1560,6 @@ func (s *Server) handleSystemAbout(ctx context.Context, params json.RawMessage) 
 		"version":          services.CurrentVersion,
 		"backend_version":  BackendVersion,
 		"protocol_version": ProtocolVersion,
-		"website":          "https://linkpilot.com",
 		"repository":       "https://github.com/LONGHEIHEI/LinkPilot",
 		"releases":         "https://github.com/LONGHEIHEI/LinkPilot/releases/latest",
 		"license":          "GPL-3.0",
