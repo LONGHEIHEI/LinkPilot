@@ -21,7 +21,8 @@ use crate::validate::{
     validate_dns_records_query, validate_path, validate_plugin_config,
     validate_plugin_config_target, validate_plugin_id, validate_plugin_key_id,
     validate_plugin_log_tail, validate_plugin_outbound, validate_plugin_public_key,
-    validate_routing_test_input, validate_traffic_export, validate_url,
+    validate_routing_test_input, validate_traffic_export, validate_update_backup_id,
+    validate_update_release_tag, validate_url,
 };
 
 /// Default per-request deadline; mirrors the backend's `DefaultTimeout`.

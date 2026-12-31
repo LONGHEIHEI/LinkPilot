@@ -376,6 +376,26 @@ fn path_ok(value: Option<&Value>) -> bool {
     }
 }
 
+fn backup_id_ok(value: &str) -> bool {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.len() > 96 {
+        return false;
+    }
+    let Some(rest) = trimmed.strip_prefix("backup-") else {
+        return false;
+    };
+    let bytes = rest.as_bytes();
+    match bytes.split_first() {
+        Some((first, tail)) => {
+            first.is_ascii_alphanumeric()
+                && tail
+                    .iter()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+        }
+        None => false,
+    }
+}
+
 fn field_ok(params: &Value, name: &str) -> bool {
     params
         .get(name)
@@ -1345,10 +1365,22 @@ fn phase1_result(
                 .pointer("/release/tag_name")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            if tag.trim().is_empty() {
+            let trimmed = tag.trim();
+            if trimmed.is_empty()
+                || trimmed.len() > 128
+                || trimmed
+                    .chars()
+                    .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '/' | '\\' | ':'))
+            {
                 return Err(bad);
             }
-            Ok(json!({"path": format!("/mock/LinkPilot-{tag}-Setup.exe")}))
+            Ok(json!({
+                "path": format!("/mock/LinkPilot-{trimmed}-Setup.exe"),
+                "resumed": false,
+                "from_partial": false,
+                "size": 1024,
+                "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+            }))
         }
         "updater.launchInstaller" => {
             if !path_ok(params.get("path")) {
@@ -1357,6 +1389,49 @@ fn phase1_result(
             Ok(json!({"ok": true}))
         }
         "updater.progress" => Ok(json!({"state": "idle", "percent": 0.0})),
+        "updater.healthCheck" => {
+            let tag = params
+                .pointer("/release/tag_name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|tag| !tag.is_empty())
+                .unwrap_or("v2.9.0");
+            Ok(json!({
+                "ok": true,
+                "checked_at": "2026-01-01T00:05:00Z",
+                "release_tag": tag,
+                "endpoints": [{
+                    "label": "github",
+                    "kind": "mirror",
+                    "ok": true,
+                    "status": 200,
+                    "latency_ms": 12
+                }],
+                "message": "ok"
+            }))
+        }
+        "updater.history" | "updater.clearHistory" => Ok(json!({"entries": [], "max_entries": 50})),
+        "updater.backups" => Ok(json!({"entries": [], "max_entries": 5})),
+        "updater.restoreBackup" => {
+            let id = params.get("id").and_then(Value::as_str).unwrap_or("");
+            if !backup_id_ok(id) {
+                return Err(bad);
+            }
+            Ok(json!({
+                "backup_id": id.trim(),
+                "restored_files": ["settings.json"],
+                "restored_settings": true
+            }))
+        }
+        "updater.deleteBackup" => {
+            let id = params.get("id").and_then(Value::as_str).unwrap_or("");
+            if !backup_id_ok(id) {
+                return Err(bad);
+            }
+            Ok(json!({"ok": true}))
+        }
+        "updater.partials" => Ok(json!({"entries": [], "max_entries": 4})),
+        "updater.recoveryStatus" => Ok(json!({"present": false, "state": {}})),
         "host.openDirectory" => {
             let path = params
                 .get("path")
@@ -2126,6 +2201,9 @@ fn handle(
                         "appearance.load", "appearance.snapshot", "appearance.update",
                         "appearance.importWallpaper",
                         "updater.check", "updater.download", "updater.launchInstaller", "updater.progress",
+                        "updater.healthCheck", "updater.history", "updater.clearHistory",
+                        "updater.backups", "updater.restoreBackup", "updater.deleteBackup",
+                        "updater.partials", "updater.recoveryStatus",
                         "host.openDirectory", "host.openURL", "host.quit",
                         "mcp.status", "mcp.enable", "mcp.disable", "mcp.pending", "mcp.decide",
                         "plugins.list", "plugins.inspect", "plugins.install", "plugins.enable",
