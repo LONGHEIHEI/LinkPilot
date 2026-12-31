@@ -154,7 +154,7 @@ linkpilot-ui.exe（Rust CPUI） ⇄ JSONL stdio ⇄ linkpilot-backend.exe（Go �
 
 ## 插件扩展
 
-LinkPilot 提供基于独立进程与 JSONL JSON-RPC 的可选插件平台：严格 `plugin.json` 清单、包路径与大小限制、可选 Ed25519 签名信任、最小权限（当前仅 `storage`）、崩溃隔离与超时控制；插件输出必须经宿主规范校验，当前声明式钩子 `routing.rules` 仅在用户显式预览/合并后才写入分流规则。仓库附带参考插件 Docker Registry Rules（`plugins/docker-registry-rules`）、Go SDK（`plugins/sdk/go`）与管理命令行 `linkpilot-plugins`；现有行为在未安装插件时保持不变。当前 v1 仅提供 Go 后端服务与 CLI 管理入口，尚未接入桌面 UI/无头 IPC 页面。详见[插件平台与开发集成规范](docs/plugins.md)与[插件协议 v1](protocol/plugins/v1/README.md)。
+LinkPilot 提供基于独立进程与 JSONL JSON-RPC 的可选插件平台：严格 `plugin.json` 清单、包路径与大小限制、可选 Ed25519 签名信任、最小权限（当前仅 `storage`）、崩溃隔离与超时控制；插件输出必须经宿主规范校验，当前声明式钩子 `routing.rules` 仅在用户显式预览/合并后才写入分流规则。仓库附带参考插件 Docker Registry Rules（`plugins/docker-registry-rules`）、Go SDK（`plugins/sdk/go`）、零依赖 Rust SDK（`plugins/sdk/rust`）、Rust 示例插件 Rust Routing Rules（`plugins/examples/rust-routing-rules`）与管理命令行 `linkpilot-plugins`；现有行为在未安装插件时保持不变。当前 v1 仅提供 Go 后端服务与 CLI 管理入口，尚未接入桌面 UI/无头 IPC 页面。详见[插件平台与开发集成规范](docs/plugins.md)与[插件协议 v1](protocol/plugins/v1/README.md)。
 
 ## 升级、卸载与反馈
 

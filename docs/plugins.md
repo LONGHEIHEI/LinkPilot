@@ -2,7 +2,7 @@
 
 LinkPilot 的插件平台把扩展能力限制在**独立进程 + 显式声明 + 宿主校验**的边界内。插件以独立可执行文件运行，只通过标准输入/输出上的 JSONL（每行一个 JSON-RPC 2.0 消息）与宿主通信；插件不能直接调用 LinkPilot 内核、修改路由、启动 TUN 或绕过 IPC 写入设置。所有跨边界输出都由宿主按规范解析、校验并决定是否采用。
 
-本文档对应实现：`desktop/internal/plugins`（平台核心）、`desktop/internal/services/plugin_service.go`（路由领域接入）、`desktop/cmd/linkpilot-plugins`（命令行产品入口）、`plugins/sdk/go`（Go 插件 SDK）与 `plugins/docker-registry-rules`（参考插件）。协议独立文档见 [`protocol/plugins/v1/README.md`](../protocol/plugins/v1/README.md)。
+本文档对应实现：`desktop/internal/plugins`（平台核心）、`desktop/internal/services/plugin_service.go`（路由领域接入）、`desktop/cmd/linkpilot-plugins`（命令行产品入口）、`plugins/sdk/go`（Go 插件 SDK）、`plugins/sdk/rust`（Rust 插件 SDK）、`plugins/docker-registry-rules`（Go 参考插件）与 `plugins/examples/rust-routing-rules`（Rust 示例插件）。协议独立文档见 [`protocol/plugins/v1/README.md`](../protocol/plugins/v1/README.md)。
 
 ## 1. 当前交付范围与已知边界
 
@@ -13,7 +13,7 @@ v1 交付并验证了以下路径：
 - 独立进程运行时：JSONL JSON-RPC、超时、消息大小上限、协议违规隔离、崩溃隔离与重启预算、干净退出。
 - 最小权限模型：插件默认只能被创建和调用，唯一显式权限是 `storage`；不允许隐式访问宿主文件或网络语义。
 - 一个声明式钩子 `routing.rules`：由插件产出域名/IP 规则，宿主用规范路由解析器校验，仅经用户显式“预览/合并”后才进入用户分流规则。
-- 参考插件 **Docker Registry Rules**（`linkpilot.docker-registry-rules`），以及 Go 插件 SDK。
+- 参考插件 **Docker Registry Rules**（`linkpilot.docker-registry-rules`）与 Go 插件 SDK，Rust 示例插件 **Rust Routing Rules**（`linkpilot.rust-routing-rules`）与零依赖 Rust 插件 SDK，证明 v1 线协议与语言无关。
 - 管理入口：`desktop/cmd/linkpilot-plugins` CLI（`list`、`inspect`、`install`、`enable`、`disable`、`configure`、`uninstall`、`preview-rules`、`apply-rules`、`logs`、`trust-key`、`trust-list`、`untrust-key`）。
 
 尚未接入的部分（明确不在本次范围，避免误解）：
@@ -39,6 +39,8 @@ desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile enable linkpilot
 desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile preview-rules linkpilot.docker-registry-rules --outbound direct
 desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile apply-rules linkpilot.docker-registry-rules --outbound direct
 ```
+
+Rust 示例插件走同一套 CLI，只需把构建出的可执行文件与 `plugin.json` 放入同一包目录；具体命令见 9.3 与 `plugins/examples/rust-routing-rules/README.md`。
 
 `--data-dir` 会设置 `LINKPILOT_DATA_DIR`，插件根目录为 `<data-dir>/plugins`；快照、路由规则和设置仍由既有 `SettingsService` 持久化在同一个数据目录中。`--json` 让命令输出 JSON；`--require-signature` 拒绝未签名或签名不受信任的包（也可用环境变量 `LINKPILOT_PLUGIN_REQUIRE_SIGNATURE=1/true/yes/on`）。
 
@@ -241,7 +243,16 @@ desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile apply-rules link
 - 配置项均为布尔开关（默认 `true`）：`include_docker_hub`、`include_ghcr`、`include_quay`、`include_k8s`、`include_public_ecr`；`extra_domains` 为字符串数组（默认 `[]`，最多 64 项），会去空白、小写、去尾部点并去重，拒绝包含协议/路径/端口等非法字符的值。
 - 插件输出始终按域名排序；宿主再加一层规范校验与去重。参考插件只读，不会自行修改路由或调用外部网络。
 
-## 10. Go 插件 SDK 与开发者流程
+### 9.3 Rust 示例插件：Rust Routing Rules
+
+- 位置：`plugins/examples/rust-routing-rules`，插件 ID `linkpilot.rust-routing-rules`，版本 `1.0.0`，命令 `rust-routing-rules`（Windows 解析为 `.exe`），不声明任何权限。
+- 默认返回 11 条域名规则，分三组布尔开关（默认 `true`）：`include_crates`（`crates.io`、`index.crates.io`、`static.crates.io`、`docs.rs`）、`include_npm`（`registry.npmjs.org`、`registry.yarnpkg.com`、`cdn.jsdelivr.net`、`unpkg.com`、`esm.sh`）、`include_go`（`proxy.golang.org`、`sum.golang.org`）；`extra_domains` 为字符串数组（默认 `[]`，最多 64 项），规范化与校验规则与 Go 参考插件一致，总规则上限 128 条。
+- 初始化时调用一次 `host.log`（`info`），用于验证宿主反向方法；规则输出按域名排序，不访问网络、不读写私有存储。
+- 构建与测试：`cargo test --offline`、`cargo build --release --offline`；将 `plugin.json` 与 `target/release/rust-routing-rules.exe` 复制到同一临时包目录后，可用 `linkpilot-plugins` 以隔离 `--data-dir` 执行 `install` / `enable` / `preview-rules` / `logs` / `disable`。
+
+## 10. Go 与 Rust 插件 SDK 与开发者流程
+
+### 10.1 Go 插件 SDK
 
 `plugins/sdk/go` 是仅依赖标准库的 Go SDK（模块 `github.com/LONGHEIHEI/LinkPilot/plugins/sdk/go`，包名 `pluginsdk`）：
 
@@ -289,4 +300,56 @@ go test ./internal/plugins ./internal/services -run 'TestPlugin|TestValidatePlug
 go test ./cmd/linkpilot-plugins -count=1
 ```
 
-新增钩子或权限时必须同步更新：协议文档（`protocol/plugins/v1/README.md`）、`desktop/internal/plugins` 的清单/运行时常量与输出校验、`desktop/internal/services` 的领域接入、`protocol/plugins/v1` 契约示例、`plugins/sdk/go` 支持、CLI/UI/headless IPC（若产品面需要）与相应测试；禁止在 UI 或 desktop 另写一套规则匹配/DNS 策略近似逻辑。
+### 10.2 Rust 插件 SDK
+
+`plugins/sdk/rust` 是零外部依赖的 Rust crate（包名 `linkpilot-plugin-sdk`，导入名 `linkpilot_plugin_sdk`），只用 `std` 与内置的 `JsonValue` 解析/序列化器，可离线构建（`cargo test --offline`）。它实现同一套 v1 语义：`plugin.initialize`、`hooks/<name>`、`plugin.shutdown`、`host/log`、`host/storage.get`/`set`、错误码与 1 MiB 行限制、忽略无效 JSON 行、宿主调用 5 秒超时。
+
+```rust
+use linkpilot_plugin_sdk::{
+    serve_or_exit, HostClient, HookParams, InitializeParams, JsonValue, Plugin, PluginError,
+};
+
+struct MyPlugin;
+
+impl Plugin for MyPlugin {
+    fn initialize(&self, host: &HostClient, params: &InitializeParams) -> Result<(), PluginError> {
+        if params.plugin.id.is_empty() {
+            return Err(PluginError::new("缺少插件 ID"));
+        }
+        host.log("info", "my-plugin 已初始化")?;
+        Ok(())
+    }
+
+    fn handle(&self, _host: &HostClient, hook: &str, params: &HookParams) -> Result<JsonValue, PluginError> {
+        if hook != "routing.rules" {
+            return Err(PluginError::new(format!("不支持的钩子：{hook}")));
+        }
+        let domain = params.config.get("domain").and_then(JsonValue::as_str).unwrap_or("example.com");
+        Ok(JsonValue::object([(
+            "rules",
+            JsonValue::Array(vec![JsonValue::object([
+                ("match_type", JsonValue::from("domain")),
+                ("value", JsonValue::from(domain)),
+            ])]),
+        )]))
+    }
+}
+
+fn main() {
+    serve_or_exit(MyPlugin);
+}
+```
+
+- `HostClient` 可克隆并传给处理器：`log(level, message)`、`storage_get(key)`（缺失返回 `JsonValue::Null`）、`storage_set(key, &value)`；宿主拒绝时 `PluginError` 携带宿主错误信息。
+- 也可用 `HandlerFuncs::new(|host, hook, params| ...)` 闭包适配器；`serve_io` 允许在测试中替换 stdin/stdout。
+- 详细说明见 [`plugins/sdk/rust/README.md`](../plugins/sdk/rust/README.md)。
+
+Rust SDK 与示例插件本地验证（cargo 可用时）：
+
+```powershell
+cargo test --manifest-path plugins/sdk/rust/Cargo.toml --offline
+cargo test --manifest-path plugins/examples/rust-routing-rules/Cargo.toml --offline
+cargo build --manifest-path plugins/examples/rust-routing-rules/Cargo.toml --release --offline
+```
+
+新增钩子或权限时必须同步更新：协议文档（`protocol/plugins/v1/README.md`）、`desktop/internal/plugins` 的清单/运行时常量与输出校验、`desktop/internal/services` 的领域接入、`protocol/plugins/v1` 契约示例、`plugins/sdk/go` 与 `plugins/sdk/rust` 支持、CLI/UI/headless IPC（若产品面需要）与相应测试；禁止在 UI 或 desktop 另写一套规则匹配/DNS 策略近似逻辑。

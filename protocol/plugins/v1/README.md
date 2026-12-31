@@ -2,8 +2,10 @@
 
 This document is the language-independent wire contract between the LinkPilot
 host and out-of-process plugin executables. The Go host implementation lives in
-`desktop/internal/plugins`; the Go plugin-side SDK lives in `plugins/sdk/go`.
-High-level product and security documentation is in `docs/plugins.md`.
+`desktop/internal/plugins`; plugin-side SDKs live in `plugins/sdk/go` and
+`plugins/sdk/rust` (zero-dependency Rust crate with the same protocol
+semantics). High-level product and security documentation is in
+`docs/plugins.md`.
 
 ## Transport and framing
 
@@ -163,4 +165,4 @@ and otherwise ignored in v1. Unknown host methods return `-32601`.
   `host_api`.
 - Breaking changes require a new major `HostAPIVersion` (and a new protocol
   identifier if the framing/wire contract changes) plus updated protocol
-  fixtures, Go host, Go SDK, CLI/UI surfaces and contract tests.
+  fixtures, Go host, Go and Rust SDKs, CLI/UI surfaces and contract tests.
