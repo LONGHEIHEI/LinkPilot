@@ -220,6 +220,153 @@ pub fn validate_dns_export(format: &str, count: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Default tail size for `plugins.logs`.
+pub const PLUGIN_LOG_TAIL_DEFAULT: usize = 64 * 1024;
+/// Maximum tail size accepted by `plugins.logs`.
+pub const PLUGIN_LOG_TAIL_MAX: usize = 4 * 1024 * 1024;
+/// Maximum serialized size of a plugin configuration object.
+pub const PLUGIN_CONFIG_MAX_BYTES: usize = 1024 * 1024;
+
+/// Validates a plugin ID: 3-64 chars of lowercase ASCII letters, digits, `.`,
+/// `-`, `_`, starting and ending with an alphanumeric, and no `..`.
+pub fn validate_plugin_id(id: &str) -> Result<(), String> {
+    let id = id.trim();
+    if id.len() < 3 || id.len() > 64 {
+        return Err("plugin id must be 3-64 characters".into());
+    }
+    let bytes = id.as_bytes();
+    let alnum = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    if !alnum(bytes[0]) || !alnum(bytes[bytes.len() - 1]) {
+        return Err("plugin id must start and end with a letter or digit".into());
+    }
+    if !bytes
+        .iter()
+        .all(|b| alnum(*b) || matches!(*b, b'.' | b'-' | b'_'))
+    {
+        return Err(
+            "plugin id may only contain lowercase letters, digits, '.', '-' and '_'".into(),
+        );
+    }
+    if id.contains("..") {
+        return Err("plugin id must not contain '..'".into());
+    }
+    Ok(())
+}
+
+/// Validates a trusted signing key ID (1-64 chars, alphanumeric start).
+pub fn validate_plugin_key_id(key_id: &str) -> Result<(), String> {
+    let key_id = key_id.trim();
+    if key_id.is_empty() || key_id.len() > 64 {
+        return Err("key_id must be 1-64 characters".into());
+    }
+    let bytes = key_id.as_bytes();
+    if !bytes[0].is_ascii_alphanumeric() {
+        return Err("key_id must start with a letter or digit".into());
+    }
+    if !bytes
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(*b, b'.' | b'-' | b'_'))
+    {
+        return Err("key_id may only contain letters, digits, '.', '-' and '_'".into());
+    }
+    Ok(())
+}
+
+/// Validates a target outbound for plugin routing preview/apply.
+pub fn validate_plugin_outbound(outbound: &str) -> Result<(), String> {
+    let outbound = outbound.trim();
+    if outbound.is_empty() {
+        return Err("outbound is required".into());
+    }
+    if outbound.len() > 128 {
+        return Err("outbound is too long".into());
+    }
+    if outbound.chars().any(|c| c.is_control()) {
+        return Err("outbound contains control characters".into());
+    }
+    Ok(())
+}
+
+/// Validates `tail_bytes` for `plugins.logs`; `None` means the default tail.
+pub fn validate_plugin_log_tail(tail_bytes: Option<usize>) -> Result<usize, String> {
+    match tail_bytes {
+        None => Ok(PLUGIN_LOG_TAIL_DEFAULT),
+        Some(0) => Err("tail_bytes must be between 1 and 4194304".into()),
+        Some(value) if value > PLUGIN_LOG_TAIL_MAX => {
+            Err("tail_bytes must be between 1 and 4194304".into())
+        }
+        Some(value) => Ok(value),
+    }
+}
+
+/// Validates a plugin configuration payload; it must be a JSON object within
+/// the same 1 MiB limit enforced by the headless handler.
+pub fn validate_plugin_config(config: &serde_json::Value) -> Result<(), String> {
+    if !config.is_object() {
+        return Err("config must be a JSON object".into());
+    }
+    let serialized =
+        serde_json::to_vec(config).map_err(|error| format!("config is invalid: {error}"))?;
+    if serialized.len() > PLUGIN_CONFIG_MAX_BYTES {
+        return Err("config exceeds 1 MiB limit".into());
+    }
+    Ok(())
+}
+
+/// Validates a base64-encoded raw 32-byte Ed25519 public key.
+pub fn validate_plugin_public_key(encoded: &str) -> Result<(), String> {
+    let trimmed = encoded.trim();
+    if trimmed.is_empty() {
+        return Err("public_key is required".into());
+    }
+    let mut decoded = Vec::with_capacity(32);
+    let bytes = trimmed.as_bytes();
+    if bytes.len() % 4 != 0 {
+        return Err("public_key must be standard base64".into());
+    }
+    let mut index = 0;
+    while index < bytes.len() {
+        let chunk = &bytes[index..index + 4];
+        let mut values = [0u8; 4];
+        let mut padding = 0;
+        for (position, byte) in chunk.iter().enumerate() {
+            values[position] = match byte {
+                b'A'..=b'Z' => byte - b'A',
+                b'a'..=b'z' => byte - b'a' + 26,
+                b'0'..=b'9' => byte - b'0' + 52,
+                b'+' => 62,
+                b'/' => 63,
+                b'=' => {
+                    if position < 2 || index + 4 != bytes.len() {
+                        return Err("public_key must be standard base64".into());
+                    }
+                    padding += 1;
+                    0
+                }
+                _ => return Err("public_key must be standard base64".into()),
+            };
+            if padding > 0 && *byte != b'=' {
+                return Err("public_key must be standard base64".into());
+            }
+        }
+        if padding > 2 {
+            return Err("public_key must be standard base64".into());
+        }
+        decoded.push((values[0] << 2) | (values[1] >> 4));
+        if padding < 2 {
+            decoded.push((values[1] << 4) | (values[2] >> 2));
+        }
+        if padding < 1 {
+            decoded.push((values[2] << 6) | values[3]);
+        }
+        index += 4;
+    }
+    if decoded.len() != 32 {
+        return Err("public_key must decode to 32 bytes".into());
+    }
+    Ok(())
+}
+
 /// Validates the format and row count for `engine.exportTrafficStats`.
 pub fn validate_traffic_export(format: &str, count: usize) -> Result<(), String> {
     let format = format.trim().to_ascii_lowercase();
@@ -313,5 +460,63 @@ mod tests {
         assert!(validate_traffic_export("xml", 1).is_err());
         assert!(validate_traffic_export("", 1).is_err());
         assert!(validate_traffic_export("json", MAX_TRAFFIC_EXPORT_RECORDS + 1).is_err());
+    }
+
+    #[test]
+    fn plugin_ids_keys_and_outbounds_follow_contract() {
+        assert!(validate_plugin_id("linkpilot.reference").is_ok());
+        assert!(validate_plugin_id("abc").is_ok());
+        assert!(validate_plugin_id(&"a".repeat(64)).is_ok());
+        assert!(validate_plugin_id("ab").is_err());
+        assert!(validate_plugin_id(&"a".repeat(65)).is_err());
+        assert!(validate_plugin_id("Bad-Id").is_err());
+        assert!(validate_plugin_id("-leading").is_err());
+        assert!(validate_plugin_id("trailing-").is_err());
+        assert!(validate_plugin_id("a..b").is_err());
+        assert!(validate_plugin_id("a/b").is_err());
+        assert!(validate_plugin_id("").is_err());
+
+        assert!(validate_plugin_key_id("release-key_1.0").is_ok());
+        assert!(validate_plugin_key_id("-bad").is_err());
+        assert!(validate_plugin_key_id("bad key").is_err());
+        assert!(validate_plugin_key_id("").is_err());
+        assert!(validate_plugin_key_id(&"k".repeat(65)).is_err());
+
+        assert!(validate_plugin_outbound("proxy-a").is_ok());
+        assert!(validate_plugin_outbound("").is_err());
+        assert!(validate_plugin_outbound("   ").is_err());
+        assert!(validate_plugin_outbound(&"o".repeat(129)).is_err());
+        assert!(validate_plugin_outbound("bad\noutbound").is_err());
+    }
+
+    #[test]
+    fn plugin_log_tail_and_config_limits() {
+        assert_eq!(validate_plugin_log_tail(None), Ok(PLUGIN_LOG_TAIL_DEFAULT));
+        assert_eq!(validate_plugin_log_tail(Some(1)), Ok(1));
+        assert_eq!(
+            validate_plugin_log_tail(Some(PLUGIN_LOG_TAIL_MAX)),
+            Ok(PLUGIN_LOG_TAIL_MAX)
+        );
+        assert!(validate_plugin_log_tail(Some(0)).is_err());
+        assert!(validate_plugin_log_tail(Some(PLUGIN_LOG_TAIL_MAX + 1)).is_err());
+
+        assert!(validate_plugin_config(&serde_json::json!({"a": 1})).is_ok());
+        assert!(validate_plugin_config(&serde_json::json!({})).is_ok());
+        assert!(validate_plugin_config(&serde_json::json!([])).is_err());
+        assert!(validate_plugin_config(&serde_json::json!("text")).is_err());
+        let oversized = serde_json::json!({"blob": "x".repeat(PLUGIN_CONFIG_MAX_BYTES)});
+        assert!(validate_plugin_config(&oversized).is_err());
+    }
+
+    #[test]
+    fn plugin_public_keys_must_be_base64_ed25519() {
+        let valid = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+        assert!(validate_plugin_public_key(valid).is_ok());
+        assert!(validate_plugin_public_key("   ").is_err());
+        assert!(validate_plugin_public_key("not base64!").is_err());
+        assert!(validate_plugin_public_key("AAAA").is_err());
+        // Invalid padding positions / characters.
+        assert!(validate_plugin_public_key("A=AAA").is_err());
+        assert!(validate_plugin_public_key(valid.trim_end_matches('=')).is_err());
     }
 }

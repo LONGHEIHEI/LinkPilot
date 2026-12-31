@@ -1,0 +1,11 @@
+[package]
+name = "linkpilot-plugin-sdk"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "Dependency-free Rust SDK for the LinkPilot plugin protocol v1 (JSONL JSON-RPC 2.0 over stdio)"
+publish = false
+
+[lib]
+name = "linkpilot_plugin_sdk"
+path = "src/lib.rs"

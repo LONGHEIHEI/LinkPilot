@@ -52,6 +52,7 @@ pub enum Page {
     RuleSets,
     Dns,
     Diagnostics,
+    Plugins,
     Settings,
 }
 
@@ -59,7 +60,7 @@ impl Page {
     /// Every page, including pages hidden from the sidebar but still reachable
     /// through legacy deep links. Used by tests that cover all pages.
     #[cfg(test)]
-    pub const ALL: [Page; 9] = [
+    pub const ALL: [Page; 10] = [
         Page::Overview,
         Page::Connections,
         Page::Traffic,
@@ -68,13 +69,14 @@ impl Page {
         Page::RuleSets,
         Page::Dns,
         Page::Diagnostics,
+        Page::Plugins,
         Page::Settings,
     ];
 
     /// Pages rendered in the expanded and compact sidebar, in display order.
     /// RuleSets is intentionally omitted while its page and deep-link routes
     /// remain supported.
-    pub const SIDEBAR: [Page; 8] = [
+    pub const SIDEBAR: [Page; 9] = [
         Page::Overview,
         Page::Connections,
         Page::Traffic,
@@ -82,6 +84,7 @@ impl Page {
         Page::Routing,
         Page::Dns,
         Page::Diagnostics,
+        Page::Plugins,
         Page::Settings,
     ];
 
@@ -96,6 +99,7 @@ impl Page {
             Page::RuleSets => "rulesets",
             Page::Dns => "dns",
             Page::Diagnostics => "diagnostics",
+            Page::Plugins => "plugins",
             Page::Settings => "settings",
         }
     }
@@ -114,6 +118,7 @@ impl Page {
             // Health and MTU live as tabs inside the merged Diagnostics page;
             // their legacy aliases open that page on the matching tab.
             "diagnostics" | "health" | "tun" | "wfp" | "mtu" => Some(Page::Diagnostics),
+            "plugins" | "plugin" | "extensions" => Some(Page::Plugins),
             // Appearance, About & Updates and MCP live as tabs inside
             // Settings; their legacy aliases open Settings on the matching tab.
             "settings" | "appearance" | "about" | "updates" | "update" | "mcp" | "ai"
@@ -132,6 +137,7 @@ impl Page {
             Page::RuleSets => IconName::Layers,
             Page::Dns => IconName::Link,
             Page::Diagnostics => IconName::Wrench,
+            Page::Plugins => IconName::Modules,
             Page::Settings => IconName::Settings,
         }
     }
@@ -148,6 +154,7 @@ impl Page {
             Page::RuleSets => tr(lang, "规则订阅", "Rule Subscriptions"),
             Page::Dns => tr(lang, "域名解析", "DNS Resolver"),
             Page::Diagnostics => tr(lang, "系统诊断", "System Diagnostics"),
+            Page::Plugins => tr(lang, "插件管理", "Plugin Management"),
             Page::Settings => tr(lang, "系统设置", "System Settings"),
         }
     }
@@ -232,6 +239,7 @@ mod dns;
 mod events;
 mod formatting;
 mod image;
+mod plugins;
 mod routing_match;
 mod time;
 mod traffic;
@@ -243,11 +251,14 @@ pub use dns::*;
 pub use events::*;
 pub use formatting::*;
 pub use image::*;
+pub use plugins::*;
 pub use routing_match::*;
 pub use time::*;
 pub use traffic::*;
 pub use validation::*;
 pub use widgets::*;
 
+#[cfg(test)]
+mod plugins_tests;
 #[cfg(test)]
 mod tests;

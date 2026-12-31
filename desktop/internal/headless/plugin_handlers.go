@@ -1,0 +1,371 @@
+package headless
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"regexp"
+	"strings"
+
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/plugins"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/services"
+)
+
+const (
+	pluginLogTailDefault = 64 << 10
+	pluginLogTailMax     = 4 << 20
+	pluginConfigMaxBytes = 1 << 20
+	pluginOutboundMaxLen = 128
+)
+
+var (
+	pluginIDPattern  = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{1,62}[a-z0-9])?$`)
+	pluginKeyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+)
+
+func invalidPluginID(id string) *RPCError {
+	if len(id) < 3 || len(id) > 64 || !pluginIDPattern.MatchString(id) || strings.Contains(id, "..") {
+		return rpcError(CodeInvalidParams, "invalid_params", "invalid plugin id", nil)
+	}
+	return nil
+}
+
+func invalidPluginKeyID(id string) *RPCError {
+	if !pluginKeyPattern.MatchString(id) {
+		return rpcError(CodeInvalidParams, "invalid_params", "invalid key_id", nil)
+	}
+	return nil
+}
+
+func validatePluginSourcePath(raw string) (string, *RPCError) {
+	path := strings.TrimSpace(raw)
+	if path == "" || strings.ContainsRune(path, 0) || len(path) > 4096 {
+		return "", rpcError(CodeInvalidParams, "invalid_params", "source path is required and must not contain NUL", nil)
+	}
+	return path, nil
+}
+
+func validatePluginOutbound(raw string) (string, *RPCError) {
+	outbound := strings.TrimSpace(raw)
+	if outbound == "" || len(outbound) > pluginOutboundMaxLen {
+		return "", rpcError(CodeInvalidParams, "invalid_params", "outbound is required", nil)
+	}
+	for _, r := range outbound {
+		if r < 0x20 || r == 0x7f {
+			return "", rpcError(CodeInvalidParams, "invalid_params", "outbound contains control characters", nil)
+		}
+	}
+	return outbound, nil
+}
+
+func decodePluginConfig(raw json.RawMessage) (map[string]any, *RPCError) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, rpcError(CodeInvalidParams, "invalid_params", "config must be a JSON object", nil)
+	}
+	if len(trimmed) > pluginConfigMaxBytes {
+		return nil, rpcError(CodeInvalidParams, "invalid_params", "config exceeds 1 MiB limit", nil)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.UseNumber()
+	var config map[string]any
+	if err := decoder.Decode(&config); err != nil || config == nil {
+		return nil, rpcError(CodeInvalidParams, "invalid_params", "config must be a JSON object", nil)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, rpcError(CodeInvalidParams, "invalid_params", "config must be a single JSON object", nil)
+	}
+	return config, nil
+}
+
+func pluginIDParams(params json.RawMessage) (string, *RPCError) {
+	var payload struct {
+		ID string `json:"id"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return "", rpcErr
+	}
+	id := strings.TrimSpace(payload.ID)
+	if rpcErr := invalidPluginID(id); rpcErr != nil {
+		return "", rpcErr
+	}
+	return id, nil
+}
+
+func (s *Server) pluginServiceError(ctx context.Context, err error) *RPCError {
+	return s.serviceError(ctx, err, "plugins")
+}
+
+func (s *Server) handlePluginsList(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var ignored struct{}
+	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	items, err := awaitOp(ctx, s.services.Plugins.List)
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	if items == nil {
+		items = []plugins.PluginInfo{}
+	}
+	return map[string]any{"plugins": items}, nil, nil
+}
+
+func (s *Server) handlePluginsInspect(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	id, rpcErr := pluginIDParams(params)
+	if rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	info, err := awaitOp(ctx, func() (plugins.PluginInfo, error) {
+		return s.services.Plugins.Get(id)
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	return info, nil, nil
+}
+
+func (s *Server) handlePluginsInstall(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		Source string `json:"source"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	source, rpcErr := validatePluginSourcePath(payload.Source)
+	if rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	info, err := awaitOp(ctx, func() (plugins.PluginInfo, error) {
+		return s.services.Plugins.Install(source)
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	return info, nil, nil
+}
+
+func (s *Server) handlePluginsEnable(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	id, rpcErr := pluginIDParams(params)
+	if rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	info, err := awaitOp(ctx, func() (plugins.PluginInfo, error) {
+		return s.services.Plugins.Enable(id)
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	return info, nil, nil
+}
+
+func (s *Server) handlePluginsDisable(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	id, rpcErr := pluginIDParams(params)
+	if rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	info, err := awaitOp(ctx, func() (plugins.PluginInfo, error) {
+		return s.services.Plugins.Disable(id)
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	return info, nil, nil
+}
+
+func (s *Server) handlePluginsConfigure(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		ID     string          `json:"id"`
+		Config json.RawMessage `json:"config"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	id := strings.TrimSpace(payload.ID)
+	if rpcErr := invalidPluginID(id); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	config, rpcErr := decodePluginConfig(payload.Config)
+	if rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	info, err := awaitOp(ctx, func() (plugins.PluginInfo, error) {
+		return s.services.Plugins.Configure(id, config)
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	return info, nil, nil
+}
+
+func (s *Server) handlePluginsUninstall(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	id, rpcErr := pluginIDParams(params)
+	if rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	err := awaitErr(ctx, func() error {
+		return s.services.Plugins.Uninstall(id)
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	return map[string]any{"id": id, "uninstalled": true}, nil, nil
+}
+
+func (s *Server) handlePluginsPreviewRules(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		ID       string `json:"id"`
+		Outbound string `json:"outbound"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	id := strings.TrimSpace(payload.ID)
+	if rpcErr := invalidPluginID(id); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	outbound, rpcErr := validatePluginOutbound(payload.Outbound)
+	if rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	preview, err := awaitOp(ctx, func() (services.PluginRoutingPreview, error) {
+		return s.services.Plugins.PreviewRoutingRules(ctx, id, outbound)
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	return preview, nil, nil
+}
+
+func (s *Server) handlePluginsApplyRules(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		ID       string `json:"id"`
+		Outbound string `json:"outbound"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	id := strings.TrimSpace(payload.ID)
+	if rpcErr := invalidPluginID(id); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	outbound, rpcErr := validatePluginOutbound(payload.Outbound)
+	if rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	result, err := awaitOp(ctx, func() (services.PluginRoutingApplyResult, error) {
+		return s.services.Plugins.ApplyRoutingRules(ctx, id, outbound)
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	if result.Added > 0 {
+		snapshot := s.withPendingTUNSRestart(result.Snapshot)
+		result.Snapshot = snapshot
+		s.emitRoutingChanged(snapshot)
+		s.emitSettingsChanged(s.services.Settings.Get())
+	}
+	return result, nil, nil
+}
+
+func (s *Server) handlePluginsLogs(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		ID        string `json:"id"`
+		TailBytes int    `json:"tail_bytes"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	id := strings.TrimSpace(payload.ID)
+	if rpcErr := invalidPluginID(id); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	tail := payload.TailBytes
+	if tail == 0 {
+		tail = pluginLogTailDefault
+	}
+	if tail < 1 || tail > pluginLogTailMax {
+		return nil, rpcError(CodeInvalidParams, "invalid_params", "tail_bytes must be between 1 and 4194304", nil), nil
+	}
+	data, err := awaitOp(ctx, func() ([]byte, error) {
+		return s.services.Plugins.Logs(id, tail)
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	return map[string]any{"id": id, "log": string(data)}, nil, nil
+}
+
+func (s *Server) handlePluginsTrustedKeys(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var ignored struct{}
+	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	return s.pluginTrustedKeysResult(ctx)
+}
+
+func (s *Server) pluginTrustedKeysResult(ctx context.Context) (any, *RPCError, func()) {
+	keys, err := awaitOp(ctx, func() ([]plugins.TrustedKeyInfo, error) {
+		return s.services.Plugins.TrustedKeys()
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	if keys == nil {
+		keys = []plugins.TrustedKeyInfo{}
+	}
+	return map[string]any{"keys": keys}, nil, nil
+}
+
+func (s *Server) handlePluginsTrustKey(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		KeyID     string `json:"key_id"`
+		PublicKey string `json:"public_key"`
+		Comment   string `json:"comment"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	keyID := strings.TrimSpace(payload.KeyID)
+	if rpcErr := invalidPluginKeyID(keyID); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	publicKey, err := plugins.ParsePublicKey(payload.PublicKey)
+	if err != nil {
+		return nil, rpcError(CodeInvalidParams, "invalid_params", "public_key must be a base64-encoded 32-byte Ed25519 key", nil), nil
+	}
+	err = awaitErr(ctx, func() error {
+		return s.services.Plugins.TrustKey(keyID, publicKey, payload.Comment)
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	return s.pluginTrustedKeysResult(ctx)
+}
+
+func (s *Server) handlePluginsUntrustKey(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		KeyID string `json:"key_id"`
+		ID    string `json:"id"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	keyID := strings.TrimSpace(payload.KeyID)
+	if keyID == "" {
+		keyID = strings.TrimSpace(payload.ID)
+	}
+	if rpcErr := invalidPluginKeyID(keyID); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	err := awaitErr(ctx, func() error {
+		return s.services.Plugins.UntrustKey(keyID)
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	return s.pluginTrustedKeysResult(ctx)
+}

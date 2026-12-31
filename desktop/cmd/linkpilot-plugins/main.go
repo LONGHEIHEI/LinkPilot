@@ -1,0 +1,527 @@
+// Command linkpilot-plugins is the official command-line surface for managing
+// LinkPilot plugins: list, inspect, install, enable, disable, configure,
+// uninstall, inspect logs, manage trusted signing keys and preview/apply the
+// reference routing.rules hook through the canonical routing service.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/platform"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/plugins"
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/services"
+)
+
+const logTailDefault = 64 << 10
+
+type cliDesktopHost struct{}
+
+func (cliDesktopHost) Minimise()       {}
+func (cliDesktopHost) ToggleMaximise() {}
+func (cliDesktopHost) HideToTray()     {}
+func (cliDesktopHost) Show()           {}
+func (cliDesktopHost) Quit()           {}
+
+func (cliDesktopHost) SetWindowMaterial(string) platform.NativeAppearanceResult {
+	return platform.NativeAppearanceResult{Fallback: true, Reason: "CLI 无窗口"}
+}
+
+func (cliDesktopHost) SetWindowTheme(string) platform.NativeAppearanceResult {
+	return platform.NativeAppearanceResult{Fallback: true, Reason: "CLI 无窗口"}
+}
+
+func (cliDesktopHost) SetWindowAccent(string) platform.NativeAppearanceResult {
+	return platform.NativeAppearanceResult{Fallback: true, Reason: "CLI 无窗口"}
+}
+
+func (cliDesktopHost) OpenJSONFile(string) (string, error) {
+	return "", errors.New("CLI 不支持文件对话框")
+}
+
+func (cliDesktopHost) SaveJSONFile(string, string) (string, error) {
+	return "", errors.New("CLI 不支持文件对话框")
+}
+
+func (cliDesktopHost) SaveTextFile(string, string) (string, error) {
+	return "", errors.New("CLI 不支持文件对话框")
+}
+
+func (cliDesktopHost) OpenDirectory(string) error {
+	return errors.New("CLI 不支持打开目录")
+}
+
+type globalOptions struct {
+	dataDir          string
+	requireSignature bool
+	jsonOutput       bool
+}
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "错误："+err.Error())
+		os.Exit(1)
+	}
+}
+
+func usage() {
+	fmt.Fprintln(os.Stderr, `用法：linkpilot-plugins [--data-dir DIR] [--require-signature] [--json] <命令> [参数]
+
+命令：
+  list                                            列出已安装插件
+  inspect <id>                                    查看插件详情
+  install <zip|目录>                              安装或升级插件
+  enable <id>                                     启用插件
+  disable <id>                                    停用插件
+  configure <id> <config.json|->                  校验并保存插件配置（- 表示标准输入）
+  uninstall <id>                                  卸载插件并删除其私有数据
+  preview-rules <id> --outbound <outbound>        预演 routing.rules 钩子结果（不写入）
+  apply-rules <id> --outbound <outbound>          将钩子规则合并到用户分流规则
+  logs <id> [--tail 字节数]                       查看插件日志尾部
+  trust-key <key-id> --public-key <base64> [--comment 文本]
+  trust-list                                      列出受信任的签名密钥
+  untrust-key <key-id>                            移除受信任密钥`)
+}
+
+func run(args []string) error {
+	global := globalOptions{}
+	globalFlags := flag.NewFlagSet("linkpilot-plugins", flag.ContinueOnError)
+	globalFlags.SetOutput(io.Discard)
+	globalFlags.StringVar(&global.dataDir, "data-dir", "", "LinkPilot 数据目录")
+	globalFlags.BoolVar(&global.requireSignature, "require-signature", false, "拒绝未签名的插件包")
+	globalFlags.BoolVar(&global.jsonOutput, "json", false, "输出 JSON")
+	if err := globalFlags.Parse(args); err != nil {
+		usage()
+		return err
+	}
+	remaining := globalFlags.Args()
+	if len(remaining) == 0 || remaining[0] == "-h" || remaining[0] == "--help" || remaining[0] == "help" {
+		usage()
+		return nil
+	}
+	if global.dataDir != "" {
+		if err := os.Setenv("LINKPILOT_DATA_DIR", global.dataDir); err != nil {
+			return fmt.Errorf("设置数据目录失败：%w", err)
+		}
+	}
+	settings := services.NewSettingsService()
+	adapters := services.NewAdapterService(settings)
+	routing := services.NewRoutingRuleService(settings, adapters, cliDesktopHost{})
+	pluginService, err := services.NewPluginServiceWithOptions(settings, routing, services.PluginServiceOptions{
+		RequireSignature: global.requireSignature,
+	})
+	if err != nil {
+		return err
+	}
+	defer pluginService.Close()
+
+	command := remaining[0]
+	commandArgs := remaining[1:]
+	switch command {
+	case "list":
+		return commandList(pluginService, global)
+	case "inspect":
+		return commandInspect(pluginService, global, commandArgs)
+	case "install":
+		return commandInstall(pluginService, global, commandArgs)
+	case "enable":
+		return commandEnable(pluginService, global, commandArgs)
+	case "disable":
+		return commandDisable(pluginService, global, commandArgs)
+	case "configure":
+		return commandConfigure(pluginService, global, commandArgs)
+	case "uninstall":
+		return commandUninstall(pluginService, global, commandArgs)
+	case "preview-rules":
+		return commandPreviewRules(pluginService, global, commandArgs)
+	case "apply-rules":
+		return commandApplyRules(pluginService, global, commandArgs)
+	case "logs":
+		return commandLogs(pluginService, global, commandArgs)
+	case "trust-key":
+		return commandTrustKey(pluginService, global, commandArgs)
+	case "trust-list":
+		return commandTrustList(pluginService, global)
+	case "untrust-key":
+		return commandUntrustKey(pluginService, global, commandArgs)
+	default:
+		usage()
+		return fmt.Errorf("未知命令：%s", command)
+	}
+}
+
+func requireOneArg(args []string, name string) (string, error) {
+	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
+		return "", fmt.Errorf("%s 需要且只需要一个参数", name)
+	}
+	return args[0], nil
+}
+
+func printJSON(value any) error {
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(data))
+	return nil
+}
+
+func commandList(service *services.PluginService, global globalOptions) error {
+	items, err := service.List()
+	if err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(items)
+	}
+	if len(items) == 0 {
+		fmt.Println("尚未安装任何插件。")
+		return nil
+	}
+	for _, item := range items {
+		signed := "未签名"
+		if item.Signed {
+			signed = "已签名(" + item.KeyID + ")"
+		}
+		fmt.Printf("%s\t%s\t%s\t%s\t%s\n", item.Manifest.ID, item.Manifest.Version, item.Status, signed, item.Manifest.Name)
+		if item.LastError != "" {
+			fmt.Printf("  最近错误：%s\n", item.LastError)
+		}
+	}
+	return nil
+}
+
+func commandInspect(service *services.PluginService, global globalOptions, args []string) error {
+	id, err := requireOneArg(args, "inspect")
+	if err != nil {
+		return err
+	}
+	info, err := service.Get(id)
+	if err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(info)
+	}
+	fmt.Printf("ID：%s\n名称：%s\n版本：%s\n状态：%s\n启用：%t\n签名：%t\n摘要：%s\n安装时间：%s\n",
+		info.Manifest.ID, info.Manifest.Name, info.Manifest.Version, info.Status, info.Enabled, info.Signed, info.Digest, info.InstalledAt)
+	if info.KeyID != "" {
+		fmt.Printf("签名密钥：%s\n", info.KeyID)
+	}
+	if info.PID != 0 {
+		fmt.Printf("进程 PID：%d\n", info.PID)
+	}
+	if info.LastError != "" {
+		fmt.Printf("最近错误：%s\n", info.LastError)
+	}
+	fmt.Println("配置：")
+	return printJSON(info.Config)
+}
+
+func commandInstall(service *services.PluginService, global globalOptions, args []string) error {
+	source, err := requireOneArg(args, "install")
+	if err != nil {
+		return err
+	}
+	info, err := service.Install(source)
+	if err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(info)
+	}
+	fmt.Printf("已安装插件 %s %s（状态：%s）\n", info.Manifest.ID, info.Manifest.Version, info.Status)
+	return nil
+}
+
+func commandEnable(service *services.PluginService, global globalOptions, args []string) error {
+	id, err := requireOneArg(args, "enable")
+	if err != nil {
+		return err
+	}
+	info, err := service.Enable(id)
+	if err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(info)
+	}
+	fmt.Printf("插件 %s 已启用（状态：%s）\n", info.Manifest.ID, info.Status)
+	return nil
+}
+
+func commandDisable(service *services.PluginService, global globalOptions, args []string) error {
+	id, err := requireOneArg(args, "disable")
+	if err != nil {
+		return err
+	}
+	info, err := service.Disable(id)
+	if err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(info)
+	}
+	fmt.Printf("插件 %s 已停用\n", info.Manifest.ID)
+	return nil
+}
+
+func commandConfigure(service *services.PluginService, global globalOptions, args []string) error {
+	if len(args) != 2 {
+		return errors.New("configure 需要两个参数：<id> <config.json|->")
+	}
+	var reader io.Reader
+	if args[1] == "-" {
+		reader = os.Stdin
+	} else {
+		file, err := os.Open(args[1])
+		if err != nil {
+			return fmt.Errorf("读取配置文件失败：%w", err)
+		}
+		defer file.Close()
+		reader = file
+	}
+	data, err := io.ReadAll(io.LimitReader(reader, (1<<20)+1))
+	if err != nil {
+		return fmt.Errorf("读取配置失败：%w", err)
+	}
+	if len(data) > 1<<20 {
+		return errors.New("配置文件超过 1 MiB 上限")
+	}
+	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	decoder.UseNumber()
+	var config map[string]any
+	if err := decoder.Decode(&config); err != nil {
+		return fmt.Errorf("配置必须是 JSON 对象：%w", err)
+	}
+	if config == nil {
+		return errors.New("配置必须是 JSON 对象")
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		return errors.New("配置只能包含一个 JSON 对象")
+	}
+	info, err := service.Configure(args[0], config)
+	if err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(info)
+	}
+	fmt.Printf("插件 %s 配置已保存\n", info.Manifest.ID)
+	return nil
+}
+
+func commandUninstall(service *services.PluginService, global globalOptions, args []string) error {
+	id, err := requireOneArg(args, "uninstall")
+	if err != nil {
+		return err
+	}
+	if err := service.Uninstall(id); err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(map[string]any{"id": id, "uninstalled": true})
+	}
+	fmt.Printf("插件 %s 已卸载\n", id)
+	return nil
+}
+
+// extractOption pulls one value-taking option out of args regardless of whether
+// it appears before or after positional arguments, so documented forms such as
+// "preview-rules <id> --outbound direct" work with Go's flag package semantics.
+func extractOption(args []string, name string) (value string, rest []string, found bool, err error) {
+	long := "--" + name
+	short := "-" + name
+	for index := 0; index < len(args); index++ {
+		arg := args[index]
+		if arg == "--" {
+			rest = append(rest, args[index+1:]...)
+			break
+		}
+		if arg == long || arg == short {
+			if index+1 >= len(args) {
+				return "", nil, false, fmt.Errorf("--%s 缺少参数值", name)
+			}
+			if found {
+				return "", nil, false, fmt.Errorf("--%s 只能指定一次", name)
+			}
+			value = args[index+1]
+			found = true
+			index++
+			continue
+		}
+		if strings.HasPrefix(arg, long+"=") || strings.HasPrefix(arg, short+"=") {
+			if found {
+				return "", nil, false, fmt.Errorf("--%s 只能指定一次", name)
+			}
+			_, value, _ = strings.Cut(arg, "=")
+			found = true
+			continue
+		}
+		rest = append(rest, arg)
+	}
+	return value, rest, found, nil
+}
+
+func parseOutboundFlag(name string, args []string) (string, string, error) {
+	outbound, rest, found, err := extractOption(args, "outbound")
+	if err != nil {
+		return "", "", err
+	}
+	id, err := requireOneArg(rest, name)
+	if err != nil {
+		return "", "", err
+	}
+	if !found || strings.TrimSpace(outbound) == "" {
+		return "", "", errors.New("必须通过 --outbound 指定目标出口")
+	}
+	return id, outbound, nil
+}
+
+func commandPreviewRules(service *services.PluginService, global globalOptions, args []string) error {
+	id, outbound, err := parseOutboundFlag("preview-rules", args)
+	if err != nil {
+		return err
+	}
+	preview, err := service.PreviewRoutingRules(context.Background(), id, outbound)
+	if err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(preview)
+	}
+	fmt.Printf("插件 %s 为出口 %s 生成 %d 条规则：\n", preview.PluginID, preview.Outbound, len(preview.Rules))
+	for _, rule := range preview.Rules {
+		fmt.Printf("  %s %s -> %s\n", rule.MatchType, rule.Value, rule.Outbound)
+	}
+	return nil
+}
+
+func commandApplyRules(service *services.PluginService, global globalOptions, args []string) error {
+	id, outbound, err := parseOutboundFlag("apply-rules", args)
+	if err != nil {
+		return err
+	}
+	result, err := service.ApplyRoutingRules(context.Background(), id, outbound)
+	if err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(result)
+	}
+	fmt.Printf("已合并插件 %s 的规则到出口 %s：新增 %d，重复 %d，冲突跳过 %d\n",
+		result.PluginID, result.Outbound, result.Added, result.Duplicate, result.Conflict)
+	for _, rule := range result.Rules {
+		fmt.Printf("  + %s %s -> %s\n", rule.MatchType, rule.Value, rule.Outbound)
+	}
+	return nil
+}
+
+func commandLogs(service *services.PluginService, global globalOptions, args []string) error {
+	tailValue, rest, found, err := extractOption(args, "tail")
+	if err != nil {
+		return err
+	}
+	tail := logTailDefault
+	if found {
+		parsed, err := strconv.Atoi(strings.TrimSpace(tailValue))
+		if err != nil {
+			return errors.New("--tail 必须是整数")
+		}
+		tail = parsed
+	}
+	id, err := requireOneArg(rest, "logs")
+	if err != nil {
+		return err
+	}
+	if tail <= 0 || tail > 4<<20 {
+		return errors.New("--tail 必须在 1 到 4194304 之间")
+	}
+	data, err := service.Logs(id, tail)
+	if err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(map[string]any{"id": id, "log": string(data)})
+	}
+	if len(data) == 0 {
+		fmt.Println("暂无日志。")
+		return nil
+	}
+	fmt.Print(string(data))
+	return nil
+}
+
+func commandTrustKey(service *services.PluginService, global globalOptions, args []string) error {
+	if len(args) < 1 {
+		return errors.New("trust-key 需要 <key-id>")
+	}
+	keyID := args[0]
+	flags := flag.NewFlagSet("trust-key", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	publicKey := flags.String("public-key", "", "Ed25519 公钥（Base64）")
+	comment := flags.String("comment", "", "备注")
+	if err := flags.Parse(args[1:]); err != nil {
+		return err
+	}
+	if *publicKey == "" {
+		return errors.New("必须通过 --public-key 提供 Base64 公钥")
+	}
+	key, err := plugins.ParsePublicKey(*publicKey)
+	if err != nil {
+		return err
+	}
+	if err := service.TrustKey(keyID, key, *comment); err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		keys, err := service.TrustedKeys()
+		if err != nil {
+			return err
+		}
+		return printJSON(keys)
+	}
+	fmt.Printf("已信任签名密钥 %s\n", keyID)
+	return nil
+}
+
+func commandTrustList(service *services.PluginService, global globalOptions) error {
+	keys, err := service.TrustedKeys()
+	if err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(keys)
+	}
+	if len(keys) == 0 {
+		fmt.Println("尚未配置受信任密钥。")
+		return nil
+	}
+	for _, key := range keys {
+		fmt.Printf("%s\t%s\t%s\n", key.KeyID, key.PublicKey, key.Comment)
+	}
+	return nil
+}
+
+func commandUntrustKey(service *services.PluginService, global globalOptions, args []string) error {
+	keyID, err := requireOneArg(args, "untrust-key")
+	if err != nil {
+		return err
+	}
+	if err := service.UntrustKey(keyID); err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(map[string]any{"key_id": keyID, "untrusted": true})
+	}
+	fmt.Printf("已移除受信任密钥 %s\n", keyID)
+	return nil
+}

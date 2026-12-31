@@ -1054,6 +1054,19 @@ pub const PHASE1_METHODS: &[&str] = &[
     "mcp.disable",
     "mcp.pending",
     "mcp.decide",
+    "plugins.list",
+    "plugins.inspect",
+    "plugins.install",
+    "plugins.enable",
+    "plugins.disable",
+    "plugins.configure",
+    "plugins.uninstall",
+    "plugins.previewRules",
+    "plugins.applyRules",
+    "plugins.logs",
+    "plugins.trustedKeys",
+    "plugins.trustKey",
+    "plugins.untrustKey",
 ];
 
 /// Backend event topics advertised by the Phase 1 headless server.
@@ -1147,4 +1160,138 @@ impl<'de> Deserialize<'de> for MCPPendingSnapshot {
             Repr::Object { pending } => Self { pending },
         })
     }
+}
+
+// ---------------------------------------------------------------------------
+// Plugin platform (plugins.*)
+// ---------------------------------------------------------------------------
+
+/// Runtime declaration inside a plugin manifest.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginRuntime {
+    #[serde(rename = "type")]
+    pub runtime_type: String,
+    pub command: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub args: Vec<String>,
+}
+
+/// One declared plugin capability (hook).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginCapability {
+    pub name: String,
+    pub kind: String,
+    pub method: String,
+    pub timeout_ms: i32,
+}
+
+/// Validated `plugin.json` manifest as returned inside [`PluginInfo`].
+/// `config_schema` stays a raw JSON value because the UI renders the small
+/// supported JSON-Schema subset dynamically.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginManifest {
+    pub schema_version: i32,
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub author: String,
+    pub license: String,
+    pub homepage: String,
+    pub host_api: String,
+    pub runtime: PluginRuntime,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub capabilities: Vec<PluginCapability>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub permissions: Vec<String>,
+    pub config_schema: Option<Value>,
+}
+
+/// Installed plugin record returned by `plugins.list`/`inspect`/mutations.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginInfo {
+    pub manifest: PluginManifest,
+    pub enabled: bool,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub config: HashMap<String, Value>,
+    pub digest: String,
+    pub installed_at: String,
+    pub key_id: String,
+    pub status: String,
+    pub last_error: String,
+    pub pid: i32,
+    pub restarts: i32,
+    pub signed: bool,
+}
+
+/// `plugins.list` result wrapper.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginListResult {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub plugins: Vec<PluginInfo>,
+}
+
+/// One trusted Ed25519 signing key.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginTrustedKey {
+    pub key_id: String,
+    pub public_key: String,
+    pub comment: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub added_at: String,
+}
+
+/// `plugins.trustedKeys` / `trustKey` / `untrustKey` result wrapper.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginTrustedKeysResult {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub keys: Vec<PluginTrustedKey>,
+}
+
+/// One validated rule produced by a plugin's `routing.rules` hook.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct PluginRoutingRule {
+    pub match_type: String,
+    pub value: String,
+    pub outbound: String,
+}
+
+/// `plugins.previewRules` result: read-only preview for one outbound.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginRoutingPreview {
+    pub plugin_id: String,
+    pub outbound: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub rules: Vec<PluginRoutingRule>,
+}
+
+/// `plugins.applyRules` result: merge counts and the updated routing snapshot.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginRoutingApplyResult {
+    pub plugin_id: String,
+    pub outbound: String,
+    pub added: i32,
+    pub duplicate: i32,
+    pub conflict: i32,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub rules: Vec<PluginRoutingRule>,
+    pub snapshot: RoutingSnapshot,
+}
+
+/// `plugins.logs` result.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginLogsResult {
+    pub id: String,
+    pub log: String,
 }

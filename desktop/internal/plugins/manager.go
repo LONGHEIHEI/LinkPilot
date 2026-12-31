@@ -1,0 +1,575 @@
+// Package plugins implements LinkPilot's out-of-process plugin platform:
+// strict package/manifest validation, lifecycle management, signature and
+// permission enforcement, schema-validated configuration and the JSONL runtime
+// supervisor. Network semantics stay in the host; plugins only return data
+// through declared hooks.
+package plugins
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/envcompat"
+)
+
+// Options configures a plugin Manager.
+type Options struct {
+	// Root is the plugin data directory (typically <data-dir>/plugins).
+	Root string
+	// RequireSignature rejects unsigned packages when true. When false it may
+	// still be enabled via LINKPILOT_PLUGIN_REQUIRE_SIGNATURE.
+	RequireSignature bool
+}
+
+// Manager owns plugin packages, state, trust keys and running processes.
+type Manager struct {
+	mu               sync.Mutex
+	root             string
+	requireSignature bool
+	state            stateFile
+	trusted          map[string]trustedKeyEntry
+	runtimes         map[string]*pluginRuntime
+}
+
+// NewManager initializes the plugin root directory and reconciles on-disk
+// packages with state.json.
+func NewManager(options Options) (*Manager, error) {
+	root := strings.TrimSpace(options.Root)
+	if root == "" {
+		return nil, errors.New("插件目录不能为空")
+	}
+	absolute, err := filepath.Abs(root)
+	if err != nil {
+		return nil, fmt.Errorf("插件目录无效：%w", err)
+	}
+	if err := os.MkdirAll(absolute, 0o755); err != nil {
+		return nil, fmt.Errorf("创建插件目录失败：%w", err)
+	}
+	requireSignature := options.RequireSignature
+	if !requireSignature {
+		requireSignature = envFlag("PLUGIN_REQUIRE_SIGNATURE")
+	}
+	manager := &Manager{
+		root:             absolute,
+		requireSignature: requireSignature,
+		state:            stateFile{Version: stateVersion, Plugins: map[string]*stateEntry{}},
+		trusted:          map[string]trustedKeyEntry{},
+		runtimes:         map[string]*pluginRuntime{},
+	}
+	if err := manager.loadTrustedKeysLocked(); err != nil {
+		return nil, err
+	}
+	if err := manager.loadStateLocked(); err != nil {
+		return nil, err
+	}
+	if err := manager.reconcileLocked(); err != nil {
+		return nil, err
+	}
+	return manager, nil
+}
+
+func envFlag(suffix string) bool {
+	switch strings.ToLower(strings.TrimSpace(envcompat.Getenv(suffix))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+// Root returns the plugin data directory.
+func (m *Manager) Root() string {
+	return m.root
+}
+
+// RequireSignature reports whether unsigned packages are currently rejected.
+func (m *Manager) RequireSignature() bool {
+	return m.requireSignature
+}
+
+// Close stops every running plugin process. It is safe to call more than once.
+func (m *Manager) Close() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	runtimes := make([]*pluginRuntime, 0, len(m.runtimes))
+	for _, runtime := range m.runtimes {
+		runtimes = append(runtimes, runtime)
+	}
+	m.runtimes = map[string]*pluginRuntime{}
+	m.mu.Unlock()
+	for _, runtime := range runtimes {
+		runtime.retire()
+		runtime.shutdown()
+	}
+}
+
+func (m *Manager) installedManifestLocked(id string, entry *stateEntry) (Manifest, string, error) {
+	if entry == nil || entry.InstalledVersion == "" {
+		return Manifest{}, "", fmt.Errorf("插件未安装：%s", id)
+	}
+	directory := m.installedPath(id, entry.InstalledVersion)
+	manifest, ok := readInstalledManifest(directory, id, entry.InstalledVersion)
+	if !ok {
+		return Manifest{}, "", fmt.Errorf("插件安装文件缺失或已损坏：%s", id)
+	}
+	return manifest, directory, nil
+}
+
+func (m *Manager) infoLocked(id string) (PluginInfo, error) {
+	entry := m.state.Plugins[id]
+	if entry == nil {
+		return PluginInfo{}, fmt.Errorf("插件未安装：%s", id)
+	}
+	manifest, _, err := m.installedManifestLocked(id, entry)
+	if err != nil {
+		return PluginInfo{}, err
+	}
+	info := PluginInfo{
+		Manifest:    manifest.Clone(),
+		Enabled:     entry.Enabled,
+		Config:      copyConfig(entry.Config),
+		Digest:      entry.Digest,
+		InstalledAt: entry.InstalledAt,
+		KeyID:       entry.KeyID,
+		Signed:      entry.KeyID != "",
+		Status:      "disabled",
+	}
+	if entry.Enabled {
+		info.Status = "enabled"
+		if runtime := m.runtimes[id]; runtime != nil {
+			running, pid, lastError, restarts := runtime.snapshot()
+			info.LastError = lastError
+			info.Restarts = restarts
+			if running {
+				info.Status = "running"
+				info.PID = pid
+			} else if lastError != "" {
+				info.Status = "crashed"
+			} else {
+				info.Status = "stopped"
+			}
+		}
+	}
+	return info, nil
+}
+
+// List returns all installed plugins sorted by ID.
+func (m *Manager) List() ([]PluginInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ids := make([]string, 0, len(m.state.Plugins))
+	for id := range m.state.Plugins {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	result := make([]PluginInfo, 0, len(ids))
+	for _, id := range ids {
+		info, err := m.infoLocked(id)
+		if err != nil {
+			continue
+		}
+		result = append(result, info)
+	}
+	return result, nil
+}
+
+// Get returns one installed plugin.
+func (m *Manager) Get(id string) (PluginInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.infoLocked(id)
+}
+
+// Install installs a plugin package from a zip file or unpacked directory.
+// Reinstalling the same version and digest is an idempotent no-op; installing
+// a different digest for the same version or a downgrade is rejected.
+func (m *Manager) Install(source string) (PluginInfo, error) {
+	pkg, err := loadPackage(source)
+	if err != nil {
+		return PluginInfo{}, err
+	}
+	if !pkg.manifest.Compatible() {
+		return PluginInfo{}, fmt.Errorf("插件需要宿主 API %s，当前宿主版本为 %s", pkg.manifest.HostAPI, HostAPIVersion)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	keyID, signed, err := VerifyPackageSignature(pkg.files, pkg.digest, m.trustedPublicKeysLocked())
+	if err != nil {
+		return PluginInfo{}, err
+	}
+	if !signed && m.requireSignature {
+		return PluginInfo{}, errors.New("当前要求插件包必须携带受信任的 Ed25519 签名")
+	}
+
+	id := pkg.manifest.ID
+	version := pkg.manifest.ParsedVersion()
+	existing := m.state.Plugins[id]
+	if existing != nil {
+		current, parseErr := ParseVersion(existing.InstalledVersion)
+		if parseErr != nil {
+			return PluginInfo{}, fmt.Errorf("已安装版本记录无效：%w", parseErr)
+		}
+		switch compare := version.Compare(current); {
+		case compare == 0:
+			if existing.Digest == pkg.digest {
+				return m.infoLocked(id)
+			}
+			return PluginInfo{}, fmt.Errorf("版本 %s 已安装且内容不同；请提升版本号后再安装", version.String())
+		case compare < 0:
+			return PluginInfo{}, fmt.Errorf("不支持降级：已安装 %s，无法安装 %s", current.String(), version.String())
+		}
+	}
+
+	var config map[string]any
+	if existing != nil {
+		config = copyConfig(existing.Config)
+	}
+	config, err = ApplyConfigDefaults(pkg.manifest.EffectiveConfigSchema(), config)
+	if err != nil {
+		if existing != nil {
+			return PluginInfo{}, fmt.Errorf("现有配置与新版本不兼容：%w", err)
+		}
+		return PluginInfo{}, fmt.Errorf("默认配置无效：%w", err)
+	}
+
+	if err := ensureDir(m.stagingPath()); err != nil {
+		return PluginInfo{}, err
+	}
+	stagingDirectory := filepath.Join(m.stagingPath(), fmt.Sprintf("%s-%s-%s", id, version.String(), randomSuffix()))
+	if err := writePackageTree(stagingDirectory, pkg.files); err != nil {
+		removeAllQuiet(stagingDirectory)
+		return PluginInfo{}, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			removeAllQuiet(stagingDirectory)
+		}
+	}()
+
+	pluginDirectory := filepath.Join(m.root, installedDir, id)
+	finalDirectory := m.installedPath(id, version.String())
+	if existing == nil && directoryExists(finalDirectory) {
+		removeAllQuiet(finalDirectory)
+	}
+	if err := ensureDir(pluginDirectory); err != nil {
+		return PluginInfo{}, err
+	}
+
+	oldRuntime := m.runtimes[id]
+	if oldRuntime != nil {
+		// The old process keeps the old package mapped in memory; stop it
+		// before switching state so the next hook call starts the new version.
+		oldRuntime.retire()
+		oldRuntime.shutdown()
+	}
+	if err := os.Rename(stagingDirectory, finalDirectory); err != nil {
+		return PluginInfo{}, fmt.Errorf("安装插件文件失败：%w", err)
+	}
+	committed = true
+	delete(m.runtimes, id)
+
+	next := &stateEntry{
+		Enabled:          existing != nil && existing.Enabled,
+		InstalledVersion: version.String(),
+		Digest:           pkg.digest,
+		InstalledAt:      time.Now().UTC().Format(time.RFC3339),
+		KeyID:            keyID,
+		Config:           config,
+	}
+	if err := m.commitEntryLocked(id, next); err != nil {
+		removeAllQuiet(finalDirectory)
+		return PluginInfo{}, err
+	}
+	cleanupOldVersions(pluginDirectory, version.String())
+	m.appendLog(id, fmt.Sprintf("installed version=%s digest=%s signed=%t", version.String(), pkg.digest, signed))
+	return m.infoLocked(id)
+}
+
+func (m *Manager) commitEntryLocked(id string, next *stateEntry) error {
+	previous := m.state.Plugins[id]
+	m.state.Plugins[id] = next
+	if err := m.saveStateLocked(); err != nil {
+		if previous != nil {
+			m.state.Plugins[id] = previous
+		} else {
+			delete(m.state.Plugins, id)
+		}
+		return err
+	}
+	return nil
+}
+
+// Enable validates the stored config, starts and initializes the plugin, then
+// persists enabled=true. Calling Enable on an enabled plugin is a no-op.
+func (m *Manager) Enable(id string) (PluginInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entry := m.state.Plugins[id]
+	if entry == nil {
+		return PluginInfo{}, fmt.Errorf("插件未安装：%s", id)
+	}
+	if entry.Enabled {
+		return m.infoLocked(id)
+	}
+	manifest, directory, err := m.installedManifestLocked(id, entry)
+	if err != nil {
+		return PluginInfo{}, err
+	}
+	if !manifest.Compatible() {
+		return PluginInfo{}, fmt.Errorf("插件需要宿主 API %s，当前宿主版本为 %s", manifest.HostAPI, HostAPIVersion)
+	}
+	config, err := ApplyConfigDefaults(manifest.EffectiveConfigSchema(), entry.Config)
+	if err != nil {
+		return PluginInfo{}, fmt.Errorf("插件配置无效：%w", err)
+	}
+	candidateEntry := *entry
+	candidateEntry.Config = config
+	runtime := newPluginRuntime(m, manifest, candidateEntry, directory)
+	runtime.mu.Lock()
+	_, startErr := runtime.startLocked()
+	runtime.mu.Unlock()
+	if startErr != nil {
+		return PluginInfo{}, startErr
+	}
+	entry.Enabled = true
+	entry.Config = config
+	if err := m.saveStateLocked(); err != nil {
+		entry.Enabled = false
+		runtime.shutdown()
+		return PluginInfo{}, err
+	}
+	m.runtimes[id] = runtime
+	return m.infoLocked(id)
+}
+
+// Disable gracefully stops a plugin and persists enabled=false. It is
+// idempotent for missing or already disabled runtimes.
+func (m *Manager) Disable(id string) (PluginInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entry := m.state.Plugins[id]
+	if entry == nil {
+		return PluginInfo{}, fmt.Errorf("插件未安装：%s", id)
+	}
+	if runtime := m.runtimes[id]; runtime != nil {
+		runtime.retire()
+		runtime.shutdown()
+		delete(m.runtimes, id)
+	}
+	if !entry.Enabled {
+		return m.infoLocked(id)
+	}
+	entry.Enabled = false
+	if err := m.saveStateLocked(); err != nil {
+		entry.Enabled = true
+		return PluginInfo{}, err
+	}
+	return m.infoLocked(id)
+}
+
+// Configure validates and stores plugin configuration. When the plugin is
+// enabled, the process is restarted with the new config; if initialization
+// fails the previous configuration and runtime state are restored.
+func (m *Manager) Configure(id string, config map[string]any) (PluginInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entry := m.state.Plugins[id]
+	if entry == nil {
+		return PluginInfo{}, fmt.Errorf("插件未安装：%s", id)
+	}
+	manifest, directory, err := m.installedManifestLocked(id, entry)
+	if err != nil {
+		return PluginInfo{}, err
+	}
+	normalized, err := ApplyConfigDefaults(manifest.EffectiveConfigSchema(), config)
+	if err != nil {
+		return PluginInfo{}, fmt.Errorf("插件配置无效：%w", err)
+	}
+	if reflect.DeepEqual(normalized, copyConfig(entry.Config)) {
+		return m.infoLocked(id)
+	}
+	oldRuntime := m.runtimes[id]
+	// Stop and retire the old process before switching so the replacement
+	// starts cleanly and an in-flight hook cannot restart the old config.
+	if oldRuntime != nil {
+		oldRuntime.retire()
+		oldRuntime.shutdown()
+		delete(m.runtimes, id)
+	}
+	var candidate *pluginRuntime
+	if entry.Enabled {
+		candidateEntry := *entry
+		candidateEntry.Config = normalized
+		candidate = newPluginRuntime(m, manifest, candidateEntry, directory)
+		candidate.mu.Lock()
+		_, startErr := candidate.startLocked()
+		candidate.mu.Unlock()
+		if startErr != nil {
+			return PluginInfo{}, fmt.Errorf("新配置启动插件失败：%w", startErr)
+		}
+	}
+	previousConfig := entry.Config
+	entry.Config = normalized
+	if err := m.saveStateLocked(); err != nil {
+		entry.Config = previousConfig
+		if candidate != nil {
+			candidate.retire()
+			candidate.shutdown()
+			delete(m.runtimes, id)
+		}
+		return PluginInfo{}, err
+	}
+	if candidate != nil {
+		m.runtimes[id] = candidate
+	}
+	m.appendLog(id, "configuration updated")
+	return m.infoLocked(id)
+}
+
+// Uninstall stops the plugin and removes its package, storage and logs. It is
+// idempotent for plugins that are not installed.
+func (m *Manager) Uninstall(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entry := m.state.Plugins[id]
+	if entry == nil {
+		return nil
+	}
+	if runtime := m.runtimes[id]; runtime != nil {
+		runtime.retire()
+		runtime.shutdown()
+		delete(m.runtimes, id)
+	}
+	delete(m.state.Plugins, id)
+	if err := m.saveStateLocked(); err != nil {
+		m.state.Plugins[id] = entry
+		return err
+	}
+	removeAllQuiet(filepath.Join(m.root, installedDir, id))
+	removeAllQuiet(m.storagePath(id))
+	removeAllQuiet(m.logPath(id))
+	removeAllQuiet(m.logPath(id) + ".1")
+	return nil
+}
+
+// InvokeHook calls a declared hook on an enabled plugin. The hook timeout and
+// message size limits come from the manifest and protocol constants.
+func (m *Manager) InvokeHook(ctx context.Context, id, hook string, params any) (json.RawMessage, error) {
+	m.mu.Lock()
+	entry := m.state.Plugins[id]
+	if entry == nil {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("插件未安装：%s", id)
+	}
+	if !entry.Enabled {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("插件未启用：%s", id)
+	}
+	manifest, directory, err := m.installedManifestLocked(id, entry)
+	if err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
+	capability, supported := manifest.HookCapability(hook)
+	if !supported {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("插件 %s 未声明钩子 %s", id, hook)
+	}
+	runtime := m.runtimes[id]
+	if runtime == nil {
+		entryCopy := *entry
+		entryCopy.Config = copyConfig(entry.Config)
+		runtime = newPluginRuntime(m, manifest.Clone(), entryCopy, directory)
+		m.runtimes[id] = runtime
+	}
+	m.mu.Unlock()
+	timeout := time.Duration(capability.TimeoutMS) * time.Millisecond
+	return runtime.invoke(ctx, capability.Method, params, timeout)
+}
+
+// TrustKey adds or replaces a trusted Ed25519 public key for package signature
+// verification.
+func (m *Manager) TrustKey(keyID string, publicKey ed25519.PublicKey, comment string) error {
+	if !keyIDPattern.MatchString(keyID) {
+		return errors.New("key_id 只能包含字母、数字、点、短横线和下划线，长度 1-64")
+	}
+	if len(publicKey) != ed25519.PublicKeySize {
+		return fmt.Errorf("Ed25519 公钥必须是 %d 字节", ed25519.PublicKeySize)
+	}
+	if err := validateText("密钥备注", comment, false, 200); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	previous, existed := m.trusted[keyID]
+	m.trusted[keyID] = trustedKeyEntry{
+		PublicKey: encodePublicKey(publicKey),
+		Comment:   strings.TrimSpace(comment),
+		AddedAt:   time.Now().UTC(),
+	}
+	if err := m.saveTrustedKeysLocked(); err != nil {
+		if existed {
+			m.trusted[keyID] = previous
+		} else {
+			delete(m.trusted, keyID)
+		}
+		return err
+	}
+	return nil
+}
+
+// UntrustKey removes a trusted key. Removing an unknown key is a no-op.
+func (m *Manager) UntrustKey(keyID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	previous, exists := m.trusted[keyID]
+	if !exists {
+		return nil
+	}
+	delete(m.trusted, keyID)
+	if err := m.saveTrustedKeysLocked(); err != nil {
+		m.trusted[keyID] = previous
+		return err
+	}
+	return nil
+}
+
+// ListTrustedKeys returns the configured trust anchors sorted by key_id.
+func (m *Manager) ListTrustedKeys() []TrustedKeyInfo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ids := make([]string, 0, len(m.trusted))
+	for keyID := range m.trusted {
+		ids = append(ids, keyID)
+	}
+	sort.Strings(ids)
+	result := make([]TrustedKeyInfo, 0, len(ids))
+	for _, keyID := range ids {
+		entry := m.trusted[keyID]
+		result = append(result, TrustedKeyInfo{
+			KeyID:     keyID,
+			PublicKey: entry.PublicKey,
+			Comment:   entry.Comment,
+			AddedAt:   entry.AddedAt,
+		})
+	}
+	return result
+}
+
+func encodePublicKey(key ed25519.PublicKey) string {
+	return base64.StdEncoding.EncodeToString(key)
+}

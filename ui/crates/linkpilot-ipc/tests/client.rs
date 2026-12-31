@@ -1920,3 +1920,119 @@ fn phase1_event_topics_are_delivered_in_order() {
     assert!(snapshot.entries[0].permanent);
     client.shutdown();
 }
+
+#[test]
+fn mock_plugin_lifecycle_round_trips_typed_results() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    assert!(client.handshake().supports("plugins.list"));
+    assert!(client.plugins_list().expect("empty list").is_empty());
+    assert!(client
+        .plugins_trusted_keys()
+        .expect("empty keys")
+        .is_empty());
+
+    let installed = client
+        .plugins_install(r"C:\plugins\mock.zip")
+        .expect("plugins.install");
+    assert_eq!(installed.manifest.id, "linkpilot.mock-plugin");
+    assert!(!installed.enabled);
+    assert_eq!(installed.status, "disabled");
+    assert!(installed.manifest.config_schema.is_some());
+    assert!(installed.config.contains_key("enabled_demo"));
+
+    let listed = client.plugins_list().expect("plugins.list");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].manifest.version, "1.0.0");
+
+    let inspected = client
+        .plugins_inspect("linkpilot.mock-plugin")
+        .expect("plugins.inspect");
+    assert_eq!(inspected.manifest.name, "Mock Routing Plugin");
+
+    // Preview requires an enabled plugin and never mutates routing.
+    let err = client
+        .plugins_preview_rules("linkpilot.mock-plugin", "direct")
+        .expect_err("disabled plugin preview must fail");
+    assert_eq!(err.kind(), Some("service_error"));
+
+    let enabled = client
+        .plugins_enable("linkpilot.mock-plugin")
+        .expect("plugins.enable");
+    assert!(enabled.enabled);
+    assert_eq!(enabled.status, "running");
+
+    let configured = client
+        .plugins_configure(
+            "linkpilot.mock-plugin",
+            &json!({"enabled_demo": true, "extra_domains": ["extra.example.com"]}),
+        )
+        .expect("plugins.configure");
+    assert_eq!(configured.config["extra_domains"][0], "extra.example.com");
+
+    let preview = client
+        .plugins_preview_rules("linkpilot.mock-plugin", "direct")
+        .expect("plugins.previewRules");
+    assert_eq!(preview.plugin_id, "linkpilot.mock-plugin");
+    assert_eq!(preview.outbound, "direct");
+    assert!(preview
+        .rules
+        .iter()
+        .any(|rule| rule.value == "extra.example.com"));
+    assert!(preview
+        .rules
+        .iter()
+        .all(|rule| rule.outbound == "direct" && rule.match_type == "domain"));
+
+    let applied = client
+        .plugins_apply_rules("linkpilot.mock-plugin", "direct")
+        .expect("plugins.applyRules");
+    assert_eq!(applied.added as usize, preview.rules.len());
+    assert_eq!(applied.snapshot.rules.len(), preview.rules.len());
+
+    let log = client
+        .plugins_logs("linkpilot.mock-plugin", Some(1024))
+        .expect("plugins.logs");
+    assert!(log.contains("plugin enabled"));
+    assert!(log.contains("configuration updated"));
+
+    let public_key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+    let keys = client
+        .plugins_trust_key("mock-release", public_key, "Mock signer")
+        .expect("plugins.trustKey");
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0].key_id, "mock-release");
+    assert_eq!(keys[0].comment, "Mock signer");
+    let keys = client
+        .plugins_untrust_key("mock-release")
+        .expect("plugins.untrustKey");
+    assert!(keys.is_empty());
+
+    let disabled = client
+        .plugins_disable("linkpilot.mock-plugin")
+        .expect("plugins.disable");
+    assert!(!disabled.enabled);
+    assert_eq!(disabled.status, "disabled");
+
+    client
+        .plugins_uninstall("linkpilot.mock-plugin")
+        .expect("plugins.uninstall");
+    assert!(client
+        .plugins_list()
+        .expect("list after uninstall")
+        .is_empty());
+
+    // Client-side validation rejects invalid input before sending.
+    let invalid = client
+        .plugins_configure("linkpilot.mock-plugin", &json!(["not-an-object"]))
+        .expect_err("non-object config must be rejected");
+    assert_eq!(invalid.kind_label(), "validation_error");
+    let invalid_key = client
+        .plugins_trust_key("mock-release", "bad", "")
+        .expect_err("bad key must be rejected");
+    assert_eq!(invalid_key.kind_label(), "validation_error");
+    let invalid_tail = client
+        .plugins_logs("linkpilot.mock-plugin", Some(0))
+        .expect_err("zero tail must be rejected");
+    assert_eq!(invalid_tail.kind_label(), "validation_error");
+    client.shutdown();
+}

@@ -110,6 +110,7 @@ impl UiApp {
             routing_ui: RoutingUi::default(),
             routing_test_ui: RoutingTestUi::default(),
             rulesets_ui: RulesetsUi::default(),
+            plugins_ui: PluginsUi::default(),
             diagnostics: None,
             diagnostics_err: None,
             diag_selected: HashSet::new(),
@@ -237,6 +238,7 @@ impl UiApp {
         self.routing_ui = RoutingUi::default();
         self.routing_test_ui = RoutingTestUi::default();
         self.rulesets_ui = RulesetsUi::default();
+        self.plugins_ui = PluginsUi::default();
         self.diagnostics = None;
         self.diagnostics_err = None;
         self.logs = None;
@@ -408,6 +410,9 @@ impl UiApp {
             }
             Page::Diagnostics => {
                 self.load_diagnostics_tab(self.diagnostics_ui.active_tab);
+            }
+            Page::Plugins => {
+                self.load_plugins();
             }
             Page::Settings => {
                 self.start_load(LoadKind::Settings);

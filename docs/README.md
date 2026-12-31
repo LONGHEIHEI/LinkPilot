@@ -7,6 +7,7 @@
 
 ## 功能说明
 
+- [插件平台与开发集成规范](plugins.md)：独立进程 JSONL JSON-RPC 插件协议、`plugin.json` 清单与 `config_schema`、包安全与 Ed25519 签名信任、生命周期与崩溃隔离、最小权限（`storage`）、`routing.rules` 钩子与参考插件 Docker Registry Rules、CLI 入口及当前交付边界（协议见 [`protocol/plugins/v1/README.md`](../protocol/plugins/v1/README.md)）。
 - [CPUI 仅 MCP 服务](mcp-only.md)：CPUI 与无头后端移除内置 AI 助手后保留的本机 MCP 服务（现位于系统设置的 MCP 服务标签）、Bearer 令牌、只读模式与写入审批队列，以及旧 Wails 前端移除后的历史边界说明。
 - [CPUI DNS 功能](cpui-dns-features.md)：独立域名解析页中的代理 DNS 模式、域指定 DNS 与地址族策略、DNS 重写/自动 Hosts、缓存查看与清空、解析历史筛选/分页/导出及测试解析对话框。
 - [浏览器安全 DNS 引导](browser-doh.md)：Chrome 关闭自身安全 DNS 时部分站点（如 `linux.do`）无法访问的原因、LinkPilot 仅服务端的本地回环 HTTPS DoH（手动配置 Chrome 安全 DNS 与信任 `root_ca.der`，默认关闭、按需同意）、旧版（v0.1.18/v0.1.19）拥有 Chrome 策略值的尽力清理、手动 Chrome 安全 DNS 配置步骤，以及绕过 LinkPilot DNS 规则/重写/缓存/出口绑定的边界。

@@ -99,7 +99,7 @@ fn env_parsers_cover_aliases() {
 
 #[test]
 fn page_keys_round_trip() {
-    assert_eq!(Page::ALL.len(), 9);
+    assert_eq!(Page::ALL.len(), 10);
     assert_eq!(
         Page::SIDEBAR,
         [
@@ -110,9 +110,10 @@ fn page_keys_round_trip() {
             Page::Routing,
             Page::Dns,
             Page::Diagnostics,
+            Page::Plugins,
             Page::Settings,
         ],
-        "sidebar should keep its eight visible pages in display order"
+        "sidebar should keep its nine visible pages in display order"
     );
     assert!(!Page::SIDEBAR.contains(&Page::RuleSets));
     assert!(Page::ALL.contains(&Page::RuleSets));
@@ -142,6 +143,9 @@ fn page_keys_round_trip() {
     for alias in ["health", "tun", "wfp", "mtu"] {
         assert_eq!(Page::parse(alias), Some(Page::Diagnostics));
     }
+    for alias in ["plugins", "plugin", "extensions", " Plugins "] {
+        assert_eq!(Page::parse(alias), Some(Page::Plugins));
+    }
     assert_eq!(
         Page::ALL.iter().filter(|p| **p == Page::Settings).count(),
         1
@@ -167,6 +171,9 @@ fn page_keys_round_trip() {
     assert_eq!(Page::Routing.label(Lang::En), "Route Management");
     assert_eq!(Page::RuleSets.label(Lang::Zh), "规则订阅");
     assert_eq!(Page::RuleSets.label(Lang::En), "Rule Subscriptions");
+    assert_eq!(Page::Plugins.label(Lang::Zh), "插件管理");
+    assert_eq!(Page::Plugins.label(Lang::En), "Plugin Management");
+    assert_eq!(Page::Plugins.icon(), IconName::Modules);
     for page in Page::ALL {
         assert_eq!(
             page.label(Lang::Zh).chars().count(),

@@ -609,6 +609,20 @@ impl UiApp {
                     self.start_op(OpTag::McpPending);
                 }
             },
+            OpTag::PluginInstall { .. } => self.plugins_handle_install(result),
+            OpTag::PluginEnable { .. } => self.plugins_handle_enable(result),
+            OpTag::PluginDisable { .. } => self.plugins_handle_disable(result),
+            OpTag::PluginConfigure { .. } => self.plugins_handle_configure(result),
+            OpTag::PluginUninstall { id } => self.plugins_handle_uninstall(&id, result),
+            OpTag::PluginPreviewRules {
+                id,
+                outbound,
+                request,
+            } => self.plugins_handle_preview(&id, &outbound, request, result),
+            OpTag::PluginApplyRules { .. } => self.plugins_handle_apply(result),
+            OpTag::PluginLogs { id, request, .. } => self.plugins_handle_logs(&id, request, result),
+            OpTag::PluginTrustKey { .. } => self.plugins_handle_trust(result),
+            OpTag::PluginUntrustKey { key_id } => self.plugins_handle_untrust(&key_id, result),
         }
     }
 }

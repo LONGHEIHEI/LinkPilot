@@ -717,6 +717,7 @@ impl UiApp {
             Page::RuleSets => self.page_rulesets(ui),
             Page::Dns => self.page_dns(ui),
             Page::Diagnostics => self.page_diagnostics(ui),
+            Page::Plugins => self.page_plugins(ui),
             Page::Settings => self.page_settings(ui),
         }
     }

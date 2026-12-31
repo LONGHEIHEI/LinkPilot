@@ -12,6 +12,7 @@ mod connections;
 mod controls;
 mod messages;
 mod operations;
+mod plugins;
 mod routing;
 mod routing_actions;
 mod rulesets;
@@ -40,8 +41,9 @@ use linkpilot_ipc::{
     BackendEvent, BlockedDomainSnapshot, DNSCacheSnapshot, DNSClearRecordsResult,
     DNSDeleteCacheEntryResult, DNSRecord, DNSRecordsQuery, DNSRecordsSnapshot, DNSStatusSnapshot,
     DNSTestResolveResult, EngineSnapshot, EventNotification, HandshakeResult, IpcError,
-    LogEntryEvent, Outbound, RoutingRule, RoutingSnapshot, RoutingTestMatchResult,
-    SettingsSnapshot, SystemAbout, TrafficClosedConnection, TrafficStatsSnapshot, WriteQueue,
+    LogEntryEvent, Outbound, PluginInfo, PluginRoutingApplyResult, PluginRoutingPreview,
+    PluginTrustedKey, RoutingRule, RoutingSnapshot, RoutingTestMatchResult, SettingsSnapshot,
+    SystemAbout, TrafficClosedConnection, TrafficStatsSnapshot, WriteQueue,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -65,6 +67,8 @@ pub(crate) use scheduling::SchedulingState;
 pub(crate) use state::*;
 pub(crate) use throttle::*;
 
+#[cfg(test)]
+mod plugins_tests;
 #[cfg(test)]
 mod tests;
 

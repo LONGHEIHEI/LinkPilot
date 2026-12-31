@@ -7,6 +7,7 @@
 mod blocked;
 mod connections;
 mod overview;
+mod plugins;
 mod routing;
 mod rulesets;
 

@@ -266,6 +266,7 @@ pub(crate) struct UiApp {
     pub(crate) routing_ui: RoutingUi,
     pub(crate) routing_test_ui: RoutingTestUi,
     pub(crate) rulesets_ui: RulesetsUi,
+    pub(crate) plugins_ui: PluginsUi,
     pub(crate) diagnostics: Option<DiagnosticSnapshot>,
     pub(crate) diagnostics_err: Option<String>,
     pub(crate) diag_selected: HashSet<String>,

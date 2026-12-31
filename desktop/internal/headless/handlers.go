@@ -94,6 +94,19 @@ var phase1Handlers = map[string]func(*Server, context.Context, json.RawMessage) 
 	"mcp.disable":                    (*Server).handleMCPDisable,
 	"mcp.pending":                    (*Server).handleMCPPending,
 	"mcp.decide":                     (*Server).handleMCPDecide,
+	"plugins.list":                   (*Server).handlePluginsList,
+	"plugins.inspect":                (*Server).handlePluginsInspect,
+	"plugins.install":                (*Server).handlePluginsInstall,
+	"plugins.enable":                 (*Server).handlePluginsEnable,
+	"plugins.disable":                (*Server).handlePluginsDisable,
+	"plugins.configure":              (*Server).handlePluginsConfigure,
+	"plugins.uninstall":              (*Server).handlePluginsUninstall,
+	"plugins.previewRules":           (*Server).handlePluginsPreviewRules,
+	"plugins.applyRules":             (*Server).handlePluginsApplyRules,
+	"plugins.logs":                   (*Server).handlePluginsLogs,
+	"plugins.trustedKeys":            (*Server).handlePluginsTrustedKeys,
+	"plugins.trustKey":               (*Server).handlePluginsTrustKey,
+	"plugins.untrustKey":             (*Server).handlePluginsUntrustKey,
 }
 
 type opResult[T any] struct {
