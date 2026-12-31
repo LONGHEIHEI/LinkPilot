@@ -292,6 +292,146 @@ pub struct UpdateProgress {
     pub downloaded: i64,
     pub total: i64,
     pub message: String,
+    pub stage: String,
+    pub resumed: bool,
+    pub from_partial: bool,
+    pub retryable: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct UpdateHealthEndpoint {
+    pub label: String,
+    pub kind: String,
+    pub ok: bool,
+    pub status: i32,
+    pub latency_ms: i64,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct UpdateHealthCheckResult {
+    pub ok: bool,
+    pub checked_at: String,
+    pub release_tag: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub endpoints: Vec<UpdateHealthEndpoint>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct UpdateHistoryEntry {
+    pub id: String,
+    pub operation: String,
+    pub from_version: String,
+    pub to_version: String,
+    pub started_at: String,
+    pub finished_at: String,
+    pub stage: String,
+    pub outcome: String,
+    pub error_summary: String,
+    pub duration_ms: i64,
+    pub installer_name: String,
+    pub installer_size: i64,
+    pub installer_sha256: String,
+    pub backup_id: String,
+    pub resumed: bool,
+    pub retryable: bool,
+    pub recovery_action: String,
+    pub attempt: i32,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct UpdateHistorySnapshot {
+    #[serde(deserialize_with = "null_as_default")]
+    pub entries: Vec<UpdateHistoryEntry>,
+    pub max_entries: i32,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct UpdateBackupSummary {
+    pub id: String,
+    pub created_at: String,
+    pub from_version: String,
+    pub to_version: String,
+    pub file_count: i32,
+    pub total_size: i64,
+    #[serde(deserialize_with = "null_as_default")]
+    pub files: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct UpdateBackupSnapshot {
+    #[serde(deserialize_with = "null_as_default")]
+    pub entries: Vec<UpdateBackupSummary>,
+    pub max_entries: i32,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct UpdateRestoreResult {
+    pub backup_id: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub restored_files: Vec<String>,
+    pub restored_settings: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct UpdatePartialSummary {
+    pub tag_name: String,
+    pub installer_name: String,
+    pub bytes: i64,
+    pub total: i64,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct UpdatePartialSnapshot {
+    #[serde(deserialize_with = "null_as_default")]
+    pub entries: Vec<UpdatePartialSummary>,
+    pub max_entries: i32,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct UpdateRecoveryState {
+    pub schema_version: i32,
+    pub id: String,
+    pub recorded_at: String,
+    pub from_version: String,
+    pub to_version: String,
+    pub stage: String,
+    pub outcome: String,
+    pub action: String,
+    pub backup_id: String,
+    pub message: String,
+    pub retryable: bool,
+    pub blocked: bool,
+    pub attempt: i32,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct UpdateRecoverySnapshot {
+    pub present: bool,
+    pub state: UpdateRecoveryState,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct UpdateDownloadResult {
+    pub path: String,
+    pub resumed: bool,
+    pub from_partial: bool,
+    pub size: i64,
+    pub sha256: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -417,5 +557,115 @@ mod tests {
         assert!(check.available);
         assert_eq!(check.release.tag_name, "v2.9.0");
         assert!(check.release.installer_urls.is_empty());
+
+        let progress: UpdateProgress = serde_json::from_value(json!({
+            "state": "downloading",
+            "downloaded": 512,
+            "total": 1024,
+            "stage": "download",
+            "resumed": true,
+            "from_partial": true,
+            "retryable": true
+        }))
+        .unwrap();
+        assert!(progress.resumed && progress.from_partial && progress.retryable);
+        assert_eq!(progress.stage, "download");
+
+        let health: UpdateHealthCheckResult = serde_json::from_value(json!({
+            "ok": false,
+            "release_tag": "v2.9.0",
+            "endpoints": [
+                {"label": "github", "kind": "mirror", "ok": false, "status": 503, "latency_ms": 42, "error": "unavailable"}
+            ],
+            "message": "all endpoints failed"
+        }))
+        .unwrap();
+        assert!(!health.ok);
+        assert_eq!(health.endpoints[0].status, 503);
+        assert_eq!(health.endpoints[0].latency_ms, 42);
+        let empty_health: UpdateHealthCheckResult =
+            serde_json::from_value(json!({"ok": true, "endpoints": null})).unwrap();
+        assert!(empty_health.endpoints.is_empty());
+
+        let history: UpdateHistorySnapshot = serde_json::from_value(json!({
+            "entries": [
+                {
+                    "id": "h1",
+                    "operation": "download",
+                    "from_version": "0.1.0",
+                    "to_version": "v2.9.0",
+                    "started_at": "2026-01-01T00:00:00Z",
+                    "stage": "download",
+                    "outcome": "failed",
+                    "error_summary": "network interrupted",
+                    "resumed": true,
+                    "retryable": true,
+                    "attempt": 2
+                }
+            ],
+            "max_entries": 50
+        }))
+        .unwrap();
+        assert_eq!(history.entries.len(), 1);
+        assert!(history.entries[0].resumed && history.entries[0].retryable);
+        assert_eq!(history.max_entries, 50);
+        let empty_history: UpdateHistorySnapshot =
+            serde_json::from_value(json!({"entries": null, "max_entries": 50})).unwrap();
+        assert!(empty_history.entries.is_empty());
+
+        let backups: UpdateBackupSnapshot = serde_json::from_value(json!({
+            "entries": [
+                {"id": "backup-1", "file_count": 2, "total_size": 300, "files": ["settings.json", "appearance.json"]}
+            ],
+            "max_entries": 5
+        }))
+        .unwrap();
+        assert_eq!(backups.entries.len(), 1);
+        assert_eq!(backups.entries[0].files.len(), 2);
+
+        let restore: UpdateRestoreResult = serde_json::from_value(json!({
+            "backup_id": "backup-1",
+            "restored_files": ["settings.json"],
+            "restored_settings": true
+        }))
+        .unwrap();
+        assert!(restore.restored_settings);
+        assert_eq!(restore.restored_files.len(), 1);
+
+        let partials: UpdatePartialSnapshot = serde_json::from_value(json!({
+            "entries": [{"tag_name": "v2.9.0", "installer_name": "LinkPilot-Setup-v2.9.0.exe", "bytes": 128, "total": 1024}],
+            "max_entries": 4
+        }))
+        .unwrap();
+        assert_eq!(partials.entries[0].bytes, 128);
+
+        let recovery: UpdateRecoverySnapshot = serde_json::from_value(json!({
+            "present": true,
+            "state": {
+                "id": "r1",
+                "stage": "install",
+                "outcome": "failed",
+                "action": "restore_backup",
+                "backup_id": "backup-1",
+                "message": "installer failed",
+                "retryable": true,
+                "attempt": 2
+            }
+        }))
+        .unwrap();
+        assert!(recovery.present);
+        assert!(recovery.state.retryable);
+        assert_eq!(recovery.state.action, "restore_backup");
+
+        let download: UpdateDownloadResult = serde_json::from_value(json!({
+            "path": "C:\\tmp\\setup.exe",
+            "resumed": true,
+            "from_partial": true,
+            "size": 1024,
+            "sha256": "abc"
+        }))
+        .unwrap();
+        assert!(download.resumed && download.from_partial);
+        assert_eq!(download.size, 1024);
     }
 }

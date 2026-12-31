@@ -173,6 +173,18 @@ impl UiApp {
             update_err: None,
             update_progress: None,
             update_downloaded_path: None,
+            update_download_result: None,
+            update_health: None,
+            update_health_err: None,
+            update_history: None,
+            update_history_err: None,
+            update_backups: None,
+            update_backups_err: None,
+            update_partials: None,
+            update_partials_err: None,
+            update_recovery: None,
+            update_recovery_err: None,
+            update_backup_pending: None,
             events: VecDeque::new(),
             toasts: Vec::new(),
         }
@@ -281,6 +293,18 @@ impl UiApp {
         self.update_err = None;
         self.update_progress = None;
         self.update_downloaded_path = None;
+        self.update_download_result = None;
+        self.update_health = None;
+        self.update_health_err = None;
+        self.update_history = None;
+        self.update_history_err = None;
+        self.update_backups = None;
+        self.update_backups_err = None;
+        self.update_partials = None;
+        self.update_partials_err = None;
+        self.update_recovery = None;
+        self.update_recovery_err = None;
+        self.update_backup_pending = None;
         self.events.clear();
         self.diagnostics_ui.events_page = 0;
         self.last_loaded_page = None;
@@ -463,6 +487,18 @@ impl UiApp {
                 }
                 if self.update_progress.is_none() && self.update_err.is_none() {
                     self.start_load(LoadKind::Updater);
+                }
+                if self.update_history.is_none() && self.update_history_err.is_none() {
+                    self.start_load(LoadKind::UpdateHistory);
+                }
+                if self.update_backups.is_none() && self.update_backups_err.is_none() {
+                    self.start_load(LoadKind::UpdateBackups);
+                }
+                if self.update_partials.is_none() && self.update_partials_err.is_none() {
+                    self.start_load(LoadKind::UpdatePartials);
+                }
+                if self.update_recovery.is_none() && self.update_recovery_err.is_none() {
+                    self.start_load(LoadKind::UpdateRecovery);
                 }
             }
             SettingsTab::Mcp => {
