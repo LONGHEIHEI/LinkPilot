@@ -116,6 +116,11 @@ impl UiApp {
         r.loaded = true;
         r.loading = false;
         r.load_quiet = false;
+        self.routing_tools_ui.baseline = Some(Self::routing_tools_baseline_from_drafts(
+            &self.routing_ui.rules,
+            &self.routing_ui.match_order,
+        ));
+        self.routing_tools_drafts_changed();
     }
 
     pub(crate) fn apply_routing_engine(&mut self, engine: &EngineSnapshot) {
@@ -178,6 +183,7 @@ impl UiApp {
             self.routing_ui.pending_save = true;
             self.schedule_routing_autosave();
         }
+        self.routing_tools_drafts_changed();
     }
 
     pub(crate) fn schedule_routing_autosave(&mut self) {
@@ -219,6 +225,7 @@ impl UiApp {
         self.schedule_routing_autosave();
         let key = format!("routing-validate|{id}|{token}");
         self.start_timer(key, Duration::from_millis(180));
+        self.routing_tools_drafts_changed();
     }
 
     pub(crate) fn routing_validate_draft(&mut self, id: &str, token: u64) {
@@ -378,6 +385,7 @@ impl UiApp {
             }
         }
         self.schedule_routing_autosave();
+        self.routing_tools_drafts_changed();
     }
 
     pub(crate) fn routing_request_save(&mut self, kind: RoutingSaveKind) {

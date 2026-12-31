@@ -97,6 +97,13 @@ impl UiApp {
                                 );
                             }
                         }
+                        let reconciled_saved =
+                            pages::reconcile_routing_drafts(&snapshot.rules, job.submitted.clone());
+                        self.routing_tools_set_baseline_from_saved(
+                            &reconciled_saved,
+                            &snapshot.match_order,
+                        );
+                        self.routing_tools_drafts_changed();
                     }
                 }
                 Err(error) => {
@@ -236,6 +243,7 @@ impl UiApp {
             r.pending_save = true;
         }
         self.schedule_routing_autosave();
+        self.routing_tools_drafts_changed();
         self.routing_request_save(RoutingSaveKind::Manual { show_toast: true });
     }
 

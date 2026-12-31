@@ -139,7 +139,7 @@ func TestPhase1HandshakeSettingsAppearanceAndHost(t *testing.T) {
 		"settings.update", "engine.start", "engine.stop", "engine.restart", "engine.connections", "engine.trafficStats", "engine.exportTrafficStats",
 		"adapter.refresh", "adapter.saveSelection",
 		"blockedDomains.add", "blockedDomains.replaceRuntime", "routing.save", "routing.validate",
-		"routing.testMatch", "routing.listProcesses", "routing.import", "routing.export", "diagnostics.run", "diagnostics.cancel",
+		"routing.testMatch", "routing.analyze", "routing.simulate", "routing.diff", "routing.listProcesses", "routing.import", "routing.export", "diagnostics.run", "diagnostics.cancel",
 		"dns.clearCache", "dns.cacheEntries", "dns.clearRecords", "dns.deleteCacheEntry", "dns.exportRecords", "dns.records", "dns.status", "dns.testResolve", "mtu.detect", "tun.preflight", "wfp.repair",
 		"appearance.update", "appearance.importWallpaper", "autostart.get", "autostart.set",
 		"updater.check", "updater.download", "updater.launchInstaller", "updater.progress",

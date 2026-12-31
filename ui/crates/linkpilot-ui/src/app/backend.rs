@@ -137,6 +137,23 @@ pub(crate) fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcEr
             "routing.testMatch",
             client.routing_test_match(domain, ip, process_name, *port),
         ),
+        OpTag::RoutingAnalyze { config, .. } => {
+            enc("routing.analyze", client.routing_analyze(Some(config)))
+        }
+        OpTag::RoutingSimulate {
+            config,
+            domain,
+            ip,
+            process_name,
+            port,
+            ..
+        } => enc(
+            "routing.simulate",
+            client.routing_simulate(Some(config), domain, ip, process_name, *port),
+        ),
+        OpTag::RoutingDiff { before, after, .. } => {
+            enc("routing.diff", client.routing_diff(Some(before), after))
+        }
         OpTag::RoutingListProcessChoices => client.routing_list_process_choices().map(Value::Array),
         OpTag::RoutingMeta { .. } => enc("routing.snapshot", client.routing_snapshot()),
         OpTag::RoutingPreviewBatch {

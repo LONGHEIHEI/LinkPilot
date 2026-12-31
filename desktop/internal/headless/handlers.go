@@ -55,6 +55,9 @@ var phase1Handlers = map[string]func(*Server, context.Context, json.RawMessage) 
 	"routing.save":                   (*Server).handleRoutingSave,
 	"routing.validate":               (*Server).handleRoutingValidate,
 	"routing.testMatch":              (*Server).handleRoutingTestMatch,
+	"routing.analyze":                (*Server).handleRoutingAnalyze,
+	"routing.simulate":               (*Server).handleRoutingSimulate,
+	"routing.diff":                   (*Server).handleRoutingDiff,
 	"routing.previewBatch":           (*Server).handleRoutingPreviewBatch,
 	"routing.listProcesses":          (*Server).handleRoutingListProcesses,
 	"routing.listProcessChoices":     (*Server).handleRoutingListProcessChoices,
@@ -1040,6 +1043,54 @@ func (s *Server) handleRoutingTestMatch(ctx context.Context, params json.RawMess
 		return nil, s.serviceError(ctx, err, "routing"), nil
 	}
 	return result, nil, nil
+}
+
+func (s *Server) handleRoutingAnalyze(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var request services.RoutingAnalyzeRequest
+	if rpcErr := decodeParams(params, &request); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	result, err := s.services.Routing.Analyze(request)
+	if err != nil {
+		return nil, s.routingToolsError(ctx, err), nil
+	}
+	return result, nil, nil
+}
+
+func (s *Server) handleRoutingSimulate(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var request services.RoutingSimulateRequest
+	if rpcErr := decodeParams(params, &request); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	result, err := s.services.Routing.Simulate(request)
+	if err != nil {
+		return nil, s.routingToolsError(ctx, err), nil
+	}
+	return result, nil, nil
+}
+
+func (s *Server) handleRoutingDiff(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var request services.RoutingDiffRequest
+	if rpcErr := decodeParams(params, &request); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	result, err := s.services.Routing.Diff(request)
+	if err != nil {
+		return nil, s.routingToolsError(ctx, err), nil
+	}
+	return result, nil, nil
+}
+
+func (s *Server) routingToolsError(ctx context.Context, err error) *RPCError {
+	var toolsErr *services.RoutingToolsInputError
+	if errors.As(err, &toolsErr) {
+		return rpcError(CodeInvalidParams, "invalid_params", toolsErr.Message, nil)
+	}
+	var testErr *services.RoutingTestMatchInputError
+	if errors.As(err, &testErr) {
+		return rpcError(CodeInvalidParams, "invalid_params", testErr.Message, nil)
+	}
+	return s.serviceError(ctx, err, "routing")
 }
 
 func (s *Server) handleRoutingImport(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {

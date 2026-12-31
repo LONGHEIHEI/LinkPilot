@@ -309,7 +309,11 @@ func candidateMatchesTestInput(candidate routingCandidate, input normalizedRouti
 // tested connection, so iterating in sortCandidates order yields the same first
 // match as the generated route rules.
 func candidateBlockedByEarlier(earlier []routingCandidate, candidate routingCandidate, input normalizedRoutingTestInput) bool {
-	for _, other := range earlier {
+	return candidateBlockerIndex(earlier, candidate, input) >= 0
+}
+
+func candidateBlockerIndex(earlier []routingCandidate, candidate routingCandidate, input normalizedRoutingTestInput) int {
+	for index, other := range earlier {
 		if other.Disabled || other.Outbound == candidate.Outbound {
 			continue
 		}
@@ -318,10 +322,10 @@ func candidateBlockedByEarlier(earlier []routingCandidate, candidate routingCand
 		}
 		if (other.MatchType != candidate.MatchType && other.Priority > candidate.Priority) ||
 			routingRulesCanOverlap(other.rule, candidate.rule) {
-			return true
+			return index
 		}
 	}
-	return false
+	return -1
 }
 
 func loadRoutingTestRuleSets(directory string, sets []RuleSet) ([]liveRuleSet, []RoutingTestRuleSetIssue, error) {
@@ -469,22 +473,33 @@ func externalRuleSetValueMatches(kind, value string, input normalizedRoutingTest
 }
 
 func ruleSetBlockedByHigherSet(higher []liveRuleSet, set liveRuleSet, input normalizedRoutingTestInput) bool {
-	for _, other := range higher {
+	return ruleSetBlockerIndex(higher, set, input) >= 0
+}
+
+func ruleSetBlockerIndex(higher []liveRuleSet, set liveRuleSet, input normalizedRoutingTestInput) int {
+	for index, other := range higher {
 		if other.set.Outbound == set.set.Outbound {
 			continue
 		}
 		if _, _, matched := matchRuleSetEntries(other.entries, input); matched {
-			return true
+			return index
 		}
 	}
-	return false
+	return -1
 }
 
 // manualCarveOutForRuleSet mirrors composeExternalRuleSetFile: a manual rule of
 // a different outbound outranks a subscribed list when its priority is greater
 // or equal for process/domain rules, and strictly greater for IP rules.
 func manualCarveOutForRuleSet(candidates []routingCandidate, set liveRuleSet, input normalizedRoutingTestInput) (routingCandidate, bool) {
-	for _, candidate := range candidates {
+	if index := manualCarveOutIndexForRuleSet(candidates, set, input); index >= 0 {
+		return candidates[index], true
+	}
+	return routingCandidate{}, false
+}
+
+func manualCarveOutIndexForRuleSet(candidates []routingCandidate, set liveRuleSet, input normalizedRoutingTestInput) int {
+	for index, candidate := range candidates {
 		if candidate.Disabled || candidate.Outbound == set.set.Outbound {
 			continue
 		}
@@ -496,8 +511,8 @@ func manualCarveOutForRuleSet(candidates []routingCandidate, set liveRuleSet, in
 			continue
 		}
 		if candidateMatchesTestInput(candidate, input) {
-			return candidate, true
+			return index
 		}
 	}
-	return routingCandidate{}, false
+	return -1
 }

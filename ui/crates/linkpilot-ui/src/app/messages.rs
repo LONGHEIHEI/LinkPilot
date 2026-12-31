@@ -84,6 +84,26 @@ impl UiApp {
                 }
                 self.routing_request_save(RoutingSaveKind::Manual { show_toast: false });
             }
+            Some("routing-tools-drafts") => {
+                let Some(generation) = parts.next().and_then(|value| value.parse::<u64>().ok())
+                else {
+                    return;
+                };
+                if generation != self.routing_tools_ui.drafts_generation {
+                    return;
+                }
+                self.routing_tools_refresh_drafts();
+            }
+            Some("routing-tools-simulate") => {
+                let Some(generation) = parts.next().and_then(|value| value.parse::<u64>().ok())
+                else {
+                    return;
+                };
+                if generation != self.routing_tools_ui.sim_generation {
+                    return;
+                }
+                self.routing_tools_run_simulation();
+            }
             Some("rulesets-entries") => {
                 let Some(seq) = parts.next().and_then(|value| value.parse::<u64>().ok()) else {
                     return;

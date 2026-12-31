@@ -674,6 +674,1032 @@ fn mock_dns_status() -> Result<Value, (i32, &'static str, &'static str)> {
     }
 }
 
+const MOCK_ROUTING_BAD: (i32, &'static str, &'static str) =
+    (-32602, "invalid_params", "invalid params");
+type MockRoutingResult = Result<Value, (i32, &'static str, &'static str)>;
+
+fn mock_routing_rule(value: &Value) -> MockRoutingResult {
+    let obj = value.as_object().ok_or(MOCK_ROUTING_BAD)?;
+    let match_type = obj
+        .get("match_type")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let text = obj
+        .get("value")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let outbound = obj
+        .get("outbound")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if match_type.is_empty() || text.is_empty() || outbound.is_empty() {
+        return Err(MOCK_ROUTING_BAD);
+    }
+    let mut rule = json!({"match_type": match_type, "value": text, "outbound": outbound});
+    if let Some(priority) = obj.get("priority").and_then(Value::as_i64) {
+        if priority != 0 {
+            if !(0..=999).contains(&priority) {
+                return Err(MOCK_ROUTING_BAD);
+            }
+            rule["priority"] = json!(priority);
+        }
+    }
+    if obj
+        .get("disabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        rule["disabled"] = json!(true);
+    }
+    Ok(rule)
+}
+
+fn mock_saved_routing_rules() -> Vec<Value> {
+    vec![json!({
+        "id": "saved-example",
+        "match_type": "domain",
+        "value": "example.com",
+        "outbound": "direct"
+    })]
+}
+
+fn mock_routing_rules_from(
+    value: Option<&Value>,
+) -> Result<Vec<Value>, (i32, &'static str, &'static str)> {
+    match value {
+        Some(Value::Array(items)) => items.iter().map(mock_routing_rule).collect(),
+        Some(_) => Err(MOCK_ROUTING_BAD),
+        None => Ok(mock_saved_routing_rules()),
+    }
+}
+
+fn mock_strip_rule_id(rule: &Value) -> Value {
+    let mut copy = rule.clone();
+    if let Some(obj) = copy.as_object_mut() {
+        obj.remove("id");
+    }
+    copy
+}
+
+fn mock_rule_match_type(rule: &Value) -> &str {
+    rule.get("match_type")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+}
+
+fn mock_rule_text(rule: &Value) -> &str {
+    rule.get("value")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+}
+
+fn mock_rule_outbound(rule: &Value) -> &str {
+    rule.get("outbound")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+}
+
+fn mock_rule_disabled(rule: &Value) -> bool {
+    rule.get("disabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+fn mock_canonical_match_type(value: &str) -> Option<&'static str> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "process" | "process_name" => Some("process"),
+        "domain" | "domain_suffix" => Some("domain"),
+        "ip" | "ip_cidr" => Some("ip"),
+        _ => None,
+    }
+}
+
+fn mock_routing_conflicts(rules: &[Value]) -> Vec<Value> {
+    let mut conflicts = Vec::new();
+    let mut next_id = 1usize;
+    for later_index in 0..rules.len() {
+        let later = &rules[later_index];
+        if mock_rule_disabled(later) {
+            continue;
+        }
+        for earlier_index in 0..later_index {
+            let earlier = &rules[earlier_index];
+            if mock_rule_disabled(earlier) {
+                continue;
+            }
+            if mock_rule_match_type(earlier) != mock_rule_match_type(later) {
+                continue;
+            }
+            let normalize_text = |rule: &Value| {
+                let raw = mock_rule_text(rule);
+                if mock_canonical_match_type(mock_rule_match_type(rule)) == Some("domain") {
+                    raw.trim_start_matches("*.")
+                        .trim_start_matches('.')
+                        .trim_end_matches('.')
+                        .to_ascii_lowercase()
+                } else {
+                    raw.to_ascii_lowercase()
+                }
+            };
+            let earlier_norm = normalize_text(earlier);
+            let later_norm = normalize_text(later);
+            let same_identity = earlier_norm == later_norm;
+            let kind;
+            let severity;
+            let code;
+            let resolution;
+            if same_identity {
+                kind = "duplicate";
+                if mock_rule_outbound(earlier) == mock_rule_outbound(later) {
+                    severity = "warning";
+                    code = "duplicate_same_outbound";
+                    resolution = "remove_duplicate";
+                } else {
+                    severity = "error";
+                    code = "duplicate_different_outbound";
+                    resolution = "remove_or_match_outbound";
+                }
+            } else if mock_canonical_match_type(mock_rule_match_type(earlier)) == Some("domain") {
+                let contains =
+                    later_norm == earlier_norm || later_norm.ends_with(&format!(".{earlier_norm}"));
+                if !contains && !(earlier_norm.ends_with(&format!(".{later_norm}"))) {
+                    continue;
+                }
+                if contains && mock_rule_outbound(earlier) != mock_rule_outbound(later) {
+                    kind = "shadowed";
+                    severity = "error";
+                    code = "shadowed_by_earlier";
+                    resolution = "remove_or_reorder";
+                } else if mock_rule_outbound(earlier) == mock_rule_outbound(later) {
+                    kind = "overlap";
+                    severity = "info";
+                    code = "redundant_same_outbound";
+                    resolution = "merge_or_remove";
+                } else {
+                    kind = "overlap";
+                    severity = "warning";
+                    code = "overlap_different_outbound";
+                    resolution = "reorder_or_narrow";
+                }
+            } else {
+                continue;
+            }
+            conflicts.push(json!({
+                "id": format!("c-mock-{next_id}"),
+                "kind": kind,
+                "severity": severity,
+                "code": code,
+                "resolution": resolution,
+                "rule_index": later_index + 1,
+                "other_rule_index": earlier_index + 1,
+                "rule": mock_strip_rule_id(later),
+                "other_rule": mock_strip_rule_id(earlier),
+                "outbound": mock_rule_outbound(later),
+                "other_outbound": mock_rule_outbound(earlier),
+            }));
+            next_id += 1;
+        }
+    }
+    conflicts
+}
+
+fn mock_routing_conflict_counts(conflicts: &[Value]) -> Value {
+    let mut errors = 0;
+    let mut warnings = 0;
+    let mut infos = 0;
+    let mut duplicates = 0;
+    let mut shadowed = 0;
+    let mut overlaps = 0;
+    let mut rule_set_overlaps = 0;
+    for conflict in conflicts {
+        match conflict
+            .get("severity")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+        {
+            "error" => errors += 1,
+            "warning" => warnings += 1,
+            "info" => infos += 1,
+            _ => {}
+        }
+        match conflict.get("kind").and_then(Value::as_str).unwrap_or("") {
+            "duplicate" => duplicates += 1,
+            "shadowed" => shadowed += 1,
+            "overlap" => overlaps += 1,
+            "rule_set_overlap" => rule_set_overlaps += 1,
+            _ => {}
+        }
+    }
+    json!({
+        "total": conflicts.len(),
+        "error_count": errors,
+        "warning_count": warnings,
+        "info_count": infos,
+        "duplicate_count": duplicates,
+        "shadowed_count": shadowed,
+        "overlap_count": overlaps,
+        "rule_set_overlap_count": rule_set_overlaps,
+    })
+}
+
+fn mock_routing_config(
+    cfg: Option<&Value>,
+) -> Result<Option<&serde_json::Map<String, Value>>, (i32, &'static str, &'static str)> {
+    match cfg {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Object(map)) => Ok(Some(map)),
+        Some(_) => Err(MOCK_ROUTING_BAD),
+    }
+}
+
+fn mock_routing_analyze(params: &Value) -> MockRoutingResult {
+    let cfg = mock_routing_config(params.get("config"))?;
+    let source = if cfg.is_some() { "draft" } else { "saved" };
+    let rules = match cfg.and_then(|map| map.get("rules")) {
+        Some(value) => mock_routing_rules_from(Some(value))?,
+        None => mock_saved_routing_rules(),
+    };
+    let match_order = match cfg.and_then(|map| map.get("match_order")) {
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| item.as_str().map(str::to_string))
+            .collect::<Option<Vec<_>>>()
+            .ok_or(MOCK_ROUTING_BAD)?,
+        Some(_) => return Err(MOCK_ROUTING_BAD),
+        None => vec!["process".into(), "domain".into(), "ip".into()],
+    };
+    let default_outbound = match cfg.and_then(|map| map.get("default_outbound")) {
+        Some(Value::String(value)) => value.clone(),
+        Some(_) => return Err(MOCK_ROUTING_BAD),
+        None => "aggregation".into(),
+    };
+    let conflicts = mock_routing_conflicts(&rules);
+    let counts = mock_routing_conflict_counts(&conflicts);
+    let mut entries = Vec::with_capacity(rules.len());
+    for (index, rule) in rules.iter().enumerate() {
+        let conflict_ids: Vec<String> = conflicts
+            .iter()
+            .filter(|conflict| {
+                let rule_index = conflict
+                    .get("rule_index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let other_index = conflict
+                    .get("other_rule_index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                rule_index == (index + 1) as u64 || other_index == (index + 1) as u64
+            })
+            .filter_map(|conflict| {
+                conflict
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .collect();
+        entries.push(json!({
+            "index": index + 1,
+            "rule": mock_strip_rule_id(rule),
+            "priority": rule.get("priority").and_then(Value::as_i64).unwrap_or(0),
+            "evaluated": !mock_rule_disabled(rule),
+            "conflict_ids": conflict_ids,
+        }));
+    }
+    let mut rule_sets = Vec::new();
+    let mut evaluation_order = 1;
+    if let Some(Value::Array(sets)) = cfg.and_then(|map| map.get("rule_sets")) {
+        for (index, set) in sets.iter().enumerate() {
+            let disabled = set
+                .get("disabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let mut entry = json!({
+                "id": set.get("id").and_then(Value::as_str).unwrap_or(""),
+                "name": set.get("name").and_then(Value::as_str).unwrap_or(""),
+                "outbound": set.get("outbound").and_then(Value::as_str).unwrap_or(""),
+                "priority": set.get("priority").and_then(Value::as_i64).unwrap_or(0),
+                "evaluated": !disabled,
+                "status": if disabled { "disabled" } else if index == 0 { "active" } else { "not_downloaded" },
+            });
+            if !disabled && index == 0 {
+                entry["evaluation_order"] = json!(evaluation_order);
+                evaluation_order += 1;
+            }
+            if disabled {
+                entry["disabled"] = json!(true);
+            }
+            rule_sets.push(entry);
+        }
+    } else if cfg.and_then(|map| map.get("rule_sets")).is_some() {
+        return Err(MOCK_ROUTING_BAD);
+    }
+    Ok(json!({
+        "config_source": source,
+        "match_order": match_order,
+        "default_outbound": default_outbound,
+        "rules": entries,
+        "rule_sets": rule_sets,
+        "conflicts": conflicts,
+        "conflict_counts": counts,
+        "conflicts_truncated": false,
+    }))
+}
+
+fn mock_ip_matches(rule_text: &str, ip: &str) -> bool {
+    let Ok(ip) = ip.parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    let ip = match ip {
+        std::net::IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map(std::net::IpAddr::V4)
+            .unwrap_or(std::net::IpAddr::V6(v6)),
+        other => other,
+    };
+    let (addr, prefix) = match rule_text.split_once('/') {
+        Some((addr, prefix)) => (addr, Some(prefix)),
+        None => (rule_text, None),
+    };
+    let Ok(rule_ip) = addr.parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    let rule_ip = match rule_ip {
+        std::net::IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map(std::net::IpAddr::V4)
+            .unwrap_or(std::net::IpAddr::V6(v6)),
+        other => other,
+    };
+    match (ip, rule_ip) {
+        (std::net::IpAddr::V4(ip), std::net::IpAddr::V4(rule_ip)) => match prefix {
+            None => ip == rule_ip,
+            Some(prefix) => {
+                let Ok(prefix) = prefix.parse::<u32>() else {
+                    return false;
+                };
+                if prefix > 32 {
+                    return false;
+                }
+                let mask = if prefix == 0 {
+                    0
+                } else {
+                    u32::MAX << (32 - prefix)
+                };
+                (u32::from(ip) & mask) == (u32::from(rule_ip) & mask)
+            }
+        },
+        (std::net::IpAddr::V6(ip), std::net::IpAddr::V6(rule_ip)) => match prefix {
+            None => ip == rule_ip,
+            Some(prefix) => {
+                let Ok(prefix) = prefix.parse::<u32>() else {
+                    return false;
+                };
+                if prefix > 128 {
+                    return false;
+                }
+                let mask = if prefix == 0 {
+                    0
+                } else {
+                    u128::MAX << (128 - prefix)
+                };
+                (u128::from(ip) & mask) == (u128::from(rule_ip) & mask)
+            }
+        },
+        _ => false,
+    }
+}
+
+fn mock_rule_matches(rule: &Value, domain: &str, ip: &str, process: &str) -> bool {
+    let kind = mock_canonical_match_type(mock_rule_match_type(rule)).unwrap_or("");
+    let text = mock_rule_text(rule);
+    match kind {
+        "process" => !process.is_empty() && text.eq_ignore_ascii_case(process),
+        "domain" => {
+            if domain.is_empty() {
+                return false;
+            }
+            let needle = text
+                .trim_start_matches("*.")
+                .trim_start_matches('.')
+                .trim_end_matches('.')
+                .to_ascii_lowercase();
+            if needle.is_empty() {
+                return false;
+            }
+            domain == needle || domain.ends_with(&format!(".{needle}"))
+        }
+        "ip" => !ip.is_empty() && mock_ip_matches(text, ip),
+        _ => false,
+    }
+}
+
+fn mock_routing_simulate(params: &Value) -> MockRoutingResult {
+    let cfg = mock_routing_config(params.get("config"))?;
+    let source = if cfg.is_some() { "draft" } else { "saved" };
+    let input = params
+        .get("input")
+        .and_then(Value::as_object)
+        .ok_or(MOCK_ROUTING_BAD)?;
+    let domain_raw = input
+        .get("domain")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let ip_raw = input.get("ip").and_then(Value::as_str).unwrap_or("").trim();
+    let process_raw = input
+        .get("process_name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let explicit_port = match input.get("port") {
+        None | Some(Value::Null) => None,
+        Some(value) => {
+            let port = value.as_u64().ok_or(MOCK_ROUTING_BAD)?;
+            if !(1..=65535).contains(&port) {
+                return Err(MOCK_ROUTING_BAD);
+            }
+            Some(port as u16)
+        }
+    };
+    if domain_raw.is_empty() && ip_raw.is_empty() && process_raw.is_empty() {
+        return Err(MOCK_ROUTING_BAD);
+    }
+    let mut domain = String::new();
+    let mut ip = String::new();
+    let mut process = String::new();
+    let mut port = explicit_port;
+    if !domain_raw.is_empty() && domain_raw.contains("://") {
+        let (scheme, rest) = domain_raw.split_once("://").ok_or(MOCK_ROUTING_BAD)?;
+        let scheme = scheme.to_ascii_lowercase();
+        if scheme != "http" && scheme != "https" {
+            return Err(MOCK_ROUTING_BAD);
+        }
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        if authority.is_empty() || authority.contains('@') {
+            return Err(MOCK_ROUTING_BAD);
+        }
+        let (host, url_port) = if let Some(after_bracket) = authority.strip_prefix('[') {
+            let (host, tail) = after_bracket.split_once(']').ok_or(MOCK_ROUTING_BAD)?;
+            if tail.is_empty() {
+                (host, None)
+            } else if let Some(port_text) = tail.strip_prefix(':') {
+                (host, Some(port_text))
+            } else {
+                return Err(MOCK_ROUTING_BAD);
+            }
+        } else if let Some((host, port_text)) = authority.split_once(':') {
+            if port_text.contains(':') {
+                return Err(MOCK_ROUTING_BAD);
+            }
+            (host, Some(port_text))
+        } else {
+            (authority, None)
+        };
+        if host.is_empty() {
+            return Err(MOCK_ROUTING_BAD);
+        }
+        if let Some(port_text) = url_port {
+            let url_port = port_text.parse::<u16>().map_err(|_| MOCK_ROUTING_BAD)?;
+            if url_port == 0 {
+                return Err(MOCK_ROUTING_BAD);
+            }
+            if let Some(existing) = port {
+                if existing != url_port {
+                    return Err(MOCK_ROUTING_BAD);
+                }
+            } else {
+                port = Some(url_port);
+            }
+        }
+        if let Ok(host_ip) = host.parse::<std::net::IpAddr>() {
+            if !ip_raw.is_empty() {
+                let existing = ip_raw
+                    .parse::<std::net::IpAddr>()
+                    .map_err(|_| MOCK_ROUTING_BAD)?;
+                let same = match (existing, host_ip) {
+                    (std::net::IpAddr::V6(v6), std::net::IpAddr::V4(v4)) => {
+                        v6.to_ipv4_mapped() == Some(v4)
+                    }
+                    (std::net::IpAddr::V4(v4), std::net::IpAddr::V6(v6)) => {
+                        v6.to_ipv4_mapped() == Some(v4)
+                    }
+                    (a, b) => a == b,
+                };
+                if !same {
+                    return Err(MOCK_ROUTING_BAD);
+                }
+                ip = existing.to_string();
+            } else {
+                ip = host_ip.to_string();
+            }
+        } else {
+            domain = host.trim_end_matches('.').to_ascii_lowercase();
+        }
+    } else if !domain_raw.is_empty() {
+        domain = domain_raw.trim_end_matches('.').to_ascii_lowercase();
+    }
+    if !ip_raw.is_empty() {
+        let parsed = ip_raw
+            .parse::<std::net::IpAddr>()
+            .map_err(|_| MOCK_ROUTING_BAD)?;
+        ip = parsed.to_string();
+    }
+    if !process_raw.is_empty() {
+        if process_raw.len() > 4096
+            || process_raw
+                .chars()
+                .any(|c| (c as u32) < 0x20 || c as u32 == 0x7f)
+        {
+            return Err(MOCK_ROUTING_BAD);
+        }
+        let mut name = process_raw;
+        if name.contains(['/', '\\']) {
+            if name.ends_with('/') || name.ends_with('\\') {
+                return Err(MOCK_ROUTING_BAD);
+            }
+            let index = name
+                .char_indices()
+                .filter(|(_, c)| *c == '/' || *c == '\\')
+                .map(|(index, _)| index)
+                .next_back()
+                .unwrap_or(0);
+            name = &name[index + 1..];
+            if name.is_empty() {
+                return Err(MOCK_ROUTING_BAD);
+            }
+        }
+        if name.len() > 260 || name.contains(['/', '\\', ':', '\0']) {
+            return Err(MOCK_ROUTING_BAD);
+        }
+        process = name.to_string();
+    }
+    if domain.is_empty() && ip.is_empty() && process.is_empty() {
+        return Err(MOCK_ROUTING_BAD);
+    }
+    let rules = match cfg.and_then(|map| map.get("rules")) {
+        Some(value) => mock_routing_rules_from(Some(value))?,
+        None => mock_saved_routing_rules(),
+    };
+    let default_outbound = match cfg.and_then(|map| map.get("default_outbound")) {
+        Some(Value::String(value)) => value.clone(),
+        Some(_) => return Err(MOCK_ROUTING_BAD),
+        None => "aggregation".into(),
+    };
+    let match_order = match cfg.and_then(|map| map.get("match_order")) {
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| item.as_str().map(str::to_string))
+            .collect::<Option<Vec<_>>>()
+            .ok_or(MOCK_ROUTING_BAD)?,
+        Some(_) => return Err(MOCK_ROUTING_BAD),
+        None => vec!["process".into(), "domain".into(), "ip".into()],
+    };
+    let mut steps = Vec::new();
+    let mut sequence = 0u64;
+    if let Some(Value::Array(sets)) = cfg.and_then(|map| map.get("rule_sets")) {
+        for set in sets {
+            if set
+                .get("disabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            sequence += 1;
+            let mut step = json!({
+                "sequence": sequence,
+                "kind": "rule_set",
+                "outcome": "no_match",
+                "outbound": set.get("outbound").and_then(Value::as_str).unwrap_or(""),
+                "rule_set_id": set.get("id").and_then(Value::as_str).unwrap_or(""),
+                "rule_set_name": set.get("name").and_then(Value::as_str).unwrap_or(""),
+            });
+            if let Some(priority) = set.get("priority").and_then(Value::as_i64) {
+                if priority != 0 {
+                    step["rule_set_priority"] = json!(priority);
+                }
+            }
+            steps.push(step);
+        }
+    } else if cfg.and_then(|map| map.get("rule_sets")).is_some() {
+        return Err(MOCK_ROUTING_BAD);
+    }
+    let mut matched_rule: Option<(usize, Value)> = None;
+    for (index, rule) in rules.iter().enumerate() {
+        if mock_rule_disabled(rule) || !mock_rule_matches(rule, &domain, &ip, &process) {
+            continue;
+        }
+        matched_rule = Some((index, rule.clone()));
+        break;
+    }
+    let port_ignored = port.is_some();
+    let (matched, matched_by, outbound, rule_index, rule, reason_code, reason) = match &matched_rule
+    {
+        Some((index, rule)) => {
+            sequence += 1;
+            let kind = mock_canonical_match_type(mock_rule_match_type(rule)).unwrap_or("rule");
+            steps.push(json!({
+                "sequence": sequence,
+                "kind": "rule",
+                "outcome": "matched",
+                "outbound": mock_rule_outbound(rule),
+                "rule_index": index + 1,
+                "rule": mock_strip_rule_id(rule),
+            }));
+            (
+                true,
+                "rule",
+                mock_rule_outbound(rule).to_string(),
+                Some((index + 1) as u64),
+                Some(mock_strip_rule_id(rule)),
+                "manual_rule".to_string(),
+                format!(
+                    "manual rule #{} matched {} \"{}\"",
+                    index + 1,
+                    kind,
+                    mock_rule_text(rule)
+                ),
+            )
+        }
+        None => {
+            sequence += 1;
+            steps.push(json!({
+                "sequence": sequence,
+                "kind": "default",
+                "outcome": "default",
+                "outbound": default_outbound,
+            }));
+            (
+                    false,
+                    "default",
+                    default_outbound.clone(),
+                    None,
+                    None,
+                    "default".to_string(),
+                    format!(
+                        "no routing rule or rule set matched; using default outbound \"{default_outbound}\""
+                    ),
+                )
+        }
+    };
+    let mut result = json!({
+        "matched": matched,
+        "matched_by": matched_by,
+        "outbound": outbound,
+        "default_outbound": default_outbound,
+        "match_order": match_order,
+        "reason_code": reason_code,
+        "reason": reason,
+        "port_ignored": port_ignored,
+        "unavailable_rule_sets": [],
+        "config_source": source,
+        "normalized_input": {
+            "domain": domain,
+            "ip": ip,
+            "process_name": process,
+        },
+        "steps": steps,
+    });
+    if let Some(index) = rule_index {
+        result["rule_index"] = json!(index);
+    }
+    if let Some(rule) = rule {
+        result["rule"] = rule;
+    }
+    if let Some(port) = port {
+        result["normalized_input"]["port"] = json!(port);
+    }
+    Ok(result)
+}
+
+struct MockDiffSide {
+    rules: Vec<Value>,
+    match_order: Vec<String>,
+    default_outbound: String,
+    rule_set_count: usize,
+    source: &'static str,
+}
+
+fn mock_diff_side(cfg: Option<&Value>) -> Result<MockDiffSide, (i32, &'static str, &'static str)> {
+    let map = match cfg {
+        None | Some(Value::Null) => {
+            return Ok(MockDiffSide {
+                rules: mock_saved_routing_rules(),
+                match_order: vec!["process".into(), "domain".into(), "ip".into()],
+                default_outbound: "aggregation".into(),
+                rule_set_count: 0,
+                source: "saved",
+            });
+        }
+        Some(Value::Object(map)) => Some(map),
+        Some(_) => return Err(MOCK_ROUTING_BAD),
+    };
+    let explicit = map.map_or(false, |map| {
+        map.contains_key("rules")
+            || map.contains_key("match_order")
+            || map.contains_key("default_outbound")
+            || map.contains_key("rule_sets")
+    });
+    let rules = match map.and_then(|map| map.get("rules")) {
+        Some(Value::Array(items)) => {
+            let mut out = Vec::with_capacity(items.len());
+            let mut seen = std::collections::HashSet::new();
+            for item in items {
+                let rule = mock_routing_rule(item)?;
+                let obj = item.as_object().ok_or(MOCK_ROUTING_BAD)?;
+                let id = obj.get("id").and_then(Value::as_str).unwrap_or("");
+                if id.len() > 128 || id.chars().any(|c| (c as u32) < 0x20 || c as u32 == 0x7f) {
+                    return Err(MOCK_ROUTING_BAD);
+                }
+                if !id.is_empty() && !seen.insert(id.to_string()) {
+                    return Err(MOCK_ROUTING_BAD);
+                }
+                let mut rule = rule;
+                if !id.is_empty() {
+                    rule["id"] = json!(id);
+                }
+                out.push(rule);
+            }
+            out
+        }
+        Some(_) => return Err(MOCK_ROUTING_BAD),
+        None => mock_saved_routing_rules(),
+    };
+    let match_order = match map.and_then(|map| map.get("match_order")) {
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| item.as_str().map(str::to_string))
+            .collect::<Option<Vec<_>>>()
+            .ok_or(MOCK_ROUTING_BAD)?,
+        Some(_) => return Err(MOCK_ROUTING_BAD),
+        None => vec!["process".into(), "domain".into(), "ip".into()],
+    };
+    let default_outbound = match map.and_then(|map| map.get("default_outbound")) {
+        Some(Value::String(value)) => value.clone(),
+        Some(_) => return Err(MOCK_ROUTING_BAD),
+        None => "aggregation".into(),
+    };
+    let rule_set_count = match map.and_then(|map| map.get("rule_sets")) {
+        Some(Value::Array(items)) => items.len(),
+        Some(_) => return Err(MOCK_ROUTING_BAD),
+        None => 0,
+    };
+    Ok(MockDiffSide {
+        rules,
+        match_order,
+        default_outbound,
+        rule_set_count,
+        source: if explicit { "draft" } else { "saved" },
+    })
+}
+
+fn mock_diff_summary(side: &MockDiffSide) -> Value {
+    let disabled = side
+        .rules
+        .iter()
+        .filter(|rule| mock_rule_disabled(rule))
+        .count();
+    json!({
+        "rule_count": side.rules.len(),
+        "enabled_count": side.rules.len() - disabled,
+        "disabled_count": disabled,
+        "rule_set_count": side.rule_set_count,
+        "match_order": side.match_order,
+        "default_outbound": side.default_outbound,
+    })
+}
+
+fn mock_diff_keyed_rules(rules: &[Value]) -> Vec<(String, usize, Value)> {
+    let mut seen_content: HashMap<String, usize> = HashMap::new();
+    let mut out = Vec::with_capacity(rules.len());
+    for (index, rule) in rules.iter().enumerate() {
+        let id = rule.get("id").and_then(Value::as_str).unwrap_or("");
+        let key = if !id.is_empty() {
+            format!("id:{id}")
+        } else {
+            let content = format!(
+                "content:{}:{}:{}:{}",
+                mock_rule_match_type(rule),
+                mock_rule_text(rule),
+                mock_rule_outbound(rule),
+                mock_rule_disabled(rule)
+            );
+            let count = seen_content.entry(content.clone()).or_insert(0);
+            *count += 1;
+            format!("{content}#{count}")
+        };
+        out.push((key, index, rule.clone()));
+    }
+    out
+}
+
+fn mock_rule_changes(before: &Value, after: &Value) -> Vec<&'static str> {
+    let mut changes = Vec::new();
+    if mock_rule_match_type(before).to_ascii_lowercase()
+        != mock_rule_match_type(after).to_ascii_lowercase()
+    {
+        changes.push("match_type");
+    }
+    if mock_rule_text(before) != mock_rule_text(after) {
+        changes.push("value");
+    }
+    if mock_rule_outbound(before) != mock_rule_outbound(after) {
+        changes.push("outbound");
+    }
+    if mock_rule_disabled(before) != mock_rule_disabled(after) {
+        changes.push("disabled");
+    }
+    changes
+}
+
+fn mock_conflict_signature(conflict: &Value) -> String {
+    let code = conflict.get("code").and_then(Value::as_str).unwrap_or("");
+    let rule = conflict.get("rule").cloned().unwrap_or(Value::Null);
+    let other = conflict.get("other_rule").cloned().unwrap_or(Value::Null);
+    format!(
+        "{}|{}|{}|{}|{}|{}|{}",
+        code,
+        mock_rule_match_type(&rule),
+        mock_rule_text(&rule),
+        mock_rule_outbound(&rule),
+        mock_rule_match_type(&other),
+        mock_rule_text(&other),
+        mock_rule_outbound(&other),
+    )
+}
+
+fn mock_routing_diff(params: &Value) -> MockRoutingResult {
+    let before = mock_diff_side(params.get("before"))?;
+    let after_cfg = params.get("after").ok_or(MOCK_ROUTING_BAD)?;
+    let after = mock_diff_side(Some(after_cfg))?;
+    let before_keyed = mock_diff_keyed_rules(&before.rules);
+    let after_keyed = mock_diff_keyed_rules(&after.rules);
+    let before_map: HashMap<&str, (usize, &Value)> = before_keyed
+        .iter()
+        .map(|(key, index, rule)| (key.as_str(), (*index, rule)))
+        .collect();
+    let after_map: HashMap<&str, (usize, &Value)> = after_keyed
+        .iter()
+        .map(|(key, index, rule)| (key.as_str(), (*index, rule)))
+        .collect();
+    let mut changes = Vec::new();
+    let mut added = 0;
+    let mut modified = 0;
+    let mut removed = 0;
+    let mut common: Vec<(String, usize, usize)> = Vec::new();
+    for (key, after_index, after_rule) in &after_keyed {
+        match before_map.get(key.as_str()) {
+            Some((before_index, before_rule)) => {
+                common.push((key.clone(), *before_index, *after_index));
+                let fields = mock_rule_changes(before_rule, after_rule);
+                if !fields.is_empty() {
+                    modified += 1;
+                    changes.push(json!({
+                        "status": "modified",
+                        "id": before_rule.get("id").and_then(Value::as_str).unwrap_or(""),
+                        "before": mock_strip_rule_id(before_rule),
+                        "after": mock_strip_rule_id(after_rule),
+                        "before_index": before_index + 1,
+                        "after_index": after_index + 1,
+                        "changes": fields,
+                    }));
+                }
+            }
+            None => {
+                added += 1;
+                changes.push(json!({
+                    "status": "added",
+                    "id": after_rule.get("id").and_then(Value::as_str).unwrap_or(""),
+                    "after": mock_strip_rule_id(after_rule),
+                    "after_index": after_index + 1,
+                }));
+            }
+        }
+    }
+    for (key, before_index, before_rule) in &before_keyed {
+        if after_map.contains_key(key.as_str()) {
+            continue;
+        }
+        removed += 1;
+        changes.push(json!({
+            "status": "removed",
+            "id": before_rule.get("id").and_then(Value::as_str).unwrap_or(""),
+            "before": mock_strip_rule_id(before_rule),
+            "before_index": before_index + 1,
+        }));
+    }
+    // Longest increasing subsequence over common rules in before order keeps
+    // the moved list minimal, matching the service's ordering semantics.
+    common.sort_by_key(|(_, before_index, _)| *before_index);
+    let seq: Vec<usize> = common
+        .iter()
+        .map(|(_, _, after_index)| *after_index)
+        .collect();
+    let mut lengths = vec![1usize; seq.len()];
+    let mut previous: Vec<Option<usize>> = vec![None; seq.len()];
+    for i in 0..seq.len() {
+        for j in 0..i {
+            if seq[j] < seq[i] && lengths[j] + 1 > lengths[i] {
+                lengths[i] = lengths[j] + 1;
+                previous[i] = Some(j);
+            }
+        }
+    }
+    let mut kept = vec![false; seq.len()];
+    if let Some(mut cursor) = (0..seq.len()).max_by_key(|&i| lengths[i]) {
+        loop {
+            kept[cursor] = true;
+            match previous[cursor] {
+                Some(prev) => cursor = prev,
+                None => break,
+            }
+        }
+    }
+    let mut moved = Vec::new();
+    for (i, (key, before_index, after_index)) in common.iter().enumerate() {
+        if kept[i] {
+            continue;
+        }
+        let before_rule = before_map.get(key.as_str()).map(|(_, rule)| *rule);
+        let after_rule = after_map.get(key.as_str()).map(|(_, rule)| *rule);
+        if let (Some(before_rule), Some(after_rule)) = (before_rule, after_rule) {
+            let fields = mock_rule_changes(before_rule, after_rule);
+            let mut entry = json!({
+                "id": before_rule.get("id").and_then(Value::as_str).unwrap_or(""),
+                "before": mock_strip_rule_id(before_rule),
+                "after": mock_strip_rule_id(after_rule),
+                "before_index": before_index + 1,
+                "after_index": after_index + 1,
+            });
+            if !fields.is_empty() {
+                entry["changes"] = json!(fields);
+            }
+            moved.push(entry);
+        }
+    }
+    let before_conflicts = mock_routing_conflicts(&before.rules);
+    let after_conflicts = mock_routing_conflicts(&after.rules);
+    let before_sigs: std::collections::HashSet<String> = before_conflicts
+        .iter()
+        .map(mock_conflict_signature)
+        .collect();
+    let after_sigs: std::collections::HashSet<String> = after_conflicts
+        .iter()
+        .map(mock_conflict_signature)
+        .collect();
+    let new_conflicts: Vec<Value> = after_conflicts
+        .iter()
+        .filter(|conflict| !before_sigs.contains(&mock_conflict_signature(conflict)))
+        .cloned()
+        .collect();
+    let resolved_conflicts: Vec<Value> = before_conflicts
+        .iter()
+        .filter(|conflict| !after_sigs.contains(&mock_conflict_signature(conflict)))
+        .cloned()
+        .collect();
+    let new_count = new_conflicts.len();
+    let resolved_count = resolved_conflicts.len();
+    let truncated = new_count > 100 || resolved_count > 100;
+    let new_conflicts: Vec<Value> = new_conflicts.into_iter().take(100).collect();
+    let resolved_conflicts: Vec<Value> = resolved_conflicts.into_iter().take(100).collect();
+    let match_order_changed = before.match_order != after.match_order;
+    let default_outbound_changed = before.default_outbound != after.default_outbound;
+    let reordered = !moved.is_empty();
+    let moved_count = moved.len();
+    Ok(json!({
+        "before_source": before.source,
+        "after_source": after.source,
+        "before": mock_diff_summary(&before),
+        "after": mock_diff_summary(&after),
+        "rules": changes,
+        "added_count": added,
+        "removed_count": removed,
+        "modified_count": modified,
+        "rules_truncated": false,
+        "moved": moved,
+        "moved_count": moved_count,
+        "moved_truncated": false,
+        "reordered": reordered,
+        "match_order_changed": match_order_changed,
+        "default_outbound_changed": default_outbound_changed,
+        "conflicts": {
+            "before": mock_routing_conflict_counts(&before_conflicts),
+            "after": mock_routing_conflict_counts(&after_conflicts),
+            "new_count": new_count,
+            "resolved_count": resolved_count,
+            "new_conflicts": new_conflicts,
+            "resolved_conflicts": resolved_conflicts,
+            "truncated": truncated,
+        },
+    }))
+}
+
 fn phase1_result(
     state: &State,
     method: &str,
@@ -973,6 +1999,9 @@ fn phase1_result(
                 }))
             }
         }
+        "routing.analyze" => mock_routing_analyze(params),
+        "routing.simulate" => mock_routing_simulate(params),
+        "routing.diff" => mock_routing_diff(params),
         "routing.listProcesses" => Ok(json!(["mock.exe"])),
         "routing.listProcessChoices" => Ok(json!([{"name": "mock.exe"}])),
         "routing.previewBatch" => {
@@ -2191,6 +3220,7 @@ fn handle(
                         "blockedDomains.list", "blockedDomains.add", "blockedDomains.remove",
                         "blockedDomains.clear", "blockedDomains.replaceRuntime",
                         "routing.snapshot", "routing.save", "routing.validate", "routing.testMatch",
+                        "routing.analyze", "routing.simulate", "routing.diff",
                         "routing.listProcesses", "routing.listProcessChoices", "routing.previewBatch",
                         "routing.import", "routing.export",
                         "ruleSets.list", "ruleSets.entries", "ruleSets.save", "ruleSets.update",

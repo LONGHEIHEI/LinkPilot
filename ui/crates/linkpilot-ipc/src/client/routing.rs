@@ -84,6 +84,81 @@ impl BackendClient {
         )
     }
 
+    /// Read-only conflict and priority analysis for a draft or saved routing
+    /// configuration. Omitting `config` analyzes the saved setting.
+    pub fn routing_analyze(
+        &self,
+        config: Option<&RoutingConfigInput>,
+    ) -> Result<RoutingAnalyzeResult, IpcError> {
+        if let Some(config) = config {
+            validate_routing_config_input(config).map_err(IpcError::Validation)?;
+        }
+        let params = match config {
+            Some(config) => json!({"config": config}),
+            None => json!({}),
+        };
+        self.phase1("routing.analyze", params, Some(Duration::from_secs(20)))
+    }
+
+    /// Simulates routing for one connection input against a draft or saved
+    /// configuration, returning the decision, normalized input and trace steps.
+    pub fn routing_simulate(
+        &self,
+        config: Option<&RoutingConfigInput>,
+        domain: &str,
+        ip: &str,
+        process_name: &str,
+        port: Option<u16>,
+    ) -> Result<RoutingSimulateResult, IpcError> {
+        if let Some(config) = config {
+            validate_routing_config_input(config).map_err(IpcError::Validation)?;
+        }
+        validate_routing_simulate_input(domain, ip, process_name, port)
+            .map_err(IpcError::Validation)?;
+        let mut input = serde_json::Map::new();
+        let domain = domain.trim();
+        if !domain.is_empty() {
+            input.insert("domain".into(), json!(domain));
+        }
+        let ip = ip.trim();
+        if !ip.is_empty() {
+            input.insert("ip".into(), json!(ip));
+        }
+        let process_name = process_name.trim();
+        if !process_name.is_empty() {
+            input.insert("process_name".into(), json!(process_name));
+        }
+        if let Some(port) = port {
+            input.insert("port".into(), json!(port));
+        }
+        let mut params = serde_json::Map::new();
+        params.insert("input".into(), Value::Object(input));
+        if let Some(config) = config {
+            params.insert("config".into(), json!(config));
+        }
+        self.phase1(
+            "routing.simulate",
+            Value::Object(params),
+            Some(Duration::from_secs(20)),
+        )
+    }
+
+    /// Compares two routing configurations (before defaults to the saved
+    /// setting) without persisting anything.
+    pub fn routing_diff(
+        &self,
+        before: Option<&RoutingDiffConfigInput>,
+        after: &RoutingDiffConfigInput,
+    ) -> Result<RoutingDiffResult, IpcError> {
+        validate_routing_diff_config(after).map_err(IpcError::Validation)?;
+        validate_routing_diff_input(before, after).map_err(IpcError::Validation)?;
+        let params = match before {
+            Some(before) => json!({"before": before, "after": after}),
+            None => json!({"after": after}),
+        };
+        self.phase1("routing.diff", params, Some(Duration::from_secs(20)))
+    }
+
     pub fn routing_list_processes(&self) -> Result<Vec<String>, IpcError> {
         self.phase1(
             "routing.listProcesses",

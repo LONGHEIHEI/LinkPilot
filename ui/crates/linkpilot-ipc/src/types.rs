@@ -145,6 +145,308 @@ pub struct RoutingTestMatchResult {
     pub unavailable_rule_sets: Vec<RoutingTestRuleSetIssue>,
 }
 
+/// Minimal external rule-set input for the read-only routing tools. Mirrors
+/// the user-intent fields of `services.RuleSet`; ingestion status fields are
+/// never sent by the tools client and are ignored by the backend.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct RoutingRuleSetInput {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub outbound: String,
+    #[serde(skip_serializing_if = "is_zero_i32")]
+    pub priority: i32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
+}
+
+/// Optional draft routing configuration for `routing.analyze` and
+/// `routing.simulate`. A missing field falls back to the saved setting of the
+/// same name; nothing is persisted.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct RoutingConfigInput {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rules: Option<Vec<RoutingRule>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_order: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_outbound: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule_sets: Option<Vec<RoutingRuleSetInput>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct RoutingConflictCounts {
+    pub total: i32,
+    pub error_count: i32,
+    pub warning_count: i32,
+    pub info_count: i32,
+    pub duplicate_count: i32,
+    pub shadowed_count: i32,
+    pub overlap_count: i32,
+    pub rule_set_overlap_count: i32,
+}
+
+/// One conservative rule or rule-set conflict. Rule indexes are 1-based
+/// positions in the canonical evaluated ordering.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct RoutingConflict {
+    pub id: String,
+    pub kind: String,
+    pub severity: String,
+    pub code: String,
+    pub resolution: String,
+    #[serde(skip_serializing_if = "is_zero_i32")]
+    pub rule_index: i32,
+    #[serde(skip_serializing_if = "is_zero_i32")]
+    pub other_rule_index: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule: Option<RoutingRule>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other_rule: Option<RoutingRule>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub outbound: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub other_outbound: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub rule_set_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub rule_set_name: String,
+    #[serde(skip_serializing_if = "is_zero_i32")]
+    pub rule_set_priority: i32,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub other_rule_set_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub other_rule_set_name: String,
+    #[serde(skip_serializing_if = "is_zero_i32")]
+    pub other_rule_set_priority: i32,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub entry_kind: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub entry_value: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub other_entry_kind: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub other_entry_value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct RoutingRuleAnalysisEntry {
+    pub index: i32,
+    pub rule: RoutingRule,
+    pub priority: i32,
+    pub evaluated: bool,
+    #[serde(deserialize_with = "null_as_default")]
+    pub conflict_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct RoutingRuleSetAnalysisEntry {
+    pub id: String,
+    pub name: String,
+    pub outbound: String,
+    pub priority: i32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
+    pub evaluated: bool,
+    #[serde(skip_serializing_if = "is_zero_i32")]
+    pub evaluation_order: i32,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct RoutingAnalyzeResult {
+    pub config_source: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub match_order: Vec<String>,
+    pub default_outbound: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub rules: Vec<RoutingRuleAnalysisEntry>,
+    #[serde(deserialize_with = "null_as_default")]
+    pub rule_sets: Vec<RoutingRuleSetAnalysisEntry>,
+    #[serde(deserialize_with = "null_as_default")]
+    pub conflicts: Vec<RoutingConflict>,
+    pub conflict_counts: RoutingConflictCounts,
+    pub conflicts_truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct RoutingNormalizedInput {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub domain: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub ip: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub process_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+}
+
+/// One evaluated rule-set or manual-rule step in routing simulation.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct RoutingSimulationStep {
+    pub sequence: i32,
+    pub kind: String,
+    pub outcome: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub outbound: String,
+    #[serde(skip_serializing_if = "is_zero_i32")]
+    pub rule_index: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule: Option<RoutingRule>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub rule_set_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub rule_set_name: String,
+    #[serde(skip_serializing_if = "is_zero_i32")]
+    pub rule_set_priority: i32,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub entry_kind: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub entry_value: String,
+    #[serde(skip_serializing_if = "is_zero_i32")]
+    pub blocked_by_rule_index: i32,
+    #[serde(skip_serializing_if = "is_zero_i32")]
+    pub blocked_by_rule_set_index: i32,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub blocked_by_rule_set_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub blocked_by_rule_set_name: String,
+}
+
+/// `routing.simulate` result: the test-match decision plus trace metadata.
+/// The embedded match fields stay flat on the wire and are exposed through
+/// `result`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+pub struct RoutingSimulateResult {
+    #[serde(flatten)]
+    pub result: RoutingTestMatchResult,
+    pub config_source: String,
+    pub normalized_input: RoutingNormalizedInput,
+    #[serde(deserialize_with = "null_as_default")]
+    pub steps: Vec<RoutingSimulationStep>,
+}
+
+/// One draft rule passed to `routing.diff` with an optional stable id.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct RoutingDiffRule {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
+    #[serde(skip_serializing_if = "is_zero_i32")]
+    pub priority: i32,
+    pub match_type: String,
+    pub value: String,
+    pub outbound: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct RoutingDiffConfigInput {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rules: Option<Vec<RoutingDiffRule>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_order: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_outbound: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule_sets: Option<Vec<RoutingRuleSetInput>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct RoutingDiffSummary {
+    pub rule_count: i32,
+    pub enabled_count: i32,
+    pub disabled_count: i32,
+    pub rule_set_count: i32,
+    #[serde(deserialize_with = "null_as_default")]
+    pub match_order: Vec<String>,
+    pub default_outbound: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct RoutingDiffRuleChange {
+    pub status: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<RoutingRule>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after: Option<RoutingRule>,
+    #[serde(skip_serializing_if = "is_zero_i32")]
+    pub before_index: i32,
+    #[serde(skip_serializing_if = "is_zero_i32")]
+    pub after_index: i32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct RoutingDiffMovedRule {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<RoutingRule>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after: Option<RoutingRule>,
+    pub before_index: i32,
+    pub after_index: i32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct RoutingDiffConflictDelta {
+    pub before: RoutingConflictCounts,
+    pub after: RoutingConflictCounts,
+    pub new_count: i32,
+    pub resolved_count: i32,
+    #[serde(deserialize_with = "null_as_default")]
+    pub new_conflicts: Vec<RoutingConflict>,
+    #[serde(deserialize_with = "null_as_default")]
+    pub resolved_conflicts: Vec<RoutingConflict>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct RoutingDiffResult {
+    pub before_source: String,
+    pub after_source: String,
+    pub before: RoutingDiffSummary,
+    pub after: RoutingDiffSummary,
+    #[serde(deserialize_with = "null_as_default")]
+    pub rules: Vec<RoutingDiffRuleChange>,
+    pub added_count: i32,
+    pub removed_count: i32,
+    pub modified_count: i32,
+    pub rules_truncated: bool,
+    #[serde(deserialize_with = "null_as_default")]
+    pub moved: Vec<RoutingDiffMovedRule>,
+    pub moved_count: i32,
+    pub moved_truncated: bool,
+    pub reordered: bool,
+    pub match_order_changed: bool,
+    pub default_outbound_changed: bool,
+    pub conflicts: RoutingDiffConflictDelta,
+}
+
 fn is_zero_i32(value: &i32) -> bool {
     *value == 0
 }
@@ -1007,6 +1309,9 @@ pub const PHASE1_METHODS: &[&str] = &[
     "routing.save",
     "routing.validate",
     "routing.testMatch",
+    "routing.analyze",
+    "routing.simulate",
+    "routing.diff",
     "routing.previewBatch",
     "routing.listProcesses",
     "routing.listProcessChoices",

@@ -9,6 +9,18 @@
 pub const MAX_PATH_LEN: usize = 4096;
 /// Maximum accepted URL length in bytes.
 pub const MAX_URL_LEN: usize = 2048;
+/// Maximum routing rules accepted by the read-only routing tools, matching
+/// `services.RoutingToolsMaxRules`.
+pub const MAX_ROUTING_RULES: usize = 2000;
+/// Maximum external rule sets accepted in a routing tools config, matching
+/// `services.RuleSetMaxCount`.
+pub const MAX_ROUTING_RULE_SETS: usize = 16;
+/// Maximum draft rule id length in bytes accepted by `routing.diff`.
+pub const MAX_ROUTING_DIFF_RULE_ID_LEN: usize = 128;
+
+use std::net::IpAddr;
+
+use crate::types::{RoutingConfigInput, RoutingDiffConfigInput, RoutingRule, RoutingRuleSetInput};
 
 /// Validates a file/directory path exchanged with the headless backend.
 ///
@@ -134,6 +146,531 @@ pub fn validate_routing_test_input(
         return Err("process_name must be a bare process name".into());
     }
     if let Some(port) = port {
+        validate_port(port)?;
+    }
+    Ok(())
+}
+
+fn routing_outbound_valid(value: &str) -> bool {
+    value == "aggregation"
+        || value == "direct"
+        || value == "reject"
+        || value == "nic_ethernet"
+        || value == "nic_wifi"
+        || (value.starts_with("nic_") && value.len() > 4)
+}
+
+fn canonical_routing_match_type(value: &str) -> Option<&'static str> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "process" | "process_name" => Some("process"),
+        "domain" | "domain_suffix" => Some("domain"),
+        "ip" | "ip_cidr" => Some("ip"),
+        _ => None,
+    }
+}
+
+fn validate_routing_match_order(order: &[String]) -> Result<(), String> {
+    if order.len() != 3 {
+        return Err("match_order must contain process, domain and ip".into());
+    }
+    let mut seen = [false; 3];
+    for kind in order {
+        let slot = match kind.as_str() {
+            "process" => 0,
+            "domain" => 1,
+            "ip" => 2,
+            _ => return Err(format!("match_order contains unknown kind: {kind}")),
+        };
+        if seen[slot] {
+            return Err("match_order must not contain duplicates".into());
+        }
+        seen[slot] = true;
+    }
+    Ok(())
+}
+
+fn validate_routing_default_outbound(value: &str) -> Result<(), String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(());
+    }
+    if !routing_outbound_valid(value)
+        || value.len() > 260
+        || value.contains(['\0', '\r', '\n', '\t'])
+    {
+        return Err("default_outbound is invalid".into());
+    }
+    Ok(())
+}
+
+fn validate_routing_rule_set_url(value: &str) -> Result<(), String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Err("rule set url is required".into());
+    }
+    if value.len() > MAX_URL_LEN {
+        return Err(format!("rule set url is longer than {MAX_URL_LEN} bytes"));
+    }
+    if value.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("rule set url must not contain whitespace or control characters".into());
+    }
+    let scheme_ok = value
+        .get(..8)
+        .map(|prefix| prefix.eq_ignore_ascii_case("https://"));
+    if scheme_ok != Some(true) {
+        return Err("rule set url must use https".into());
+    }
+    let rest = value.get(8..).unwrap_or("");
+    if rest.is_empty() || rest.contains('#') {
+        return Err("rule set url must be a clean https address without fragment".into());
+    }
+    let authority = rest.split(['/', '?']).next().unwrap_or("");
+    if authority.is_empty() {
+        return Err("rule set url is missing a host".into());
+    }
+    if authority.contains('@') {
+        return Err("rule set url must not contain credentials".into());
+    }
+    let (host, port) = if let Some(after_bracket) = authority.strip_prefix('[') {
+        let Some((host, tail)) = after_bracket.split_once(']') else {
+            return Err("rule set url host is invalid".into());
+        };
+        if host.is_empty() {
+            return Err("rule set url is missing a host".into());
+        }
+        if tail.is_empty() {
+            (host, None)
+        } else if let Some(port) = tail.strip_prefix(':') {
+            (host, Some(port))
+        } else {
+            return Err("rule set url host is invalid".into());
+        }
+    } else if let Some((host, port)) = authority.split_once(':') {
+        if port.contains(':') {
+            return Err("rule set url host is invalid".into());
+        }
+        (host, Some(port))
+    } else {
+        (authority, None)
+    };
+    if host.is_empty() {
+        return Err("rule set url is missing a host".into());
+    }
+    if let Some(port) = port {
+        let valid = !port.is_empty()
+            && port.chars().all(|c| c.is_ascii_digit())
+            && port.parse::<u16>().map(|p| p > 0).unwrap_or(false);
+        if !valid {
+            return Err("rule set url port is invalid".into());
+        }
+    }
+    Ok(())
+}
+
+fn validate_routing_rule_sets(sets: &[RoutingRuleSetInput]) -> Result<(), String> {
+    if sets.len() > MAX_ROUTING_RULE_SETS {
+        return Err(format!(
+            "at most {MAX_ROUTING_RULE_SETS} rule sets are supported"
+        ));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for set in sets {
+        let id = set.id.trim();
+        if id.is_empty() {
+            return Err("rule set id is required".into());
+        }
+        if !seen.insert(id) {
+            return Err(format!("duplicate rule set id: {id}"));
+        }
+        let name = set.name.trim();
+        if name.is_empty() || name.chars().count() > 64 {
+            return Err("rule set name must be 1-64 characters".into());
+        }
+        validate_routing_rule_set_url(&set.url)?;
+        if !routing_outbound_valid(&set.outbound) {
+            return Err(format!("unknown outbound for rule set {name}"));
+        }
+        if !(0..=999).contains(&set.priority) {
+            return Err("rule set priority must be between 0 and 999".into());
+        }
+    }
+    Ok(())
+}
+
+fn validate_routing_domain_value(value: &str) -> Result<(), String> {
+    if value.is_empty()
+        || value.len() > 253
+        || value.parse::<IpAddr>().is_ok()
+        || value
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || "/\\:?#@*".contains(c))
+    {
+        return Err("domain value is invalid".into());
+    }
+    for label in value.split('.') {
+        if label.is_empty() || label.len() > 63 || label.starts_with('-') || label.ends_with('-') {
+            return Err("domain label is invalid".into());
+        }
+    }
+    Ok(())
+}
+
+fn validate_routing_ip_value(value: &str) -> Result<(), String> {
+    if value.is_empty() || value.len() > 64 {
+        return Err("ip value must be a valid IP address or CIDR".into());
+    }
+    let (address, prefix) = match value.split_once('/') {
+        Some((address, prefix)) => (address, Some(prefix)),
+        None => (value, None),
+    };
+    let address = address
+        .parse::<IpAddr>()
+        .map_err(|_| "ip value must be a valid IP address or CIDR".to_string())?;
+    if let Some(prefix) = prefix {
+        let max = match address {
+            IpAddr::V4(_) => 32,
+            IpAddr::V6(_) => 128,
+        };
+        let digits_ok = !prefix.is_empty()
+            && prefix.chars().all(|c| c.is_ascii_digit())
+            && (prefix.len() == 1 || !prefix.starts_with('0'));
+        let parsed = prefix.parse::<u32>().ok().filter(|p| *p <= max);
+        if !digits_ok || parsed.is_none() {
+            return Err("ip CIDR prefix is invalid".into());
+        }
+    }
+    Ok(())
+}
+
+fn validate_routing_rule_fields(
+    match_type: &str,
+    value: &str,
+    outbound: &str,
+    priority: i32,
+) -> Result<(), String> {
+    if !(0..=999).contains(&priority) {
+        return Err("rule priority must be between 0 and 999".into());
+    }
+    let kind = canonical_routing_match_type(match_type)
+        .ok_or_else(|| format!("unsupported match type: {match_type}"))?;
+    let outbound = outbound.trim();
+    if !routing_outbound_valid(outbound) {
+        return Err("unknown rule outbound".into());
+    }
+    let raw = value.trim();
+    match kind {
+        "process" => {
+            if raw.is_empty() || raw.len() > 260 || raw.contains(['/', '\\', ':', '\0']) {
+                return Err("process rule value must be a bare process name".into());
+            }
+        }
+        "domain" => {
+            let mut domain = raw.to_ascii_lowercase();
+            if domain.ends_with('.') {
+                domain.pop();
+            }
+            if let Some(rest) = domain.strip_prefix("*.") {
+                domain = rest.to_string();
+            }
+            if let Some(rest) = domain.strip_prefix('.') {
+                domain = rest.to_string();
+            }
+            validate_routing_domain_value(&domain)?;
+        }
+        "ip" => validate_routing_ip_value(raw)?,
+        _ => unreachable!(),
+    }
+    Ok(())
+}
+
+fn validate_routing_rules_config(
+    rules: Option<&[RoutingRule]>,
+    match_order: Option<&[String]>,
+    default_outbound: Option<&str>,
+    rule_sets: Option<&[RoutingRuleSetInput]>,
+) -> Result<(), String> {
+    if let Some(rules) = rules {
+        if rules.len() > MAX_ROUTING_RULES {
+            return Err(format!(
+                "at most {MAX_ROUTING_RULES} routing rules are supported"
+            ));
+        }
+        for rule in rules {
+            validate_routing_rule_fields(
+                &rule.match_type,
+                &rule.value,
+                &rule.outbound,
+                rule.priority,
+            )?;
+        }
+    }
+    if let Some(order) = match_order {
+        validate_routing_match_order(order)?;
+    }
+    if let Some(outbound) = default_outbound {
+        validate_routing_default_outbound(outbound)?;
+    }
+    if let Some(sets) = rule_sets {
+        validate_routing_rule_sets(sets)?;
+    }
+    Ok(())
+}
+
+/// Validates the optional draft configuration for `routing.analyze` and
+/// `routing.simulate`. Mirrors the Go service validation before the request is
+/// sent; the backend still validates independently.
+pub fn validate_routing_config_input(config: &RoutingConfigInput) -> Result<(), String> {
+    validate_routing_rules_config(
+        config.rules.as_deref(),
+        config.match_order.as_deref(),
+        config.default_outbound.as_deref(),
+        config.rule_sets.as_deref(),
+    )
+}
+
+fn validate_routing_diff_config_input(config: &RoutingDiffConfigInput) -> Result<(), String> {
+    if let Some(rules) = config.rules.as_deref() {
+        if rules.len() > MAX_ROUTING_RULES {
+            return Err(format!(
+                "at most {MAX_ROUTING_RULES} routing rules are supported"
+            ));
+        }
+        let mut seen_ids = std::collections::HashSet::new();
+        for rule in rules {
+            validate_diff_rule_id(&rule.id)?;
+            if !rule.id.is_empty() && !seen_ids.insert(rule.id.as_str()) {
+                return Err(format!("duplicate routing rule id: {}", rule.id));
+            }
+            validate_routing_rule_fields(
+                &rule.match_type,
+                &rule.value,
+                &rule.outbound,
+                rule.priority,
+            )?;
+        }
+    }
+    if let Some(order) = config.match_order.as_deref() {
+        validate_routing_match_order(order)?;
+    }
+    if let Some(outbound) = config.default_outbound.as_deref() {
+        validate_routing_default_outbound(outbound)?;
+    }
+    if let Some(sets) = config.rule_sets.as_deref() {
+        validate_routing_rule_sets(sets)?;
+    }
+    Ok(())
+}
+
+fn validate_diff_rule_id(id: &str) -> Result<(), String> {
+    if id.len() > MAX_ROUTING_DIFF_RULE_ID_LEN
+        || id.chars().any(|c| (c as u32) < 0x20 || c as u32 == 0x7f)
+    {
+        return Err("routing rule id is invalid".into());
+    }
+    Ok(())
+}
+
+/// Validates the `before`/`after` configurations for `routing.diff`. `after`
+/// is required by the protocol and cannot be absent.
+pub fn validate_routing_diff_config(config: &RoutingDiffConfigInput) -> Result<(), String> {
+    validate_routing_diff_config_input(config)
+}
+
+/// Validates both sides of a `routing.diff` request.
+pub fn validate_routing_diff_input(
+    before: Option<&RoutingDiffConfigInput>,
+    after: &RoutingDiffConfigInput,
+) -> Result<(), String> {
+    if let Some(before) = before {
+        validate_routing_diff_config_input(before)?;
+    }
+    validate_routing_diff_config_input(after)
+}
+
+/// Normalizes a simulation process field exactly like
+/// `normalizeRoutingSimulationInput` in `desktop/internal/services/routing_tools.go`:
+/// full paths are reduced to the basename and trailing directory separators or
+/// control characters are rejected before the standard process-name checks.
+fn normalize_routing_simulation_process(raw: &str) -> Result<String, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(String::new());
+    }
+    if raw.len() > 4096 || raw.chars().any(|c| (c as u32) < 0x20 || c as u32 == 0x7f) {
+        return Err("process name or path contains control characters or is too long".into());
+    }
+    let mut name = raw;
+    if name.contains(['/', '\\']) {
+        if name.ends_with('/') || name.ends_with('\\') {
+            return Err("process path must point to an executable file".into());
+        }
+        let index = name
+            .char_indices()
+            .filter(|(_, c)| *c == '/' || *c == '\\')
+            .map(|(index, _)| index)
+            .next_back()
+            .unwrap_or(0);
+        name = &name[index + 1..];
+        if name.is_empty() {
+            return Err("process path is missing a process name".into());
+        }
+    }
+    if name.len() > 260
+        || name.contains(['/', '\\', ':', '\0'])
+        || name.chars().any(|c| (c as u32) < 0x20 || c as u32 == 0x7f)
+    {
+        return Err("process_name must be a bare process name".into());
+    }
+    Ok(name.to_string())
+}
+
+struct ParsedSimulationUrl {
+    host: String,
+    port: Option<u16>,
+}
+
+fn parse_routing_simulation_url(raw: &str) -> Result<ParsedSimulationUrl, String> {
+    if raw.len() > MAX_URL_LEN {
+        return Err(format!("url is longer than {MAX_URL_LEN} bytes"));
+    }
+    if raw.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("url must not contain whitespace or control characters".into());
+    }
+    let Some((scheme, rest)) = raw.split_once("://") else {
+        return Err("url is invalid".into());
+    };
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return Err("only http or https urls are supported".into());
+    }
+    if rest.is_empty() {
+        return Err("url is missing a host".into());
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() {
+        return Err("url is missing a host".into());
+    }
+    if authority.contains('@') {
+        return Err("url must not contain credentials".into());
+    }
+    let (host, port_text) = if let Some(after_bracket) = authority.strip_prefix('[') {
+        let Some((host, tail)) = after_bracket.split_once(']') else {
+            return Err("url host is invalid".into());
+        };
+        if host.is_empty() {
+            return Err("url is missing a host".into());
+        }
+        if tail.is_empty() {
+            (host, None)
+        } else if let Some(port) = tail.strip_prefix(':') {
+            (host, Some(port))
+        } else {
+            return Err("url host is invalid".into());
+        }
+    } else if let Some((host, port)) = authority.split_once(':') {
+        if port.contains(':') {
+            return Err("url host is invalid".into());
+        }
+        (host, Some(port))
+    } else {
+        (authority, None)
+    };
+    if host.is_empty() {
+        return Err("url is missing a host".into());
+    }
+    let port = match port_text {
+        Some(port) => {
+            let digits_ok = !port.is_empty() && port.chars().all(|c| c.is_ascii_digit());
+            let parsed = port.parse::<u16>().ok().filter(|p| *p > 0);
+            match (digits_ok, parsed) {
+                (true, Some(port)) => Some(port),
+                _ => return Err("url port must be between 1 and 65535".into()),
+            }
+        }
+        None => None,
+    };
+    Ok(ParsedSimulationUrl {
+        host: host.to_string(),
+        port,
+    })
+}
+
+fn ip_matches(left: IpAddr, right: IpAddr) -> bool {
+    if left == right {
+        return true;
+    }
+    match (left, right) {
+        (IpAddr::V6(left), IpAddr::V4(right)) => left.to_ipv4_mapped() == Some(right),
+        (IpAddr::V4(left), IpAddr::V6(right)) => right.to_ipv4_mapped() == Some(left),
+        _ => false,
+    }
+}
+
+/// Validates a `routing.simulate` connection input, mirroring
+/// `normalizeRoutingSimulationInput` plus `normalizeRoutingTestInput` in the
+/// Go services. Accepts an http(s) URL in the domain field, reduces a full
+/// process path to its basename, and checks URL ports/IPs against explicit
+/// fields.
+pub fn validate_routing_simulate_input(
+    domain: &str,
+    ip: &str,
+    process_name: &str,
+    port: Option<u16>,
+) -> Result<(), String> {
+    let raw_domain = domain.trim();
+    let raw_ip = ip.trim();
+    let raw_process = process_name.trim();
+    if let Some(port) = port {
+        validate_port(port)?;
+    }
+    let process = normalize_routing_simulation_process(raw_process)?;
+
+    let mut effective_domain = raw_domain.to_string();
+    let mut effective_ip = raw_ip.to_string();
+    let mut effective_port = port;
+
+    if !raw_domain.is_empty() && raw_domain.contains("://") {
+        let parsed = parse_routing_simulation_url(raw_domain)?;
+        if let Some(url_port) = parsed.port {
+            if let Some(explicit) = port {
+                if explicit != url_port {
+                    return Err("url port does not match the port field".into());
+                }
+            } else {
+                effective_port = Some(url_port);
+            }
+        }
+        if let Ok(host_ip) = parsed.host.parse::<IpAddr>() {
+            if !raw_ip.is_empty() {
+                let existing = raw_ip
+                    .parse::<IpAddr>()
+                    .map_err(|_| "ip must be a single valid IP address".to_string())?;
+                if !ip_matches(existing, host_ip) {
+                    return Err("url host IP does not match the ip field".into());
+                }
+            } else {
+                effective_ip = parsed.host.clone();
+            }
+            effective_domain.clear();
+        } else {
+            effective_domain = parsed.host.clone();
+        }
+    }
+
+    if effective_domain.is_empty() && effective_ip.is_empty() && process.is_empty() {
+        return Err("at least one of domain, ip or process_name is required".into());
+    }
+    if !effective_domain.is_empty() {
+        let value = effective_domain
+            .trim()
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        validate_routing_domain_value(&value)?;
+    }
+    if !effective_ip.is_empty() && effective_ip.parse::<IpAddr>().is_err() {
+        return Err("ip must be a single valid IP address".into());
+    }
+    if let Some(port) = effective_port {
         validate_port(port)?;
     }
     Ok(())
@@ -456,6 +993,7 @@ pub fn validate_traffic_export(format: &str, count: usize) -> Result<(), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::RoutingDiffRule;
 
     #[test]
     fn paths_reject_empty_nul_and_oversize() {
@@ -600,5 +1138,225 @@ mod tests {
         // Invalid padding positions / characters.
         assert!(validate_plugin_public_key("A=AAA").is_err());
         assert!(validate_plugin_public_key(valid.trim_end_matches('=')).is_err());
+    }
+
+    fn sample_rule(match_type: &str, value: &str, outbound: &str) -> RoutingRule {
+        RoutingRule {
+            disabled: false,
+            priority: 0,
+            match_type: match_type.into(),
+            value: value.into(),
+            outbound: outbound.into(),
+        }
+    }
+
+    #[test]
+    fn routing_config_input_validates_rules_order_and_rule_sets() {
+        let valid = RoutingConfigInput {
+            rules: Some(vec![
+                sample_rule("process", "chrome.exe", "aggregation"),
+                sample_rule("domain", "*.Example.COM.", "direct"),
+                sample_rule("ip", "203.0.113.0/24", "reject"),
+            ]),
+            match_order: Some(vec!["domain".into(), "process".into(), "ip".into()]),
+            default_outbound: Some("direct".into()),
+            rule_sets: Some(vec![RoutingRuleSetInput {
+                id: "ads".into(),
+                name: "Ads".into(),
+                url: "https://example.com/ads.srs".into(),
+                outbound: "reject".into(),
+                priority: 10,
+                disabled: false,
+            }]),
+        };
+        assert!(validate_routing_config_input(&valid).is_ok());
+
+        let mut bad = valid.clone();
+        bad.rules = Some(vec![sample_rule("unsupported", "x", "direct")]);
+        assert!(validate_routing_config_input(&bad).is_err());
+        bad.rules = Some(vec![sample_rule("process", "C:\\chrome.exe", "direct")]);
+        assert!(validate_routing_config_input(&bad).is_err());
+        bad.rules = Some(vec![sample_rule("domain", "bad domain", "direct")]);
+        assert!(validate_routing_config_input(&bad).is_err());
+        bad.rules = Some(vec![sample_rule("ip", "203.0.113.0/33", "direct")]);
+        assert!(validate_routing_config_input(&bad).is_err());
+        bad.rules = Some(vec![sample_rule("ip", "not-an-ip", "direct")]);
+        assert!(validate_routing_config_input(&bad).is_err());
+        bad.rules = Some(vec![sample_rule("domain", "example.com", "unknown")]);
+        assert!(validate_routing_config_input(&bad).is_err());
+        let mut priority = sample_rule("domain", "example.com", "direct");
+        priority.priority = 1000;
+        bad.rules = Some(vec![priority]);
+        assert!(validate_routing_config_input(&bad).is_err());
+        bad.rules = Some(vec![sample_rule("domain", "example.com", "direct")]);
+        bad.match_order = Some(vec!["process".into(), "process".into(), "ip".into()]);
+        assert!(validate_routing_config_input(&bad).is_err());
+        bad.match_order = Some(vec!["process".into(), "domain".into()]);
+        assert!(validate_routing_config_input(&bad).is_err());
+        bad.match_order = Some(vec!["process".into(), "domain".into(), "ip".into()]);
+        bad.default_outbound = Some("bad outbound".into());
+        assert!(validate_routing_config_input(&bad).is_err());
+        bad.default_outbound = Some("direct".into());
+        bad.rule_sets = Some(vec![RoutingRuleSetInput {
+            id: "ads".into(),
+            name: "Ads".into(),
+            url: "http://example.com/ads.srs".into(),
+            outbound: "reject".into(),
+            priority: 10,
+            disabled: false,
+        }]);
+        assert!(validate_routing_config_input(&bad).is_err());
+        bad.rule_sets = Some(vec![RoutingRuleSetInput {
+            id: "ads".into(),
+            name: "Ads".into(),
+            url: "https://user:demo-password@example.com/ads.srs".into(),
+            outbound: "reject".into(),
+            priority: 10,
+            disabled: false,
+        }]);
+        assert!(validate_routing_config_input(&bad).is_err());
+        let duplicate = RoutingRuleSetInput {
+            id: "ads".into(),
+            name: "Ads".into(),
+            url: "https://example.com/ads.srs".into(),
+            outbound: "reject".into(),
+            priority: 10,
+            disabled: false,
+        };
+        bad.rule_sets = Some(vec![duplicate.clone(), duplicate]);
+        assert!(validate_routing_config_input(&bad).is_err());
+        bad.rule_sets = None;
+        bad.rules = Some(vec![
+            sample_rule("domain", "example.com", "direct");
+            MAX_ROUTING_RULES + 1
+        ]);
+        assert!(validate_routing_config_input(&bad).is_err());
+    }
+
+    #[test]
+    fn routing_simulate_input_normalizes_url_and_process_path() {
+        assert!(validate_routing_simulate_input("www.example.com", "", "", Some(443)).is_ok());
+        assert!(validate_routing_simulate_input("", "203.0.113.9", "", None).is_ok());
+        assert!(validate_routing_simulate_input("", "", "chrome.exe", None).is_ok());
+        assert!(validate_routing_simulate_input(
+            "",
+            "",
+            "C:\\Program Files\\Chrome\\chrome.exe",
+            None
+        )
+        .is_ok());
+        assert!(validate_routing_simulate_input(
+            "https://www.example.com:8443/path",
+            "",
+            "",
+            Some(8443)
+        )
+        .is_ok());
+        assert!(validate_routing_simulate_input(
+            "https://203.0.113.9/path",
+            "::ffff:203.0.113.9",
+            "",
+            None
+        )
+        .is_ok());
+
+        assert!(validate_routing_simulate_input("", "", "", None).is_err());
+        assert!(validate_routing_simulate_input("ftp://example.com", "", "", None).is_err());
+        assert!(validate_routing_simulate_input(
+            "https://user:demo-password@example.com",
+            "",
+            "",
+            None
+        )
+        .is_err());
+        assert!(
+            validate_routing_simulate_input("https://example.com:8443", "", "", Some(443)).is_err()
+        );
+        assert!(
+            validate_routing_simulate_input("https://203.0.113.9", "203.0.113.10", "", None)
+                .is_err()
+        );
+        assert!(validate_routing_simulate_input("", "", "C:\\tools\\", None).is_err());
+        assert!(validate_routing_simulate_input("", "", "C:\\tool.exe", None).is_ok());
+        assert!(validate_routing_simulate_input("", "", "bad:name.exe", None).is_err());
+        assert!(validate_routing_simulate_input("example.com", "", "", Some(0)).is_err());
+    }
+
+    #[test]
+    fn routing_diff_input_validates_ids_and_configs() {
+        let make = |rules: Vec<RoutingDiffRule>| RoutingDiffConfigInput {
+            rules: Some(rules),
+            match_order: None,
+            default_outbound: None,
+            rule_sets: None,
+        };
+        let before = make(vec![RoutingDiffRule {
+            id: "a".into(),
+            disabled: false,
+            priority: 0,
+            match_type: "domain".into(),
+            value: "example.com".into(),
+            outbound: "direct".into(),
+        }]);
+        let after = make(vec![RoutingDiffRule {
+            id: "a".into(),
+            disabled: false,
+            priority: 0,
+            match_type: "domain".into(),
+            value: "example.org".into(),
+            outbound: "aggregation".into(),
+        }]);
+        assert!(validate_routing_diff_input(Some(&before), &after).is_ok());
+        assert!(validate_routing_diff_config(&after).is_ok());
+
+        let duplicate = make(vec![
+            RoutingDiffRule {
+                id: "dup".into(),
+                disabled: false,
+                priority: 0,
+                match_type: "domain".into(),
+                value: "example.com".into(),
+                outbound: "direct".into(),
+            },
+            RoutingDiffRule {
+                id: "dup".into(),
+                disabled: false,
+                priority: 0,
+                match_type: "domain".into(),
+                value: "example.org".into(),
+                outbound: "direct".into(),
+            },
+        ]);
+        assert!(validate_routing_diff_config(&duplicate).is_err());
+
+        let bad_id = make(vec![RoutingDiffRule {
+            id: "a".repeat(MAX_ROUTING_DIFF_RULE_ID_LEN + 1),
+            disabled: false,
+            priority: 0,
+            match_type: "domain".into(),
+            value: "example.com".into(),
+            outbound: "direct".into(),
+        }]);
+        assert!(validate_routing_diff_config(&bad_id).is_err());
+        let control_id = make(vec![RoutingDiffRule {
+            id: "bad\nid".into(),
+            disabled: false,
+            priority: 0,
+            match_type: "domain".into(),
+            value: "example.com".into(),
+            outbound: "direct".into(),
+        }]);
+        assert!(validate_routing_diff_config(&control_id).is_err());
+
+        let mut bad_after = after.clone();
+        bad_after.rules = Some(vec![RoutingDiffRule {
+            id: "a".into(),
+            disabled: false,
+            priority: 0,
+            match_type: "ip".into(),
+            value: "not-a-cidr".into(),
+            outbound: "direct".into(),
+        }]);
+        assert!(validate_routing_diff_input(Some(&before), &bad_after).is_err());
     }
 }

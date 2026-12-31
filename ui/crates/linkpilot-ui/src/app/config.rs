@@ -265,6 +265,7 @@ pub(crate) struct UiApp {
     pub(crate) blocked_page: usize,
     pub(crate) routing_ui: RoutingUi,
     pub(crate) routing_test_ui: RoutingTestUi,
+    pub(crate) routing_tools_ui: RoutingToolsUi,
     pub(crate) rulesets_ui: RulesetsUi,
     pub(crate) plugins_ui: PluginsUi,
     pub(crate) diagnostics: Option<DiagnosticSnapshot>,

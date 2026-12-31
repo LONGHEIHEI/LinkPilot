@@ -6,7 +6,7 @@
 
 ## 范围与入口
 
-- 正常产品入口是 CPUI「系统设置 → 关于与更新」标签（`tr(lang, "关于与更新", "About & Updates")`）及后端 `updater.*` 方法。阶段 2 新增 8 个 headless 方法，headless 方法新增 8 个（合并 v0.1.23 插件方法后总计 **111**），事件主题仍为 **11** 个（未新增主题）。
+- 正常产品入口是 CPUI「系统设置 → 关于与更新」标签（`tr(lang, "关于与更新", "About & Updates")`）及后端 `updater.*` 方法。阶段 2 新增 8 个 headless 方法，合并 v0.1.23 插件方法后为 **111**（v0.1.25 合并 3 个路由分析工具后总计 **114**），事件主题仍为 **11** 个（未新增主题）。
 - 更新安装流程通过 `updater.launchInstaller`（Go 服务 `UpdaterService.InstallAndQuit`）发起：先创建配置备份、写 pending 日志与 `installing` 历史，再启动更新助手并走应用正常退出清理流程。
 - 更新助手是内部实现，不是独立 CLI：`desktop/internal/services/updater_windows.go` 的 `launchInstallerAfterExitForEdition` 把当前已签名的 desktop 二进制复制到安装包所在的 `LinkPilotUpdate-*` 临时目录内，命名为 `linkpilot-update-helper-<token>.exe`，以 `--run-update <installerPath> <parentPID> <token>` 启动（token 为 32 位十六进制字符串）；`desktop/cmd/linkpilot-backend/main.go` 与 `desktop/native_helpers.go` 将该标志分发给 `services.RunUpdateHelper(args[1:])`。助手要求恰好 3 个参数：安装包路径、父进程 PID、32 位十六进制 nonce。仓库没有独立的 `linkpilot-updater` 命令行工具，健康检查、历史、备份、partials、恢复状态等管理能力均仅经 IPC / 服务 API 暴露。
 
@@ -89,9 +89,9 @@
 - 恢复（`updater.restoreBackup {id}`）：先完整校验 ID 与 manifest；第一阶段读取并校验备份中每个文件（大小、SHA-256、内容可用性）之后才准备写入；第二阶段检查每个当前目标路径（不存在视为可新建；存在则必须非链接/常规文件且不超过 4 MiB）并保存当前内容作为回滚副本，随后逐文件原子写入；任一写入失败时逆序回滚已写文件（原本不存在的删除，原本存在的写回旧内容）并返回错误。返回 `{backup_id, restored_files, restored_settings}`；若恢复了 `settings.json`，服务调用 `SettingsService.ReloadFromDisk()`，headless handler 在响应后发出 `settings.changed` 事件，UI 随即重新读取设置。只恢复备份中实际包含的文件，不会删除未备份的配置。
 - 删除（`updater.deleteBackup {id}`）：校验 ID 后幂等删除 `updates/backups/<id>`（不存在视为成功），返回 `{ok: true}`。UI 对清空历史、恢复、删除备份都使用确认对话框。
 
-## Headless IPC（8 个新方法；总计 111 方法 / 11 主题）
+## Headless IPC（8 个新方法；当前总计 114 方法 / 11 主题）
 
-白名单与 handler 位于 `desktop/internal/headless/{handlers.go,server.go}`；handshake 公告全部方法，`PHASE1_METHODS` 在 Rust 侧同步为 111 项。
+白名单与 handler 位于 `desktop/internal/headless/{handlers.go,server.go}`；handshake 公告全部方法，`PHASE1_METHODS` 在 Rust 侧同步为 114 项。
 
 | 方法 | 参数 | 结果 | 说明 |
 | --- | --- | --- | --- |
@@ -109,7 +109,7 @@
 
 ### Rust `linkpilot-ipc`
 
-- `types.rs` 新增/扩展 wire 类型：`UpdateDownloadOptions`、`UpdateDownloadResult`、`UpdateHealthEndpoint`、`UpdateHealthCheckResult`、`UpdateHistoryEntry`、`UpdateHistorySnapshot`、`UpdateBackupSummary`、`UpdateBackupSnapshot`、`UpdateRestoreResult`、`UpdatePartialSummary`、`UpdatePartialSnapshot`、`UpdateRecoveryState`、`UpdateRecoverySnapshot`、`UpdateProgress` 的 `stage/resumed/from_partial/retryable`。`PHASE1_METHODS` 包含全部 111 个方法（含 8 个新 `updater.*`）；事件主题常量保持 11 个。
+- `types.rs` 新增/扩展 wire 类型：`UpdateDownloadOptions`、`UpdateDownloadResult`、`UpdateHealthEndpoint`、`UpdateHealthCheckResult`、`UpdateHistoryEntry`、`UpdateHistorySnapshot`、`UpdateBackupSummary`、`UpdateBackupSnapshot`、`UpdateRestoreResult`、`UpdatePartialSummary`、`UpdatePartialSnapshot`、`UpdateRecoveryState`、`UpdateRecoverySnapshot`、`UpdateProgress` 的 `stage/resumed/from_partial/retryable`。`PHASE1_METHODS` 包含全部 114 个方法（含 8 个新 `updater.*` 与 3 个 `routing.*` 分析工具）；事件主题常量保持 11 个。
 - `validate.rs` 提供 `validate_update_backup_id`（镜像 Go 正则，总长上限 96 字节）与 `validate_update_release_tag`（trim 后非空、≤128 字节，拒绝控制字符、空白、`/`、`\`、`:`、NUL），错误均映射为 `IpcError::Validation`。
 - `client/system.rs` 保留 `updater_check`、`updater_download(release) -> Result<String>`、`updater_progress`、`updater_launch_installer`，新增 `updater_download_with_options(release, &UpdateDownloadOptions) -> Result<UpdateDownloadResult>`、`updater_health_check(Option<&Value>)`、`updater_history`、`updater_clear_history`、`updater_backups`、`updater_restore_backup(id)`、`updater_delete_backup(id)`、`updater_partials`、`updater_recovery_status`。下载/健康检查超时 30–120 秒，其余即时方法使用默认超时；旧 `updater_download` 通过新客户端方法调用并返回 `result.path`，保持向后兼容。
 - mock 后端（`bin/linkpilot-mock-backend.rs`）支持全部新方法：`updater.healthCheck` 返回确定性的 `ok=true` 单镜像结果，`updater.download` 返回确定性下载结果（含 `resumed=false, from_partial=false, size=1024` 与固定 SHA-256），历史/备份/partials 返回空快照，恢复状态为 `{present:false, state:{}}`；备份 ID 与标签校验与真实客户端一致，handshake 公告包含 8 个新方法。
@@ -128,7 +128,7 @@
 定向测试（均为临时目录、`httptest`/注入 fake，不访问真实外网、不运行真实安装器/不修改系统）：
 
 - Go 服务：`desktop/internal/services/update_management_test.go` 覆盖健康探测（HEAD/GET 回退、失败、超时、显式跳过）、Range 续传（有效 206、200/非法 206/416 重启、断点保留/清理、partials 裁剪）、历史（上限/排序/去重/损坏隔离/脱敏/清除/尝试次数与 blocked）、备份（允许列表跳过、创建/列表/恢复/回滚/删除/裁剪/路径与大小校验）、恢复（pending/resolve/relaunch/成功/启动恢复）；`updater_test.go`、`updater_edition_test.go`、`updater_windows_test.go` 覆盖原有下载校验/超时/edition 差异/`InstallAndQuit` 生命周期回调/助手参数与失败路径。
-- Go headless：`desktop/internal/headless/updater_management_test.go` 覆盖 8 个新方法、参数校验、事件、恢复设置后的 `settings.changed`、启动恢复与 111 方法白名单；`phase1_test.go` 验证 handshake/协议方法/主题。
+- Go headless：`desktop/internal/headless/updater_management_test.go` 覆盖 8 个新方法、参数校验、事件、恢复设置后的 `settings.changed`、启动恢复与 114 方法白名单（含 3 个路由工具方法），`phase1_test.go` 验证 handshake/协议方法/主题。
 - Rust：`ui/crates/linkpilot-ipc/tests/client.rs` 覆盖新类型/客户端方法/校验/模拟后端轮转；`ui/crates/linkpilot-ui` 测试覆盖新状态/操作/页面与源扫描。命令示例：
 
 ```powershell

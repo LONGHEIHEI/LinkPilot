@@ -29,6 +29,7 @@ pub(crate) fn util_source() -> String {
         include_str!("util/dns.rs"),
         include_str!("util/plugins.rs"),
         include_str!("util/routing_match.rs"),
+        include_str!("util/routing_tools.rs"),
     ])
 }
 
@@ -41,6 +42,7 @@ pub(crate) fn main_source() -> String {
         include_str!("app/runtime.rs"),
         include_str!("app/routing.rs"),
         include_str!("app/routing_actions.rs"),
+        include_str!("app/routing_tools.rs"),
         include_str!("app/rulesets.rs"),
         include_str!("app/connections.rs"),
         include_str!("app/scheduling.rs"),
@@ -77,6 +79,7 @@ pub(crate) fn pages_parity_source() -> String {
         include_str!("pages_parity/connections_rows.rs"),
         include_str!("pages_parity/routing.rs"),
         include_str!("pages_parity/routing_dialogs.rs"),
+        include_str!("pages_parity/routing_tools.rs"),
         include_str!("pages_parity/rulesets.rs"),
         include_str!("pages_parity/traffic.rs"),
         include_str!("pages_parity/mod.rs"),
