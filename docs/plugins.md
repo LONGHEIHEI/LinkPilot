@@ -18,7 +18,7 @@ v1 交付并验证了以下路径：
   - `url.rewrites`：由插件根据输入链接返回校验后的加速链接建议（前缀重写或同路径主机替换）；严格只读，仅用于链接加速预览/复制，不自动修改浏览器网页导航、系统下载或应用更新。
 - 参考/示例插件 **Docker Registry Rules**（`linkpilot.docker-registry-rules`）、**Rust Routing Rules**（`linkpilot.rust-routing-rules`）与 Go/Rust SDK（验证 v1 线协议与语言无关）；内置功能插件：
   - **GitHub Download Accelerator**（`linkpilot.github-download`）：通过 `url.rewrites` 把受支持的 GitHub Release 附件/归档/原始文件/Gist Raw/Codeload 下载链接重写为用户配置的加速前缀；可选域名分流默认为关闭。
-  - **Git Clone Accelerator**（`linkpilot.git-clone`）：通过 `config.files` 目标 `git_config` 在 `~/.gitconfig` 写入宿主托管的 `url "<前缀>".insteadOf` 块，加速所选 Git 主机的 HTTPS clone/fetch/push；可选域名分流默认为关闭。
+  - **Git Clone Accelerator**（`linkpilot.git-clone`）：通过 `config.files` 目标 `git_config` 在 `~/.gitconfig` 写入宿主托管块：`insteadOf` 让所选 Git 主机的 HTTPS clone/fetch 走加速前缀，默认 `protect_push` 生成 `pushInsteadOf` 让 push 直连原主机（关闭后 push 也走前缀并显式告警）；可选域名分流默认为关闭。
   - **NPM Registry**（`linkpilot.npm-registry`）：生成 `.npmrc` 镜像地址配置建议（“镜像地址切换”）；可选 registry 域名路由默认关闭（需 host API `>=1.1.0`）。
   - **Package Mirrors**（`linkpilot.pkg-mirrors`）：生成 pip/uv/cargo 镜像地址配置建议（“镜像地址切换”）；可选包镜像域名路由默认关闭（需 host API `>=1.1.0`）。
 - 管理入口：`desktop/cmd/linkpilot-plugins` CLI（`list`、`inspect`、`install`、`enable`、`disable`、`configure`、`uninstall`、`preview-rules`、`apply-rules`、`preview-config`、`apply-config`、`restore-config`、`rewrite-url`、`logs`、`trust-key`、`trust-list`、`untrust-key`）、headless JSONL IPC（`plugins.*`，见第 11 节）与 Rust CPUI「插件管理」页。
@@ -27,7 +27,7 @@ v1 交付并验证了以下路径：
 尚未接入的部分（明确不在本次范围，避免误解）：
 
 - v1 只支持 `routing.rules`、`config.files`、`url.rewrites` 三个钩子与 `storage`、`config_files` 两个权限；`config.files` 只允许 5 个白名单目标（`npmrc`、`pip_conf`、`uv_toml`、`cargo_config`、`git_config`），不接受插件提供的任意路径、任意命令执行或任意系统文件修改；没有自动下载或自动更新插件的市场通道。IPC/CPUI 安装只接受本地目录或 zip 路径，不接受 URL。
-- **链接加速的边界**：`url.rewrites` 与 CPUI“加速链接转换”仅按用户粘贴的链接生成可复制的加速地址；LinkPilot **不会**自动改写浏览器网页导航、系统浏览器下载请求，也不会改写应用内更新器（updater）的下载 URL。要改变网页/系统下载流量，仍需配合代理/TUN 路由或浏览器扩展；Git 主机加速通过用户显式应用的 `~/.gitconfig` `insteadOf` 生效（会同时影响 push 与认证流量）；GitHub 下载加速仅在链接加速工具或调用 `plugins.previewUrlRewrite`/`rewrite-url` 的入口生效。
+- **链接加速的边界**：`url.rewrites` 与 CPUI“加速链接转换”仅按用户粘贴的链接生成可复制的加速地址；LinkPilot **不会**自动改写浏览器网页导航、系统浏览器下载请求，也不会改写应用内更新器（updater）的下载 URL。要改变网页/系统下载流量，仍需配合代理/TUN 路由或浏览器扩展；Git 主机加速通过用户显式应用的 `~/.gitconfig` 托管块生效：默认 clone/fetch 经 `insteadOf` 走加速前缀，push 经 `pushInsteadOf` 直连原主机（push 凭据仍发往原主机；fetch 默认无认证，但 URL 内嵌凭据会随 `insteadOf` 发往前缀，仅使用可信前缀；关闭 `protect_push` 后 push 也走前缀；显式 `remote.<name>.pushurl` 仍会被 `insteadOf` 重写，详见 9.6）；GitHub 下载加速仅在链接加速工具或调用 `plugins.previewUrlRewrite`/`rewrite-url` 的入口生效。
 - 宿主 API `1.2.0` 在 `linkpilot-plugin-v1` 内向前兼容：既有 `1.0.0` 插件（仅 `routing.rules`）与 `1.1.0` 插件（`config.files`）无需修改即可继续使用；`url.rewrites` 与 `git_config` 是 `1.2.0` 新增能力，依赖它们的插件必须在 `host_api` 中声明兼容范围（如 `>=1.2.0 <2.0.0`）。
 - 插件是普通操作系统可执行文件，以当前用户权限运行；平台提供的是**进程隔离、协议校验与最小宿主能力**，不是操作系统级沙箱。对不可信插件请结合签名、来源审查与系统权限控制。
 - 没有任何插件时，既有路由、DNS、连接与设置行为保持不变；平台不会自动启用或自动应用任何插件规则或配置。
@@ -345,14 +345,15 @@ Rust 示例插件走同一套 CLI，只需把构建出的可执行文件与 `plu
 
 ### 9.6 内置插件：Git Clone Accelerator
 
-- ID `linkpilot.git-clone`，命令 `git-clone`，版本 `2.0.0`，`host_api >=1.2.0 <2.0.0`，声明 `config.files` 与 `routing.rules` 钩子及 `config_files` 权限；插件只提出建议，由宿主预览/备份/应用/恢复。
-- **主要行为（`~/.gitconfig` `insteadOf` 托管块）**：配置加速前缀与要加速的 Git 主机后，`config.files` 返回目标 `git_config` 的块正文：
+- ID `linkpilot.git-clone`，命令 `git-clone`，版本 `2.1.0`，`host_api >=1.2.0 <2.0.0`，声明 `config.files` 与 `routing.rules` 钩子及 `config_files` 权限；插件只提出建议，由宿主预览/备份/应用/恢复。
+- **主要行为（`~/.gitconfig` `insteadOf` + `pushInsteadOf` 托管块）**：配置加速前缀与要加速的 Git 主机后，`config.files` 返回目标 `git_config` 的块正文：
   - `acceleration_prefix`（默认空 `""`）：全局加速前缀，校验/规范化规则同上（`http`/`https`、无凭据/查询/片段/空白/引号/控制字符/`.`/`..` 路径片段，补齐末尾 `/`，最多 512 字节）。
   - `host_prefixes`（默认 `[]` 最多 16 项）：每项 `host=prefix`，为指定主机覆盖全局前缀；主机名转小写、去末尾 `.`，需匹配 `^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`（≤253 字节且不含 `..`）；前缀按同一规则校验；同一主机重复配置报错。
   - 主机选择：`accelerate_github` 默认 `true`（`github.com`）；`accelerate_gitlab`（`gitlab.com`）、`accelerate_gitee`（`gitee.com`）、`accelerate_bitbucket`（`bitbucket.org`）、`accelerate_other_hosts`（`codeberg.org`、`gitea.com`、`git.sr.ht`、`sourceforge.net`）默认 `false`；`custom_hosts`（默认 `[]` 最多 32 项）仅接受主机名。`host_prefixes` 中指定的主机会被纳入加速集合（即使平台开关关闭）。
   - `manage_git_config` 默认 `true`：关闭或未选中任何有前缀的主机/全局前缀为空时返回空文件列表（不生成块）。
-  - 块正文按前缀分组（前缀与主机均排序，确定性输出），每组为 `[url "<prefix>"]` 加该组各主机的 `\tinsteadOf = https://<host>/`；Git 使用最长前缀匹配，同一主机只出现一次、不产生重复/冲突 `insteadOf`。宿主再包装托管块标记后合并进 `~/.gitconfig`（第 9.4 节）。
-  - **安全警告**：`insteadOf` 会把该主机的 clone/fetch **以及 push 与 HTTPS 认证流量**重写到第三方前缀；仅配置可信前缀，插件不保存凭据；必须显式预览/应用，应用前宿主备份原文件，可随时恢复移除块（只影响该插件块，保留用户其余配置）。卸载插件**不会**自动清理已应用的 gitconfig 块；应在卸载前执行 `restore-config`（卸载后带托管记录仍可清理）。
+  - `protect_push` 默认 `true`：开启时除按前缀分组的 `[url "<prefix>"]` + `\tinsteadOf = https://<host>/` 外，还为每个加速主机生成 `[url "https://<host>/"]` + `\tpushInsteadOf = https://<host>/`，使 push 使用原主机 URL 而不经过加速前缀；若某个加速前缀恰好等于该主机原始 URL 节，则合并为同一 `[url]` 节，前缀/主机/节顺序均排序且主机去重，输出确定。关闭时只生成旧版 `insteadOf` 前缀分组（push 与 HTTPS 认证也走加速前缀），块正文开头写入显式警告注释（`# Warning: protect_push is disabled; ...`）。宿主再包装托管块标记后合并进 `~/.gitconfig`（第 9.4 节）。
+  - **真实 Git 语义**（测试中用隔离 `git config --file` 与 `git remote get-url` 验证，无真实 `~/.gitconfig` 或网络访问）：默认配置下 fetch/clone URL 解析为 `<prefix><path>`，push URL 解析为 `https://<host>/<path>`（不含前缀）；`protect_push=false` 时 push 与 fetch 都解析为 `<prefix><path>`。
+  - **安全警告与残余边界**：push 凭据仍会发送给原主机（这是直连保护的预期）；fetch 默认没有认证，但如果仓库 URL 中内嵌凭据，`insteadOf` 仍会把包含凭据的 URL 重写到第三方前缀，因此始终只配置可信前缀；Git 对显式配置的 `remote.<name>.pushurl` 仍按 `insteadOf` 重写而不采用 `pushInsteadOf`（真实 Git 验证），需要保护时应避免显式 HTTPS pushurl 或改用 SSH 等直连方式；仅配置可信前缀，插件不保存凭据；必须显式预览/应用，应用前宿主备份原文件，可随时恢复移除块（只影响该插件块，保留用户其余配置）。卸载插件**不会**自动清理已应用的 gitconfig 块；应在卸载前执行 `restore-config`（卸载后带托管记录仍可清理）。
 - **可选域名分流规则（默认关闭）**：`include_routing` 默认 `false`；仅启用后才按 5 个分组开关（`include_github`、`include_gitlab`、`include_gitee`、`include_bitbucket`、`include_other_hosts`，默认均 `true`）与 `extra_domains`（最多 64 项）生成域名规则（总上限 128 条）：GitHub 组为 `github.com`、`codeload.github.com`、`raw.githubusercontent.com`，其余组为上述对应平台域名。
 
 ### 9.7 内置插件：NPM Registry

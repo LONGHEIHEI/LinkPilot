@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -171,6 +172,93 @@ func TestCLIConfigCommands(t *testing.T) {
 	}
 }
 
+func runIsolatedGit(t *testing.T, gitBinary, dir string, env []string, args ...string) string {
+	t.Helper()
+	command := exec.Command(gitBinary, args...)
+	command.Dir = dir
+	command.Env = env
+	var stdout, stderr bytes.Buffer
+	command.Stdout = &stdout
+	command.Stderr = &stderr
+	if err := command.Run(); err != nil {
+		t.Fatalf("git %s: %v\nstderr: %s", strings.Join(args, " "), err, stderr.String())
+	}
+	return strings.TrimSpace(stdout.String())
+}
+
+func isolatedGitEnv(t *testing.T, gitconfigPath string) []string {
+	t.Helper()
+	env := make([]string, 0, len(os.Environ())+8)
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		upper := strings.ToUpper(name)
+		switch {
+		case strings.HasPrefix(upper, "GIT_CONFIG"),
+			upper == "GIT_DIR",
+			upper == "GIT_WORK_TREE",
+			upper == "GIT_COMMON_DIR",
+			upper == "GIT_INDEX_FILE",
+			upper == "GIT_ALLOW_PROTOCOL":
+			continue
+		}
+		env = append(env, entry)
+	}
+	env = append(env,
+		"GIT_CONFIG_GLOBAL="+gitconfigPath,
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_ALLOW_PROTOCOL=file",
+	)
+	return env
+}
+
+func verifyGitCloneConfigSemantics(t *testing.T, gitconfigPath string) {
+	t.Helper()
+	gitBinary, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git executable unavailable; skipping real Git config resolution check")
+	}
+	env := isolatedGitEnv(t, gitconfigPath)
+	for _, check := range []struct {
+		key  string
+		want string
+	}{
+		{"url.https://proxy.example/.insteadOf", "https://codeberg.org/\nhttps://github.com/"},
+		{"url.https://github.com/.pushInsteadOf", "https://github.com/"},
+		{"url.https://codeberg.org/.pushInsteadOf", "https://codeberg.org/"},
+		{"url.https://gitlab-proxy.example/.insteadOf", "https://gitlab.com/"},
+		{"url.https://gitlab.com/.pushInsteadOf", "https://gitlab.com/"},
+	} {
+		got := runIsolatedGit(t, gitBinary, t.TempDir(), env, "config", "--file", gitconfigPath, "--get-all", check.key)
+		got = strings.ReplaceAll(got, "\r\n", "\n")
+		if got != check.want {
+			t.Fatalf("git config %s mismatch:\nwant %q\ngot  %q", check.key, check.want, got)
+		}
+	}
+	repoDir := t.TempDir()
+	runIsolatedGit(t, gitBinary, repoDir, env, "init", "-q")
+	runIsolatedGit(t, gitBinary, repoDir, env, "remote", "add", "github", "https://github.com/owner/repo.git")
+	runIsolatedGit(t, gitBinary, repoDir, env, "remote", "add", "gitlab", "https://gitlab.com/owner/repo.git")
+	runIsolatedGit(t, gitBinary, repoDir, env, "remote", "add", "codeberg", "https://codeberg.org/owner/repo.git")
+	for _, check := range []struct {
+		remote    string
+		wantFetch string
+		wantPush  string
+	}{
+		{"github", "https://proxy.example/owner/repo.git", "https://github.com/owner/repo.git"},
+		{"gitlab", "https://gitlab-proxy.example/owner/repo.git", "https://gitlab.com/owner/repo.git"},
+		{"codeberg", "https://proxy.example/owner/repo.git", "https://codeberg.org/owner/repo.git"},
+	} {
+		fetchURL := runIsolatedGit(t, gitBinary, repoDir, env, "remote", "get-url", check.remote)
+		if fetchURL != check.wantFetch {
+			t.Fatalf("git remote get-url %s mismatch: want %q got %q", check.remote, check.wantFetch, fetchURL)
+		}
+		pushURL := runIsolatedGit(t, gitBinary, repoDir, env, "remote", "get-url", "--push", check.remote)
+		if pushURL != check.wantPush {
+			t.Fatalf("git remote get-url --push %s mismatch: want %q got %q", check.remote, check.wantPush, pushURL)
+		}
+	}
+}
+
 func captureStdout(t *testing.T, fn func() error) (string, error) {
 	t.Helper()
 	reader, writer, err := os.Pipe()
@@ -324,11 +412,20 @@ func TestCLIRewriteURLAndGitConfig(t *testing.T) {
 		"\tinsteadOf = https://codeberg.org/",
 		`[url "https://gitlab-proxy.example/"]`,
 		"\tinsteadOf = https://gitlab.com/",
+		`[url "https://github.com/"]`,
+		"\tpushInsteadOf = https://github.com/",
+		`[url "https://codeberg.org/"]`,
+		"\tpushInsteadOf = https://codeberg.org/",
+		`[url "https://gitlab.com/"]`,
+		"\tpushInsteadOf = https://gitlab.com/",
 	} {
 		if !strings.Contains(applied, expected) {
 			t.Fatalf("applied gitconfig missing %q:\n%s", expected, applied)
 		}
 	}
+	// Verify real Git resolution against the isolated config root only:
+	// fetch/clone URLs go through the prefix, push URLs stay direct.
+	verifyGitCloneConfigSemantics(t, gitconfigPath)
 	// Apply is idempotent and does not duplicate blocks.
 	if err := invoke("apply-config", gitID); err != nil {
 		t.Fatalf("idempotent apply-config git-clone: %v", err)
