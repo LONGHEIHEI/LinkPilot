@@ -344,6 +344,28 @@ func (s *Server) handlePluginsRestoreConfig(ctx context.Context, params json.Raw
 	return result, nil, nil
 }
 
+func (s *Server) handlePluginsPreviewURLRewrite(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		URL string `json:"url"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	if _, err := services.ValidatePluginURLRewriteInput(payload.URL); err != nil {
+		return nil, rpcError(CodeInvalidParams, "invalid_params", "invalid url: "+err.Error(), nil), nil
+	}
+	preview, err := awaitOp(ctx, func() (services.PluginURLRewritePreview, error) {
+		return s.services.Plugins.PreviewURLRewrite(ctx, payload.URL)
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	if preview.Rewrites == nil {
+		preview.Rewrites = []services.PluginURLRewrite{}
+	}
+	return preview, nil, nil
+}
+
 func (s *Server) handlePluginsLogs(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
 	var payload struct {
 		ID        string `json:"id"`

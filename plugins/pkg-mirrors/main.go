@@ -90,9 +90,9 @@ func defaultConfig() config {
 		ManageUV:             true,
 		ManageCargo:          true,
 		RustMirror:           "rsproxy",
-		IncludeRouting:       true,
-		IncludePythonRouting: true,
-		IncludeRustRouting:   true,
+		IncludeRouting:       false,
+		IncludePythonRouting: false,
+		IncludeRustRouting:   false,
 		ExtraDomains:         []string{},
 	}
 }

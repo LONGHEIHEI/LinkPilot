@@ -264,7 +264,64 @@ func TestParseManifestAcceptsConfigFilesHookWithPermission(t *testing.T) {
 		t.Fatal("config.files capability missing")
 	}
 	if !parsed.Compatible() {
-		t.Fatal("host API 1.1.0 must satisfy >=1.0.0 <2.0.0")
+		t.Fatal("host API 1.2.0 must satisfy >=1.0.0 <2.0.0")
+	}
+}
+
+func TestParseManifestAcceptsURLRewritesHook(t *testing.T) {
+	manifest := testManifest(t, testManifestOptions{
+		ExtraJSON: map[string]any{
+			"capabilities": []map[string]any{
+				{"name": "url.rewrites", "kind": "hook", "method": "hooks/url.rewrites", "timeout_ms": 5000},
+			},
+		},
+	})
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	parsed, err := ParseManifest(data)
+	if err != nil {
+		t.Fatalf("ParseManifest: %v", err)
+	}
+	if _, ok := parsed.HookCapability(HookURLRewrites); !ok {
+		t.Fatal("url.rewrites capability missing")
+	}
+	if !parsed.Compatible() {
+		t.Fatal("host API 1.2.0 must satisfy >=1.0.0 <2.0.0")
+	}
+}
+
+func TestParseManifestRejectsURLRewritesWithWrongMethod(t *testing.T) {
+	manifest := testManifest(t, testManifestOptions{
+		ExtraJSON: map[string]any{
+			"capabilities": []map[string]any{
+				{"name": "url.rewrites", "kind": "hook", "method": "hooks/routing.rules", "timeout_ms": 5000},
+			},
+		},
+	})
+	data, _ := json.Marshal(manifest)
+	if _, err := ParseManifest(data); err == nil {
+		t.Fatal("expected mismatched url.rewrites hook method to be rejected")
+	}
+}
+
+func TestManifestCompatibilityRejectsOlderHostAPIForURLRewrites(t *testing.T) {
+	manifest := testManifest(t, testManifestOptions{
+		ExtraJSON: map[string]any{
+			"host_api": ">=1.2.0 <2.0.0",
+			"capabilities": []map[string]any{
+				{"name": "url.rewrites", "kind": "hook", "method": "hooks/url.rewrites", "timeout_ms": 5000},
+			},
+		},
+	})
+	data, _ := json.Marshal(manifest)
+	parsed, err := ParseManifest(data)
+	if err != nil {
+		t.Fatalf("ParseManifest: %v", err)
+	}
+	if !parsed.Compatible() {
+		t.Fatal("host API 1.2.0 must satisfy >=1.2.0 <2.0.0")
 	}
 }
 

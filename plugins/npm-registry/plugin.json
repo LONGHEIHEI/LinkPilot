@@ -2,8 +2,8 @@
   "schema_version": 1,
   "id": "linkpilot.npm-registry",
   "name": "NPM Registry",
-  "version": "1.0.0",
-  "description": "为 npm / pnpm 生成可预览、需显式应用的 .npmrc 镜像配置建议，并可选提供 npm registry 域名分流规则。",
+  "version": "1.1.0",
+  "description": "通过 .npmrc 切换 npm / pnpm 镜像地址（可预览、需显式应用）；可选域名分流规则默认关闭。",
   "author": "LinkPilot",
   "license": "AGPL-3.0",
   "host_api": ">=1.1.0 <2.0.0",
@@ -70,9 +70,9 @@
       },
       "include_routing": {
         "type": "boolean",
-        "default": true,
-        "title": "生成 Registry 域名分流规则",
-        "description": "为所选 Registry 与 Scope Registry 的域名生成 routing.rules 建议。"
+        "default": false,
+        "title": "启用可选 Registry 域名分流规则",
+        "description": "默认关闭。开启后才为所选 Registry 与 Scope Registry 的域名生成 routing.rules 建议；与 .npmrc 镜像地址切换相互独立。"
       },
       "extra_domains": {
         "type": "array",
