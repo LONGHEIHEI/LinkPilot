@@ -159,8 +159,8 @@ Rules:
 - `content` must be non-empty valid UTF-8 text of at most 64 KiB. Control
   characters are rejected except `\n`, `\r`, and `\t`. At most 16 files and
   128 KiB of raw result JSON are accepted.
-- For `git_config`, `content` is the plugin-owned block body only, never the
-  whole file. The host wraps it in markers keyed by plugin ID:
+- For every target, `content` is the plugin-owned managed block body only,
+  never the whole file. The host wraps it in markers keyed by plugin ID:
 
   ```text
   # >>> LinkPilot managed block: <plugin-id> >>>
@@ -170,23 +170,52 @@ Rules:
   ```
 
   Bodies containing lines starting with `# >>> LinkPilot managed block: ` or
-  `# <<< LinkPilot managed block: ` are rejected. On preview the host returns
-  only the wrapped block; on apply it inserts or replaces only that plugin's
-  block inside `~/.gitconfig`, preserving all surrounding user bytes; on
-  restore it removes only that block (and deletes the file if it was created
-  by the plugin and becomes empty). Malformed, nested, unterminated, orphaned,
-  mismatched or duplicated managed markers fail the operation. A plugin such as
-  `linkpilot.git-clone` uses this to propose `[url "<prefix>"]` `insteadOf`
-  entries for clone/fetch and `[url "https://<host>/"]` `pushInsteadOf`
-  entries that keep pushes direct. See `docs/plugins.md` §9.4 for exact
-  merge/restore semantics.
+  `# <<< LinkPilot managed block: ` are rejected for all five targets.
+  Non-git bodies are also validated structurally before preview/apply:
+  `npmrc` lines must be `key=value` (comments/blank lines allowed), `pip_conf`
+  must be valid INI sections/options, and `uv_toml`/`cargo_config` must be
+  valid TOML (tables, array tables, keys, strings, arrays, inline tables,
+  comments). On preview the host returns only the wrapped block in `content`
+  plus optional `conflicts`/`warnings` diagnostics (conflict messages never
+  echo existing user values). On apply the host merges the block into the
+  existing file using format-aware rules:
+  - `npmrc`: conflicting value for an existing user key is an error; the same
+    value produces a warning and keeps the user line; user lines are never
+    altered.
+  - `pip_conf`: a duplicate `[section]` against existing user content is a
+    conflict; duplicate sections/options or malformed INI in the plugin body
+    or existing file are structural errors.
+  - `uv_toml`/`cargo_config`: duplicate normal tables, duplicate normal keys,
+    normal-table/array-table clashes, and a second `default = true` in the
+    same array table (for example `[[index]]`) are conflicts; repeated
+    `[[array]]` tables are allowed. The merged document is re-validated before
+    writing.
+  - Format conflicts block apply even with `force=true`; warnings do not.
+    Other plugins' managed blocks are preserved and excluded from user-content
+    conflict checks. Existing bytes outside the plugin block (including CRLF
+    and absence of a trailing newline) are preserved; inserted blocks use the
+    file's newline style.
+- `git_config` shares the same markers and block-removal rules, but keeps its
+  original whole-file digest drift detection and LF preview wrapping. A plugin
+  such as `linkpilot.git-clone` uses it to propose `[url "<prefix>"]`
+  `insteadOf` entries for clone/fetch and `[url "https://<host>/"]`
+  `pushInsteadOf` entries that keep pushes direct.
+- On restore the host removes only this plugin's managed block, preserving
+  user edits outside the block and other plugin blocks. A file created by the
+  plugin is deleted only when the remaining content is whitespace-only.
+  `restored_original` is true when the resulting bytes equal the original
+  backup (or, for `git_config`, when the original file existed and was
+  restored). Tampering with or deleting the managed block requires
+  `force=true`; legacy whole-file records without `managed_block` continue to
+  restore/delete the whole file as before. Malformed, nested, unterminated,
+  orphaned, mismatched or duplicated markers fail the operation.
 - Output is only a proposal. The host never writes user files from
   `plugin.initialize`, `hooks/config.files` itself, or `plugin.configure`;
   users explicitly invoke preview, then apply or restore. The host performs
   preview (read-only, never returns existing user file content), first-time
-  backups, atomic writes, drift/conflict detection, rollback and restore under
-  its own lock. See `docs/plugins.md` §9.4 for full lifecycle semantics and
-  data layout.
+  backups, atomic writes, drift/format-conflict detection, rollback and
+  restore under its own lock. See `docs/plugins.md` §9.4 for full lifecycle
+  semantics and data layout.
 - Example transcript fragment:
 
 ```json
@@ -473,8 +502,11 @@ Validation and limits:
   "display_path"?, "reason" }... ] }` with non-null arrays.
 - With `restore_config: false` the plugin is uninstalled directly and arrays
   are empty. With `restore_config: true` every managed config target (the same
-  whitelist as `plugins.restoreConfig`, including `git_config` managed blocks)
-  is restored before uninstall using the shared restore implementation. If any
+  whitelist as `plugins.restoreConfig`, including all managed blocks for
+  `npmrc`/`pip_conf`/`uv_toml`/`cargo_config`/`git_config`, and legacy
+  whole-file records) is restored before uninstall using the shared restore
+  implementation, removing only this plugin's block while preserving user
+  edits and other blocks. If any
   target fails, the plugin remains installed, records and backups are kept for
   retry, and the response has `uninstalled: false` with failure details while
   still reporting any targets that were restored.

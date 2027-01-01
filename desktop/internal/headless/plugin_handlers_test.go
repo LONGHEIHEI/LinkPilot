@@ -170,7 +170,11 @@ func TestPluginsHandlersConfigFiles(t *testing.T) {
 	decodeResult(t, session.call(3, "plugins.enable", map[string]any{"id": id}, 0), &installed)
 
 	npmrcPath := filepath.Join(configRoot, ".npmrc")
-	original := "registry=https://original.example/\n"
+	original := "legacy-peer-deps=true\n"
+	block := "# >>> LinkPilot managed block: linkpilot.npm-registry >>>\n" +
+		"# Do not edit this block manually; LinkPilot may replace or remove it.\n" +
+		"registry=https://registry.npmmirror.com/\n" +
+		"# <<< LinkPilot managed block: linkpilot.npm-registry <<<\n"
 	if err := os.WriteFile(npmrcPath, []byte(original), 0o600); err != nil {
 		t.Fatalf("seed npmrc: %v", err)
 	}
@@ -180,7 +184,7 @@ func TestPluginsHandlersConfigFiles(t *testing.T) {
 		t.Fatalf("unexpected preview: %+v", preview)
 	}
 	file := preview.Files[0]
-	if file.Target != "npmrc" || file.Status != "pending" || !file.Exists || !file.DiffersFromCurrent || file.Content != "registry=https://registry.npmmirror.com/\n" {
+	if file.Target != "npmrc" || file.Status != "pending" || !file.Exists || !file.DiffersFromCurrent || file.Content != block {
 		t.Fatalf("unexpected preview file: %+v", file)
 	}
 	if current, _ := os.ReadFile(npmrcPath); string(current) != original {
@@ -192,7 +196,7 @@ func TestPluginsHandlersConfigFiles(t *testing.T) {
 	if len(applied.Files) != 1 || !applied.Files[0].Changed || !applied.Files[0].BackupCreated {
 		t.Fatalf("unexpected apply result: %+v", applied)
 	}
-	if current, _ := os.ReadFile(npmrcPath); string(current) != file.Content {
+	if current, _ := os.ReadFile(npmrcPath); string(current) != original+block {
 		t.Fatalf("npmrc not applied: %q", current)
 	}
 
@@ -487,7 +491,7 @@ func TestPluginsHandlersRepositoryInstallAndRestoreUninstall(t *testing.T) {
 	}
 	decodeResult(t, session.call(4, "plugins.enable", map[string]any{"id": id}, 0), &installed.Plugin)
 	npmrcPath := filepath.Join(configRoot, ".npmrc")
-	original := []byte("registry=https://original.example/\n")
+	original := []byte("legacy-peer-deps=true\n")
 	if err := os.WriteFile(npmrcPath, original, 0o600); err != nil {
 		t.Fatalf("seed npmrc: %v", err)
 	}

@@ -85,10 +85,11 @@ func TestPluginConfigPreviewApplyRestoreBackupAndConflicts(t *testing.T) {
 		t.Fatalf("Enable: %v", err)
 	}
 	npmrcPath := filepath.Join(configRoot, ".npmrc")
-	original := []byte("# user token should stay only in backup\nregistry=https://old.example/\n")
+	original := []byte("# user token should stay only in backup\nlegacy-peer-deps=true\n")
 	if err := os.WriteFile(npmrcPath, original, 0o600); err != nil {
 		t.Fatalf("seed existing npmrc: %v", err)
 	}
+	block := string(wrapManagedBlock(id, "registry=https://registry.npmmirror.com/\n", "\n"))
 
 	preview, err := service.PreviewConfig(context.Background(), id)
 	if err != nil {
@@ -101,8 +102,11 @@ func TestPluginConfigPreviewApplyRestoreBackupAndConflicts(t *testing.T) {
 	if file.Target != "npmrc" || file.DisplayPath != "~/.npmrc" || file.Status != "pending" || !file.Exists || !file.DiffersFromCurrent || file.Applied || file.BackupAvailable {
 		t.Fatalf("unexpected preview file: %+v", file)
 	}
-	if file.Content != "registry=https://registry.npmmirror.com/\n" {
+	if file.Content != block {
 		t.Fatalf("unexpected preview content: %q", file.Content)
+	}
+	if len(file.Conflicts) != 0 || len(file.Warnings) != 0 {
+		t.Fatalf("unexpected preview diagnostics: %+v", file)
 	}
 	// Preview must not touch the existing file.
 	current, err := os.ReadFile(npmrcPath)
@@ -118,8 +122,8 @@ func TestPluginConfigPreviewApplyRestoreBackupAndConflicts(t *testing.T) {
 		t.Fatalf("unexpected apply result: %+v", applied)
 	}
 	current, err = os.ReadFile(npmrcPath)
-	if err != nil || string(current) != file.Content {
-		t.Fatalf("apply did not write expected content: %q err=%v", current, err)
+	if err != nil || string(current) != string(original)+block {
+		t.Fatalf("apply did not write expected merged content: %q err=%v", current, err)
 	}
 	backup, err := os.ReadFile(service.configBackupPath(id, "npmrc"))
 	if err != nil || string(backup) != string(original) {
@@ -182,16 +186,17 @@ func TestPluginConfigPreviewApplyRestoreBackupAndConflicts(t *testing.T) {
 		t.Fatalf("force apply replaced original backup: %q err=%v", backup, err)
 	}
 
-	// Forced restore returns the original file.
+	// Forced apply merged the block into the drifted file; restore removes only
+	// the managed block and preserves the user's edited line.
 	restored, err := service.RestoreConfig(context.Background(), id, "npmrc", true)
 	if err != nil {
 		t.Fatalf("RestoreConfig: %v", err)
 	}
-	if len(restored.Files) != 1 || !restored.Files[0].Restored || !restored.Files[0].RestoredOriginal || restored.Files[0].RemovedFile {
+	if len(restored.Files) != 1 || !restored.Files[0].Restored || restored.Files[0].RestoredOriginal || restored.Files[0].RemovedFile {
 		t.Fatalf("unexpected restore result: %+v", restored)
 	}
-	if current, _ := os.ReadFile(npmrcPath); string(current) != string(original) {
-		t.Fatalf("restore did not return original: %q", current)
+	if current, _ := os.ReadFile(npmrcPath); string(current) != string(drifted) {
+		t.Fatalf("restore did not preserve user content: %q", current)
 	}
 	if _, err := os.Stat(service.configBackupPath(id, "npmrc")); !os.IsNotExist(err) {
 		t.Fatalf("backup should be removed after restore, err=%v", err)
@@ -244,7 +249,7 @@ func TestPluginConfigPackageMirrorsRemovesNewlyCreatedFilesOnRestore(t *testing.
 	if err := os.MkdirAll(filepath.Dir(pipPath), 0o755); err != nil {
 		t.Fatalf("mkdir pip dir: %v", err)
 	}
-	originalPip := []byte("[global]\nindex-url = https://original.example/simple\n")
+	originalPip := []byte("[install]\nno-deps = true\n")
 	if err := os.WriteFile(pipPath, originalPip, 0o600); err != nil {
 		t.Fatalf("seed pip config: %v", err)
 	}

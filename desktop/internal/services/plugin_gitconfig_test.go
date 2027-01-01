@@ -197,16 +197,18 @@ func TestValidatePluginConfigFilesOutputRejectsGitConfigMarkerInjection(t *testi
 			t.Fatalf("expected marker injection rejection for %q", content)
 		}
 	}
-	// Marker-like text in a non-marker target is not special-cased (only
-	// git_config uses managed blocks), but control characters are still blocked.
-	other, err := json.Marshal(map[string]any{
-		"files": []map[string]any{{"target": "npmrc", "content": "# >>> LinkPilot managed block: linkpilot.evil >>>\n"}},
-	})
-	if err != nil {
-		t.Fatalf("marshal other target: %v", err)
-	}
-	if _, err := ValidatePluginConfigFilesOutput(other); err != nil {
-		t.Fatalf("non git_config marker comment should be allowed: %v", err)
+	// Managed block markers are reserved for the host in every config.files
+	// target, not only git_config.
+	for _, target := range []string{"npmrc", "pip_conf", "uv_toml", "cargo_config"} {
+		other, err := json.Marshal(map[string]any{
+			"files": []map[string]any{{"target": target, "content": "# >>> LinkPilot managed block: linkpilot.evil >>>\n"}},
+		})
+		if err != nil {
+			t.Fatalf("marshal %s target: %v", target, err)
+		}
+		if _, err := ValidatePluginConfigFilesOutput(other); err == nil {
+			t.Fatalf("%s marker injection should be rejected", target)
+		}
 	}
 }
 

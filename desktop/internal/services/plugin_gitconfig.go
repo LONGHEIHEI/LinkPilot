@@ -41,15 +41,10 @@ func validManagedBlockID(id string) bool {
 }
 
 // validateGitConfigManagedBody rejects plugin bodies that try to forge or
-// terminate host managed block markers.
+// terminate host managed block markers. All config.files targets share the
+// same marker vocabulary.
 func validateGitConfigManagedBody(body string) error {
-	for _, line := range strings.Split(body, "\n") {
-		trimmed := strings.TrimLeft(strings.TrimRight(line, "\r"), " \t")
-		if strings.HasPrefix(trimmed, gitConfigBlockBeginPrefix) || strings.HasPrefix(trimmed, gitConfigBlockEndPrefix) {
-			return errors.New("配置块内容不能包含 LinkPilot 托管块标记行")
-		}
-	}
-	return nil
+	return validateManagedBlockBody(body)
 }
 
 // wrapGitConfigManagedBlock wraps a validated plugin body with the host markers

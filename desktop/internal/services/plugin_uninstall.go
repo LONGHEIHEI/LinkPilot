@@ -93,6 +93,13 @@ func (s *PluginService) PreviewUninstall(id string) (PluginUninstallPreview, err
 			case plan.conflict != "":
 				item.Status = "drifted"
 				item.Reason = plan.conflict
+			case plan.managedNonGit:
+				if plan.blockIntact {
+					item.Status = "applied"
+					item.Restorable = true
+				} else {
+					item.Status = "drifted"
+				}
 			case !plan.exists:
 				item.Status = "missing"
 				item.Restorable = true
