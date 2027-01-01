@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
-  "version": "0.1.25",
-  "name": "LinkPilot 0.1.25",
-  "notes": "## LinkPilot 0.1.25\n\n本次更新新增分流配置分析与规则测试工具（阶段 3）：规则冲突检测与优先级可视化、域名/进程最终出站模拟，以及已保存配置与草稿的规则差异对比；所有工具均为只读，不会保存或应用草稿配置、不会改变引擎状态或访问网络/真实进程。\n\n### 路由分析、模拟与差异\n\n- Go `RoutingRuleService` 新增 `Analyze` / `Simulate` / `Diff`，复用既有规则规范化、排序、规则集加载与 `routing.testMatch` canonical 匹配路径，不复制第二套匹配语义。\n- 规则冲突检测覆盖重复、遮蔽与重叠（`duplicate` / `shadowed` / `overlap` / `rule_set_overlap`），带严重级别、原因、涉及规则序号/规则集、处理建议与截断标记；规则优先级列表按 canonical 评估顺序展示并标注冲突徽标。\n- `routing.simulate` 支持域名/URL、IP、进程名/路径与端口输入，输出规范化输入、命中规则轨迹或默认出站回退，以及按实际评估顺序的步骤解释（不访问网络或真实进程）。\n- `routing.diff` 比较基线（已保存配置或显式 before）与草稿（after），按规则 `id` 与规范化身份配对，返回新增/删除/修改/重排摘要及前后冲突增减。\n- headless 新增 `routing.analyze`、`routing.simulate`、`routing.diff` 三个方法，方法白名单从 111 增至 114，事件主题保持 11 个。\n- Rust `linkpilot-ipc` 新增对应 wire 类型、输入校验、客户端方法、mock 后端支持与契约/回环测试。\n- CPUI 路由页新增可折叠「配置分析与规则测试」面板：草稿变更防抖刷新、本地输入校验、过期请求丢弃，以及中英双语的加载/空/错误状态与冲突、差异、模拟结果视图。\n- 新增 `docs/routing-tools.md`，同步更新 `docs/README.md`、`docs/update-management.md` 与 `ui/README.md` 的方法计数和测试说明。\n\n### 已知限制与验证\n\n- 规则集重叠分析仅使用保守的单字段描述符近似，不展开复杂/嵌套规则集。\n- `routing.diff` 的字段级变更不包含 `priority`（priority 仍参与排序与重排检测）。\n- CPUI 面板通过单元测试、源码守卫与编译验证，未做真实桌面会话的可视化端到端验证。\n- 合并前在功能分支完成 Go 定向测试与 Rust IPC/UI 定向测试；完整构建、打包与发布产物由 `v0.1.25` 标签触发的 GitHub Actions 发布工作流验证。\n",
+  "version": "0.1.26",
+  "name": "LinkPilot 0.1.26",
+  "notes": "## LinkPilot 0.1.26\n\n本次更新重构加速地址相关插件能力：插件宿主 API 升级到 `1.2.0`（插件协议 `v1` 内向后兼容），Git Clone 与 GitHub Download 支持可配置加速前缀，并新增通用加速链接只读预览/转换工具。\n\n### 插件宿主 API 1.2.0\n\n- 在插件协议 `v1` 内增补宿主 API `1.2.0`：新增 `url.rewrites` 钩子与 `config.files` 的托管 `git_config` 目标；严格校验插件输出与配置目标安全边界，`1.0.0` / `1.1.0` 插件保持兼容。\n- `git_config` 仅合并/替换/移除宿主托管块，保留用户原有 `~/.gitconfig` 内容，支持配置根目录覆盖；沿用只读预览、显式确认、首次应用前备份、冲突检测与恢复流程。\n- `url.rewrites` 仅用于只读预览/复制加速链接，不自动改写浏览器网页导航或应用内更新器下载行为。\n\n### 插件更新\n\n- **Git Clone Accelerator `2.0.0`**：支持配置加速前缀 URL 与 Git 主机选择，在全局 git 配置（`~/.gitconfig`，支持配置根目录覆盖）的 LinkPilot 托管块中写入排序后的 `url \"<prefix>\".insteadOf = https://<host>/` 条目；提供预览/应用/备份/漂移检测/恢复，并提示 push/认证流量会发往第三方加速前缀。\n- **GitHub Download Accelerator `2.0.0`**：支持配置加速前缀 URL 与可选 URL 类别（release assets、archives、raw、gist raw、codeload），提供通用的加速链接只读预览/转换工具（CPUI / CLI / headless IPC），基于 `url.rewrites` 实现。\n- **NPM Registry / Package Mirrors `1.1.0`**：保留镜像地址配置，路由相关选项默认关闭；更新描述以区分镜像切换与可选路由。\n\n### CPUI、IPC 与文档\n\n- Rust `linkpilot-ipc` 与 CPUI 插件页新增通用「加速链接转换」只读预览与复制能力、相关 wire 类型/校验/客户端方法与 mock 支持。\n- 更新 README、`docs/plugins.md`、`protocol/plugins/v1/README.md`、`plugins/README.md` 与 `docs/README.md`，同步宿主 API 1.2.0、托管 `git_config` 与 `url.rewrites` 约束说明。\n\n### 已知限制与验证\n\n- 浏览器/更新器链接改写不在本次范围内，已在文档中明确说明。\n- 合并前在功能分支完成 Go / Rust 定向测试；完整构建、打包与发布产物由 `v0.1.26` 标签触发 GitHub Actions 发布工作流验证。\n",
   "installer": {
-    "name": "LinkPilot-Setup-0.1.25.exe",
-    "size": 44746972,
-    "sha256": "70e80b7bfd8fe888e26768a77faa8daa79c04b606142906f45568b0b31519a19",
+    "name": "LinkPilot-Setup-0.1.26.exe",
+    "size": 44799608,
+    "sha256": "5f2dc54ff6af24d20bddc375e1a54bd4353dbc4e36d55f4494cc00c04c8ed4eb",
     "urls": [
-      "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/v0.1.25/LinkPilot-Setup-0.1.25.exe",
-      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.25/LinkPilot-Setup-0.1.25.exe"
+      "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/v0.1.26/LinkPilot-Setup-0.1.26.exe",
+      "https://github.com/LONGHEIHEI/LinkPilot/releases/download/v0.1.26/LinkPilot-Setup-0.1.26.exe"
     ]
   }
 }
