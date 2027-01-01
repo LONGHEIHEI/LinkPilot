@@ -21,10 +21,28 @@ const (
 )
 
 var (
-	pluginIDPattern           = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{1,62}[a-z0-9])?$`)
-	pluginKeyPattern          = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-	pluginConfigTargetPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{1,31}$`)
+	pluginIDPattern             = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{1,62}[a-z0-9])?$`)
+	pluginKeyPattern            = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	pluginConfigTargetPattern   = regexp.MustCompile(`^[a-z][a-z0-9_]{1,31}$`)
+	pluginRepositoryIDPattern   = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$`)
+	pluginRepositoryIndexMaxLen = 2048
 )
+
+func validatePluginRepositoryID(raw string) (string, *RPCError) {
+	id := strings.TrimSpace(raw)
+	if id == "" || len(id) > 64 || !pluginRepositoryIDPattern.MatchString(id) || strings.Contains(id, "..") {
+		return "", rpcError(CodeInvalidParams, "invalid_params", "invalid repository id", nil)
+	}
+	return id, nil
+}
+
+func validatePluginRepositoryName(raw string) (string, *RPCError) {
+	name := strings.TrimSpace(raw)
+	if len(name) > 120 || strings.ContainsAny(name, "\x00\r\n") {
+		return "", rpcError(CodeInvalidParams, "invalid_params", "invalid repository name", nil)
+	}
+	return name, nil
+}
 
 func invalidPluginID(id string) *RPCError {
 	if len(id) < 3 || len(id) > 64 || !pluginIDPattern.MatchString(id) || strings.Contains(id, "..") {
@@ -203,17 +221,37 @@ func (s *Server) handlePluginsConfigure(ctx context.Context, params json.RawMess
 }
 
 func (s *Server) handlePluginsUninstall(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
-	id, rpcErr := pluginIDParams(params)
-	if rpcErr != nil {
+	var payload struct {
+		ID                 string `json:"id"`
+		RestoreConfig      bool   `json:"restore_config"`
+		RestoreConfigCamel bool   `json:"restoreConfig"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
 		return nil, rpcErr, nil
 	}
-	err := awaitErr(ctx, func() error {
-		return s.services.Plugins.Uninstall(id)
+	id := strings.TrimSpace(payload.ID)
+	if rpcErr := invalidPluginID(id); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	restoreConfig := payload.RestoreConfig || payload.RestoreConfigCamel
+	result, err := awaitOp(ctx, func() (services.PluginUninstallResult, error) {
+		return s.services.Plugins.UninstallWithOptions(id, services.PluginUninstallOptions{RestoreConfig: restoreConfig})
 	})
 	if err != nil {
 		return nil, s.pluginServiceError(ctx, err), nil
 	}
-	return map[string]any{"id": id, "uninstalled": true}, nil, nil
+	if result.RestoredTargets == nil {
+		result.RestoredTargets = []services.PluginConfigRestoreFile{}
+	}
+	if result.FailedTargets == nil {
+		result.FailedTargets = []services.PluginUninstallFailure{}
+	}
+	return map[string]any{
+		"id":               id,
+		"uninstalled":      result.Uninstalled,
+		"restored_targets": result.RestoredTargets,
+		"failed_targets":   result.FailedTargets,
+	}, nil, nil
 }
 
 func (s *Server) handlePluginsPreviewRules(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
@@ -463,4 +501,211 @@ func (s *Server) handlePluginsUntrustKey(ctx context.Context, params json.RawMes
 		return nil, s.pluginServiceError(ctx, err), nil
 	}
 	return s.pluginTrustedKeysResult(ctx)
+}
+
+func (s *Server) handlePluginsRepositories(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var ignored struct{}
+	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	repositories, err := awaitOp(ctx, s.services.Plugins.ListRepositories)
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	if repositories == nil {
+		repositories = []services.PluginRepositoryInfo{}
+	}
+	return map[string]any{"repositories": repositories}, nil, nil
+}
+
+func (s *Server) handlePluginsRepositoryAdd(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		URL  string `json:"url"`
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	if len(strings.TrimSpace(payload.URL)) > pluginRepositoryIndexMaxLen {
+		return nil, rpcError(CodeInvalidParams, "invalid_params", "repository url is too long", nil), nil
+	}
+	if _, err := plugins.ValidateRepositoryURL(payload.URL); err != nil {
+		return nil, rpcError(CodeInvalidParams, "invalid_params", "invalid repository url: "+err.Error(), nil), nil
+	}
+	id := ""
+	if strings.TrimSpace(payload.ID) != "" {
+		validated, rpcErr := validatePluginRepositoryID(payload.ID)
+		if rpcErr != nil {
+			return nil, rpcErr, nil
+		}
+		id = validated
+	}
+	name, rpcErr := validatePluginRepositoryName(payload.Name)
+	if rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	repositories, err := awaitOp(ctx, func() ([]services.PluginRepositoryInfo, error) {
+		return s.services.Plugins.AddRepository(payload.URL, id, name)
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	if repositories == nil {
+		repositories = []services.PluginRepositoryInfo{}
+	}
+	return map[string]any{"repositories": repositories}, nil, nil
+}
+
+func (s *Server) handlePluginsRepositoryRemove(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		ID string `json:"id"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	id, rpcErr := validatePluginRepositoryID(payload.ID)
+	if rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	repositories, err := awaitOp(ctx, func() ([]services.PluginRepositoryInfo, error) {
+		return s.services.Plugins.RemoveRepository(id)
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	if repositories == nil {
+		repositories = []services.PluginRepositoryInfo{}
+	}
+	return map[string]any{"repositories": repositories}, nil, nil
+}
+
+func (s *Server) handlePluginsRefreshRepositories(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		ID string `json:"id"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	id := ""
+	if strings.TrimSpace(payload.ID) != "" {
+		validated, rpcErr := validatePluginRepositoryID(payload.ID)
+		if rpcErr != nil {
+			return nil, rpcErr, nil
+		}
+		id = validated
+	}
+	result, err := awaitOp(ctx, func() (services.PluginRepositoryRefreshResult, error) {
+		return s.services.Plugins.RefreshRepositories(ctx, id)
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	if result.Repositories == nil {
+		result.Repositories = []services.PluginRepositoryInfo{}
+	}
+	if result.Warnings == nil {
+		result.Warnings = []string{}
+	}
+	return result, nil, nil
+}
+
+func (s *Server) handlePluginsCatalog(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		Refresh bool `json:"refresh"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	catalog, err := awaitOp(ctx, func() (services.PluginCatalog, error) {
+		return s.services.Plugins.Catalog(ctx, payload.Refresh)
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	if catalog.Repositories == nil {
+		catalog.Repositories = []services.PluginRepositoryInfo{}
+	}
+	if catalog.Plugins == nil {
+		catalog.Plugins = []services.PluginCatalogPlugin{}
+	}
+	if catalog.Warnings == nil {
+		catalog.Warnings = []string{}
+	}
+	return catalog, nil, nil
+}
+
+func (s *Server) handlePluginsInstallFromRepository(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var payload struct {
+		ID      string `json:"id"`
+		Version string `json:"version"`
+	}
+	if rpcErr := decodeParams(params, &payload); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	id := strings.TrimSpace(payload.ID)
+	if rpcErr := invalidPluginID(id); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	version := strings.TrimSpace(payload.Version)
+	if version != "" {
+		if _, err := plugins.ParseVersion(version); err != nil {
+			return nil, rpcError(CodeInvalidParams, "invalid_params", "invalid plugin version", nil), nil
+		}
+	}
+	result, err := awaitOp(ctx, func() (services.PluginRepositoryInstallResult, error) {
+		return s.services.Plugins.InstallFromRepository(ctx, id, version)
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	return result, nil, nil
+}
+
+func (s *Server) handlePluginsUpgradeFromRepository(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	id, rpcErr := pluginIDParams(params)
+	if rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	result, err := awaitOp(ctx, func() (services.PluginRepositoryInstallResult, error) {
+		return s.services.Plugins.UpgradeFromRepository(ctx, id)
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	return result, nil, nil
+}
+
+func (s *Server) handlePluginsCheckUpdates(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	var ignored struct{}
+	if rpcErr := decodeParams(params, &ignored); rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	updates, err := awaitOp(ctx, func() ([]services.PluginUpdateInfo, error) {
+		return s.services.Plugins.CheckUpdates(ctx)
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	if updates == nil {
+		updates = []services.PluginUpdateInfo{}
+	}
+	return map[string]any{"updates": updates}, nil, nil
+}
+
+func (s *Server) handlePluginsPreviewUninstall(ctx context.Context, params json.RawMessage) (any, *RPCError, func()) {
+	id, rpcErr := pluginIDParams(params)
+	if rpcErr != nil {
+		return nil, rpcErr, nil
+	}
+	preview, err := awaitOp(ctx, func() (services.PluginUninstallPreview, error) {
+		return s.services.Plugins.PreviewUninstall(id)
+	})
+	if err != nil {
+		return nil, s.pluginServiceError(ctx, err), nil
+	}
+	if preview.Targets == nil {
+		preview.Targets = []services.PluginUninstallTarget{}
+	}
+	return preview, nil, nil
 }

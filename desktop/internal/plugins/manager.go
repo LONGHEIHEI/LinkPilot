@@ -193,10 +193,33 @@ func (m *Manager) Get(id string) (PluginInfo, error) {
 	return m.infoLocked(id)
 }
 
+// InstallOptions carries repository-install expectations. Zero values keep
+// plain local package install behavior.
+type InstallOptions struct {
+	// ExpectedID and ExpectedVersion must match the unpacked manifest exactly.
+	ExpectedID      string
+	ExpectedVersion string
+	// ExpectedHostAPI is the catalog host_api constraint. It must be
+	// equivalent to the manifest constraint and allow the current host.
+	ExpectedHostAPI string
+	// PackageSHA256 and DetachedSignature verify the downloaded zip against
+	// the catalog's optional detached Ed25519 signature over the zip digest.
+	PackageSHA256     string
+	DetachedSignature *RepositoryPackageSignature
+}
+
 // Install installs a plugin package from a zip file or unpacked directory.
 // Reinstalling the same version and digest is an idempotent no-op; installing
 // a different digest for the same version or a downgrade is rejected.
 func (m *Manager) Install(source string) (PluginInfo, error) {
+	return m.InstallWithOptions(source, InstallOptions{})
+}
+
+// InstallWithOptions installs a plugin package and optionally enforces
+// repository catalog expectations and a detached package signature. Upgrading
+// an enabled plugin restarts the new version and rolls back to the previous
+// version and running state if startup or state persistence fails.
+func (m *Manager) InstallWithOptions(source string, options InstallOptions) (PluginInfo, error) {
 	pkg, err := loadPackage(source)
 	if err != nil {
 		return PluginInfo{}, err
@@ -204,11 +227,45 @@ func (m *Manager) Install(source string) (PluginInfo, error) {
 	if !pkg.manifest.Compatible() {
 		return PluginInfo{}, fmt.Errorf("插件需要宿主 API %s，当前宿主版本为 %s", pkg.manifest.HostAPI, HostAPIVersion)
 	}
+	if options.ExpectedID != "" && pkg.manifest.ID != options.ExpectedID {
+		return PluginInfo{}, fmt.Errorf("插件包 ID %q 与仓库条目 %q 不一致", pkg.manifest.ID, options.ExpectedID)
+	}
+	if options.ExpectedVersion != "" && pkg.manifest.Version != options.ExpectedVersion {
+		return PluginInfo{}, fmt.Errorf("插件包版本 %q 与仓库条目 %q 不一致", pkg.manifest.Version, options.ExpectedVersion)
+	}
+	if options.ExpectedHostAPI != "" {
+		expected, parseErr := ParseConstraint(options.ExpectedHostAPI)
+		if parseErr != nil {
+			return PluginInfo{}, fmt.Errorf("仓库条目的 host_api 无效：%w", parseErr)
+		}
+		hostVersion, hostErr := ParseVersion(HostAPIVersion)
+		if hostErr != nil || !expected.Allows(hostVersion) {
+			return PluginInfo{}, fmt.Errorf("仓库条目要求宿主 API %s，当前宿主版本为 %s", options.ExpectedHostAPI, HostAPIVersion)
+		}
+		manifestConstraint, constraintErr := ParseConstraint(pkg.manifest.HostAPI)
+		if constraintErr != nil || !constraintsEquivalent(expected, manifestConstraint) {
+			return PluginInfo{}, fmt.Errorf("插件包 host_api %q 与仓库条目 %q 不一致", pkg.manifest.HostAPI, options.ExpectedHostAPI)
+		}
+	}
+	if options.DetachedSignature != nil && options.PackageSHA256 == "" {
+		return PluginInfo{}, errors.New("缺少用于校验仓库签名的插件包摘要")
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	keyID, signed, err := VerifyPackageSignature(pkg.files, pkg.digest, m.trustedPublicKeysLocked())
+	trustedKeys := m.trustedPublicKeysLocked()
+	keyID, signed, err := VerifyPackageSignature(pkg.files, pkg.digest, trustedKeys)
 	if err != nil {
 		return PluginInfo{}, err
+	}
+	if options.DetachedSignature != nil {
+		if err := VerifyRepositoryPackageSignature(options.DetachedSignature, options.PackageSHA256, trustedKeys); err != nil {
+			return PluginInfo{}, err
+		}
+		if !signed {
+			keyID = options.DetachedSignature.KeyID
+			signed = true
+		}
 	}
 	if !signed && m.requireSignature {
 		return PluginInfo{}, errors.New("当前要求插件包必须携带受信任的 Ed25519 签名")
@@ -245,6 +302,15 @@ func (m *Manager) Install(source string) (PluginInfo, error) {
 		return PluginInfo{}, fmt.Errorf("默认配置无效：%w", err)
 	}
 
+	var oldManifest Manifest
+	var oldDirectory string
+	if existing != nil {
+		oldManifest, oldDirectory, err = m.installedManifestLocked(id, existing)
+		if err != nil {
+			return PluginInfo{}, err
+		}
+	}
+
 	if err := ensureDir(m.stagingPath()); err != nil {
 		return PluginInfo{}, err
 	}
@@ -262,41 +328,130 @@ func (m *Manager) Install(source string) (PluginInfo, error) {
 
 	pluginDirectory := filepath.Join(m.root, installedDir, id)
 	finalDirectory := m.installedPath(id, version.String())
-	if existing == nil && directoryExists(finalDirectory) {
+	if directoryExists(finalDirectory) {
 		removeAllQuiet(finalDirectory)
 	}
 	if err := ensureDir(pluginDirectory); err != nil {
 		return PluginInfo{}, err
 	}
-
-	oldRuntime := m.runtimes[id]
-	if oldRuntime != nil {
-		// The old process keeps the old package mapped in memory; stop it
-		// before switching state so the next hook call starts the new version.
-		oldRuntime.retire()
-		oldRuntime.shutdown()
-	}
 	if err := os.Rename(stagingDirectory, finalDirectory); err != nil {
 		return PluginInfo{}, fmt.Errorf("安装插件文件失败：%w", err)
 	}
 	committed = true
-	delete(m.runtimes, id)
 
+	oldRuntime := m.runtimes[id]
+	if oldRuntime != nil {
+		// The old process keeps the old package mapped in memory; stop it
+		// before starting the replacement so its package directory can be
+		// removed cleanly after a successful commit.
+		oldRuntime.retire()
+		oldRuntime.shutdown()
+		delete(m.runtimes, id)
+	}
+	upgradeEnabled := existing != nil && existing.Enabled
 	next := &stateEntry{
-		Enabled:          existing != nil && existing.Enabled,
+		Enabled:          upgradeEnabled,
 		InstalledVersion: version.String(),
 		Digest:           pkg.digest,
 		InstalledAt:      time.Now().UTC().Format(time.RFC3339),
 		KeyID:            keyID,
 		Config:           config,
 	}
-	if err := m.commitEntryLocked(id, next); err != nil {
+	rollback := func(candidate *pluginRuntime) {
+		if candidate != nil {
+			candidate.retire()
+			candidate.shutdown()
+			delete(m.runtimes, id)
+		}
 		removeAllQuiet(finalDirectory)
+		if existing != nil && existing.Enabled {
+			m.restoreRuntimeAfterFailedUpgradeLocked(id, oldManifest, existing, oldDirectory)
+		}
+	}
+	var candidate *pluginRuntime
+	if upgradeEnabled {
+		candidateEntry := *next
+		candidate, err = m.startEntryRuntimeLocked(id, pkg.manifest, candidateEntry, finalDirectory)
+		if err != nil {
+			rollback(nil)
+			return PluginInfo{}, fmt.Errorf("新版本启动失败，已回滚到 %s：%w", existing.InstalledVersion, err)
+		}
+	}
+	if err := m.commitEntryLocked(id, next); err != nil {
+		rollback(candidate)
 		return PluginInfo{}, err
+	}
+	if candidate != nil {
+		m.runtimes[id] = candidate
 	}
 	cleanupOldVersions(pluginDirectory, version.String())
 	m.appendLog(id, fmt.Sprintf("installed version=%s digest=%s signed=%t", version.String(), pkg.digest, signed))
 	return m.infoLocked(id)
+}
+
+func (m *Manager) startEntryRuntimeLocked(id string, manifest Manifest, entry stateEntry, directory string) (*pluginRuntime, error) {
+	runtime := newPluginRuntime(m, manifest, entry, directory)
+	runtime.mu.Lock()
+	_, err := runtime.startLocked()
+	runtime.mu.Unlock()
+	if err != nil {
+		runtime.retire()
+		runtime.shutdown()
+		return nil, err
+	}
+	return runtime, nil
+}
+
+func (m *Manager) restoreRuntimeAfterFailedUpgradeLocked(id string, manifest Manifest, entry *stateEntry, directory string) {
+	if entry == nil || !entry.Enabled {
+		delete(m.runtimes, id)
+		return
+	}
+	runtime, err := m.startEntryRuntimeLocked(id, manifest, *entry, directory)
+	if err != nil {
+		delete(m.runtimes, id)
+		m.appendLog(id, "rollback runtime restart failed: "+err.Error())
+		return
+	}
+	m.runtimes[id] = runtime
+}
+
+func constraintsEquivalent(left, right Constraint) bool {
+	if len(left.clauses) != len(right.clauses) {
+		return false
+	}
+	used := make([]bool, len(right.clauses))
+	for _, leftClause := range left.clauses {
+		matched := false
+		for index, rightClause := range right.clauses {
+			if used[index] {
+				continue
+			}
+			if leftClause.op == rightClause.op && leftClause.version.Compare(rightClause.version) == 0 {
+				used[index] = true
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
+}
+
+// VerifyDetachedSignature verifies a catalog detached package signature
+// against the manager's trusted keys before any package archive is opened.
+func (m *Manager) VerifyDetachedSignature(signature *RepositoryPackageSignature, packageSHA256 string) error {
+	if signature == nil {
+		return nil
+	}
+	if strings.TrimSpace(packageSHA256) == "" {
+		return errors.New("缺少用于校验仓库签名的插件包摘要")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return VerifyRepositoryPackageSignature(signature, packageSHA256, m.trustedPublicKeysLocked())
 }
 
 func (m *Manager) commitEntryLocked(id string, next *stateEntry) error {

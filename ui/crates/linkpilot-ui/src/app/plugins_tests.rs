@@ -1114,3 +1114,469 @@ fn plugin_config_file_helper_recognizes_config_files_capability() {
             .expect("plugin info");
     assert!(!plugin_has_config_files(&plain));
 }
+
+fn repository_json(id: &str, url: &str, name: &str, official: bool) -> Value {
+    json!({
+        "id": id,
+        "url": url,
+        "name": name,
+        "official": official,
+        "added_at": "2026-01-01T00:00:00Z",
+        "cached": true,
+        "fetched_at": "2026-01-02T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+        "plugin_count": 2
+    })
+}
+
+fn catalog_plugin_json(id: &str, installed: bool, upgrade_available: bool) -> Value {
+    json!({
+        "id": id,
+        "name": "Catalog Plugin",
+        "description": "From repository",
+        "homepage": "https://example.com/plugin",
+        "repository_id": "official",
+        "repository_name": "Official",
+        "installed": installed,
+        "installed_version": if installed { "1.0.0" } else { "" },
+        "latest_version": "1.1.0",
+        "upgrade_available": upgrade_available,
+        "upgrade_reason": if upgrade_available { "" } else { "no_newer_version" },
+        "versions": [
+            {
+                "version": "1.1.0",
+                "host_api": ">=1.2.0",
+                "published_at": "2026-01-02T00:00:00Z",
+                "changelog": "New",
+                "yanked": false,
+                "compatible": true,
+                "available": true,
+                "signed": true,
+                "key_id": "release",
+                "packages": [
+                    {
+                        "os": "windows",
+                        "arch": "x86_64",
+                        "url": "https://example.com/plugin.zip",
+                        "sha256": "aa",
+                        "size_bytes": 10,
+                        "signed": true,
+                        "key_id": "release"
+                    }
+                ]
+            },
+            {
+                "version": "1.0.0",
+                "host_api": ">=1.2.0",
+                "published_at": "2026-01-01T00:00:00Z",
+                "changelog": "Old",
+                "yanked": false,
+                "compatible": true,
+                "available": true,
+                "signed": false,
+                "key_id": "",
+                "packages": []
+            }
+        ]
+    })
+}
+
+#[test]
+fn plugin_repositories_catalog_and_updates_handlers_update_state() {
+    let mut app = loaded_app();
+
+    app.plugins_apply_repositories(Ok(json!([
+        repository_json(
+            "official",
+            "https://example.com/official.json",
+            "Official",
+            true
+        ),
+        repository_json("third", "https://example.com/third.json", "Third", false),
+    ])));
+    assert!(!app.plugins_ui.repos_loading);
+    assert!(app.plugins_ui.repos_loaded_once);
+    assert_eq!(app.plugins_ui.repositories.len(), 2);
+    assert!(app.plugins_ui.repos_error.is_empty());
+
+    app.plugins_ui.repos_loading = true;
+    app.plugins_apply_repositories(Err(IpcError::Protocol("repos boom".into())));
+    assert!(!app.plugins_ui.repos_loading);
+    assert!(app.plugins_ui.repos_error.contains("repos boom"));
+    assert_eq!(app.plugins_ui.repositories.len(), 2);
+
+    app.plugins_ui.catalog_loading = true;
+    app.plugins_ui.catalog_refreshing = true;
+    app.plugins_ui
+        .catalog_versions
+        .insert("stale.plugin".into(), "9.9.9".into());
+    app.handle_done(
+        OpTag::PluginCatalog {
+            refresh: true,
+            request: 0,
+        },
+        Ok(json!({
+            "repositories": [
+                repository_json("official", "https://example.com/official.json", "Official", true)
+            ],
+            "plugins": [
+                catalog_plugin_json("linkpilot.alpha", true, true),
+                catalog_plugin_json("linkpilot.gamma", false, false)
+            ],
+            "warnings": ["third repository offline"]
+        })),
+    );
+    assert!(!app.plugins_ui.catalog_loading);
+    assert!(!app.plugins_ui.catalog_refreshing);
+    assert!(app.plugins_ui.catalog_loaded_once);
+    assert!(app.plugins_ui.catalog_error.is_empty());
+    assert_eq!(app.plugins_ui.repositories.len(), 1);
+    assert_eq!(app.plugins_ui.catalog_plugins.len(), 2);
+    assert_eq!(
+        app.plugins_ui.catalog_warnings,
+        vec!["third repository offline"]
+    );
+    assert_eq!(
+        app.plugins_ui
+            .catalog_versions
+            .get("linkpilot.alpha")
+            .map(String::as_str),
+        Some("1.1.0")
+    );
+    assert_eq!(
+        app.plugins_ui
+            .catalog_versions
+            .get("linkpilot.gamma")
+            .map(String::as_str),
+        Some("1.1.0")
+    );
+    assert!(!app.plugins_ui.catalog_versions.contains_key("stale.plugin"));
+
+    app.plugins_ui.catalog_loading = true;
+    app.plugins_apply_catalog(Err(IpcError::Protocol("catalog boom".into())));
+    assert!(!app.plugins_ui.catalog_loading);
+    assert!(app.plugins_ui.catalog_error.contains("catalog boom"));
+    assert_eq!(app.plugins_ui.catalog_plugins.len(), 2);
+
+    app.plugins_ui.repo_busy = true;
+    app.plugins_ui.repo_url_draft = " https://example.com/new.json ".into();
+    app.plugins_ui.repo_id_draft = "third".into();
+    app.plugins_ui.repo_name_draft = "Third".into();
+    app.handle_done(
+        OpTag::PluginRepositoryAdd {
+            url: "https://example.com/new.json".into(),
+            id: "third".into(),
+            name: "Third".into(),
+        },
+        Ok(json!([
+            repository_json(
+                "official",
+                "https://example.com/official.json",
+                "Official",
+                true
+            ),
+            repository_json("third", "https://example.com/new.json", "Third", false)
+        ])),
+    );
+    assert!(!app.plugins_ui.repo_busy);
+    assert!(app.plugins_ui.repo_error.is_empty());
+    assert!(app.plugins_ui.repo_url_draft.is_empty());
+    assert!(app.plugins_ui.repo_id_draft.is_empty());
+    assert!(app.plugins_ui.repo_name_draft.is_empty());
+    assert_eq!(app.plugins_ui.repositories.len(), 2);
+
+    app.plugins_ui.repo_busy = true;
+    app.plugins_ui.repo_url_draft = "http://insecure.example.com/index.json".into();
+    app.handle_done(
+        OpTag::PluginRepositoryAdd {
+            url: "http://insecure.example.com/index.json".into(),
+            id: String::new(),
+            name: String::new(),
+        },
+        Err(IpcError::Protocol("repository URL must use https".into())),
+    );
+    assert!(!app.plugins_ui.repo_busy);
+    assert!(app.plugins_ui.repo_error.contains("must use https"));
+    assert_eq!(
+        app.plugins_ui.repo_url_draft,
+        "http://insecure.example.com/index.json"
+    );
+    assert_eq!(app.plugins_ui.repositories.len(), 2);
+
+    app.plugins_ui.repo_removing_id = "third".into();
+    app.handle_done(
+        OpTag::PluginRepositoryRemove { id: "third".into() },
+        Ok(json!([repository_json(
+            "official",
+            "https://example.com/official.json",
+            "Official",
+            true
+        )])),
+    );
+    assert!(app.plugins_ui.repo_removing_id.is_empty());
+    assert!(app.plugins_ui.repo_error.is_empty());
+    assert_eq!(app.plugins_ui.repositories.len(), 1);
+
+    app.plugins_ui.repo_refreshing = true;
+    app.handle_done(
+        OpTag::PluginRefreshRepositories { id: None },
+        Ok(json!({
+            "repositories": [
+                repository_json("official", "https://example.com/official.json", "Official", true)
+            ],
+            "warnings": ["offline, using cached catalog"]
+        })),
+    );
+    assert!(!app.plugins_ui.repo_refreshing);
+    assert_eq!(
+        app.plugins_ui.repos_warnings,
+        vec!["offline, using cached catalog"]
+    );
+    assert!(app.plugins_ui.repos_error.is_empty());
+
+    app.plugins_ui.repo_install_busy_id = "linkpilot.gamma".into();
+    app.handle_done(
+        OpTag::PluginInstallFromRepository {
+            id: "linkpilot.gamma".into(),
+            version: Some("1.1.0".into()),
+        },
+        Ok(json!({
+            "plugin": plugin_json("linkpilot.gamma", "Gamma", false, "disabled"),
+            "repository_id": "official",
+            "repository_name": "Official",
+            "version": "1.1.0",
+            "sha256": "aa",
+            "key_id": "release",
+            "upgraded": false,
+            "previous_version": ""
+        })),
+    );
+    assert!(app.plugins_ui.repo_install_busy_id.is_empty());
+    assert!(app.plugins_ui.repo_install_error.is_empty());
+    assert!(app
+        .plugins_ui
+        .plugins
+        .iter()
+        .any(|plugin| plugin.manifest.id == "linkpilot.gamma"));
+    assert_eq!(app.plugins_ui.selected_id, "linkpilot.gamma");
+
+    let mut upgraded = plugin_json("linkpilot.beta", "Beta", true, "running");
+    upgraded["manifest"]["version"] = json!("1.1.0");
+    app.plugins_ui.repo_install_busy_id = "linkpilot.beta".into();
+    app.handle_done(
+        OpTag::PluginUpgradeFromRepository {
+            id: "linkpilot.beta".into(),
+        },
+        Ok(json!({
+            "plugin": upgraded,
+            "repository_id": "official",
+            "repository_name": "Official",
+            "version": "1.1.0",
+            "sha256": "bb",
+            "key_id": "release",
+            "upgraded": true,
+            "previous_version": "1.0.0"
+        })),
+    );
+    assert!(app.plugins_ui.repo_install_busy_id.is_empty());
+    assert!(app.plugins_ui.repo_install_error.is_empty());
+    let beta = app
+        .plugins_ui
+        .plugins
+        .iter()
+        .find(|plugin| plugin.manifest.id == "linkpilot.beta")
+        .expect("beta remains installed");
+    assert_eq!(beta.manifest.version, "1.1.0");
+
+    app.plugins_ui.updates_loading = true;
+    app.handle_done(
+        OpTag::PluginCheckUpdates,
+        Ok(json!([
+            {
+                "plugin_id": "linkpilot.alpha",
+                "name": "Alpha",
+                "installed_version": "1.0.0",
+                "latest_version": "1.1.0",
+                "upgrade_version": "1.1.0",
+                "repository_id": "official",
+                "repository_name": "Official",
+                "upgradeable": true,
+                "reason": ""
+            },
+            {
+                "plugin_id": "linkpilot.beta",
+                "name": "Beta",
+                "installed_version": "1.1.0",
+                "latest_version": "1.1.0",
+                "upgrade_version": "",
+                "repository_id": "official",
+                "repository_name": "Official",
+                "upgradeable": false,
+                "reason": "no_newer_version"
+            }
+        ])),
+    );
+    assert!(!app.plugins_ui.updates_loading);
+    assert!(app.plugins_ui.updates_loaded_once);
+    assert!(app.plugins_ui.updates_error.is_empty());
+    assert_eq!(app.plugins_ui.updates.len(), 2);
+    assert!(app.plugins_ui.updates[0].upgradeable);
+    assert_eq!(app.plugins_ui.updates[1].reason, "no_newer_version");
+
+    app.plugins_ui.updates_loading = true;
+    app.plugins_ui.updates_error.clear();
+    app.handle_done(
+        OpTag::PluginCheckUpdates,
+        Err(IpcError::Protocol("updates boom".into())),
+    );
+    assert!(!app.plugins_ui.updates_loading);
+    assert!(app.plugins_ui.updates_error.contains("updates boom"));
+    assert_eq!(app.plugins_ui.updates.len(), 2);
+}
+
+#[test]
+fn plugin_uninstall_preview_and_restore_handlers_manage_dialog_state() {
+    let mut app = loaded_app();
+
+    app.plugins_ui.uninstall_preview_for_id = "linkpilot.alpha".into();
+    app.plugins_ui.uninstall_preview_loading = true;
+    app.handle_done(
+        OpTag::PluginPreviewUninstall {
+            id: "linkpilot.alpha".into(),
+        },
+        Ok(json!({
+            "plugin_id": "linkpilot.alpha",
+            "targets": [
+                {
+                    "target": "npmrc",
+                    "display_path": "~/.npmrc",
+                    "applied": true,
+                    "status": "applied",
+                    "backup_available": true,
+                    "restorable": true,
+                    "managed_block": true,
+                    "reason": ""
+                },
+                {
+                    "target": "gitconfig",
+                    "display_path": "~/.gitconfig",
+                    "applied": false,
+                    "status": "missing",
+                    "backup_available": false,
+                    "restorable": false,
+                    "managed_block": false,
+                    "reason": "not applied"
+                }
+            ],
+            "restorable": true
+        })),
+    );
+    assert!(!app.plugins_ui.uninstall_preview_loading);
+    assert!(app.plugins_ui.uninstall_preview_error.is_empty());
+    let preview = app
+        .plugins_ui
+        .uninstall_preview
+        .as_ref()
+        .expect("preview stored");
+    assert_eq!(preview.plugin_id, "linkpilot.alpha");
+    assert!(preview.restorable);
+    assert_eq!(preview.targets.len(), 2);
+    assert!(preview.targets[0].restorable);
+    assert!(preview.targets[0].managed_block);
+
+    app.plugins_ui.uninstall_preview_for_id = "linkpilot.beta".into();
+    app.plugins_ui.uninstall_preview_loading = true;
+    app.handle_done(
+        OpTag::PluginPreviewUninstall {
+            id: "linkpilot.alpha".into(),
+        },
+        Ok(json!({"plugin_id": "linkpilot.alpha", "targets": [], "restorable": false})),
+    );
+    assert!(app.plugins_ui.uninstall_preview_loading);
+    assert_eq!(app.plugins_ui.uninstall_preview_for_id, "linkpilot.beta");
+
+    app.handle_done(
+        OpTag::PluginPreviewUninstall {
+            id: "linkpilot.beta".into(),
+        },
+        Err(IpcError::Protocol("preview boom".into())),
+    );
+    assert!(!app.plugins_ui.uninstall_preview_loading);
+    assert!(app
+        .plugins_ui
+        .uninstall_preview_error
+        .contains("preview boom"));
+    assert!(app.plugins_ui.uninstall_preview.is_none());
+
+    app.plugins_ui.uninstall_target = Some(("linkpilot.alpha".into(), "Alpha".into()));
+    app.plugins_ui.busy_id = "linkpilot.alpha".into();
+    app.plugins_ui.uninstall_restore_config = true;
+    app.handle_done(
+        OpTag::PluginUninstallRestore {
+            id: "linkpilot.alpha".into(),
+        },
+        Ok(json!({
+            "id": "linkpilot.alpha",
+            "uninstalled": true,
+            "restored_targets": [
+                {
+                    "target": "npmrc",
+                    "display_path": "~/.npmrc",
+                    "restored": true,
+                    "restored_original": true,
+                    "removed_file": false
+                }
+            ],
+            "failed_targets": []
+        })),
+    );
+    assert!(app.plugins_ui.busy_id.is_empty());
+    assert!(app.plugins_ui.uninstall_target.is_none());
+    assert!(!app.plugins_ui.uninstall_restore_config);
+    assert!(app.plugins_ui.uninstall_error.is_empty());
+    assert_eq!(app.plugins_ui.plugins.len(), 1);
+    let result = app
+        .plugins_ui
+        .uninstall_result
+        .as_ref()
+        .expect("uninstall result stored");
+    assert!(result.uninstalled);
+    assert_eq!(result.restored_targets.len(), 1);
+    assert!(result.restored_targets[0].restored_original);
+
+    app.plugins_ui.uninstall_target = Some(("linkpilot.beta".into(), "Beta".into()));
+    app.plugins_ui.busy_id = "linkpilot.beta".into();
+    app.plugins_ui.uninstall_restore_config = true;
+    app.handle_done(
+        OpTag::PluginUninstallRestore {
+            id: "linkpilot.beta".into(),
+        },
+        Ok(json!({
+            "id": "linkpilot.beta",
+            "uninstalled": false,
+            "restored_targets": [],
+            "failed_targets": [
+                {
+                    "target": "npmrc",
+                    "display_path": "~/.npmrc",
+                    "reason": "permission denied"
+                }
+            ]
+        })),
+    );
+    assert!(app.plugins_ui.busy_id.is_empty());
+    assert_eq!(
+        app.plugins_ui.uninstall_target,
+        Some(("linkpilot.beta".into(), "Beta".into()))
+    );
+    assert!(app.plugins_ui.uninstall_error.contains("permission denied"));
+    assert_eq!(app.plugins_ui.plugins.len(), 1);
+    let failed = app
+        .plugins_ui
+        .uninstall_result
+        .as_ref()
+        .expect("failed uninstall result stored");
+    assert!(!failed.uninstalled);
+    assert_eq!(failed.failed_targets.len(), 1);
+    assert_eq!(failed.failed_targets[0].target, "npmrc");
+}

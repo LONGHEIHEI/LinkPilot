@@ -1384,6 +1384,15 @@ pub const PHASE1_METHODS: &[&str] = &[
     "plugins.trustedKeys",
     "plugins.trustKey",
     "plugins.untrustKey",
+    "plugins.repositories",
+    "plugins.repositoryAdd",
+    "plugins.repositoryRemove",
+    "plugins.refreshRepositories",
+    "plugins.catalog",
+    "plugins.installFromRepository",
+    "plugins.upgradeFromRepository",
+    "plugins.checkUpdates",
+    "plugins.previewUninstall",
 ];
 
 /// Backend event topics advertised by the Phase 1 headless server.
@@ -1912,4 +1921,180 @@ pub struct PluginURLRewritePreview {
 pub struct PluginLogsResult {
     pub id: String,
     pub log: String,
+}
+
+/// One configured plugin repository (built-in official or user-added).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginRepositoryInfo {
+    pub id: String,
+    pub url: String,
+    pub name: String,
+    pub official: bool,
+    pub added_at: String,
+    pub cached: bool,
+    pub fetched_at: String,
+    pub updated_at: String,
+    pub plugin_count: i32,
+}
+
+/// `plugins.repositories` / add / remove result wrapper.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginRepositoriesResult {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub repositories: Vec<PluginRepositoryInfo>,
+}
+
+/// `plugins.refreshRepositories` result; warnings never discard cached data.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginRepositoryRefreshResult {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub repositories: Vec<PluginRepositoryInfo>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub warnings: Vec<String>,
+}
+
+/// One platform package descriptor in a repository catalog.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginCatalogPackage {
+    pub os: String,
+    pub arch: String,
+    pub url: String,
+    pub sha256: String,
+    pub size_bytes: i64,
+    pub signed: bool,
+    pub key_id: String,
+}
+
+/// One published catalog version with host compatibility/availability flags.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginCatalogVersion {
+    pub version: String,
+    pub host_api: String,
+    pub published_at: String,
+    pub changelog: String,
+    pub yanked: bool,
+    pub compatible: bool,
+    pub available: bool,
+    pub signed: bool,
+    pub key_id: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub packages: Vec<PluginCatalogPackage>,
+}
+
+/// One deduplicated plugin in the merged repository catalog.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginCatalogPlugin {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub homepage: String,
+    pub repository_id: String,
+    pub repository_name: String,
+    pub installed: bool,
+    pub installed_version: String,
+    pub latest_version: String,
+    pub upgrade_available: bool,
+    pub upgrade_reason: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub versions: Vec<PluginCatalogVersion>,
+}
+
+/// `plugins.catalog` result: merged, ordered catalog with warnings.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginCatalog {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub repositories: Vec<PluginRepositoryInfo>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub plugins: Vec<PluginCatalogPlugin>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub warnings: Vec<String>,
+}
+
+/// `plugins.installFromRepository` / `upgradeFromRepository` result.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginRepositoryInstallResult {
+    pub plugin: PluginInfo,
+    pub repository_id: String,
+    pub repository_name: String,
+    pub version: String,
+    pub sha256: String,
+    pub key_id: String,
+    pub upgraded: bool,
+    pub previous_version: String,
+}
+
+/// One installed plugin's update status from `plugins.checkUpdates`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginUpdateInfo {
+    pub plugin_id: String,
+    pub name: String,
+    pub installed_version: String,
+    pub latest_version: String,
+    pub upgrade_version: String,
+    pub repository_id: String,
+    pub repository_name: String,
+    pub upgradeable: bool,
+    pub reason: String,
+}
+
+/// `plugins.checkUpdates` result wrapper.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginUpdatesResult {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub updates: Vec<PluginUpdateInfo>,
+}
+
+/// One managed config target listed by `plugins.previewUninstall`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginUninstallTarget {
+    pub target: String,
+    pub display_path: String,
+    pub applied: bool,
+    pub status: String,
+    pub backup_available: bool,
+    pub restorable: bool,
+    pub managed_block: bool,
+    pub reason: String,
+}
+
+/// `plugins.previewUninstall` result.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginUninstallPreview {
+    pub plugin_id: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub targets: Vec<PluginUninstallTarget>,
+    pub restorable: bool,
+}
+
+/// One config target that could not be restored during uninstall.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginUninstallFailure {
+    pub target: String,
+    pub display_path: String,
+    pub reason: String,
+}
+
+/// `plugins.uninstall` result, including optional config restore report.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginUninstallResult {
+    pub id: String,
+    pub uninstalled: bool,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub restored_targets: Vec<PluginConfigRestoreFile>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub failed_targets: Vec<PluginUninstallFailure>,
 }

@@ -31,6 +31,32 @@
 
 插件包要求：根目录包含 `plugin.json` 与 `runtime.command` 指定的可执行文件（Go 插件 Windows 为 `<command>.exe`，Rust 示例插件为 `rust-routing-rules.exe`；Linux/macOS 同名无后缀；宿主在 Windows 会自动解析 `.exe`）。插件包也可打包为 zip。
 
+## 插件仓库与一键安装/升级
+
+静态插件仓库格式（`linkpilot-plugin-repository-v1`）、URL/签名策略、缓存与离线行为、安装/升级回滚、卸载前配置恢复、构建工具与发布工作流详见 [`docs/plugins.md`](../docs/plugins.md) 第 12 节与 [`protocol/plugins/v1/README.md`](../protocol/plugins/v1/README.md)。本地可用 `desktop/cmd/plugin-repo-build` 从本目录生成官方仓库包与索引（未设置 `LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY` 时生成未签名索引）：
+
+```powershell
+# 在 desktop/ 下；插件目录固定为 ../plugins，输出使用临时目录
+go run ./cmd/plugin-repo-build -plugins-dir ../plugins -output C:\temp\plugin-repo -targets windows/amd64
+# 生成的 C:\temp\plugin-repo\linkpilot-plugin-repository.json 可配合本地静态服务器使用：
+# linkpilot-plugins repo-add http://127.0.0.1:8080/linkpilot-plugin-repository.json
+```
+
+仓库管理、目录/更新查询与带恢复卸载的 CLI 示例（均使用隔离 `--data-dir`/`--config-root`）：
+
+```powershell
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile repo-list
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile repo-refresh
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile catalog
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile repo-install linkpilot.pkg-mirrors
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile updates
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile repo-upgrade linkpilot.pkg-mirrors
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile preview-uninstall linkpilot.pkg-mirrors
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile --config-root C:\temp\lp-configroot uninstall linkpilot.pkg-mirrors --restore-config
+```
+
+CPUI「插件管理」页对应提供仓库列表/添加/移除/刷新、合并目录与一键安装/升级、更新检查，以及卸载确认弹窗中的可恢复目标预览与“卸载前恢复配置”选项（默认关闭）。所有仓库/安装/升级/卸载恢复操作都通过 headless IPC/`linkpilot-ipc` 完成，不会自动启用插件或应用配置/规则。
+
 ## 构建与测试
 
 ```powershell

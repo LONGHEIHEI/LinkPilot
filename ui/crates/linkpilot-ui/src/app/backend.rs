@@ -66,6 +66,8 @@ pub(crate) fn fetch(client: &BackendClient, kind: LoadKind) -> Result<Value, Ipc
         LoadKind::Appearance => enc("appearance.snapshot", client.appearance_snapshot()),
         LoadKind::Plugins => enc("plugins.list", client.plugins_list()),
         LoadKind::PluginTrustedKeys => enc("plugins.trustedKeys", client.plugins_trusted_keys()),
+        LoadKind::PluginRepositories => enc("plugins.repositories", client.plugins_repositories()),
+        LoadKind::PluginCatalog => enc("plugins.catalog", client.plugins_catalog(false)),
     }
 }
 
@@ -411,9 +413,14 @@ pub(crate) fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcEr
         OpTag::PluginConfigure { id, config } => {
             enc("plugins.configure", client.plugins_configure(id, config))
         }
-        OpTag::PluginUninstall { id } => {
-            enc_unit("plugins.uninstall", client.plugins_uninstall(id))
-        }
+        OpTag::PluginUninstall { id } => enc(
+            "plugins.uninstall",
+            client.plugins_uninstall_with_restore(id, false),
+        ),
+        OpTag::PluginUninstallRestore { id } => enc(
+            "plugins.uninstall",
+            client.plugins_uninstall_with_restore(id, true),
+        ),
         OpTag::PluginPreviewRules {
             id,
             outbound,
@@ -475,5 +482,33 @@ pub(crate) fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcEr
         OpTag::PluginUntrustKey { key_id } => {
             enc("plugins.untrustKey", client.plugins_untrust_key(key_id))
         }
+        OpTag::PluginRepositoryAdd { url, id, name } => enc(
+            "plugins.repositoryAdd",
+            client.plugins_repository_add(url, id, name),
+        ),
+        OpTag::PluginRepositoryRemove { id } => enc(
+            "plugins.repositoryRemove",
+            client.plugins_repository_remove(id),
+        ),
+        OpTag::PluginRefreshRepositories { id } => enc(
+            "plugins.refreshRepositories",
+            client.plugins_refresh_repositories(id.as_deref()),
+        ),
+        OpTag::PluginCatalog { refresh, .. } => {
+            enc("plugins.catalog", client.plugins_catalog(*refresh))
+        }
+        OpTag::PluginInstallFromRepository { id, version } => enc(
+            "plugins.installFromRepository",
+            client.plugins_install_from_repository(id, version.as_deref()),
+        ),
+        OpTag::PluginUpgradeFromRepository { id } => enc(
+            "plugins.upgradeFromRepository",
+            client.plugins_upgrade_from_repository(id),
+        ),
+        OpTag::PluginCheckUpdates => enc("plugins.checkUpdates", client.plugins_check_updates()),
+        OpTag::PluginPreviewUninstall { id } => enc(
+            "plugins.previewUninstall",
+            client.plugins_preview_uninstall(id),
+        ),
     }
 }

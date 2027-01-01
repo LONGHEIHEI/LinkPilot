@@ -82,7 +82,16 @@ func usage() {
   enable <id>                                     启用插件
   disable <id>                                    停用插件
   configure <id> <config.json|->                  校验并保存插件配置（- 表示标准输入）
-  uninstall <id>                                  卸载插件并删除其私有数据
+  uninstall <id> [--restore-config]               卸载插件并删除其私有数据；可选先恢复已应用的配置
+  preview-uninstall <id>                          预览卸载时可恢复的配置目标（只读）
+  repo-add <url> [--id id] [--name 名称]           添加第三方插件仓库
+  repo-remove <id>                                移除第三方插件仓库
+  repo-list                                       列出插件仓库（官方仓库始终第一）
+  repo-refresh [id]                               刷新仓库索引（conditional GET，失败保留缓存）
+  catalog [--refresh]                             查看合并后的插件目录（--refresh 先显式刷新）
+  repo-install <id> [--version 版本]               从仓库下载、校验并安装/升级插件
+  repo-upgrade <id>                               将已安装插件升级到仓库中可用的新版本
+  updates                                         检查已安装插件的可用更新
   preview-rules <id> --outbound <outbound>        预演 routing.rules 钩子结果（不写入）
   apply-rules <id> --outbound <outbound>          将钩子规则合并到用户分流规则
   preview-config <id>                             预演 config.files 配置建议（不写入用户配置）
@@ -150,6 +159,24 @@ func run(args []string) error {
 		return commandConfigure(pluginService, global, commandArgs)
 	case "uninstall":
 		return commandUninstall(pluginService, global, commandArgs)
+	case "preview-uninstall":
+		return commandPreviewUninstall(pluginService, global, commandArgs)
+	case "repo-add":
+		return commandRepoAdd(pluginService, global, commandArgs)
+	case "repo-remove":
+		return commandRepoRemove(pluginService, global, commandArgs)
+	case "repo-list":
+		return commandRepoList(pluginService, global)
+	case "repo-refresh":
+		return commandRepoRefresh(pluginService, global, commandArgs)
+	case "catalog":
+		return commandCatalog(pluginService, global, commandArgs)
+	case "repo-install":
+		return commandRepoInstall(pluginService, global, commandArgs)
+	case "repo-upgrade":
+		return commandRepoUpgrade(pluginService, global, commandArgs)
+	case "updates":
+		return commandUpdates(pluginService, global)
 	case "preview-rules":
 		return commandPreviewRules(pluginService, global, commandArgs)
 	case "apply-rules":
@@ -339,17 +366,285 @@ func commandConfigure(service *services.PluginService, global globalOptions, arg
 }
 
 func commandUninstall(service *services.PluginService, global globalOptions, args []string) error {
-	id, err := requireOneArg(args, "uninstall")
+	restoreConfig, rest, err := extractBoolFlag(args, "restore-config")
 	if err != nil {
 		return err
 	}
-	if err := service.Uninstall(id); err != nil {
+	id, err := requireOneArg(rest, "uninstall")
+	if err != nil {
+		return err
+	}
+	result, err := service.UninstallWithOptions(id, services.PluginUninstallOptions{RestoreConfig: restoreConfig})
+	if err != nil {
 		return err
 	}
 	if global.jsonOutput {
-		return printJSON(map[string]any{"id": id, "uninstalled": true})
+		return printJSON(map[string]any{
+			"id":               id,
+			"uninstalled":      result.Uninstalled,
+			"restored_targets": result.RestoredTargets,
+			"failed_targets":   result.FailedTargets,
+		})
+	}
+	if !result.Uninstalled {
+		if len(result.FailedTargets) > 0 {
+			fmt.Printf("插件 %s 未能卸载：配置恢复失败，已保留插件、记录与备份以便重试。\n", id)
+			for _, failure := range result.FailedTargets {
+				fmt.Printf("  [%s] %s：%s\n", failure.Target, failure.DisplayPath, failure.Reason)
+			}
+			return nil
+		}
+		fmt.Printf("插件 %s 未卸载。\n", id)
+		return nil
+	}
+	if len(result.RestoredTargets) > 0 {
+		fmt.Printf("插件 %s 已卸载，并恢复 %d 个配置目标：\n", id, len(result.RestoredTargets))
+		for _, file := range result.RestoredTargets {
+			action := "已移除插件生成的配置文件"
+			if file.RestoredOriginal {
+				action = "已恢复原始配置"
+			}
+			fmt.Printf("  [%s] %s：%s\n", file.Target, file.DisplayPath, action)
+		}
+		return nil
 	}
 	fmt.Printf("插件 %s 已卸载\n", id)
+	return nil
+}
+
+func commandPreviewUninstall(service *services.PluginService, global globalOptions, args []string) error {
+	id, err := requireOneArg(args, "preview-uninstall")
+	if err != nil {
+		return err
+	}
+	preview, err := service.PreviewUninstall(id)
+	if err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(preview)
+	}
+	if len(preview.Targets) == 0 {
+		fmt.Printf("插件 %s 没有可恢复的已应用配置。\n", id)
+		return nil
+	}
+	fmt.Printf("插件 %s 的卸载配置恢复预览（只读）：\n", id)
+	for _, target := range preview.Targets {
+		fmt.Printf("  [%s] %s\t状态：%s\t可恢复：%t\t可用备份：%t\t托管块：%t",
+			target.Target, target.DisplayPath, target.Status, target.Restorable, target.BackupAvailable, target.ManagedBlock)
+		if target.Reason != "" {
+			fmt.Printf("\t%s", target.Reason)
+		}
+		fmt.Println()
+	}
+	return nil
+}
+
+func commandRepoList(service *services.PluginService, global globalOptions) error {
+	repositories, err := service.ListRepositories()
+	if err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(repositories)
+	}
+	for _, repository := range repositories {
+		official := ""
+		if repository.Official {
+			official = " [官方]"
+		}
+		cached := "未缓存"
+		if repository.Cached {
+			cached = fmt.Sprintf("已缓存 %d 个插件（抓取时间：%s）", repository.PluginCount, repository.FetchedAt)
+		}
+		fmt.Printf("%s\t%s%s\t%s\n", repository.ID, repository.Name, official, cached)
+		fmt.Printf("  %s\n", repository.URL)
+	}
+	return nil
+}
+
+func commandRepoAdd(service *services.PluginService, global globalOptions, args []string) error {
+	id, rest, _, err := extractOption(args, "id")
+	if err != nil {
+		return err
+	}
+	name, rest, _, err := extractOption(rest, "name")
+	if err != nil {
+		return err
+	}
+	rawURL, err := requireOneArg(rest, "repo-add")
+	if err != nil {
+		return err
+	}
+	repositories, err := service.AddRepository(rawURL, id, name)
+	if err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(repositories)
+	}
+	fmt.Println("已添加插件仓库：")
+	for _, repository := range repositories {
+		official := ""
+		if repository.Official {
+			official = " [官方]"
+		}
+		fmt.Printf("  %s\t%s%s\t%s\n", repository.ID, repository.Name, official, repository.URL)
+	}
+	return nil
+}
+
+func commandRepoRemove(service *services.PluginService, global globalOptions, args []string) error {
+	id, err := requireOneArg(args, "repo-remove")
+	if err != nil {
+		return err
+	}
+	repositories, err := service.RemoveRepository(id)
+	if err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(repositories)
+	}
+	fmt.Printf("已移除插件仓库 %s\n", id)
+	return nil
+}
+
+func commandRepoRefresh(service *services.PluginService, global globalOptions, args []string) error {
+	id := ""
+	if len(args) > 1 {
+		return errors.New("repo-refresh 最多接受一个参数：<id>")
+	}
+	if len(args) == 1 {
+		id = args[0]
+	}
+	result, err := service.RefreshRepositories(context.Background(), id)
+	if err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(result)
+	}
+	for _, repository := range result.Repositories {
+		official := ""
+		if repository.Official {
+			official = " [官方]"
+		}
+		status := "未缓存"
+		if repository.Cached {
+			status = fmt.Sprintf("已缓存 %d 个插件（抓取时间：%s）", repository.PluginCount, repository.FetchedAt)
+		}
+		fmt.Printf("%s\t%s%s\t%s\n", repository.ID, repository.Name, official, status)
+	}
+	for _, warning := range result.Warnings {
+		fmt.Printf("警告：%s\n", warning)
+	}
+	return nil
+}
+
+func commandCatalog(service *services.PluginService, global globalOptions, args []string) error {
+	refresh, rest, err := extractBoolFlag(args, "refresh")
+	if err != nil {
+		return err
+	}
+	if len(rest) > 0 {
+		return errors.New("catalog 不接受位置参数")
+	}
+	catalog, err := service.Catalog(context.Background(), refresh)
+	if err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(catalog)
+	}
+	if len(catalog.Plugins) == 0 {
+		fmt.Println("插件目录为空；可先运行 repo-refresh 刷新仓库。")
+	} else {
+		for _, plugin := range catalog.Plugins {
+			installed := ""
+			if plugin.Installed {
+				installed = " [已安装 " + plugin.InstalledVersion + "]"
+			}
+			fmt.Printf("%s\t%s\t最新：%s\t来源：%s%s\n", plugin.ID, plugin.Name, plugin.LatestVersion, plugin.RepositoryName, installed)
+			if plugin.UpgradeAvailable {
+				fmt.Printf("  可升级到 %s\n", plugin.LatestUpgradeVersion())
+			} else if plugin.UpgradeReason != "" {
+				fmt.Printf("  暂不可升级：%s\n", plugin.UpgradeReason)
+			}
+		}
+	}
+	for _, warning := range catalog.Warnings {
+		fmt.Printf("警告：%s\n", warning)
+	}
+	return nil
+}
+
+func commandRepoInstall(service *services.PluginService, global globalOptions, args []string) error {
+	version, rest, _, err := extractOption(args, "version")
+	if err != nil {
+		return err
+	}
+	id, err := requireOneArg(rest, "repo-install")
+	if err != nil {
+		return err
+	}
+	result, err := service.InstallFromRepository(context.Background(), id, version)
+	if err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(result)
+	}
+	if result.Upgraded {
+		fmt.Printf("已从仓库 %s 升级插件 %s：%s -> %s（状态：%s）\n",
+			result.RepositoryName, result.Plugin.Manifest.ID, result.PreviousVersion, result.Version, result.Plugin.Status)
+	} else {
+		fmt.Printf("已从仓库 %s 安装插件 %s %s（状态：%s）\n",
+			result.RepositoryName, result.Plugin.Manifest.ID, result.Version, result.Plugin.Status)
+	}
+	return nil
+}
+
+func commandRepoUpgrade(service *services.PluginService, global globalOptions, args []string) error {
+	id, err := requireOneArg(args, "repo-upgrade")
+	if err != nil {
+		return err
+	}
+	result, err := service.UpgradeFromRepository(context.Background(), id)
+	if err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(result)
+	}
+	fmt.Printf("已从仓库 %s 升级插件 %s：%s -> %s（状态：%s）\n",
+		result.RepositoryName, result.Plugin.Manifest.ID, result.PreviousVersion, result.Version, result.Plugin.Status)
+	return nil
+}
+
+func commandUpdates(service *services.PluginService, global globalOptions) error {
+	updates, err := service.CheckUpdates(context.Background())
+	if err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(updates)
+	}
+	if len(updates) == 0 {
+		fmt.Println("尚未安装任何插件。")
+		return nil
+	}
+	for _, update := range updates {
+		if update.Upgradeable {
+			fmt.Printf("%s\t%s\t%s -> %s（来源：%s）\n", update.PluginID, update.Name, update.InstalledVersion, update.UpgradeVersion, update.RepositoryName)
+		} else {
+			reason := update.Reason
+			if reason == "" {
+				reason = "no_newer_version"
+			}
+			fmt.Printf("%s\t%s\t%s\t不可升级：%s\n", update.PluginID, update.Name, update.InstalledVersion, reason)
+		}
+	}
 	return nil
 }
 

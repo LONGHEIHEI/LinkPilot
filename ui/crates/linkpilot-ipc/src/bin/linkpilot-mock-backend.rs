@@ -33,9 +33,14 @@ struct MockPlugins {
     keys: Vec<Value>,
     logs: HashMap<String, String>,
     config_applied: std::collections::HashSet<String>,
+    repositories: Vec<Value>,
+    next_repo: u64,
 }
 
 const MOCK_PLUGIN_ID: &str = "linkpilot.mock-plugin";
+const MOCK_PLUGIN_LATEST_VERSION: &str = "1.1.0";
+const MOCK_OFFICIAL_REPO_URL: &str =
+    "https://github.com/LONGHEIHEI/LinkPilot/releases/latest/download/linkpilot-plugin-repository.json";
 
 struct MockScheduling {
     mode: String,
@@ -2552,6 +2557,15 @@ fn phase1_result(
         "plugins.disable" => mock_plugins_set_enabled(state, params, false),
         "plugins.configure" => mock_plugins_configure(state, params),
         "plugins.uninstall" => mock_plugins_uninstall(state, params),
+        "plugins.repositories" => Ok(json!({"repositories": mock_plugin_repositories(state)})),
+        "plugins.repositoryAdd" => mock_plugins_repository_add(state, params),
+        "plugins.repositoryRemove" => mock_plugins_repository_remove(state, params),
+        "plugins.refreshRepositories" => mock_plugins_refresh_repositories(state, params),
+        "plugins.catalog" => mock_plugins_catalog(state, params),
+        "plugins.installFromRepository" => mock_plugins_install_from_repository(state, params),
+        "plugins.upgradeFromRepository" => mock_plugins_upgrade_from_repository(state, params),
+        "plugins.checkUpdates" => mock_plugins_check_updates(state),
+        "plugins.previewUninstall" => mock_plugins_preview_uninstall(state, params),
         "plugins.previewRules" => mock_plugins_preview(state, params),
         "plugins.applyRules" => mock_plugins_apply(state, params),
         "plugins.previewConfig" => mock_plugins_preview_config(state, params),
@@ -2782,13 +2796,489 @@ fn mock_plugins_uninstall(
     params: &Value,
 ) -> Result<Value, (i32, &'static str, &'static str)> {
     let id = mock_plugin_id(params)?;
+    let restore = params
+        .get("restore_config")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || params
+            .get("restoreConfig")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
     let mut plugins = state.plugins.lock().unwrap();
     plugins
         .installed
         .retain(|item| item["manifest"]["id"].as_str() != Some(id.as_str()));
     plugins.logs.remove(&id);
-    plugins.config_applied.remove(&id);
-    Ok(json!({"id": id, "uninstalled": true}))
+    let was_applied = plugins.config_applied.remove(&id);
+    let restored_targets = if restore && was_applied {
+        vec![json!({
+            "target": "npmrc",
+            "display_path": "~/.npmrc",
+            "restored": true,
+            "restored_original": false,
+            "removed_file": true
+        })]
+    } else {
+        Vec::new()
+    };
+    Ok(json!({
+        "id": id,
+        "uninstalled": true,
+        "restored_targets": restored_targets,
+        "failed_targets": []
+    }))
+}
+
+fn mock_official_repository() -> Value {
+    json!({
+        "id": "official",
+        "url": MOCK_OFFICIAL_REPO_URL,
+        "name": "LinkPilot Official",
+        "official": true,
+        "added_at": "",
+        "cached": true,
+        "fetched_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+        "plugin_count": 1
+    })
+}
+
+fn mock_repository_info(id: &str, url: &str, name: &str, added_at: &str) -> Value {
+    json!({
+        "id": id,
+        "url": url,
+        "name": name,
+        "official": false,
+        "added_at": added_at,
+        "cached": true,
+        "fetched_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+        "plugin_count": 1
+    })
+}
+
+fn mock_plugin_repositories(state: &State) -> Vec<Value> {
+    let plugins = state.plugins.lock().unwrap();
+    let mut repos = vec![mock_official_repository()];
+    repos.extend(plugins.repositories.iter().cloned());
+    repos
+}
+
+fn mock_repository_id_ok(raw: &str) -> bool {
+    let id = raw.trim();
+    (1..=64).contains(&id.len())
+        && !id.contains("..")
+        && id.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'_')
+        })
+        && id
+            .as_bytes()
+            .first()
+            .map(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            .unwrap_or(false)
+        && id
+            .as_bytes()
+            .last()
+            .map(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            .unwrap_or(false)
+}
+
+fn mock_plugins_repository_add(
+    state: &State,
+    params: &Value,
+) -> Result<Value, (i32, &'static str, &'static str)> {
+    let bad = (-32602, "invalid_params", "invalid repository parameters");
+    let url = params
+        .get("url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if url.is_empty()
+        || url.len() > 2048
+        || url.contains('#')
+        || url.contains('@')
+        || !(url.starts_with("https://")
+            || url.starts_with("http://localhost")
+            || url.starts_with("http://127.0.0.1")
+            || url.starts_with("http://[::1]"))
+    {
+        return Err(bad);
+    }
+    let requested_id = params
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if !requested_id.is_empty() && !mock_repository_id_ok(requested_id) {
+        return Err(bad);
+    }
+    if requested_id == "official" {
+        return Err((
+            -32011,
+            "service_error",
+            "official id is reserved for the built-in repository",
+        ));
+    }
+    let name = params
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if name.len() > 120 || name.contains(['\0', '\r', '\n']) {
+        return Err(bad);
+    }
+    let mut plugins = state.plugins.lock().unwrap();
+    if plugins
+        .repositories
+        .iter()
+        .any(|repo| repo["url"].as_str() == Some(url))
+        || url == MOCK_OFFICIAL_REPO_URL
+    {
+        return Err((-32011, "service_error", "repository url already exists"));
+    }
+    let id = if requested_id.is_empty() {
+        plugins.next_repo += 1;
+        format!("repo-{}", plugins.next_repo)
+    } else {
+        if plugins
+            .repositories
+            .iter()
+            .any(|repo| repo["id"].as_str() == Some(requested_id))
+        {
+            return Err((-32011, "service_error", "repository id already exists"));
+        }
+        requested_id.to_string()
+    };
+    let display_name = if name.is_empty() {
+        "Third-party repository"
+    } else {
+        name
+    };
+    let mut repos = vec![mock_official_repository()];
+    repos.push(mock_repository_info(
+        &id,
+        url,
+        display_name,
+        "2026-01-01T00:00:00Z",
+    ));
+    repos.extend(plugins.repositories.iter().cloned());
+    plugins.repositories.push(mock_repository_info(
+        &id,
+        url,
+        display_name,
+        "2026-01-01T00:00:00Z",
+    ));
+    Ok(json!({"repositories": repos}))
+}
+
+fn mock_plugins_repository_remove(
+    state: &State,
+    params: &Value,
+) -> Result<Value, (i32, &'static str, &'static str)> {
+    let id = params
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if !mock_repository_id_ok(id) {
+        return Err((-32602, "invalid_params", "invalid repository id"));
+    }
+    if id == "official" {
+        return Err((
+            -32011,
+            "service_error",
+            "official repository cannot be removed",
+        ));
+    }
+    let mut plugins = state.plugins.lock().unwrap();
+    let before = plugins.repositories.len();
+    plugins
+        .repositories
+        .retain(|repo| repo["id"].as_str() != Some(id));
+    if plugins.repositories.len() == before {
+        return Err((-32011, "service_error", "repository not found"));
+    }
+    let mut repos = vec![mock_official_repository()];
+    repos.extend(plugins.repositories.iter().cloned());
+    Ok(json!({"repositories": repos}))
+}
+
+fn mock_plugins_refresh_repositories(
+    state: &State,
+    params: &Value,
+) -> Result<Value, (i32, &'static str, &'static str)> {
+    let id = params
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if !id.is_empty() && !mock_repository_id_ok(id) {
+        return Err((-32602, "invalid_params", "invalid repository id"));
+    }
+    let plugins = state.plugins.lock().unwrap();
+    let mut repos = vec![mock_official_repository()];
+    let mut warnings = Vec::new();
+    for repo in &plugins.repositories {
+        let mut refreshed = repo.clone();
+        if refreshed["url"].as_str().unwrap_or("").contains("offline") {
+            warnings.push(format!(
+                "repository {} refresh failed; cached catalog is still available",
+                refreshed["id"].as_str().unwrap_or("")
+            ));
+        } else {
+            refreshed["fetched_at"] = json!("2026-01-01T00:05:00Z");
+        }
+        repos.push(refreshed);
+    }
+    if !id.is_empty() && !repos.iter().any(|repo| repo["id"].as_str() == Some(id)) {
+        return Err((-32011, "service_error", "repository not found"));
+    }
+    Ok(json!({"repositories": repos, "warnings": warnings}))
+}
+
+fn mock_repository_catalog_plugin(plugins: &MockPlugins) -> Value {
+    let installed = mock_plugin_find(plugins, MOCK_PLUGIN_ID);
+    let installed_version = installed
+        .and_then(|info| info["manifest"]["version"].as_str())
+        .unwrap_or("")
+        .to_string();
+    let upgrade_available = installed
+        .map(|info| info["manifest"]["version"].as_str() != Some(MOCK_PLUGIN_LATEST_VERSION))
+        .unwrap_or(false);
+    json!({
+        "id": MOCK_PLUGIN_ID,
+        "name": "Mock Routing Plugin",
+        "description": "In-repo mock plugin used by UI previews and IPC tests.",
+        "homepage": "https://example.invalid/plugins/mock",
+        "repository_id": "official",
+        "repository_name": "LinkPilot Official",
+        "installed": installed.is_some(),
+        "installed_version": installed_version,
+        "latest_version": MOCK_PLUGIN_LATEST_VERSION,
+        "upgrade_available": upgrade_available,
+        "upgrade_reason": if upgrade_available { "" } else if installed.is_some() { "no_newer_version" } else { "" },
+        "versions": [
+            {
+                "version": MOCK_PLUGIN_LATEST_VERSION,
+                "host_api": ">=1.0.0 <2.0.0",
+                "published_at": "2026-01-02T00:00:00Z",
+                "changelog": "Mock repository release.",
+                "yanked": false,
+                "compatible": true,
+                "available": true,
+                "signed": true,
+                "key_id": "mock-release-key",
+                "packages": [mock_repository_package(MOCK_PLUGIN_LATEST_VERSION)]
+            },
+            {
+                "version": "1.0.0",
+                "host_api": ">=1.0.0 <2.0.0",
+                "published_at": "2026-01-01T00:00:00Z",
+                "changelog": "Initial mock release.",
+                "yanked": false,
+                "compatible": true,
+                "available": true,
+                "signed": true,
+                "key_id": "mock-release-key",
+                "packages": [mock_repository_package("1.0.0")]
+            }
+        ]
+    })
+}
+
+fn mock_repository_package(version: &str) -> Value {
+    json!({
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "url": format!("packages/linkpilot-plugin-mock-{version}.zip"),
+        "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "size_bytes": 4096,
+        "signed": true,
+        "key_id": "mock-release-key"
+    })
+}
+
+fn mock_plugins_catalog(
+    state: &State,
+    params: &Value,
+) -> Result<Value, (i32, &'static str, &'static str)> {
+    let refresh = params
+        .get("refresh")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let _ = refresh;
+    let plugins = state.plugins.lock().unwrap();
+    let mut repos = vec![mock_official_repository()];
+    repos.extend(plugins.repositories.iter().cloned());
+    let warnings = plugins
+        .repositories
+        .iter()
+        .filter(|repo| repo["url"].as_str().unwrap_or("").contains("offline"))
+        .map(|repo| {
+            format!(
+                "repository {} refresh failed; cached catalog is still available",
+                repo["id"].as_str().unwrap_or("")
+            )
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({
+        "repositories": repos,
+        "plugins": [mock_repository_catalog_plugin(&plugins)],
+        "warnings": warnings
+    }))
+}
+
+fn mock_plugins_install_from_repository(
+    state: &State,
+    params: &Value,
+) -> Result<Value, (i32, &'static str, &'static str)> {
+    let id = mock_plugin_id(params)?;
+    if id != MOCK_PLUGIN_ID {
+        return Err((
+            -32011,
+            "service_error",
+            "plugin not found in repository catalog",
+        ));
+    }
+    let requested = params
+        .get("version")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(MOCK_PLUGIN_LATEST_VERSION);
+    let mut plugins = state.plugins.lock().unwrap();
+    if let Some(info) = mock_plugin_find_mut(&mut plugins, &id) {
+        let previous = info["manifest"]["version"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        info["manifest"]["version"] = json!(requested);
+        let info = info.clone();
+        return Ok(json!({
+            "plugin": info,
+            "repository_id": "official",
+            "repository_name": "LinkPilot Official",
+            "version": requested,
+            "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "key_id": "mock-release-key",
+            "upgraded": false,
+            "previous_version": previous
+        }));
+    }
+    let mut info = mock_plugin_info(false, "disabled", mock_plugin_default_config());
+    info["manifest"]["version"] = json!(requested);
+    plugins.installed.push(info.clone());
+    plugins.logs.insert(
+        id.clone(),
+        "2026-01-01T00:00:00Z installed from repository\n".into(),
+    );
+    Ok(json!({
+        "plugin": info,
+        "repository_id": "official",
+        "repository_name": "LinkPilot Official",
+        "version": requested,
+        "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "key_id": "mock-release-key",
+        "upgraded": false,
+        "previous_version": ""
+    }))
+}
+
+fn mock_plugins_upgrade_from_repository(
+    state: &State,
+    params: &Value,
+) -> Result<Value, (i32, &'static str, &'static str)> {
+    let id = mock_plugin_id(params)?;
+    let mut plugins = state.plugins.lock().unwrap();
+    let (previous, was_enabled, updated) = {
+        let info = mock_plugin_find_mut(&mut plugins, &id).ok_or((
+            -32011,
+            "service_error",
+            "plugin not installed",
+        ))?;
+        let previous = info["manifest"]["version"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        let enabled = info["enabled"].as_bool().unwrap_or(false);
+        info["manifest"]["version"] = json!(MOCK_PLUGIN_LATEST_VERSION);
+        (previous, enabled, info.clone())
+    };
+    if previous == MOCK_PLUGIN_LATEST_VERSION {
+        return Err((-32011, "service_error", "plugin is already up to date"));
+    }
+    let mut result = json!({
+        "plugin": updated,
+        "repository_id": "official",
+        "repository_name": "LinkPilot Official",
+        "version": MOCK_PLUGIN_LATEST_VERSION,
+        "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "key_id": "mock-release-key",
+        "upgraded": true,
+        "previous_version": previous
+    });
+    if was_enabled {
+        result["plugin"]["status"] = json!("running");
+        result["plugin"]["pid"] = json!(4242);
+    }
+    Ok(result)
+}
+
+fn mock_plugins_check_updates(state: &State) -> Result<Value, (i32, &'static str, &'static str)> {
+    let plugins = state.plugins.lock().unwrap();
+    let updates = plugins
+        .installed
+        .iter()
+        .filter_map(|info| {
+            let id = info["manifest"]["id"].as_str()?;
+            let name = info["manifest"]["name"].as_str().unwrap_or("");
+            let version = info["manifest"]["version"].as_str().unwrap_or("");
+            let upgradeable = version != MOCK_PLUGIN_LATEST_VERSION;
+            Some(json!({
+                "plugin_id": id,
+                "name": name,
+                "installed_version": version,
+                "latest_version": MOCK_PLUGIN_LATEST_VERSION,
+                "upgrade_version": if upgradeable { MOCK_PLUGIN_LATEST_VERSION } else { "" },
+                "repository_id": "official",
+                "repository_name": "LinkPilot Official",
+                "upgradeable": upgradeable,
+                "reason": if upgradeable { "" } else { "no_newer_version" }
+            }))
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({"updates": updates}))
+}
+
+fn mock_plugins_preview_uninstall(
+    state: &State,
+    params: &Value,
+) -> Result<Value, (i32, &'static str, &'static str)> {
+    let id = mock_plugin_id(params)?;
+    let plugins = state.plugins.lock().unwrap();
+    if mock_plugin_find(&plugins, &id).is_none() {
+        return Err((-32011, "service_error", "plugin not installed"));
+    }
+    let applied = plugins.config_applied.contains(&id);
+    let targets = if applied {
+        vec![json!({
+            "target": "npmrc",
+            "display_path": "~/.npmrc",
+            "applied": true,
+            "status": "applied",
+            "backup_available": true,
+            "restorable": true,
+            "managed_block": false,
+            "reason": ""
+        })]
+    } else {
+        Vec::new()
+    };
+    Ok(json!({
+        "plugin_id": id,
+        "targets": targets,
+        "restorable": applied
+    }))
 }
 
 fn mock_plugin_rules(info: &Value, outbound: &str) -> Vec<Value> {
@@ -3331,7 +3821,10 @@ fn handle(
                         "plugins.disable", "plugins.configure", "plugins.uninstall",
                         "plugins.previewRules", "plugins.applyRules", "plugins.previewConfig",
                         "plugins.previewUrlRewrite", "plugins.applyConfig", "plugins.restoreConfig", "plugins.logs",
-                        "plugins.trustedKeys", "plugins.trustKey", "plugins.untrustKey"
+                        "plugins.trustedKeys", "plugins.trustKey", "plugins.untrustKey",
+                        "plugins.repositories", "plugins.repositoryAdd", "plugins.repositoryRemove",
+                        "plugins.refreshRepositories", "plugins.catalog", "plugins.installFromRepository",
+                        "plugins.upgradeFromRepository", "plugins.checkUpdates", "plugins.previewUninstall"
                     ],
                     "events": [
                         "engine.status", "blockedDomains.changed", "logs.changed", "logs.entry", "ruleSets.changed",

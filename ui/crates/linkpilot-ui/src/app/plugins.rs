@@ -1,7 +1,10 @@
 //! Plugin management state transitions, loads and operation completions.
 
 use super::*;
-use linkpilot_ipc::validate_plugin_url_rewrite_input;
+use linkpilot_ipc::{
+    validate_plugin_repository_id, validate_plugin_repository_name, validate_plugin_repository_url,
+    validate_plugin_url_rewrite_input,
+};
 
 fn plugins_reset_config_files(ui: &mut PluginsUi) {
     ui.files_request = ui.files_request.wrapping_add(1);
@@ -31,9 +34,15 @@ impl UiApp {
             ui.load_error.clear();
             ui.keys_loading = true;
             ui.keys_error.clear();
+            ui.repos_loading = true;
+            ui.repos_error.clear();
+            ui.catalog_loading = true;
+            ui.catalog_error.clear();
         }
         self.start_load(LoadKind::Plugins);
         self.start_load(LoadKind::PluginTrustedKeys);
+        self.start_load(LoadKind::PluginRepositories);
+        self.start_load(LoadKind::PluginCatalog);
     }
 
     pub(crate) fn plugins_apply_list(&mut self, result: Result<Value, IpcError>) {
@@ -343,8 +352,14 @@ impl UiApp {
         }
         self.plugins_ui.busy_id = id.clone();
         self.plugins_ui.uninstall_error.clear();
+        self.plugins_ui.uninstall_result = None;
         self.plugins_ui.action_error.clear();
-        self.start_op(OpTag::PluginUninstall { id });
+        let restore = self.plugins_ui.uninstall_restore_config;
+        if restore {
+            self.start_op(OpTag::PluginUninstallRestore { id });
+        } else {
+            self.start_op(OpTag::PluginUninstall { id });
+        }
     }
 
     pub(crate) fn plugins_handle_install(&mut self, result: Result<Value, IpcError>) {
@@ -426,44 +441,103 @@ impl UiApp {
 
     pub(crate) fn plugins_handle_uninstall(&mut self, id: &str, result: Result<Value, IpcError>) {
         self.plugins_ui.busy_id.clear();
-        match result {
-            Ok(_) => {
-                let ui = &mut self.plugins_ui;
-                ui.uninstall_target = None;
-                ui.uninstall_error.clear();
-                ui.action_error.clear();
-                ui.plugins.retain(|plugin| plugin.manifest.id != id);
-                if ui.selected_id == id {
-                    ui.selected_id = ui
-                        .plugins
-                        .first()
-                        .map(|plugin| plugin.manifest.id.clone())
-                        .unwrap_or_default();
-                    ui.preview = None;
-                    ui.preview_diff = PluginRuleDiff::default();
-                    ui.preview_for_id.clear();
-                    ui.preview_outbound.clear();
-                    ui.preview_error.clear();
-                    ui.apply_result = None;
-                    ui.apply_error.clear();
-                    ui.logs.clear();
-                    ui.logs_for_id.clear();
-                    ui.logs_error.clear();
-                    ui.config_draft.clear();
-                    ui.config_for_id.clear();
-                    ui.config_error.clear();
-                    plugins_reset_config_files(ui);
+        let outcome = match result {
+            Ok(value) => match serde_json::from_value::<PluginUninstallResult>(value) {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    let message = format!("decode plugins.uninstall: {error}");
+                    self.plugins_ui.uninstall_error = message.clone();
+                    self.toast_error(message);
+                    return;
                 }
-                if !ui.selected_id.is_empty() {
-                    self.plugins_sync_config_draft();
-                }
-                self.ok_toast("插件已卸载", "Plugin uninstalled");
-            }
+            },
             Err(error) => {
                 let message = describe_error(&error);
                 self.plugins_ui.uninstall_error = message.clone();
                 self.toast_error(message);
+                return;
             }
+        };
+        if !outcome.uninstalled {
+            let summary = if outcome.failed_targets.is_empty() {
+                "配置恢复失败，插件保持安装状态；请修复后重试。".to_string()
+            } else {
+                format!(
+                    "配置恢复失败，插件保持安装状态：{}",
+                    outcome
+                        .failed_targets
+                        .iter()
+                        .map(|failure| {
+                            if failure.display_path.trim().is_empty() {
+                                format!("{}: {}", failure.target, failure.reason)
+                            } else {
+                                format!(
+                                    "{} ({}): {}",
+                                    failure.target, failure.display_path, failure.reason
+                                )
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                )
+            };
+            self.plugins_ui.uninstall_error = summary.clone();
+            self.plugins_ui.uninstall_result = Some(outcome);
+            self.toast_error(summary);
+            return;
+        }
+        let restored = outcome.restored_targets.len();
+        let ui = &mut self.plugins_ui;
+        ui.uninstall_target = None;
+        ui.uninstall_error.clear();
+        ui.action_error.clear();
+        ui.uninstall_preview = None;
+        ui.uninstall_preview_for_id.clear();
+        ui.uninstall_preview_loading = false;
+        ui.uninstall_preview_error.clear();
+        ui.uninstall_restore_config = false;
+        ui.uninstall_result = Some(outcome);
+        ui.plugins.retain(|plugin| plugin.manifest.id != id);
+        if ui.selected_id == id {
+            ui.selected_id = ui
+                .plugins
+                .first()
+                .map(|plugin| plugin.manifest.id.clone())
+                .unwrap_or_default();
+            ui.preview = None;
+            ui.preview_diff = PluginRuleDiff::default();
+            ui.preview_for_id.clear();
+            ui.preview_outbound.clear();
+            ui.preview_error.clear();
+            ui.apply_result = None;
+            ui.apply_error.clear();
+            ui.logs.clear();
+            ui.logs_for_id.clear();
+            ui.logs_error.clear();
+            ui.config_draft.clear();
+            ui.config_for_id.clear();
+            ui.config_error.clear();
+            plugins_reset_config_files(ui);
+        }
+        if !ui.selected_id.is_empty() {
+            self.plugins_sync_config_draft();
+        }
+        let lang = self.lang;
+        if restored > 0 {
+            self.push_toast(
+                if lang == Lang::Zh {
+                    format!("插件已卸载，已恢复 {} 个配置目标", restored)
+                } else {
+                    format!("Plugin uninstalled; restored {restored} config targets")
+                },
+                ToastKind::Success,
+            );
+        } else {
+            self.ok_toast("插件已卸载", "Plugin uninstalled");
+        }
+        self.plugins_request_catalog(false);
+        if self.plugins_ui.updates_loaded_once {
+            self.plugins_check_updates_start();
         }
     }
 
@@ -837,6 +911,377 @@ impl UiApp {
             Err(error) => {
                 self.plugins_ui.files_action_error = error.clone();
                 self.toast_error(error);
+            }
+        }
+    }
+
+    // ---- Repository catalogs, upgrades and restore-aware uninstall --------
+
+    pub(crate) fn plugins_apply_repositories(&mut self, result: Result<Value, IpcError>) {
+        self.plugins_ui.repos_loading = false;
+        self.plugins_ui.repos_loaded_once = true;
+        match decode_reply::<Vec<PluginRepositoryInfo>>(result) {
+            Ok(repositories) => {
+                self.plugins_ui.repositories = repositories;
+                self.plugins_ui.repos_error.clear();
+            }
+            Err(error) => {
+                self.plugins_ui.repos_error = error;
+            }
+        }
+    }
+
+    pub(crate) fn plugins_apply_catalog(&mut self, result: Result<Value, IpcError>) {
+        self.plugins_ui.catalog_loading = false;
+        self.plugins_ui.catalog_refreshing = false;
+        self.plugins_ui.catalog_loaded_once = true;
+        match decode_reply::<PluginCatalog>(result) {
+            Ok(catalog) => {
+                let ui = &mut self.plugins_ui;
+                ui.repositories = catalog.repositories;
+                ui.catalog_warnings = catalog.warnings;
+                ui.catalog_plugins = catalog.plugins;
+                ui.catalog_error.clear();
+                ui.repos_loaded_once = true;
+                let ids: HashSet<String> = ui
+                    .catalog_plugins
+                    .iter()
+                    .map(|plugin| plugin.id.clone())
+                    .collect();
+                ui.catalog_versions.retain(|id, _| ids.contains(id));
+                for plugin in &ui.catalog_plugins {
+                    ui.catalog_versions
+                        .entry(plugin.id.clone())
+                        .or_insert_with(|| plugin.latest_version.clone());
+                }
+            }
+            Err(error) => {
+                self.plugins_ui.catalog_error = error;
+            }
+        }
+    }
+
+    pub(crate) fn plugins_request_catalog(&mut self, refresh: bool) {
+        if !self.connected() {
+            self.plugins_ui.catalog_loading = false;
+            self.plugins_ui.catalog_refreshing = false;
+            return;
+        }
+        self.plugins_ui.catalog_loading = true;
+        self.plugins_ui.catalog_error.clear();
+        self.plugins_ui.catalog_refreshing = refresh;
+        self.start_op(OpTag::PluginCatalog {
+            refresh,
+            request: 0,
+        });
+    }
+
+    pub(crate) fn plugins_handle_catalog(
+        &mut self,
+        _request: u64,
+        result: Result<Value, IpcError>,
+    ) {
+        self.plugins_apply_catalog(result);
+    }
+
+    pub(crate) fn plugins_repository_add_start(&mut self) {
+        if !self.plugins_require_connected() || self.plugins_ui.repo_busy {
+            return;
+        }
+        let url = self.plugins_ui.repo_url_draft.trim().to_string();
+        let id = self.plugins_ui.repo_id_draft.trim().to_string();
+        let name = self.plugins_ui.repo_name_draft.trim().to_string();
+        let validation = validate_plugin_repository_url(&url).and_then(|()| {
+            if id.is_empty() {
+                Ok(())
+            } else {
+                validate_plugin_repository_id(&id)
+            }
+        });
+        let validation = validation.and_then(|()| validate_plugin_repository_name(&name));
+        if let Err(error) = validation {
+            self.plugins_ui.repo_error = error.clone();
+            self.toast_error(error);
+            return;
+        }
+        self.plugins_ui.repo_busy = true;
+        self.plugins_ui.repo_error.clear();
+        self.plugins_ui.action_error.clear();
+        self.start_op(OpTag::PluginRepositoryAdd { url, id, name });
+    }
+
+    pub(crate) fn plugins_handle_repository_add(&mut self, result: Result<Value, IpcError>) {
+        self.plugins_ui.repo_busy = false;
+        match decode_reply::<Vec<PluginRepositoryInfo>>(result) {
+            Ok(repositories) => {
+                let ui = &mut self.plugins_ui;
+                ui.repositories = repositories;
+                ui.repos_loaded_once = true;
+                ui.repo_url_draft.clear();
+                ui.repo_id_draft.clear();
+                ui.repo_name_draft.clear();
+                ui.repo_error.clear();
+                ui.repos_error.clear();
+                self.ok_toast("仓库已添加", "Repository added");
+                self.plugins_request_catalog(false);
+            }
+            Err(error) => {
+                self.plugins_ui.repo_error = error.clone();
+                self.toast_error(error);
+            }
+        }
+    }
+
+    pub(crate) fn plugins_repository_remove_start(&mut self, id: String) {
+        if !self.plugins_require_connected() || !self.plugins_ui.repo_removing_id.is_empty() {
+            return;
+        }
+        self.plugins_ui.repo_removing_id = id.clone();
+        self.plugins_ui.repo_error.clear();
+        self.plugins_ui.action_error.clear();
+        self.start_op(OpTag::PluginRepositoryRemove { id });
+    }
+
+    pub(crate) fn plugins_handle_repository_remove(
+        &mut self,
+        id: &str,
+        result: Result<Value, IpcError>,
+    ) {
+        self.plugins_ui.repo_removing_id.clear();
+        let _ = id;
+        match decode_reply::<Vec<PluginRepositoryInfo>>(result) {
+            Ok(repositories) => {
+                self.plugins_ui.repositories = repositories;
+                self.plugins_ui.repos_loaded_once = true;
+                self.plugins_ui.repo_error.clear();
+                self.ok_toast("仓库已移除", "Repository removed");
+                self.plugins_request_catalog(false);
+            }
+            Err(error) => {
+                self.plugins_ui.repo_error = error.clone();
+                self.toast_error(error);
+            }
+        }
+    }
+
+    pub(crate) fn plugins_refresh_repositories_start(&mut self) {
+        if !self.plugins_require_connected() || self.plugins_ui.repo_refreshing {
+            return;
+        }
+        let ui = &mut self.plugins_ui;
+        ui.repo_refreshing = true;
+        ui.catalog_refreshing = true;
+        ui.repo_error.clear();
+        ui.repos_warnings.clear();
+        self.start_op(OpTag::PluginRefreshRepositories { id: None });
+    }
+
+    pub(crate) fn plugins_handle_refresh_repositories(&mut self, result: Result<Value, IpcError>) {
+        self.plugins_ui.repo_refreshing = false;
+        match decode_reply::<PluginRepositoryRefreshResult>(result) {
+            Ok(refresh) => {
+                let warnings = refresh.warnings.len();
+                {
+                    let ui = &mut self.plugins_ui;
+                    ui.repositories = refresh.repositories;
+                    ui.repos_loaded_once = true;
+                    ui.repos_warnings = refresh.warnings;
+                    ui.repos_error.clear();
+                    ui.catalog_loading = true;
+                    ui.catalog_refreshing = true;
+                }
+                if warnings > 0 {
+                    self.push_toast(
+                        if self.lang == Lang::Zh {
+                            format!("仓库刷新完成，{} 个仓库刷新失败并沿用缓存", warnings)
+                        } else {
+                            format!("Repositories refreshed; {warnings} kept using cached catalogs")
+                        },
+                        ToastKind::Warning,
+                    );
+                } else {
+                    self.ok_toast("仓库已刷新", "Repositories refreshed");
+                }
+                self.plugins_request_catalog(false);
+            }
+            Err(error) => {
+                self.plugins_ui.catalog_loading = false;
+                self.plugins_ui.catalog_refreshing = false;
+                self.plugins_ui.repo_error = error.clone();
+                self.toast_error(error);
+            }
+        }
+    }
+
+    pub(crate) fn plugins_install_from_repository_start(
+        &mut self,
+        id: String,
+        version: Option<String>,
+    ) {
+        if !self.plugins_require_connected() || !self.plugins_ui.repo_install_busy_id.is_empty() {
+            return;
+        }
+        self.plugins_ui.repo_install_busy_id = id.clone();
+        self.plugins_ui.repo_install_error.clear();
+        self.plugins_ui.action_error.clear();
+        self.start_op(OpTag::PluginInstallFromRepository { id, version });
+    }
+
+    pub(crate) fn plugins_handle_install_from_repository(
+        &mut self,
+        id: &str,
+        result: Result<Value, IpcError>,
+    ) {
+        let _ = id;
+        self.plugins_ui.repo_install_busy_id.clear();
+        match decode_reply::<PluginRepositoryInstallResult>(result) {
+            Ok(installed) => {
+                let name = installed.plugin.manifest.name.clone();
+                let version = installed.version.clone();
+                self.plugins_ui.repo_install_error.clear();
+                self.plugins_ui.action_error.clear();
+                self.plugins_store_info(installed.plugin);
+                self.plugins_sync_config_draft();
+                let lang = self.lang;
+                self.push_toast(
+                    if lang == Lang::Zh {
+                        format!("已从仓库安装插件 {} v{}", name, version)
+                    } else {
+                        format!("Plugin {name} v{version} installed from repository")
+                    },
+                    ToastKind::Success,
+                );
+                self.plugins_request_catalog(false);
+                if self.plugins_ui.updates_loaded_once {
+                    self.plugins_check_updates_start();
+                }
+            }
+            Err(error) => {
+                self.plugins_ui.repo_install_error = error.clone();
+                self.toast_error(error);
+            }
+        }
+    }
+
+    pub(crate) fn plugins_upgrade_from_repository_start(&mut self, id: String) {
+        if !self.plugins_require_connected() || !self.plugins_ui.repo_install_busy_id.is_empty() {
+            return;
+        }
+        self.plugins_ui.repo_install_busy_id = id.clone();
+        self.plugins_ui.repo_install_error.clear();
+        self.plugins_ui.action_error.clear();
+        self.start_op(OpTag::PluginUpgradeFromRepository { id });
+    }
+
+    pub(crate) fn plugins_handle_upgrade_from_repository(
+        &mut self,
+        id: &str,
+        result: Result<Value, IpcError>,
+    ) {
+        let _ = id;
+        self.plugins_ui.repo_install_busy_id.clear();
+        match decode_reply::<PluginRepositoryInstallResult>(result) {
+            Ok(upgraded) => {
+                let name = upgraded.plugin.manifest.name.clone();
+                let version = upgraded.version.clone();
+                let previous = upgraded.previous_version.clone();
+                self.plugins_ui.repo_install_error.clear();
+                self.plugins_ui.action_error.clear();
+                self.plugins_store_info(upgraded.plugin);
+                self.plugins_sync_config_draft();
+                {
+                    let ui = &mut self.plugins_ui;
+                    ui.preview = None;
+                    ui.preview_diff = PluginRuleDiff::default();
+                    ui.preview_for_id.clear();
+                    ui.preview_outbound.clear();
+                    ui.preview_error.clear();
+                    ui.apply_result = None;
+                    ui.apply_error.clear();
+                    plugins_reset_config_files(ui);
+                }
+                let lang = self.lang;
+                self.push_toast(
+                    if lang == Lang::Zh {
+                        if previous.trim().is_empty() {
+                            format!("插件 {} 已升级到 v{}", name, version)
+                        } else {
+                            format!("插件 {} 已从 v{} 升级到 v{}", name, previous, version)
+                        }
+                    } else if previous.trim().is_empty() {
+                        format!("Plugin {name} upgraded to v{version}")
+                    } else {
+                        format!("Plugin {name} upgraded from v{previous} to v{version}")
+                    },
+                    ToastKind::Success,
+                );
+                self.plugins_request_catalog(false);
+                if self.plugins_ui.updates_loaded_once {
+                    self.plugins_check_updates_start();
+                }
+            }
+            Err(error) => {
+                self.plugins_ui.repo_install_error = error.clone();
+                self.toast_error(error);
+            }
+        }
+    }
+
+    pub(crate) fn plugins_check_updates_start(&mut self) {
+        if !self.plugins_require_connected() || self.plugins_ui.updates_loading {
+            return;
+        }
+        self.plugins_ui.updates_loading = true;
+        self.plugins_ui.updates_error.clear();
+        self.start_op(OpTag::PluginCheckUpdates);
+    }
+
+    pub(crate) fn plugins_handle_check_updates(&mut self, result: Result<Value, IpcError>) {
+        self.plugins_ui.updates_loading = false;
+        self.plugins_ui.updates_loaded_once = true;
+        match decode_reply::<Vec<PluginUpdateInfo>>(result) {
+            Ok(updates) => {
+                self.plugins_ui.updates = updates;
+                self.plugins_ui.updates_error.clear();
+            }
+            Err(error) => {
+                self.plugins_ui.updates_error = error;
+            }
+        }
+    }
+
+    pub(crate) fn plugins_start_preview_uninstall(&mut self, id: String) {
+        let ui = &mut self.plugins_ui;
+        ui.uninstall_preview = None;
+        ui.uninstall_preview_for_id = id.clone();
+        ui.uninstall_preview_loading = true;
+        ui.uninstall_preview_error.clear();
+        ui.uninstall_restore_config = false;
+        ui.uninstall_result = None;
+        if !self.connected() {
+            self.plugins_ui.uninstall_preview_loading = false;
+            return;
+        }
+        self.start_op(OpTag::PluginPreviewUninstall { id });
+    }
+
+    pub(crate) fn plugins_handle_preview_uninstall(
+        &mut self,
+        id: &str,
+        result: Result<Value, IpcError>,
+    ) {
+        if self.plugins_ui.uninstall_preview_for_id != id {
+            return;
+        }
+        self.plugins_ui.uninstall_preview_loading = false;
+        match decode_reply::<PluginUninstallPreview>(result) {
+            Ok(preview) => {
+                self.plugins_ui.uninstall_preview = Some(preview);
+                self.plugins_ui.uninstall_preview_error.clear();
+            }
+            Err(error) => {
+                self.plugins_ui.uninstall_preview = None;
+                self.plugins_ui.uninstall_preview_error = error;
             }
         }
     }
