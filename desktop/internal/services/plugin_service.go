@@ -68,8 +68,10 @@ func NewPluginServiceWithOptions(settings *SettingsService, routing *RoutingRule
 		root = filepath.Join(DataDirectory(), "plugins")
 	}
 	manager, err := plugins.NewManager(plugins.Options{
-		Root:             root,
-		RequireSignature: options.RequireSignature,
+		Root:                     root,
+		RequireSignature:         options.RequireSignature,
+		OfficialSigningKeyID:     plugins.OfficialSigningKeyID,
+		OfficialSigningPublicKey: mustUpdateManifestPublicKey(),
 	})
 	if err != nil {
 		return nil, err

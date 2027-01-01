@@ -23,6 +23,10 @@ import (
 	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/envcompat"
 )
 
+// OfficialSigningKeyID is the key id used for official LinkPilot plugin
+// packages. It matches plugin-repo-build's default signing key id.
+const OfficialSigningKeyID = "linkpilot-release"
+
 // Options configures a plugin Manager.
 type Options struct {
 	// Root is the plugin data directory (typically <data-dir>/plugins).
@@ -30,6 +34,13 @@ type Options struct {
 	// RequireSignature rejects unsigned packages when true. When false it may
 	// still be enabled via LINKPILOT_PLUGIN_REQUIRE_SIGNATURE.
 	RequireSignature bool
+	// OfficialSigningKeyID and OfficialSigningPublicKey add a built-in trust
+	// anchor for official signed packages. The key is used for verification
+	// but is not persisted in trusted_keys.json, not returned by
+	// ListTrustedKeys, and cannot be replaced or removed through the user trust
+	// store. Both fields must be set together.
+	OfficialSigningKeyID     string
+	OfficialSigningPublicKey ed25519.PublicKey
 }
 
 // Manager owns plugin packages, state, trust keys and running processes.
@@ -39,6 +50,8 @@ type Manager struct {
 	requireSignature bool
 	state            stateFile
 	trusted          map[string]trustedKeyEntry
+	officialKeyID    string
+	officialKey      ed25519.PublicKey
 	runtimes         map[string]*pluginRuntime
 }
 
@@ -60,11 +73,26 @@ func NewManager(options Options) (*Manager, error) {
 	if !requireSignature {
 		requireSignature = envFlag("PLUGIN_REQUIRE_SIGNATURE")
 	}
+	officialKeyID := strings.TrimSpace(options.OfficialSigningKeyID)
+	if officialKeyID != "" || len(options.OfficialSigningPublicKey) > 0 {
+		if !keyIDPattern.MatchString(officialKeyID) {
+			return nil, fmt.Errorf("内置官方签名密钥 key_id 无效：%q", officialKeyID)
+		}
+		if len(options.OfficialSigningPublicKey) != ed25519.PublicKeySize {
+			return nil, fmt.Errorf("内置官方签名公钥必须为 %d 字节", ed25519.PublicKeySize)
+		}
+	}
+	var officialKey ed25519.PublicKey
+	if officialKeyID != "" {
+		officialKey = append(ed25519.PublicKey(nil), options.OfficialSigningPublicKey...)
+	}
 	manager := &Manager{
 		root:             absolute,
 		requireSignature: requireSignature,
 		state:            stateFile{Version: stateVersion, Plugins: map[string]*stateEntry{}},
 		trusted:          map[string]trustedKeyEntry{},
+		officialKeyID:    officialKeyID,
+		officialKey:      officialKey,
 		runtimes:         map[string]*pluginRuntime{},
 	}
 	if err := manager.loadTrustedKeysLocked(); err != nil {
@@ -665,6 +693,9 @@ func (m *Manager) TrustKey(keyID string, publicKey ed25519.PublicKey, comment st
 	if len(publicKey) != ed25519.PublicKeySize {
 		return fmt.Errorf("Ed25519 公钥必须是 %d 字节", ed25519.PublicKeySize)
 	}
+	if keyID == m.officialKeyID {
+		return fmt.Errorf("签名密钥 %q 由应用内置，不能手动覆盖", keyID)
+	}
 	if err := validateText("密钥备注", comment, false, 200); err != nil {
 		return err
 	}
@@ -689,6 +720,9 @@ func (m *Manager) TrustKey(keyID string, publicKey ed25519.PublicKey, comment st
 
 // UntrustKey removes a trusted key. Removing an unknown key is a no-op.
 func (m *Manager) UntrustKey(keyID string) error {
+	if keyID == m.officialKeyID {
+		return fmt.Errorf("内置官方签名密钥 %q 不能移除", keyID)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	previous, exists := m.trusted[keyID]

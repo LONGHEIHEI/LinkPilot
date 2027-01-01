@@ -154,6 +154,11 @@ func (m *Manager) loadTrustedKeysLocked() error {
 		if _, err := ParsePublicKey(entry.PublicKey); err != nil {
 			return fmt.Errorf("信任密钥 %s 无效：%w", keyID, err)
 		}
+		if keyID == m.officialKeyID {
+			// Built-in official keys are authoritative; ignore any stale
+			// user-stored entry with the same id.
+			continue
+		}
 		m.trusted[keyID] = entry
 	}
 	return nil
@@ -172,12 +177,18 @@ func (m *Manager) saveTrustedKeysLocked() error {
 }
 
 func (m *Manager) trustedPublicKeysLocked() map[string]ed25519.PublicKey {
-	result := make(map[string]ed25519.PublicKey, len(m.trusted))
+	result := make(map[string]ed25519.PublicKey, len(m.trusted)+1)
 	for keyID, entry := range m.trusted {
+		if keyID == m.officialKeyID {
+			continue
+		}
 		key, err := ParsePublicKey(entry.PublicKey)
 		if err == nil {
 			result[keyID] = key
 		}
+	}
+	if m.officialKeyID != "" && len(m.officialKey) == ed25519.PublicKeySize {
+		result[m.officialKeyID] = m.officialKey
 	}
 	return result
 }

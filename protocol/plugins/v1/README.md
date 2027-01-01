@@ -433,7 +433,9 @@ Validation and limits:
 
 - A repository package `packages[].signature` is a detached Ed25519 signature
   over the exact bytes `"linkpilot-plugin-package-v1\n" + <lowercase zip
-  SHA-256 hex>`. The signer `key_id` must exist in the host trust store;
+  SHA-256 hex>`. The signer `key_id` must exist in the host trust store or be
+  the host's built-in official release key (`linkpilot-release`, embedded in
+  the application and not listed/removable in the user trust store); other
   unknown signers always fail. The package's embedded `signature.json` (if
   present) keeps its existing `linkpilot-plugin-v1\n<content digest>`
   semantics (see the package signature section above).

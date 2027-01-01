@@ -218,9 +218,10 @@ Rust 示例插件走同一套 CLI，只需把构建出的可执行文件与 `plu
   ```
 
 - 签名内容为对 `linkpilot-plugin-v1\n<包digest>`（UTF-8）的 Ed25519 签名；摘要本身不包含 `signature.json`。任何包内文件变动都会使签名校验失败。
-- 受信任公钥保存在 `<plugins>/trusted_keys.json`（通过 `trust-key`/`untrust-key`/`trust-list` 管理），`key_id` 需匹配 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`；公钥为 32 字节 Ed25519 公钥的标准 Base64。
+- 用户信任公钥保存在 `<plugins>/trusted_keys.json`（通过 `trust-key`/`untrust-key`/`trust-list` 管理），`key_id` 需匹配 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`；公钥为 32 字节 Ed25519 公钥的标准 Base64。
+- 应用内置官方发布签名公钥（`key_id` 固定为 `linkpilot-release`，与更新清单签名共用内嵌公钥）用于验证官方仓库签名的插件包与索引分离签名；该内置公钥不会写入 `trusted_keys.json`，不出现在 `trust-list`/`plugins.trustedKeys` 的用户信任列表中，也不能被 `trust-key` 覆盖或 `untrust-key` 移除。
 - 默认允许未签名包（仍会校验已提供签名的有效性）；开启 `--require-signature` 或 `LINKPILOT_PLUGIN_REQUIRE_SIGNATURE` 后，只有使用受信任密钥签名且校验通过的包才能安装。签名文件存在但格式错误、密钥未信任或校验失败时，即使未开启强制签名也会拒绝安装。
-- 信任锚由用户显式维护；本平台不内置任何第三方发布者密钥，也不自动从网络获取密钥或插件。
+- 除内置官方发布密钥外，第三方信任锚由用户显式维护，平台不会自动从网络获取密钥或信任未知 signer。
 
 ## 7. 数据目录布局
 
@@ -645,7 +646,7 @@ cargo build --manifest-path plugins/examples/rust-routing-rules/Cargo.toml --rel
 ### 12.4 签名语义（两种独立摘要）
 
 - **目录内联签名**（包内 `signature.json`）：沿用既有格式 `{"version":1,"algorithm":"ed25519","key_id":"...","signature":"<base64>"}`，签名字节为 `linkpilot-plugin-v1\n<package content digest>`，其中内容摘要由既有 `ComputePackageDigest` 对包内文件按排序后的名称与内容计算；用于既有本地包安装与信任库校验。
-- **目录分离签名**（仓库索引 `packages[].signature`）：用于在下载和解包前验证 zip 文件本身，签名字节为 `"linkpilot-plugin-package-v1\n" + <zip 文件 SHA-256 小写十六进制>`（`PackageFileSignatureMessage`）。`key_id` 必须在已配置信任库中存在且公钥验证通过；未知 signer 一律拒绝（不会自动信任）。摘要不匹配、大小不匹配、签名无效或解包后 `plugin.json` 的 `id`/`version`/`host_api` 与目录条目不一致时安装/升级失败。
+- **目录分离签名**（仓库索引 `packages[].signature`）：用于在下载和解包前验证 zip 文件本身，签名字节为 `"linkpilot-plugin-package-v1\n" + <zip 文件 SHA-256 小写十六进制>`（`PackageFileSignatureMessage`）。`key_id` 必须在用户信任库或内置官方发布密钥（`linkpilot-release`）中存在且公钥验证通过；其他未知 signer 一律拒绝（不会自动信任）。摘要不匹配、大小不匹配、签名无效或解包后 `plugin.json` 的 `id`/`version`/`host_api` 与目录条目不一致时安装/升级失败。
 - 签名策略：索引条目携带签名时始终验证；环境变量 `LINKPILOT_PLUGIN_REQUIRE_SIGNATURE=1`/`true` 时无签名的包也会被拒绝。签名密钥为空时构建工具生成未签名索引与包（工作流明确记录并继续发布），配置密钥后生成内联 `signature.json` 与索引分离签名。
 - 下载校验顺序：先完成 URL 策略与重定向检查，再按 `size_bytes` 有界读取到 `downloads/` 临时文件，核对精确字节数与 SHA-256，执行分离签名验证，然后交给既有 `Manager` 解包/清单校验/安装流水线（继续复用 zip-slip、包大小/文件数与权限校验），最后才提交版本目录；任何一步失败都会清理临时文件并回滚已启动的新版本。
 

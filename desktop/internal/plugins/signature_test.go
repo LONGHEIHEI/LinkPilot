@@ -140,6 +140,86 @@ func TestSignatureVerificationAndRequiredMode(t *testing.T) {
 	}
 }
 
+func TestOfficialBuiltinSigningKeyTrustedWithoutUserStore(t *testing.T) {
+	public, private := generateTestKey(t)
+	root := filepath.Join(t.TempDir(), "plugins")
+	manager, err := NewManager(Options{
+		Root:                     root,
+		RequireSignature:         true,
+		OfficialSigningKeyID:     OfficialSigningKeyID,
+		OfficialSigningPublicKey: public,
+	})
+	if err != nil {
+		t.Fatalf("NewManager with official key: %v", err)
+	}
+	t.Cleanup(manager.Close)
+
+	// Official key is active for verification without appearing in the user
+	// trust store or being persisted to trusted_keys.json.
+	if keys := manager.ListTrustedKeys(); len(keys) != 0 {
+		t.Fatalf("built-in official key leaked into user trust store: %+v", keys)
+	}
+	if _, err := os.Stat(filepath.Join(root, trustedKeysName)); !os.IsNotExist(err) {
+		t.Fatalf("built-in official key should not create trusted_keys.json: %v", err)
+	}
+	directory := writePluginDirectory(t, testManifestOptions{ID: "test.official"})
+	signPluginDirectory(t, directory, OfficialSigningKeyID, private)
+	signedZip := zipDirectory(t, directory, nil, nil)
+	info, err := manager.Install(signedZip)
+	if err != nil {
+		t.Fatalf("official signed package should install by default: %v", err)
+	}
+	if !info.Signed || info.KeyID != OfficialSigningKeyID {
+		t.Fatalf("unexpected official signed info: %+v", info)
+	}
+
+	// User cannot override or remove the built-in official anchor.
+	otherPublic, _ := generateTestKey(t)
+	if err := manager.TrustKey(OfficialSigningKeyID, otherPublic, "replacement"); err == nil {
+		t.Fatal("expected built-in key override rejection")
+	}
+	if err := manager.UntrustKey(OfficialSigningKeyID); err == nil {
+		t.Fatal("expected built-in key removal rejection")
+	}
+	if keys := manager.ListTrustedKeys(); len(keys) != 0 {
+		t.Fatalf("rejected trust mutations changed user trust store: %+v", keys)
+	}
+
+	// A stale user-store entry with the same id cannot replace the built-in key
+	// after reopening.
+	stale := trustedKeysFile{Version: 1, Keys: map[string]trustedKeyEntry{
+		OfficialSigningKeyID: {PublicKey: base64.StdEncoding.EncodeToString(otherPublic), Comment: "stale"},
+	}}
+	staleData, marshalErr := json.Marshal(stale)
+	if marshalErr != nil {
+		t.Fatalf("marshal stale trust file: %v", marshalErr)
+	}
+	if err := os.WriteFile(filepath.Join(root, trustedKeysName), staleData, 0o600); err != nil {
+		t.Fatalf("write stale trust file: %v", err)
+	}
+	reopened, err := NewManager(Options{
+		Root:                     root,
+		RequireSignature:         true,
+		OfficialSigningKeyID:     OfficialSigningKeyID,
+		OfficialSigningPublicKey: public,
+	})
+	if err != nil {
+		t.Fatalf("reopen manager with official key: %v", err)
+	}
+	t.Cleanup(reopened.Close)
+	if keys := reopened.ListTrustedKeys(); len(keys) != 0 {
+		t.Fatalf("stale same-id user key leaked into trust store: %+v", keys)
+	}
+	if _, err := reopened.Install(signedZip); err != nil {
+		t.Fatalf("built-in official key should remain authoritative: %v", err)
+	}
+
+	// Invalid built-in key configuration is rejected.
+	if _, err := NewManager(Options{Root: filepath.Join(t.TempDir(), "invalid"), OfficialSigningKeyID: OfficialSigningKeyID}); err == nil {
+		t.Fatal("expected missing built-in key bytes rejection")
+	}
+}
+
 func TestVerifyPackageSignatureMalformedDocuments(t *testing.T) {
 	public, _ := generateTestKey(t)
 	files := map[string][]byte{ManifestName: []byte("{}")}
