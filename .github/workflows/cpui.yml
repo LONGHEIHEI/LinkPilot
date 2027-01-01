@@ -290,8 +290,18 @@ jobs:
         run: |
           go -C desktop vet . ./internal/... ./cmd/... ./build/windows/syso
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go -C desktop test ./internal/headless ./internal/services/... ./internal/setup/... ./internal/cpuipackaging ./cmd/linkpilot-backend ./cmd/linkpilot-setup ./internal/engineclient ./internal/envcompat ./internal/platform/... ./internal/releaseversion ./internal/startup ./build/windows/syso ./cmd/release-version ./cmd/update-manifest-sign . -count=1 -timeout 300s
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $testOutput = & go -C desktop test ./internal/headless ./internal/services/... ./internal/setup/... ./internal/cpuipackaging ./cmd/linkpilot-backend ./cmd/linkpilot-setup ./internal/engineclient ./internal/envcompat ./internal/platform/... ./internal/releaseversion ./internal/startup ./build/windows/syso ./cmd/release-version ./cmd/update-manifest-sign . -count=1 -timeout 300s 2>&1
+          $testExitCode = $LASTEXITCODE
+          $testOutput | ForEach-Object { Write-Host $_ }
+          if ($testExitCode -ne 0) {
+            $lines = @($testOutput | ForEach-Object { $_.ToString() })
+            $relevant = @($lines | Where-Object { $_ -match '--- FAIL:|^FAIL\b|panic:|_test\.go:\d+:|test timed out|no loopback port' })
+            $annotation = (($relevant + @($lines | Select-Object -Last 25)) | Select-Object -Unique) -join "`n"
+            if ($annotation.Length -gt 3000) { $annotation = $annotation.Substring($annotation.Length - 3000) }
+            $annotation = $annotation.Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
+            Write-Host "::error title=Go test failure::$annotation"
+            exit $testExitCode
+          }
           go -C desktop build ./...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
