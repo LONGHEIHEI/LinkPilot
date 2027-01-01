@@ -43,7 +43,7 @@ func TestDNSDiagnosticTimeoutDoesNotBlockFollowingRPC(t *testing.T) {
 	}, "\n")
 	var output bytes.Buffer
 	started := time.Now()
-	if err := New(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
+	if err := newTestServer(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if time.Since(started) > 2*time.Second {
@@ -65,7 +65,7 @@ func TestServerHandshakeStatusAndShutdown(t *testing.T) {
 	}, "\n")
 
 	var output bytes.Buffer
-	engineServer := New(strings.NewReader(input), &output, Metadata{
+	engineServer := newTestServer(strings.NewReader(input), &output, Metadata{
 		Name:    "linkpilot-engine",
 		Version: "test",
 		Commit:  "abc123",
@@ -166,6 +166,15 @@ func TestIPv6AddressSetupErrorClassifierDoesNotTreatTimeoutAsWFP(t *testing.T) {
 	}
 }
 
+func newTestServer(input io.Reader, output io.Writer, metadata Metadata) *Server {
+	return newServer(
+		input,
+		output,
+		metadata,
+		&fakeTunController{status: tun.Status{State: tun.StateStopped}},
+	)
+}
+
 type fakeTunController struct {
 	mu              sync.Mutex
 	status          tun.Status
@@ -256,9 +265,43 @@ func (f *fakeTunController) SetHandlers(
 	f.mu.Unlock()
 }
 
+func TestEngineStopInStoppedStateRetriesStaleTunCleanup(t *testing.T) {
+	engineServer := newTestServer(
+		strings.NewReader(""),
+		&bytes.Buffer{},
+		Metadata{Name: "test"},
+	)
+	cleanupErr := errors.New("stale LinkPilot-Tun device still exists: SWD\\WINTUN\\123")
+	controller := &fakeTunController{
+		status:  tun.Status{State: tun.StateStopped},
+		stopErr: cleanupErr,
+	}
+	engineServer.tun = controller
+
+	response := engineServer.stopProxy("stale-stop")
+	if response.Error == nil || response.Error.Code != "stop_failed" ||
+		!strings.Contains(response.Error.Message, "could not clean stopped engine TUN state") {
+		t.Fatalf("stale stopped-state cleanup = %#v", response)
+	}
+	if controller.stopCalls != 1 ||
+		engineServer.runtime.Snapshot().State != engineRuntime.StateStopped {
+		t.Fatalf("stale stop result: calls=%d state=%s",
+			controller.stopCalls, engineServer.runtime.Snapshot().State)
+	}
+
+	controller.stopErr = nil
+	response = engineServer.stopProxy("retry-stop")
+	if response.Error != nil {
+		t.Fatalf("verified idle cleanup failed: %#v", response.Error)
+	}
+	if controller.stopCalls != 2 {
+		t.Fatalf("idle cleanup retry calls = %d, want 2", controller.stopCalls)
+	}
+}
+
 func TestManagedTunLifecycleRequiresPreparedPoolAndStopsInOrder(t *testing.T) {
 	var output bytes.Buffer
-	engineServer := New(
+	engineServer := newTestServer(
 		strings.NewReader(""),
 		&output,
 		testTunMetadata(),
@@ -315,7 +358,7 @@ func TestManagedTunLifecycleRequiresPreparedPoolAndStopsInOrder(t *testing.T) {
 }
 
 func TestManagedTunActivationFailureRollsBackPreparedPool(t *testing.T) {
-	engineServer := New(
+	engineServer := newTestServer(
 		strings.NewReader(""),
 		&bytes.Buffer{},
 		testTunMetadata(),
@@ -353,7 +396,7 @@ func TestManagedTunActivationFailureRollsBackPreparedPool(t *testing.T) {
 }
 
 func TestTunActivateRejectsExecutableOutsideCorePolicy(t *testing.T) {
-	engineServer := New(
+	engineServer := newTestServer(
 		strings.NewReader(""),
 		&bytes.Buffer{},
 		testTunMetadata(),
@@ -388,7 +431,7 @@ func TestTunActivateRejectsExecutableOutsideCorePolicy(t *testing.T) {
 }
 
 func TestTunActivateRequiresConfigDigestForInstalledServicePolicy(t *testing.T) {
-	engineServer := New(
+	engineServer := newTestServer(
 		strings.NewReader(""),
 		&bytes.Buffer{},
 		testPinnedTunMetadata(),
@@ -418,7 +461,7 @@ func TestTunActivateRequiresConfigDigestForInstalledServicePolicy(t *testing.T) 
 }
 
 func TestTunActivatePinsConfigDigestForInstalledServicePolicy(t *testing.T) {
-	engineServer := New(
+	engineServer := newTestServer(
 		strings.NewReader(""),
 		&bytes.Buffer{},
 		testPinnedTunMetadata(),
@@ -453,7 +496,7 @@ func TestTunActivatePinsConfigDigestForInstalledServicePolicy(t *testing.T) {
 func TestTunActivateUsesProtectedPinnedExecutableWhenDesktopAssertsAppCopy(t *testing.T) {
 	metadata := testPinnedTunMetadata()
 	metadata.TunExecutable = `C:\ProgramData\LinkPilot\Core\bin\sing-box.exe`
-	engineServer := New(strings.NewReader(""), &bytes.Buffer{}, metadata)
+	engineServer := newTestServer(strings.NewReader(""), &bytes.Buffer{}, metadata)
 	controller := &fakeTunController{status: tun.Status{State: tun.StateStopped}}
 	engineServer.tun = controller
 	startTUNPoolForLifecycleTest(t, engineServer)
@@ -481,7 +524,7 @@ func TestTunActivateUsesProtectedPinnedExecutableWhenDesktopAssertsAppCopy(t *te
 }
 
 func TestTunActivateRetriesWithIPv4OnlyConfigAfterIPv6SetupFailure(t *testing.T) {
-	engineServer := New(
+	engineServer := newTestServer(
 		strings.NewReader(""),
 		&bytes.Buffer{},
 		testTunMetadata(),
@@ -526,7 +569,7 @@ func TestTunActivateRetriesWithIPv4OnlyConfigAfterIPv6SetupFailure(t *testing.T)
 }
 
 func TestTunActivateRecoversStaleWintunAdapterOnce(t *testing.T) {
-	engineServer := New(
+	engineServer := newTestServer(
 		strings.NewReader(""),
 		&bytes.Buffer{},
 		testTunMetadata(),
@@ -592,7 +635,7 @@ func TestStaleTunAdapterErrorClassificationIsNarrow(t *testing.T) {
 }
 
 func TestUnexpectedManagedTunExitStopsPoolAndFailsEngine(t *testing.T) {
-	engineServer := New(
+	engineServer := newTestServer(
 		strings.NewReader(""),
 		&bytes.Buffer{},
 		Metadata{Name: "test"},
@@ -621,7 +664,7 @@ func TestUnexpectedManagedTunExitStopsPoolAndFailsEngine(t *testing.T) {
 }
 
 func TestStaleTunExitCannotStopNewProxyGeneration(t *testing.T) {
-	engineServer := New(
+	engineServer := newTestServer(
 		strings.NewReader(""),
 		&bytes.Buffer{},
 		Metadata{Name: "test"},
@@ -647,7 +690,7 @@ func TestStaleTunExitCannotStopNewProxyGeneration(t *testing.T) {
 }
 
 func TestTunActivateRejectsUnpreparedAndOrdinaryProxyModes(t *testing.T) {
-	engineServer := New(
+	engineServer := newTestServer(
 		strings.NewReader(""),
 		&bytes.Buffer{},
 		Metadata{Name: "test"},
@@ -695,7 +738,7 @@ func TestServerRejectsUnsupportedProtocol(t *testing.T) {
 	input := `{"protocol":99,"id":"bad-version","method":"engine.hello"}` + "\n"
 	var output bytes.Buffer
 
-	if err := New(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
+	if err := newTestServer(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
 		t.Fatalf("Run() failed: %v", err)
 	}
 
@@ -711,7 +754,7 @@ func TestServerRejectsInvalidJSONAndContinues(t *testing.T) {
 		`{"protocol":1,"id":"health-1","method":"health.check"}` + "\n"
 	var output bytes.Buffer
 
-	if err := New(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
+	if err := newTestServer(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
 		t.Fatalf("Run() failed: %v", err)
 	}
 
@@ -732,7 +775,7 @@ func TestServerRejectsTrailingJSON(t *testing.T) {
 	input := `{"protocol":1,"id":"first","method":"health.check"} {"second":true}` + "\n"
 	var output bytes.Buffer
 
-	if err := New(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
+	if err := newTestServer(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
 		t.Fatalf("Run() failed: %v", err)
 	}
 
@@ -752,7 +795,7 @@ func TestServerStartsStopsAndReportsProxyTelemetry(t *testing.T) {
 	}, "\n")
 	var output bytes.Buffer
 
-	if err := New(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
+	if err := newTestServer(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
 		t.Fatalf("Run() failed: %v", err)
 	}
 
@@ -797,7 +840,7 @@ func TestServerReportsDNSStatusAndStructuredResolutionFailure(t *testing.T) {
 	}, "\n")
 	var output bytes.Buffer
 
-	if err := New(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
+	if err := newTestServer(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
 		t.Fatalf("Run() failed: %v", err)
 	}
 	messages := decodeMessages(t, output.String())
@@ -825,7 +868,7 @@ func TestServerDNSTestResolveRequiresRunningEngineAndReportsFailureInBand(t *tes
 		`{"protocol":1,"id":"shutdown-1","method":"host.shutdown"}`,
 	}, "\n")
 	var output bytes.Buffer
-	if err := New(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
+	if err := newTestServer(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
 		t.Fatalf("Run() failed: %v", err)
 	}
 	byID := map[string]map[string]any{}
@@ -884,7 +927,7 @@ func TestServerClearsDNSCacheOnlyWhileRunning(t *testing.T) {
 	}, "\n")
 	var output bytes.Buffer
 
-	if err := New(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
+	if err := newTestServer(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
 		t.Fatalf("Run() failed: %v", err)
 	}
 	byID := map[string]map[string]any{}
@@ -938,7 +981,7 @@ func TestServerStartsAndReportsTUNTCPPoolMode(t *testing.T) {
 	}, "\n")
 	var output bytes.Buffer
 
-	if err := New(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
+	if err := newTestServer(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
 		t.Fatalf("Run() failed: %v", err)
 	}
 	messages := decodeMessages(t, output.String())
@@ -993,7 +1036,7 @@ func TestRunCancellationInterruptsBlockedInputRead(t *testing.T) {
 		readReturned: make(chan struct{}, 1),
 		closed:       make(chan struct{}),
 	}
-	engineServer := New(input, io.Discard, Metadata{})
+	engineServer := newTestServer(input, io.Discard, Metadata{})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -1042,7 +1085,7 @@ func TestRunExitReleasesQueuedRequestReaders(t *testing.T) {
 					"{\"protocol\":1,\"id\":\"first\",\"method\":%q}\n"+
 						"{\"protocol\":1,\"id\":\"queued\",\"method\":\"engine.status\"}\n", test.method,
 				)))
-				err := New(input, test.output, Metadata{}).Run(ctx)
+				err := newTestServer(input, test.output, Metadata{}).Run(ctx)
 				_ = input.Close()
 				if (err != nil) != test.wantErr {
 					t.Fatalf("Run() = %v, wantErr=%v", err, test.wantErr)
@@ -1086,7 +1129,7 @@ func TestRunShutdownClosesInputWithBlockedRead(t *testing.T) {
 	}
 	// Hold the response until the scanner is blocked waiting for more input.
 	output := &waitForSessionReadWriter{started: blocked.readStarted}
-	if err := New(input, output, Metadata{}).Run(context.Background()); err != nil {
+	if err := newTestServer(input, output, Metadata{}).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -1196,7 +1239,7 @@ func TestServerConfiguresLocalDoHWhileRunning(t *testing.T) {
 		`{"protocol":1,"id":"shutdown-1","method":"host.shutdown"}`,
 	}, "\n")
 	var output bytes.Buffer
-	if err := New(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
+	if err := newTestServer(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	messages := decodeMessages(t, output.String())

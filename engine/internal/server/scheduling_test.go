@@ -8,7 +8,7 @@ import (
 )
 
 func TestSchedulingRPCPreservesLifecycle(t *testing.T) {
-	s := New(strings.NewReader(""), io.Discard, Metadata{Name: "test"})
+	s := newTestServer(strings.NewReader(""), io.Discard, Metadata{Name: "test"})
 	ctx := context.Background()
 	request := []byte(`{"protocol":1,"id":"edit","method":"engine.scheduling","params":{"weighted":true,"adapters":[{"name":"b","source_ip":"127.0.0.2","weight":3}]}}`)
 	response, _ := s.handle(ctx, request)

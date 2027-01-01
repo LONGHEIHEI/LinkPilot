@@ -386,9 +386,25 @@ func (s *Supervisor) Stop(ctx context.Context) (Status, error) {
 	s.mu.Lock()
 	run := s.run
 	if run == nil {
-		s.status = Status{State: StateStopped}
+		s.mu.Unlock()
+		// Even without an active sidecar, Stop is the last retry point for
+		// stale owned TUN state left by a failed cleanup or a recovered
+		// process. Cleanup is bounded and must verify the state is absent.
+		cleanupErr := s.cleanupWithTimeout(ctx)
+		s.mu.Lock()
+		if cleanupErr != nil {
+			s.status = Status{
+				State:     StateFailed,
+				LastError: fmt.Sprintf("clean stale TUN state: %v", cleanupErr),
+			}
+		} else {
+			s.status = Status{State: StateStopped}
+		}
 		status := s.status
 		s.mu.Unlock()
+		if cleanupErr != nil {
+			return status, fmt.Errorf("clean stale TUN state: %w", cleanupErr)
+		}
 		return status, nil
 	}
 	run.intentional.Store(true)
@@ -400,7 +416,11 @@ func (s *Supervisor) Stop(ctx context.Context) (Status, error) {
 	if s.run == run {
 		s.run = nil
 	}
-	s.status = Status{State: StateStopped}
+	if err != nil {
+		s.status = Status{State: StateFailed, LastError: err.Error()}
+	} else {
+		s.status = Status{State: StateStopped}
+	}
 	status := s.status
 	s.mu.Unlock()
 	return status, err

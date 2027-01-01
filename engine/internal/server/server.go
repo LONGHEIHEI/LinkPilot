@@ -67,6 +67,15 @@ type Server struct {
 }
 
 func New(input io.Reader, output io.Writer, metadata Metadata) *Server {
+	return newServer(input, output, metadata, tun.NewSupervisor())
+}
+
+func newServer(
+	input io.Reader,
+	output io.Writer,
+	metadata Metadata,
+	tunController tunController,
+) *Server {
 	now := time.Now()
 	server := &Server{
 		input:     input,
@@ -76,7 +85,7 @@ func New(input io.Reader, output io.Writer, metadata Metadata) *Server {
 		runtime:   engineRuntime.New(time.Now),
 		startedAt: now.UTC(),
 		started:   now,
-		tun:       tun.NewSupervisor(),
+		tun:       tunController,
 
 		inspectSharing: platform.InspectSharing,
 		chromePolicy:   chromepolicy.NewManager(chromepolicy.DefaultRegistry()),
@@ -472,7 +481,21 @@ func (s *Server) stopProxy(requestID string) protocol.Response {
 func (s *Server) stopProxyLocked(requestID string) protocol.Response {
 	state := s.runtime.Snapshot().State
 	if state == engineRuntime.StateStopped {
+		// An already-stopped engine can still be the last stop request after a
+		// crash or failed cleanup. Let the idle supervisor verify and remove
+		// any stale owned TUN state instead of reporting success blindly.
+		stopCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		_, tunErr := s.tun.Stop(stopCtx)
+		cancel()
 		s.activeTunGeneration = 0
+		if tunErr != nil {
+			return protocol.Failure(
+				requestID,
+				"stop_failed",
+				"could not clean stopped engine TUN state",
+				map[string]any{"message": tunErr.Error()},
+			)
+		}
 		return protocol.Result(requestID, api.EngineStopResult{
 			Accepted: false,
 			State:    s.runtime.Snapshot(),

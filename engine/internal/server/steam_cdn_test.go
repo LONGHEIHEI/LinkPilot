@@ -11,7 +11,7 @@ import (
 )
 
 func TestSteamCDNRuntimeToggleProtocol(t *testing.T) {
-	s := New(strings.NewReader(""), io.Discard, Metadata{})
+	s := newTestServer(strings.NewReader(""), io.Discard, Metadata{})
 	p, err := proxy.New(proxy.Config{Adapters: []proxy.Adapter{{Name: "test", SourceIP: "127.0.0.1"}}})
 	if err != nil {
 		t.Fatal(err)

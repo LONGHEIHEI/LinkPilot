@@ -60,11 +60,21 @@ incomplete package behind the compatibility backend.
 
 The default startup path no longer executes an image-wide
 `taskkill /IM sing-box.exe`. Go-owned sing-box processes are contained by an
-exact Windows Job object, while startup cleanup is scoped to:
+exact Windows Job object, while startup cleanup inventories and verifies only
+LinkPilot-owned state:
 
-- the adapter whose friendly name is exactly `LinkPilot-Tun` and whose instance
-  identifies Wintun;
-- IPv4 and IPv6 default routes on that exact interface.
+- the adapter named exactly `LinkPilot-Tun` whose PnP instance identifies
+  Wintun, supporting the current `sing-tun Tunnel` description and legacy
+  `LinkPilot-Tun` identity, plus its registry-associated Wintun device
+  instances;
+- all active and persistent IPv4/IPv6 routes on that owned interface,
+  including non-default routes and stale `LinkPilot-Tun` alias routes whose
+  interface index no longer belongs to any adapter.
+
+Cleanup removes owned routes before disabling the owned adapter and removing
+owned PnP devices, then re-inventories to verify the state is truly absent;
+remaining state is retried once and reported as an error. A non-Wintun adapter
+with the same name and unrelated Wintun/VPN devices are left untouched.
 
 The legacy image-wide cleanup remains reachable only through the explicit
 Python rollback path. This preserves emergency compatibility without allowing
