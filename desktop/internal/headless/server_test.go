@@ -133,6 +133,9 @@ func newTestServices(t *testing.T) (*Services, string) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("LINKPILOT_DATA_DIR", dir)
+	// Keep headless tests isolated from any locally built engine binary so
+	// "Core unavailable" assertions are deterministic.
+	t.Setenv("LINKPILOT_ENGINE_PATH", filepath.Join(dir, "missing-linkpilot-engine.exe"))
 	defaults := services.DefaultSettings()
 	defaults.Language = "en"
 	defaults.Mode = "proxy"
