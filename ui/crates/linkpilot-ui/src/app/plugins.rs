@@ -1,6 +1,7 @@
 //! Plugin management state transitions, loads and operation completions.
 
 use super::*;
+use linkpilot_ipc::validate_plugin_url_rewrite_input;
 
 fn plugins_reset_config_files(ui: &mut PluginsUi) {
     ui.files_request = ui.files_request.wrapping_add(1);
@@ -205,6 +206,29 @@ impl UiApp {
             outbound,
             request,
         });
+    }
+
+    pub(crate) fn plugins_start_preview_url_rewrite(&mut self) {
+        if !self.plugins_require_connected() || self.plugins_ui.url_preview_loading {
+            return;
+        }
+        let url = self.plugins_ui.url_input.trim().to_string();
+        if let Err(error) = validate_plugin_url_rewrite_input(&url) {
+            let ui = &mut self.plugins_ui;
+            ui.url_preview = None;
+            ui.url_preview_error = error.clone();
+            self.toast_error(error);
+            return;
+        }
+        let request = {
+            let ui = &mut self.plugins_ui;
+            ui.url_preview_request = ui.url_preview_request.wrapping_add(1);
+            ui.url_preview_loading = true;
+            ui.url_preview = None;
+            ui.url_preview_error.clear();
+            ui.url_preview_request
+        };
+        self.start_op(OpTag::PluginPreviewURLRewrite { url, request });
     }
 
     pub(crate) fn plugins_start_logs(&mut self, id: String) {
@@ -702,6 +726,29 @@ impl UiApp {
                 ui.files_preview = None;
                 ui.files_for_id = id.to_string();
                 ui.files_preview_error = error;
+            }
+        }
+    }
+
+    pub(crate) fn plugins_handle_preview_url_rewrite(
+        &mut self,
+        request: u64,
+        result: Result<Value, IpcError>,
+    ) {
+        if request != self.plugins_ui.url_preview_request {
+            return;
+        }
+        self.plugins_ui.url_preview_loading = false;
+        match decode_reply::<PluginURLRewritePreview>(result) {
+            Ok(preview) => {
+                let ui = &mut self.plugins_ui;
+                ui.url_preview = Some(preview);
+                ui.url_preview_error.clear();
+            }
+            Err(error) => {
+                let ui = &mut self.plugins_ui;
+                ui.url_preview = None;
+                ui.url_preview_error = error;
             }
         }
     }

@@ -166,6 +166,68 @@ func TestPluginsHandlersConfigFiles(t *testing.T) {
 	}
 }
 
+func TestPluginsHandlersURLRewrite(t *testing.T) {
+	srv, _ := newTestServices(t)
+	custom, err := services.NewPluginServiceWithOptions(srv.Settings, srv.Routing, services.PluginServiceOptions{
+		Root:       filepath.Join(t.TempDir(), "plugins"),
+		ConfigRoot: filepath.Join(t.TempDir(), "config-root"),
+	})
+	if err != nil {
+		t.Fatalf("NewPluginServiceWithOptions: %v", err)
+	}
+	srv.Plugins.Close()
+	srv.Plugins = custom
+	session := startSession(t, NewServer(srv, nil))
+	session.handshake()
+	const id = "linkpilot.github-download"
+	packageDir := buildHeadlessPluginPackage(t, "github-download", "github-download")
+
+	var installed plugins.PluginInfo
+	decodeResult(t, session.call(1, "plugins.install", map[string]any{"source": packageDir}, 0), &installed)
+	if installed.Manifest.ID != id || installed.Manifest.Version != "2.0.0" {
+		t.Fatalf("unexpected installed plugin: %+v", installed)
+	}
+	decodeResult(t, session.call(2, "plugins.enable", map[string]any{"id": id}, 0), &installed)
+
+	const sourceURL = "https://github.com/owner/repo/releases/download/v1.0.0/tool.zip"
+	// Without an acceleration prefix the default plugin offers no rewrites.
+	var empty services.PluginURLRewritePreview
+	decodeResult(t, session.call(3, "plugins.previewUrlRewrite", map[string]any{"url": sourceURL}, 0), &empty)
+	if empty.URL != sourceURL || empty.Rewrites == nil || len(empty.Rewrites) != 0 {
+		t.Fatalf("expected empty rewrite list, got %+v", empty)
+	}
+
+	var configured plugins.PluginInfo
+	decodeResult(t, session.call(4, "plugins.configure", map[string]any{
+		"id":     id,
+		"config": map[string]any{"acceleration_prefix": "https://proxy.example"},
+	}, 0), &configured)
+	if configured.Config["acceleration_prefix"] != "https://proxy.example" {
+		t.Fatalf("unexpected configured prefix: %+v", configured.Config["acceleration_prefix"])
+	}
+
+	var preview services.PluginURLRewritePreview
+	decodeResult(t, session.call(5, "plugins.previewUrlRewrite", map[string]any{"url": sourceURL}, 0), &preview)
+	if preview.URL != sourceURL || len(preview.Rewrites) != 1 {
+		t.Fatalf("unexpected rewrite preview: %+v", preview)
+	}
+	rewrite := preview.Rewrites[0]
+	if rewrite.PluginID != id || rewrite.PluginName == "" || rewrite.ID == "" || rewrite.Category != "release-assets" {
+		t.Fatalf("unexpected rewrite metadata: %+v", rewrite)
+	}
+	wantURL := "https://proxy.example/" + sourceURL
+	if rewrite.AcceleratedURL != wantURL {
+		t.Fatalf("unexpected accelerated url: got %q want %q", rewrite.AcceleratedURL, wantURL)
+	}
+
+	// Unsupported URLs still return a stable empty list wrapper.
+	var unmatched services.PluginURLRewritePreview
+	decodeResult(t, session.call(6, "plugins.previewUrlRewrite", map[string]any{"url": "https://example.com/file.zip"}, 0), &unmatched)
+	if unmatched.Rewrites == nil || len(unmatched.Rewrites) != 0 {
+		t.Fatalf("expected no rewrites for unsupported host, got %+v", unmatched)
+	}
+}
+
 func TestPluginsHandlersAdvertisedAndValidateParams(t *testing.T) {
 	srv, _ := newTestServices(t)
 	session := startSession(t, NewServer(srv, nil))
@@ -178,7 +240,8 @@ func TestPluginsHandlersAdvertisedAndValidateParams(t *testing.T) {
 		"plugins.list", "plugins.inspect", "plugins.install", "plugins.enable",
 		"plugins.disable", "plugins.configure", "plugins.uninstall",
 		"plugins.previewRules", "plugins.applyRules", "plugins.previewConfig",
-		"plugins.applyConfig", "plugins.restoreConfig", "plugins.logs",
+		"plugins.previewUrlRewrite", "plugins.applyConfig", "plugins.restoreConfig",
+		"plugins.logs",
 		"plugins.trustedKeys", "plugins.trustKey", "plugins.untrustKey",
 	} {
 		if !containsString(hs.Methods, method) {
@@ -205,6 +268,9 @@ func TestPluginsHandlersAdvertisedAndValidateParams(t *testing.T) {
 		{"plugins.applyRules", map[string]any{"id": testReferencePluginID}},
 		{"plugins.previewConfig", map[string]any{}},
 		{"plugins.previewConfig", map[string]any{"id": "Bad ID"}},
+		{"plugins.previewUrlRewrite", map[string]any{}},
+		{"plugins.previewUrlRewrite", map[string]any{"url": "ftp://example.com/file"}},
+		{"plugins.previewUrlRewrite", map[string]any{"url": "https://example.com/file#frag"}},
 		{"plugins.applyConfig", map[string]any{"id": testReferencePluginID, "force": "yes"}},
 		{"plugins.restoreConfig", map[string]any{"id": testReferencePluginID, "target": "../npmrc"}},
 		{"plugins.restoreConfig", map[string]any{"id": testReferencePluginID, "force": 1}},

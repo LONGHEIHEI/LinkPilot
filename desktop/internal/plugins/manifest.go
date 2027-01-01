@@ -16,7 +16,7 @@ const (
 	// host and out-of-process plugins.
 	ProtocolVersion = "linkpilot-plugin-v1"
 	// HostAPIVersion is the host contract this build implements.
-	HostAPIVersion = "1.1.0"
+	HostAPIVersion = "1.2.0"
 	// ManifestName is the required manifest file at the package root.
 	ManifestName = "plugin.json"
 	// SchemaVersion is the only manifest schema version understood in v1.
@@ -29,6 +29,7 @@ const (
 
 	HookRoutingRules = "routing.rules"
 	HookConfigFiles  = "config.files"
+	HookURLRewrites  = "url.rewrites"
 
 	PermissionStorage     = "storage"
 	PermissionConfigFiles = "config_files"
@@ -42,6 +43,7 @@ var (
 	hookMethodByHook = map[string]string{
 		HookRoutingRules: "hooks/routing.rules",
 		HookConfigFiles:  "hooks/config.files",
+		HookURLRewrites:  "hooks/url.rewrites",
 	}
 	knownPermissions = map[string]struct{}{
 		PermissionStorage:     {},

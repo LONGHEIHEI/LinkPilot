@@ -2,8 +2,8 @@
   "schema_version": 1,
   "id": "linkpilot.pkg-mirrors",
   "name": "Package Mirrors",
-  "version": "1.0.0",
-  "description": "为 Python（pip / uv）与 Rust（cargo）生成可预览、需显式应用的镜像配置建议，并可选提供包镜像域名分流规则。",
+  "version": "1.1.0",
+  "description": "通过 pip / uv / cargo 配置文件切换 Python 与 Rust 镜像地址（可预览、需显式应用）；可选域名分流规则默认关闭。",
   "author": "LinkPilot",
   "license": "AGPL-3.0",
   "host_api": ">=1.1.0 <2.0.0",
@@ -92,21 +92,21 @@
       },
       "include_routing": {
         "type": "boolean",
-        "default": true,
-        "title": "生成镜像域名分流规则",
-        "description": "总开关：关闭后不生成任何路由规则。"
+        "default": false,
+        "title": "启用可选域名分流规则",
+        "description": "默认关闭。开启后才生成镜像域名 routing.rules 建议；与镜像地址配置切换相互独立。"
       },
       "include_python_routing": {
         "type": "boolean",
-        "default": true,
-        "title": "包含 Python 镜像域名",
-        "description": "为所选 Python 索引及官方 PyPI 资源域名生成路由规则。"
+        "default": false,
+        "title": "分流包含 Python 镜像域名",
+        "description": "仅在启用可选域名分流规则时生效：为所选 Python 索引及官方 PyPI 资源域名生成路由规则。"
       },
       "include_rust_routing": {
         "type": "boolean",
-        "default": true,
-        "title": "包含 Rust 镜像域名",
-        "description": "为所选 crates.io 镜像域名生成路由规则。"
+        "default": false,
+        "title": "分流包含 Rust 镜像域名",
+        "description": "仅在启用可选域名分流规则时生效：为所选 crates.io 镜像域名生成路由规则。"
       },
       "extra_domains": {
         "type": "array",

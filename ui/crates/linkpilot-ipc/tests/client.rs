@@ -2371,13 +2371,52 @@ fn mock_plugin_lifecycle_round_trips_typed_results() {
     assert!(enabled.enabled);
     assert_eq!(enabled.status, "running");
 
+    let empty_rewrite = client
+        .plugins_preview_url_rewrite("https://github.com/owner/repo/archive/main.zip")
+        .expect("plugins.previewUrlRewrite without prefix");
+    assert_eq!(
+        empty_rewrite.url,
+        "https://github.com/owner/repo/archive/main.zip"
+    );
+    assert!(empty_rewrite.rewrites.is_empty());
+
     let configured = client
         .plugins_configure(
             "linkpilot.mock-plugin",
-            &json!({"enabled_demo": true, "extra_domains": ["extra.example.com"]}),
+            &json!({
+                "enabled_demo": true,
+                "extra_domains": ["extra.example.com"],
+                "acceleration_prefix": "https://proxy.example/"
+            }),
         )
         .expect("plugins.configure");
     assert_eq!(configured.config["extra_domains"][0], "extra.example.com");
+
+    let rewrite = client
+        .plugins_preview_url_rewrite("https://github.com/owner/repo/archive/main.zip")
+        .expect("plugins.previewUrlRewrite");
+    assert_eq!(
+        rewrite.url,
+        "https://github.com/owner/repo/archive/main.zip"
+    );
+    assert_eq!(rewrite.rewrites.len(), 1);
+    let item = &rewrite.rewrites[0];
+    assert_eq!(item.plugin_id, "linkpilot.mock-plugin");
+    assert_eq!(item.plugin_name, "Mock Routing Plugin");
+    assert_eq!(item.id, "mock-url-rewrite");
+    assert_eq!(item.category, "downloads");
+    assert!(!item.label.is_empty());
+    assert_eq!(
+        item.accelerated_url,
+        "https://proxy.example/https://github.com/owner/repo/archive/main.zip"
+    );
+    let no_match_rewrite = client
+        .plugins_preview_url_rewrite("https://example.com/file.zip")
+        .expect("plugins.previewUrlRewrite unsupported URL");
+    assert_eq!(no_match_rewrite.rewrites.len(), 1);
+    assert!(no_match_rewrite.rewrites[0]
+        .accelerated_url
+        .starts_with("https://proxy.example/"));
 
     let preview = client
         .plugins_preview_rules("linkpilot.mock-plugin", "direct")
@@ -2486,5 +2525,17 @@ fn mock_plugin_lifecycle_round_trips_typed_results() {
         .plugins_restore_config("linkpilot.mock-plugin", Some("../npmrc"), false)
         .expect_err("invalid config target must be rejected");
     assert_eq!(invalid_target.kind_label(), "validation_error");
+    for bad_url in [
+        "",
+        "not a url",
+        "ftp://example.com/file",
+        "https://example.com/file#frag",
+        "https://example.com/a/../b",
+    ] {
+        let invalid_url = client
+            .plugins_preview_url_rewrite(bad_url)
+            .expect_err("invalid rewrite URL must be rejected");
+        assert_eq!(invalid_url.kind_label(), "validation_error");
+    }
     client.shutdown();
 }

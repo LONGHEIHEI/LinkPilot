@@ -88,14 +88,15 @@ func usage() {
   preview-config <id>                             预演 config.files 配置建议（不写入用户配置）
   apply-config <id> [--force]                     显式写入 config.files 配置建议（写入前自动备份）
   restore-config <id> [--target 目标] [--force]   恢复 config.files 写入前的用户配置
+  rewrite-url <url>                               预览已启用插件生成的加速链接（只读，不修改浏览器）
   logs <id> [--tail 字节数]                       查看插件日志尾部
   trust-key <key-id> --public-key <base64> [--comment 文本]
   trust-list                                      列出受信任的签名密钥
   untrust-key <key-id>                            移除受信任密钥
 
   --config-root DIR                               仅用于测试/隔离：覆盖用户主目录与配置目录
-                                                   （npmrc：<DIR>/.npmrc；cargo：<DIR>/.cargo/config.toml；
-                                                   pip/uv：<DIR>/pip|uv/...）`)
+                                                   （npmrc：<DIR>/.npmrc；git：<DIR>/.gitconfig；
+                                                   cargo：<DIR>/.cargo/config.toml；pip/uv：<DIR>/pip|uv/...）`)
 }
 
 func run(args []string) error {
@@ -159,6 +160,8 @@ func run(args []string) error {
 		return commandApplyConfig(pluginService, global, commandArgs)
 	case "restore-config":
 		return commandRestoreConfig(pluginService, global, commandArgs)
+	case "rewrite-url":
+		return commandRewriteURL(pluginService, global, commandArgs)
 	case "logs":
 		return commandLogs(pluginService, global, commandArgs)
 	case "trust-key":
@@ -573,6 +576,36 @@ func commandRestoreConfig(service *services.PluginService, global globalOptions,
 			action = "已恢复原始配置"
 		}
 		fmt.Printf("  [%s] %s：%s\n", file.Target, file.DisplayPath, action)
+	}
+	return nil
+}
+
+func commandRewriteURL(service *services.PluginService, global globalOptions, args []string) error {
+	if len(args) == 2 && args[1] == "--json" {
+		global.jsonOutput = true
+		args = args[:1]
+	}
+	rawURL, err := requireOneArg(args, "rewrite-url")
+	if err != nil {
+		return err
+	}
+	preview, err := service.PreviewURLRewrite(context.Background(), rawURL)
+	if err != nil {
+		return err
+	}
+	if global.jsonOutput {
+		return printJSON(preview)
+	}
+	if len(preview.Rewrites) == 0 {
+		fmt.Printf("没有已启用插件能为该链接生成加速链接：%s\n", preview.URL)
+		return nil
+	}
+	fmt.Printf("原始链接：%s\n", preview.URL)
+	for _, rewrite := range preview.Rewrites {
+		fmt.Printf("  [%s] %s：%s\n", rewrite.PluginName, rewrite.Label, rewrite.AcceleratedURL)
+		if rewrite.Description != "" {
+			fmt.Printf("    %s\n", rewrite.Description)
+		}
 	}
 	return nil
 }

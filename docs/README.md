@@ -8,7 +8,7 @@
 ## 功能说明
 
 - [分流配置分析与规则测试](routing-tools.md)：路由页只读分析面板与 `routing.analyze` / `routing.simulate` / `routing.diff`：草稿/已保存配置回退、冲突与优先级扫描、URL/进程模拟步骤、前后差异与移动/冲突增量，以及上限、校验、Rust IPC/CPUI 集成和验证边界。
-- [插件平台与开发集成规范](plugins.md)：独立进程 JSONL JSON-RPC 插件协议、`plugin.json` 清单与 `config_schema`、包安全与 Ed25519 签名信任、生命周期与崩溃隔离、最小权限（`storage`、`config_files`）、`routing.rules` 与 `config.files` 钩子（固定白名单目标、只读预览、首次应用前备份、显式应用/冲突检测/恢复）、SDK 与参考/示例插件、内置插件（Docker Registry Rules、GitHub Download & Web、Git Clone Accelerator、NPM Registry、Package Mirrors）、CLI/headless IPC/CPUI 入口、宿主 API `1.1.0` 兼容策略及当前交付边界（协议见 [`protocol/plugins/v1/README.md`](../protocol/plugins/v1/README.md)）。
+- [插件平台与开发集成规范](plugins.md)：独立进程 JSONL JSON-RPC 插件协议、`plugin.json` 清单与 `config_schema`、包安全与 Ed25519 签名信任、生命周期与崩溃隔离、最小权限（`storage`、`config_files`）、三个声明式钩子（`routing.rules`；`config.files`，含 `git_config` 的宿主托管块、固定白名单目标、只读预览、首次应用前备份、显式应用/冲突检测/恢复；`url.rewrites` 链接加速前缀重写校验与只读预览）、SDK 与参考/示例插件、内置插件（Docker Registry Rules、GitHub Download Accelerator、Git Clone Accelerator、NPM Registry、Package Mirrors，后两者的镜像地址切换与可选路由默认关闭）、CLI（含 `rewrite-url`）/headless IPC（含 `plugins.previewUrlRewrite`）/CPUI「加速链接转换」入口、宿主 API `1.2.0` 兼容策略及当前交付边界（不自动改写浏览器网页导航或更新器下载；协议见 [`protocol/plugins/v1/README.md`](../protocol/plugins/v1/README.md)）。
 - [CPUI 仅 MCP 服务](mcp-only.md)：CPUI 与无头后端移除内置 AI 助手后保留的本机 MCP 服务（现位于系统设置的 MCP 服务标签）、Bearer 令牌、只读模式与写入审批队列，以及旧 Wails 前端移除后的历史边界说明。
 - [CPUI DNS 功能](cpui-dns-features.md)：独立域名解析页中的代理 DNS 模式、域指定 DNS 与地址族策略、DNS 重写/自动 Hosts、缓存查看与清空、解析历史筛选/分页/导出及测试解析对话框。
 - [应用内更新管理（阶段 2）](update-management.md)：更新前镜像健康检查与重试/显式跳过下载、HTTP Range 断点续传与 partials 管理、有界更新历史与脱敏/清空、更新前配置备份白名单与两阶段恢复/回滚、失败恢复与启动恢复、Windows 更新助手（`--run-update`）以及 `updater.*` IPC（阶段 2 合并后 111 方法，v0.1.25 路由工具后总计 114 方法）与 CPUI「关于与更新」页面集成、测试范围和未实机验证边界。

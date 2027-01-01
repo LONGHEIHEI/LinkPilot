@@ -1,6 +1,8 @@
-// Command git-clone is a LinkPilot routing.rules plugin that suggests domains
-// used by git clone and repository archive downloads for common Git hosting
-// platforms. It is read-only and never mutates routing or git configuration.
+// Command git-clone is a LinkPilot plugin for accelerating Git HTTPS traffic.
+// Its primary behavior proposes a host-managed ~/.gitconfig block containing
+// url "<prefix>".insteadOf entries for selected Git hosts. Optional routing
+// domain suggestions remain available and are disabled by default. The plugin
+// is side-effect free: the host owns preview, backup, apply and restore.
 package main
 
 import (
@@ -8,42 +10,83 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 
 	pluginsdk "github.com/LONGHEIHEI/LinkPilot/plugins/sdk/go"
 )
 
-const hookRoutingRules = "routing.rules"
+const (
+	hookRoutingRules = "routing.rules"
+	hookConfigFiles  = "config.files"
+	maxHostPrefixes  = 16
+	maxCustomHosts   = 32
+	maxPrefixLen     = 512
+)
 
-var gitHostGroups = []struct {
-	configKey string
-	domains   []string
-}{
-	{"include_github", []string{"github.com", "codeload.github.com", "raw.githubusercontent.com"}},
-	{"include_gitlab", []string{"gitlab.com"}},
-	{"include_gitee", []string{"gitee.com"}},
-	{"include_bitbucket", []string{"bitbucket.org"}},
-	{"include_other_hosts", []string{"codeberg.org", "gitea.com", "git.sr.ht", "sourceforge.net"}},
-}
+var (
+	gitHostPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`)
+	gitHostGroups  = []struct {
+		configKey string
+		hosts     []string
+	}{
+		{"accelerate_github", []string{"github.com"}},
+		{"accelerate_gitlab", []string{"gitlab.com"}},
+		{"accelerate_gitee", []string{"gitee.com"}},
+		{"accelerate_bitbucket", []string{"bitbucket.org"}},
+		{"accelerate_other_hosts", []string{"codeberg.org", "gitea.com", "git.sr.ht", "sourceforge.net"}},
+	}
+	gitRoutingDomainGroups = []struct {
+		configKey string
+		domains   []string
+	}{
+		{"include_github", []string{"github.com", "codeload.github.com", "raw.githubusercontent.com"}},
+		{"include_gitlab", []string{"gitlab.com"}},
+		{"include_gitee", []string{"gitee.com"}},
+		{"include_bitbucket", []string{"bitbucket.org"}},
+		{"include_other_hosts", []string{"codeberg.org", "gitea.com", "git.sr.ht", "sourceforge.net"}},
+	}
+)
 
 type config struct {
-	IncludeGitHub     bool     `json:"include_github"`
-	IncludeGitLab     bool     `json:"include_gitlab"`
-	IncludeGitee      bool     `json:"include_gitee"`
-	IncludeBitbucket  bool     `json:"include_bitbucket"`
-	IncludeOtherHosts bool     `json:"include_other_hosts"`
-	ExtraDomains      []string `json:"extra_domains"`
+	AccelerationPrefix   string   `json:"acceleration_prefix"`
+	HostPrefixes         []string `json:"host_prefixes"`
+	AccelerateGitHub     bool     `json:"accelerate_github"`
+	AccelerateGitLab     bool     `json:"accelerate_gitlab"`
+	AccelerateGitee      bool     `json:"accelerate_gitee"`
+	AccelerateBitbucket  bool     `json:"accelerate_bitbucket"`
+	AccelerateOtherHosts bool     `json:"accelerate_other_hosts"`
+	CustomHosts          []string `json:"custom_hosts"`
+	ManageGitConfig      bool     `json:"manage_git_config"`
+	IncludeRouting       bool     `json:"include_routing"`
+	IncludeGitHub        bool     `json:"include_github"`
+	IncludeGitLab        bool     `json:"include_gitlab"`
+	IncludeGitee         bool     `json:"include_gitee"`
+	IncludeBitbucket     bool     `json:"include_bitbucket"`
+	IncludeOtherHosts    bool     `json:"include_other_hosts"`
+	ExtraDomains         []string `json:"extra_domains"`
 }
 
 func defaultConfig() config {
 	return config{
-		IncludeGitHub:     true,
-		IncludeGitLab:     true,
-		IncludeGitee:      true,
-		IncludeBitbucket:  true,
-		IncludeOtherHosts: true,
-		ExtraDomains:      []string{},
+		AccelerationPrefix:   "",
+		HostPrefixes:         []string{},
+		AccelerateGitHub:     true,
+		AccelerateGitLab:     false,
+		AccelerateGitee:      false,
+		AccelerateBitbucket:  false,
+		AccelerateOtherHosts: false,
+		CustomHosts:          []string{},
+		ManageGitConfig:      true,
+		IncludeRouting:       false,
+		IncludeGitHub:        true,
+		IncludeGitLab:        true,
+		IncludeGitee:         true,
+		IncludeBitbucket:     true,
+		IncludeOtherHosts:    true,
+		ExtraDomains:         []string{},
 	}
 }
 
@@ -54,6 +97,15 @@ type rule struct {
 
 type rulesOutput struct {
 	Rules []rule `json:"rules"`
+}
+
+type configFile struct {
+	Target  string `json:"target"`
+	Content string `json:"content"`
+}
+
+type filesOutput struct {
+	Files []configFile `json:"files"`
 }
 
 type gitClonePlugin struct{}
@@ -68,9 +120,6 @@ func (gitClonePlugin) Initialize(_ context.Context, _ *pluginsdk.HostClient, par
 func (gitClonePlugin) Shutdown(context.Context) error { return nil }
 
 func (gitClonePlugin) Handle(_ context.Context, hook string, params pluginsdk.HookParams) (any, error) {
-	if hook != hookRoutingRules {
-		return nil, fmt.Errorf("不支持的钩子：%s", hook)
-	}
 	cfg := defaultConfig()
 	encoded, err := json.Marshal(params.Config)
 	if err != nil {
@@ -79,10 +128,199 @@ func (gitClonePlugin) Handle(_ context.Context, hook string, params pluginsdk.Ho
 	if err := json.Unmarshal(encoded, &cfg); err != nil {
 		return nil, fmt.Errorf("解析插件配置失败：%w", err)
 	}
-	return buildRules(cfg)
+	switch hook {
+	case hookRoutingRules:
+		return buildRules(cfg)
+	case hookConfigFiles:
+		return buildFiles(cfg)
+	default:
+		return nil, fmt.Errorf("不支持的钩子：%s", hook)
+	}
+}
+
+func normalizeHost(raw string) (string, error) {
+	host := strings.ToLower(strings.TrimSpace(raw))
+	host = strings.TrimSuffix(host, ".")
+	if host == "" {
+		return "", errors.New("Git 主机不能为空")
+	}
+	if len(host) > 253 || !gitHostPattern.MatchString(host) || strings.Contains(host, "..") {
+		return "", fmt.Errorf("Git 主机格式无效：%s", raw)
+	}
+	return host, nil
+}
+
+func normalizeAccelerationPrefix(raw string) (string, error) {
+	prefix := strings.TrimSpace(raw)
+	if prefix == "" {
+		return "", nil
+	}
+	if len(prefix) > maxPrefixLen {
+		return "", fmt.Errorf("加速前缀不能超过 %d 字节", maxPrefixLen)
+	}
+	for _, r := range prefix {
+		if r <= 0x20 || r == 0x7f || r == '"' || r == '\'' || r == '<' || r == '>' || r == '\\' || r == '`' {
+			return "", errors.New("加速前缀包含不允许的空白、控制字符或引号")
+		}
+	}
+	parsed, err := url.Parse(prefix)
+	if err != nil {
+		return "", errors.New("加速前缀格式无效")
+	}
+	if !strings.EqualFold(parsed.Scheme, "http") && !strings.EqualFold(parsed.Scheme, "https") {
+		return "", errors.New("加速前缀仅支持 http 或 https 协议")
+	}
+	if parsed.Host == "" || parsed.Hostname() == "" {
+		return "", errors.New("加速前缀缺少主机名")
+	}
+	if parsed.User != nil {
+		return "", errors.New("加速前缀不能包含用户名或密码")
+	}
+	if parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || parsed.RawFragment != "" {
+		return "", errors.New("加速前缀不能包含查询参数或片段")
+	}
+	for _, segment := range strings.Split(parsed.Path, "/") {
+		if segment == "." || segment == ".." {
+			return "", errors.New("加速前缀路径不能包含 . 或 .. 片段")
+		}
+	}
+	if !strings.HasSuffix(prefix, "/") {
+		prefix += "/"
+	}
+	return prefix, nil
+}
+
+func parseHostPrefixes(entries []string) (map[string]string, error) {
+	result := map[string]string{}
+	if len(entries) > maxHostPrefixes {
+		return nil, fmt.Errorf("按主机覆盖的加速前缀不能超过 %d 项", maxHostPrefixes)
+	}
+	for _, entry := range entries {
+		trimmed := strings.TrimSpace(entry)
+		if trimmed == "" {
+			continue
+		}
+		hostPart, prefixPart, found := strings.Cut(trimmed, "=")
+		if !found {
+			return nil, fmt.Errorf("主机前缀格式应为 host=prefix：%s", entry)
+		}
+		host, err := normalizeHost(hostPart)
+		if err != nil {
+			return nil, err
+		}
+		prefix, err := normalizeAccelerationPrefix(prefixPart)
+		if err != nil {
+			return nil, fmt.Errorf("主机 %s 的加速前缀无效：%w", host, err)
+		}
+		if prefix == "" {
+			return nil, fmt.Errorf("主机 %s 的加速前缀不能为空", host)
+		}
+		if _, duplicate := result[host]; duplicate {
+			return nil, fmt.Errorf("主机 %s 的加速前缀重复配置", host)
+		}
+		result[host] = prefix
+	}
+	return result, nil
+}
+
+// buildFiles builds the plugin-owned gitconfig block body grouping selected
+// hosts by acceleration prefix. The host wraps the body with its managed block
+// markers and preserves all other user gitconfig content.
+func buildFiles(cfg config) (filesOutput, error) {
+	files := filesOutput{Files: []configFile{}}
+	if !cfg.ManageGitConfig {
+		return files, nil
+	}
+	globalPrefix, err := normalizeAccelerationPrefix(cfg.AccelerationPrefix)
+	if err != nil {
+		return filesOutput{}, err
+	}
+	hostPrefixes, err := parseHostPrefixes(cfg.HostPrefixes)
+	if err != nil {
+		return filesOutput{}, err
+	}
+	if len(cfg.CustomHosts) > maxCustomHosts {
+		return filesOutput{}, fmt.Errorf("额外加速的 Git 主机不能超过 %d 个", maxCustomHosts)
+	}
+	hosts := map[string]struct{}{}
+	addHost := func(raw string) error {
+		host, err := normalizeHost(raw)
+		if err != nil {
+			return err
+		}
+		hosts[host] = struct{}{}
+		return nil
+	}
+	selected := map[string]bool{
+		"accelerate_github":      cfg.AccelerateGitHub,
+		"accelerate_gitlab":      cfg.AccelerateGitLab,
+		"accelerate_gitee":       cfg.AccelerateGitee,
+		"accelerate_bitbucket":   cfg.AccelerateBitbucket,
+		"accelerate_other_hosts": cfg.AccelerateOtherHosts,
+	}
+	for _, group := range gitHostGroups {
+		if !selected[group.configKey] {
+			continue
+		}
+		for _, host := range group.hosts {
+			hosts[host] = struct{}{}
+		}
+	}
+	for _, raw := range cfg.CustomHosts {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		if err := addHost(raw); err != nil {
+			return filesOutput{}, err
+		}
+	}
+	for host := range hostPrefixes {
+		hosts[host] = struct{}{}
+	}
+
+	grouped := map[string][]string{}
+	for host := range hosts {
+		prefix := globalPrefix
+		if override, ok := hostPrefixes[host]; ok {
+			prefix = override
+		}
+		if prefix == "" {
+			continue
+		}
+		grouped[prefix] = append(grouped[prefix], host)
+	}
+	if len(grouped) == 0 {
+		return files, nil
+	}
+	prefixes := make([]string, 0, len(grouped))
+	for prefix := range grouped {
+		prefixes = append(prefixes, prefix)
+	}
+	sort.Strings(prefixes)
+	var builder strings.Builder
+	for index, prefix := range prefixes {
+		if index > 0 {
+			builder.WriteString("\n")
+		}
+		hostList := grouped[prefix]
+		sort.Strings(hostList)
+		builder.WriteString("[url \"")
+		builder.WriteString(prefix)
+		builder.WriteString("\"]\n")
+		for _, host := range hostList {
+			builder.WriteString("\tinsteadOf = https://")
+			builder.WriteString(host)
+			builder.WriteString("/\n")
+		}
+	}
+	files.Files = append(files.Files, configFile{Target: "git_config", Content: builder.String()})
+	return files, nil
 }
 
 func buildRules(cfg config) (rulesOutput, error) {
+	if !cfg.IncludeRouting {
+		return rulesOutput{Rules: []rule{}}, nil
+	}
 	enabled := map[string]bool{
 		"include_github":      cfg.IncludeGitHub,
 		"include_gitlab":      cfg.IncludeGitLab,
@@ -111,7 +349,7 @@ func buildRules(cfg config) (rulesOutput, error) {
 		domains = append(domains, domain)
 		return nil
 	}
-	for _, group := range gitHostGroups {
+	for _, group := range gitRoutingDomainGroups {
 		if !enabled[group.configKey] {
 			continue
 		}

@@ -46,7 +46,7 @@ func defaultConfig() config {
 		Registry:         "npmmirror",
 		ScopedRegistries: []string{},
 		ManageNpmRC:      true,
-		IncludeRouting:   true,
+		IncludeRouting:   false,
 		ExtraDomains:     []string{},
 	}
 }

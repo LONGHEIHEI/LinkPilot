@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/base64"
+	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -166,6 +168,180 @@ func TestCLIConfigCommands(t *testing.T) {
 	}
 	if err := invoke("restore-config", id, "--target", "../evil"); err == nil {
 		t.Fatal("expected invalid restore target to fail")
+	}
+}
+
+func captureStdout(t *testing.T, fn func() error) (string, error) {
+	t.Helper()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	old := os.Stdout
+	os.Stdout = writer
+	runErr := fn()
+	os.Stdout = old
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close pipe writer: %v", err)
+	}
+	data, readErr := io.ReadAll(reader)
+	reader.Close()
+	if readErr != nil {
+		t.Fatalf("read pipe: %v", readErr)
+	}
+	return string(data), runErr
+}
+
+func TestCLIRewriteURLAndGitConfig(t *testing.T) {
+	t.Setenv("LINKPILOT_DATA_DIR", t.TempDir())
+	dataDir := t.TempDir()
+	configRoot := filepath.Join(t.TempDir(), "config-root")
+	if err := os.MkdirAll(configRoot, 0o755); err != nil {
+		t.Fatalf("mkdir config root: %v", err)
+	}
+	invoke := func(args ...string) error {
+		full := append([]string{"--data-dir", dataDir, "--config-root", configRoot}, args...)
+		return run(full)
+	}
+	invokeCapture := func(args ...string) (string, error) {
+		return captureStdout(t, func() error { return invoke(args...) })
+	}
+	const githubID = "linkpilot.github-download"
+	const gitID = "linkpilot.git-clone"
+	githubPackage := buildCLIPluginPackage(t, "github-download", "github-download")
+	gitPackage := buildCLIPluginPackage(t, "git-clone", "git-clone")
+	for _, item := range []struct {
+		dir string
+		id  string
+	}{
+		{githubPackage, githubID},
+		{gitPackage, gitID},
+	} {
+		if err := invoke("install", item.dir); err != nil {
+			t.Fatalf("install %s: %v", item.id, err)
+		}
+		if err := invoke("enable", item.id); err != nil {
+			t.Fatalf("enable %s: %v", item.id, err)
+		}
+	}
+
+	const sourceURL = "https://github.com/owner/repo/archive/main.zip"
+	// No prefix configured yet: empty but stable preview.
+	emptyOutput, err := invokeCapture("rewrite-url", sourceURL, "--json")
+	if err != nil {
+		t.Fatalf("rewrite-url empty: %v", err)
+	}
+	var empty services.PluginURLRewritePreview
+	if err := json.Unmarshal([]byte(emptyOutput), &empty); err != nil {
+		t.Fatalf("decode rewrite-url empty output: %v\n%s", err, emptyOutput)
+	}
+	if empty.URL != sourceURL || empty.Rewrites == nil || len(empty.Rewrites) != 0 {
+		t.Fatalf("unexpected empty rewrite preview: %+v", empty)
+	}
+
+	githubConfig := filepath.Join(t.TempDir(), "github.json")
+	if err := os.WriteFile(githubConfig, []byte(`{"acceleration_prefix":"https://proxy.example"}`), 0o644); err != nil {
+		t.Fatalf("write github config: %v", err)
+	}
+	if err := invoke("configure", githubID, githubConfig); err != nil {
+		t.Fatalf("configure github-download: %v", err)
+	}
+	wantAccelerated := "https://proxy.example/" + sourceURL
+	jsonOutput, err := invokeCapture("rewrite-url", sourceURL, "--json")
+	if err != nil {
+		t.Fatalf("rewrite-url --json: %v", err)
+	}
+	var preview services.PluginURLRewritePreview
+	if err := json.Unmarshal([]byte(jsonOutput), &preview); err != nil {
+		t.Fatalf("decode rewrite-url output: %v\n%s", err, jsonOutput)
+	}
+	if len(preview.Rewrites) != 1 || preview.Rewrites[0].PluginID != githubID ||
+		preview.Rewrites[0].AcceleratedURL != wantAccelerated {
+		t.Fatalf("unexpected rewrite preview: %+v", preview)
+	}
+	textOutput, err := invokeCapture("rewrite-url", sourceURL)
+	if err != nil {
+		t.Fatalf("rewrite-url text: %v", err)
+	}
+	if !strings.Contains(textOutput, wantAccelerated) {
+		t.Fatalf("rewrite-url text missing accelerated url: %q", textOutput)
+	}
+	if err := invoke("rewrite-url", "not-a-url"); err == nil {
+		t.Fatal("expected invalid rewrite-url to fail")
+	}
+
+	gitconfigPath := filepath.Join(configRoot, ".gitconfig")
+	original := "[user]\n\tname = Test User\n\temail = test@example.com"
+	if err := os.WriteFile(gitconfigPath, []byte(original), 0o600); err != nil {
+		t.Fatalf("seed gitconfig: %v", err)
+	}
+	// Empty prefix and default-off routing produce no config proposal.
+	if err := invoke("preview-config", gitID); err != nil {
+		t.Fatalf("preview-config git-clone defaults: %v", err)
+	}
+	if current, _ := os.ReadFile(gitconfigPath); string(current) != original {
+		t.Fatalf("preview-config mutated gitconfig: %q", current)
+	}
+	if err := invoke("apply-config", gitID); err != nil {
+		t.Fatalf("apply-config git-clone defaults: %v", err)
+	}
+	if current, _ := os.ReadFile(gitconfigPath); string(current) != original {
+		t.Fatalf("default git-clone apply mutated gitconfig: %q", current)
+	}
+
+	gitConfig := filepath.Join(t.TempDir(), "git.json")
+	if err := os.WriteFile(gitConfig, []byte(`{
+		"acceleration_prefix": "https://proxy.example",
+		"host_prefixes": ["gitlab.com=https://gitlab-proxy.example/"],
+		"accelerate_gitlab": true,
+		"custom_hosts": ["codeberg.org"]
+	}`), 0o644); err != nil {
+		t.Fatalf("write git config: %v", err)
+	}
+	if err := invoke("configure", gitID, gitConfig); err != nil {
+		t.Fatalf("configure git-clone: %v", err)
+	}
+	if err := invoke("preview-config", gitID); err != nil {
+		t.Fatalf("preview-config git-clone: %v", err)
+	}
+	if current, _ := os.ReadFile(gitconfigPath); string(current) != original {
+		t.Fatalf("preview-config mutated gitconfig: %q", current)
+	}
+	if err := invoke("apply-config", gitID); err != nil {
+		t.Fatalf("apply-config git-clone: %v", err)
+	}
+	appliedRaw, err := os.ReadFile(gitconfigPath)
+	if err != nil {
+		t.Fatalf("read applied gitconfig: %v", err)
+	}
+	applied := string(appliedRaw)
+	for _, expected := range []string{
+		original,
+		"# >>> LinkPilot managed block: " + gitID + " >>>",
+		"# <<< LinkPilot managed block: " + gitID + " <<<",
+		`[url "https://proxy.example/"]`,
+		"\tinsteadOf = https://github.com/",
+		"\tinsteadOf = https://codeberg.org/",
+		`[url "https://gitlab-proxy.example/"]`,
+		"\tinsteadOf = https://gitlab.com/",
+	} {
+		if !strings.Contains(applied, expected) {
+			t.Fatalf("applied gitconfig missing %q:\n%s", expected, applied)
+		}
+	}
+	// Apply is idempotent and does not duplicate blocks.
+	if err := invoke("apply-config", gitID); err != nil {
+		t.Fatalf("idempotent apply-config git-clone: %v", err)
+	}
+	reapplied, _ := os.ReadFile(gitconfigPath)
+	if string(reapplied) != applied {
+		t.Fatalf("idempotent apply changed gitconfig:\n%s", reapplied)
+	}
+	if err := invoke("restore-config", gitID, "--target", "git_config"); err != nil {
+		t.Fatalf("restore-config git-clone: %v", err)
+	}
+	if restored, _ := os.ReadFile(gitconfigPath); string(restored) != original {
+		t.Fatalf("restore-config did not restore exact original bytes: %q", restored)
 	}
 }
 

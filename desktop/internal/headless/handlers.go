@@ -115,6 +115,7 @@ var phase1Handlers = map[string]func(*Server, context.Context, json.RawMessage) 
 	"plugins.previewRules":           (*Server).handlePluginsPreviewRules,
 	"plugins.applyRules":             (*Server).handlePluginsApplyRules,
 	"plugins.previewConfig":          (*Server).handlePluginsPreviewConfig,
+	"plugins.previewUrlRewrite":      (*Server).handlePluginsPreviewURLRewrite,
 	"plugins.applyConfig":            (*Server).handlePluginsApplyConfig,
 	"plugins.restoreConfig":          (*Server).handlePluginsRestoreConfig,
 	"plugins.logs":                   (*Server).handlePluginsLogs,

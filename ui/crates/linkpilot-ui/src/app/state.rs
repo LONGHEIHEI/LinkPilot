@@ -490,6 +490,11 @@ pub(crate) struct PluginsUi {
     pub files_apply_force: bool,
     pub files_restore_target: Option<PluginConfigDialogTarget>,
     pub files_restore_force: bool,
+    pub url_input: String,
+    pub url_preview: Option<PluginURLRewritePreview>,
+    pub url_preview_loading: bool,
+    pub url_preview_error: String,
+    pub url_preview_request: u64,
 }
 
 /// Confirmation dialog target for `config.files` apply/restore. An empty
@@ -563,6 +568,11 @@ impl Default for PluginsUi {
             files_apply_force: false,
             files_restore_target: None,
             files_restore_force: false,
+            url_input: String::new(),
+            url_preview: None,
+            url_preview_loading: false,
+            url_preview_error: String::new(),
+            url_preview_request: 0,
         }
     }
 }
@@ -1127,6 +1137,10 @@ pub(crate) enum OpTag {
         id: String,
         request: u64,
     },
+    PluginPreviewURLRewrite {
+        url: String,
+        request: u64,
+    },
     PluginApplyConfig {
         id: String,
         force: bool,
@@ -1236,6 +1250,7 @@ impl OpTag {
             OpTag::PluginPreviewRules { .. } => "plugins.previewRules",
             OpTag::PluginApplyRules { .. } => "plugins.applyRules",
             OpTag::PluginPreviewConfig { .. } => "plugins.previewConfig",
+            OpTag::PluginPreviewURLRewrite { .. } => "plugins.previewUrlRewrite",
             OpTag::PluginApplyConfig { .. } => "plugins.applyConfig",
             OpTag::PluginRestoreConfig { .. } => "plugins.restoreConfig",
             OpTag::PluginLogs { .. } => "plugins.logs",

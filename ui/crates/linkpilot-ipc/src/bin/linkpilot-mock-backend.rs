@@ -2560,6 +2560,7 @@ fn phase1_result(
         "plugins.previewRules" => mock_plugins_preview(state, &params),
         "plugins.applyRules" => mock_plugins_apply(state, &params),
         "plugins.previewConfig" => mock_plugins_preview_config(state, &params),
+        "plugins.previewUrlRewrite" => mock_plugins_preview_url_rewrite(state, &params),
         "plugins.applyConfig" => mock_plugins_apply_config(state, &params),
         "plugins.restoreConfig" => mock_plugins_restore_config(state, &params),
         "plugins.logs" => mock_plugins_logs(state, &params),
@@ -2613,7 +2614,8 @@ fn mock_plugin_schema() -> Value {
             "timeout_seconds": {"type": "integer", "title": "Timeout (seconds)", "minimum": 1, "maximum": 120, "default": 10},
             "ratio": {"type": "number", "title": "Sampling ratio", "minimum": 0, "maximum": 1, "default": 0.5},
             "mode": {"type": "string", "title": "Rule mode", "enum": ["strict", "balanced"], "default": "balanced"},
-            "extra_domains": {"type": "array", "title": "Extra domains", "items": {"type": "string", "minLength": 1, "maxLength": 253}, "maxItems": 8, "default": ["example.org"]}
+            "extra_domains": {"type": "array", "title": "Extra domains", "items": {"type": "string", "minLength": 1, "maxLength": 253}, "maxItems": 8, "default": ["example.org"]},
+            "acceleration_prefix": {"type": "string", "title": "Acceleration prefix", "description": "Optional http(s) prefix used by the mock url.rewrites hook.", "default": ""}
         }
     })
 }
@@ -2625,7 +2627,8 @@ fn mock_plugin_default_config() -> Value {
         "timeout_seconds": 10,
         "ratio": 0.5,
         "mode": "balanced",
-        "extra_domains": ["example.org"]
+        "extra_domains": ["example.org"],
+        "acceleration_prefix": ""
     })
 }
 
@@ -2644,7 +2647,8 @@ fn mock_plugin_info(enabled: bool, status: &str, config: Value) -> Value {
             "runtime": {"type": "executable", "command": "mock-plugin", "args": []},
             "capabilities": [
                 {"name": "routing.rules", "kind": "hook", "method": "hooks/routing.rules", "timeout_ms": 5000},
-                {"name": "config.files", "kind": "hook", "method": "hooks/config.files", "timeout_ms": 5000}
+                {"name": "config.files", "kind": "hook", "method": "hooks/config.files", "timeout_ms": 5000},
+                {"name": "url.rewrites", "kind": "hook", "method": "hooks/url.rewrites", "timeout_ms": 5000}
             ],
             "permissions": ["config_files"],
             "config_schema": mock_plugin_schema()
@@ -2909,6 +2913,98 @@ fn mock_plugins_preview_config(
             "backup_available": false
         }]
     }))
+}
+
+fn mock_plugins_preview_url_rewrite(
+    state: &State,
+    params: &Value,
+) -> Result<Value, (i32, &'static str, &'static str)> {
+    let bad = (-32602, "invalid_params", "invalid url");
+    let raw = params
+        .get("url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if raw.is_empty()
+        || raw.len() > 2048
+        || raw.contains('#')
+        || raw.chars().any(|c| {
+            c.is_control() || c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '\\' | '`')
+        })
+    {
+        return Err(bad);
+    }
+    let lower = raw.to_ascii_lowercase();
+    let scheme_len = if lower.starts_with("https://") {
+        8
+    } else if lower.starts_with("http://") {
+        7
+    } else {
+        return Err(bad);
+    };
+    let rest = &raw[scheme_len..];
+    let authority = rest.split(['/', '?']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return Err(bad);
+    }
+    let path = rest
+        .split('?')
+        .next()
+        .unwrap_or(rest)
+        .split_once('/')
+        .map(|(_, path)| path)
+        .unwrap_or("");
+    if path
+        .split('/')
+        .any(|segment| segment == "." || segment == "..")
+    {
+        return Err(bad);
+    }
+    let plugins = state.plugins.lock().unwrap();
+    let mut rewrites = Vec::new();
+    for info in &plugins.installed {
+        if !info["enabled"].as_bool().unwrap_or(false) {
+            continue;
+        }
+        let has_capability = info["manifest"]["capabilities"]
+            .as_array()
+            .map(|caps| {
+                caps.iter()
+                    .any(|cap| cap["name"].as_str() == Some("url.rewrites"))
+            })
+            .unwrap_or(false);
+        if !has_capability {
+            continue;
+        }
+        let prefix = info["config"]["acceleration_prefix"]
+            .as_str()
+            .map(str::trim)
+            .unwrap_or("");
+        if prefix.is_empty() || !(prefix.starts_with("http://") || prefix.starts_with("https://")) {
+            continue;
+        }
+        let normalized = if prefix.ends_with('/') {
+            prefix.to_string()
+        } else {
+            format!("{prefix}/")
+        };
+        let accelerated = format!("{normalized}{raw}");
+        if accelerated == raw {
+            continue;
+        }
+        let plugin_id = info["manifest"]["id"].as_str().unwrap_or("");
+        let plugin_name = info["manifest"]["name"].as_str().unwrap_or("");
+        rewrites.push(json!({
+            "plugin_id": plugin_id,
+            "plugin_name": plugin_name,
+            "id": "mock-url-rewrite",
+            "category": "downloads",
+            "label": "Mock accelerated link",
+            "description": "Mock prefix rewrite for UI previews.",
+            "accelerated_url": accelerated
+        }));
+    }
+    Ok(json!({"url": raw, "rewrites": rewrites}))
 }
 
 fn mock_plugins_apply_config(
@@ -3239,7 +3335,7 @@ fn handle(
                         "plugins.list", "plugins.inspect", "plugins.install", "plugins.enable",
                         "plugins.disable", "plugins.configure", "plugins.uninstall",
                         "plugins.previewRules", "plugins.applyRules", "plugins.previewConfig",
-                        "plugins.applyConfig", "plugins.restoreConfig", "plugins.logs",
+                        "plugins.previewUrlRewrite", "plugins.applyConfig", "plugins.restoreConfig", "plugins.logs",
                         "plugins.trustedKeys", "plugins.trustKey", "plugins.untrustKey"
                     ],
                     "events": [

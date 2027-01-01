@@ -1,17 +1,23 @@
 {
   "schema_version": 1,
   "id": "linkpilot.github-download",
-  "name": "GitHub Download & Web",
-  "version": "1.0.0",
-  "description": "为 GitHub 网页、API、下载/Release、原始内容与 Git 克隆域名提供可分类的域名分流规则。",
+  "name": "GitHub Download Accelerator",
+  "version": "2.0.0",
+  "description": "为链接加速工具生成 GitHub Release 附件、归档、Raw、Gist Raw 与 Codeload 下载链接的加速前缀重写；仅在宿主显式预览/复制时生效，不修改浏览器网页导航或更新器下载。仅支持可信 http(s) 前缀，可选域名分流默认关闭。",
   "author": "LinkPilot",
   "license": "AGPL-3.0",
-  "host_api": ">=1.0.0 <2.0.0",
+  "host_api": ">=1.2.0 <2.0.0",
   "runtime": {
     "type": "executable",
     "command": "github-download"
   },
   "capabilities": [
+    {
+      "name": "url.rewrites",
+      "kind": "hook",
+      "method": "hooks/url.rewrites",
+      "timeout_ms": 5000
+    },
     {
       "name": "routing.rules",
       "kind": "hook",
@@ -22,37 +28,79 @@
   "permissions": [],
   "config_schema": {
     "type": "object",
-    "title": "GitHub 域名规则",
+    "title": "GitHub 下载加速设置",
     "properties": {
+      "acceleration_prefix": {
+        "type": "string",
+        "default": "",
+        "title": "加速前缀地址",
+        "description": "形如 https://proxy.example/ 的 http(s) 前缀；留空则不生成加速链接。仅使用可信前缀，目标下载内容会发送到该第三方前缀。"
+      },
+      "accelerate_release_assets": {
+        "type": "boolean",
+        "default": true,
+        "title": "加速 Release 附件",
+        "description": "重写 github.com/<owner>/<repo>/releases/download/... 与 release-assets.githubusercontent.com 链接。"
+      },
+      "accelerate_archives": {
+        "type": "boolean",
+        "default": true,
+        "title": "加速仓库归档",
+        "description": "重写 github.com/<owner>/<repo>/archive/... 链接。"
+      },
+      "accelerate_raw": {
+        "type": "boolean",
+        "default": true,
+        "title": "加速 Raw 文件",
+        "description": "重写 raw.githubusercontent.com/... 与 github.com/<owner>/<repo>/raw/... 链接。"
+      },
+      "accelerate_gist_raw": {
+        "type": "boolean",
+        "default": true,
+        "title": "加速 Gist Raw",
+        "description": "重写 gist.githubusercontent.com/... 与 gist.github.com/.../raw/... 链接。"
+      },
+      "accelerate_codeload": {
+        "type": "boolean",
+        "default": true,
+        "title": "加速 Codeload 归档",
+        "description": "重写 codeload.github.com/<owner>/<repo>/zip|tar.gz/... 链接。"
+      },
+      "include_routing": {
+        "type": "boolean",
+        "default": false,
+        "title": "启用可选域名分流规则",
+        "description": "默认关闭。启用后可按类别生成 GitHub 域名分流建议；与链接加速重写无关。"
+      },
       "include_web": {
         "type": "boolean",
         "default": true,
-        "title": "包含 GitHub 网页与静态资源",
-        "description": "github.com、github.githubassets.com、gist.github.com、avatars/camo/user-images/private-user-images.githubusercontent.com、github.io、github.blog 等网页访问与静态资源域名。"
+        "title": "分流包含 GitHub 网页与静态资源",
+        "description": "启用域名分流时包含 github.com、github.githubassets.com、gist.github.com、avatars/camo/user-images/private-user-images.githubusercontent.com、github.io、github.blog 等网页访问与静态资源域名。"
       },
       "include_api": {
         "type": "boolean",
         "default": true,
-        "title": "包含 GitHub API",
-        "description": "api.github.com 与 uploads.github.com。"
+        "title": "分流包含 GitHub API",
+        "description": "启用域名分流时包含 api.github.com 与 uploads.github.com。"
       },
       "include_download": {
         "type": "boolean",
         "default": true,
-        "title": "包含下载 / Release / Raw 资源",
-        "description": "codeload.github.com、objects.githubusercontent.com、release-assets.githubusercontent.com、raw.githubusercontent.com、media.githubusercontent.com、github-releases.githubusercontent.com、lfs.github.com 与 objects-origin.githubusercontent.com。"
+        "title": "分流包含下载 / Release / Raw 资源",
+        "description": "启用域名分流时包含 codeload.github.com、objects.githubusercontent.com、release-assets.githubusercontent.com、raw.githubusercontent.com、media.githubusercontent.com、github-releases.githubusercontent.com、lfs.github.com 与 objects-origin.githubusercontent.com。"
       },
       "include_clone": {
         "type": "boolean",
         "default": true,
-        "title": "包含 Git 克隆入口",
-        "description": "github.com 与 codeload.github.com（用于 git clone / archive 下载）。"
+        "title": "分流包含 Git 克隆入口",
+        "description": "启用域名分流时包含 github.com 与 codeload.github.com（用于 git clone / archive 下载）。"
       },
       "extra_domains": {
         "type": "array",
         "default": [],
-        "title": "附加域名",
-        "description": "额外包含的域名，最多 64 个。",
+        "title": "分流附加域名",
+        "description": "启用域名分流时额外包含的域名，最多 64 个。",
         "items": {
           "type": "string",
           "minLength": 1,

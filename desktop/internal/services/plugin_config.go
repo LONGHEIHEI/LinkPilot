@@ -26,6 +26,7 @@ const (
 	pluginConfigTargetPipConf     = "pip_conf"
 	pluginConfigTargetUVToml      = "uv_toml"
 	pluginConfigTargetCargoConfig = "cargo_config"
+	pluginConfigTargetGitConfig   = "git_config"
 
 	pluginConfigOutputMaxBytes = 128 << 10
 	pluginConfigFileMaxBytes   = 64 << 10
@@ -41,6 +42,7 @@ var (
 		pluginConfigTargetPipConf:     {},
 		pluginConfigTargetUVToml:      {},
 		pluginConfigTargetCargoConfig: {},
+		pluginConfigTargetGitConfig:   {},
 	}
 )
 
@@ -115,9 +117,10 @@ type pluginConfigState struct {
 }
 
 type pluginConfigManaged struct {
-	AppliedDigest   string `json:"applied_digest"`
-	OriginalExisted bool   `json:"original_existed"`
-	AppliedAt       string `json:"applied_at"`
+	AppliedDigest     string `json:"applied_digest"`
+	OriginalExisted   bool   `json:"original_existed"`
+	AppliedAt         string `json:"applied_at"`
+	InsertedSeparator bool   `json:"inserted_separator,omitempty"`
 }
 
 // ValidatePluginConfigFilesOutput strictly decodes and validates a
@@ -176,6 +179,11 @@ func ValidatePluginConfigFilesOutput(raw json.RawMessage) ([]PluginConfigFile, e
 				return nil, fmt.Errorf("配置目标 %s 的内容包含不允许的控制字符", item.Target)
 			}
 		}
+		if item.Target == pluginConfigTargetGitConfig {
+			if err := validateGitConfigManagedBody(item.Content); err != nil {
+				return nil, fmt.Errorf("配置目标 %s 无效：%w", item.Target, err)
+			}
+		}
 		files = append(files, PluginConfigFile{Target: item.Target, Content: item.Content})
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Target < files[j].Target })
@@ -207,6 +215,8 @@ func pluginConfigDisplayPath(target string) string {
 		return "~/.npmrc"
 	case pluginConfigTargetCargoConfig:
 		return "~/.cargo/config.toml"
+	case pluginConfigTargetGitConfig:
+		return "~/.gitconfig"
 	case pluginConfigTargetPipConf:
 		switch runtime.GOOS {
 		case "windows":
@@ -245,6 +255,8 @@ func resolvePluginConfigTargetPath(target, configRoot string) (string, string, e
 			return filepath.Join(root, ".npmrc"), display, nil
 		case pluginConfigTargetCargoConfig:
 			return filepath.Join(root, ".cargo", "config.toml"), display, nil
+		case pluginConfigTargetGitConfig:
+			return filepath.Join(root, ".gitconfig"), display, nil
 		case pluginConfigTargetPipConf:
 			name := "pip.conf"
 			if runtime.GOOS == "windows" {
@@ -264,6 +276,8 @@ func resolvePluginConfigTargetPath(target, configRoot string) (string, string, e
 		return filepath.Join(home, ".npmrc"), display, nil
 	case pluginConfigTargetCargoConfig:
 		return filepath.Join(home, ".cargo", "config.toml"), display, nil
+	case pluginConfigTargetGitConfig:
+		return filepath.Join(home, ".gitconfig"), display, nil
 	}
 	configDir, err := os.UserConfigDir()
 	if err != nil {
@@ -448,6 +462,15 @@ func (s *PluginService) PreviewConfig(ctx context.Context, id string) (PluginCon
 		if err != nil {
 			return PluginConfigPreview{}, err
 		}
+		wrappedContent := file.Content
+		desired := []byte(file.Content)
+		if file.Target == pluginConfigTargetGitConfig {
+			wrappedContent = wrapGitConfigManagedBlock(id, file.Content)
+			desired, _, _, err = mergeGitConfigManagedBlock(current, exists, id, file.Content)
+			if err != nil {
+				return PluginConfigPreview{}, fmt.Errorf("配置文件 %s 中的 LinkPilot 托管块无效：%w", display, err)
+			}
+		}
 		record, applied := state.Targets[file.Target]
 		status := "pending"
 		if applied {
@@ -466,11 +489,11 @@ func (s *PluginService) PreviewConfig(ctx context.Context, id string) (PluginCon
 		preview.Files = append(preview.Files, PluginConfigPreviewFile{
 			Target:             file.Target,
 			DisplayPath:        display,
-			Content:            file.Content,
+			Content:            wrappedContent,
 			Exists:             exists,
 			Applied:            applied,
 			Status:             status,
-			DiffersFromCurrent: !exists || !bytes.Equal(current, []byte(file.Content)),
+			DiffersFromCurrent: !exists || !bytes.Equal(current, desired),
 			BackupAvailable:    backupAvailable,
 		})
 	}
@@ -478,19 +501,22 @@ func (s *PluginService) PreviewConfig(ctx context.Context, id string) (PluginCon
 }
 
 type configApplyPlan struct {
-	file           PluginConfigFile
-	path           string
-	display        string
-	current        []byte
-	exists         bool
-	previousRecord pluginConfigManaged
-	hadPrevious    bool
-	changed        bool
-	backupCreated  bool
-	originalExists bool
-	desiredDigest  string
-	backupData     []byte
-	appliedWritten bool
+	file              PluginConfigFile
+	path              string
+	display           string
+	current           []byte
+	exists            bool
+	previousRecord    pluginConfigManaged
+	hadPrevious       bool
+	changed           bool
+	backupCreated     bool
+	originalExists    bool
+	desiredDigest     string
+	desired           []byte
+	blockFound        bool
+	insertedSeparator bool
+	backupData        []byte
+	appliedWritten    bool
 }
 
 // ApplyConfig explicitly applies a plugin's config.files proposals to the
@@ -521,6 +547,15 @@ func (s *PluginService) ApplyConfig(ctx context.Context, id string, force bool) 
 		if err != nil {
 			return PluginConfigApplyResult{}, err
 		}
+		desired := []byte(file.Content)
+		blockFound := false
+		insertedSeparator := false
+		if file.Target == pluginConfigTargetGitConfig {
+			desired, blockFound, insertedSeparator, err = mergeGitConfigManagedBlock(current, exists, id, file.Content)
+			if err != nil {
+				return PluginConfigApplyResult{}, fmt.Errorf("配置文件 %s 中的 LinkPilot 托管块无效：%w", display, err)
+			}
+		}
 		previous, hadPrevious := state.Targets[file.Target]
 		if hadPrevious && exists && pluginConfigDigest(current) != previous.AppliedDigest && !force {
 			knownOriginal := false
@@ -534,15 +569,18 @@ func (s *PluginService) ApplyConfig(ctx context.Context, id string, force bool) 
 			}
 		}
 		plan := configApplyPlan{
-			file:           file,
-			path:           path,
-			display:        display,
-			current:        current,
-			exists:         exists,
-			previousRecord: previous,
-			hadPrevious:    hadPrevious,
-			changed:        !exists || !bytes.Equal(current, []byte(file.Content)),
-			desiredDigest:  pluginConfigDigest([]byte(file.Content)),
+			file:              file,
+			path:              path,
+			display:           display,
+			current:           current,
+			exists:            exists,
+			previousRecord:    previous,
+			hadPrevious:       hadPrevious,
+			changed:           !exists || !bytes.Equal(current, desired),
+			desiredDigest:     pluginConfigDigest(desired),
+			desired:           desired,
+			blockFound:        blockFound,
+			insertedSeparator: insertedSeparator,
 		}
 		if !hadPrevious {
 			plan.originalExists = exists
@@ -602,7 +640,7 @@ func (s *PluginService) ApplyConfig(ctx context.Context, id string, force bool) 
 	for index := range plans {
 		plan := &plans[index]
 		if plan.changed {
-			if err := writePluginConfigAtomic(plan.path, []byte(plan.file.Content), 0o600); err != nil {
+			if err := writePluginConfigAtomic(plan.path, plan.desired, 0o600); err != nil {
 				rollback(appliedCount, stateBefore, createdBackups)
 				return PluginConfigApplyResult{}, fmt.Errorf("写入配置文件 %s 失败：%w", plan.display, err)
 			}
@@ -613,10 +651,19 @@ func (s *PluginService) ApplyConfig(ctx context.Context, id string, force bool) 
 		if plan.hadPrevious {
 			originalExisted = plan.previousRecord.OriginalExisted
 		}
+		insertedSeparator := false
+		if plan.file.Target == pluginConfigTargetGitConfig {
+			if plan.blockFound && plan.hadPrevious {
+				insertedSeparator = plan.previousRecord.InsertedSeparator
+			} else {
+				insertedSeparator = plan.insertedSeparator
+			}
+		}
 		state.Targets[plan.file.Target] = pluginConfigManaged{
-			AppliedDigest:   plan.desiredDigest,
-			OriginalExisted: originalExisted,
-			AppliedAt:       time.Now().UTC().Format(time.RFC3339),
+			AppliedDigest:     plan.desiredDigest,
+			OriginalExisted:   originalExisted,
+			AppliedAt:         time.Now().UTC().Format(time.RFC3339),
+			InsertedSeparator: insertedSeparator,
 		}
 		result.Files = append(result.Files, PluginConfigApplyFile{
 			Target:        plan.file.Target,
@@ -643,6 +690,10 @@ type configRestorePlan struct {
 	restoredOriginal bool
 	removedFile      bool
 	applied          bool
+	gitConfig        bool
+	write            bool
+	writeData        []byte
+	deleteFile       bool
 }
 
 // RestoreConfig restores the original user config files backed up by
@@ -722,6 +773,41 @@ func (s *PluginService) RestoreConfig(ctx context.Context, id, target string, fo
 			restoredOriginal: record.OriginalExisted,
 			removedFile:      !record.OriginalExisted && exists,
 		}
+		if name == pluginConfigTargetGitConfig {
+			plan.gitConfig = true
+			plan.restoredOriginal = false
+			plan.removedFile = false
+			if exists {
+				resultData, found, err := removeGitConfigManagedBlock(current, id, record.InsertedSeparator)
+				if err != nil {
+					return PluginConfigRestoreResult{}, fmt.Errorf("配置文件 %s 中的 LinkPilot 托管块无效：%w", display, err)
+				}
+				if found {
+					if record.OriginalExisted {
+						plan.write = true
+						plan.writeData = resultData
+						plan.restoredOriginal = true
+					} else if len(resultData) == 0 {
+						plan.deleteFile = true
+						plan.removedFile = true
+					} else {
+						plan.write = true
+						plan.writeData = resultData
+					}
+				} else if record.OriginalExisted {
+					plan.write = true
+					plan.writeData = original
+					plan.restoredOriginal = true
+				} else {
+					plan.deleteFile = true
+					plan.removedFile = true
+				}
+			} else if record.OriginalExisted {
+				plan.write = true
+				plan.writeData = original
+				plan.restoredOriginal = true
+			}
+		}
 		plans = append(plans, plan)
 	}
 
@@ -736,7 +822,19 @@ func (s *PluginService) RestoreConfig(ctx context.Context, id, target string, fo
 	backupsToRemove := make([]string, 0, len(plans))
 	for index := range plans {
 		plan := &plans[index]
-		if plan.restoredOriginal {
+		if plan.gitConfig {
+			if plan.deleteFile {
+				if err := os.Remove(plan.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+					s.rollbackConfigRestore(id, appliedPlans, stateBefore)
+					return PluginConfigRestoreResult{}, fmt.Errorf("移除插件生成的配置文件 %s 失败：%w", plan.display, err)
+				}
+			} else if plan.write {
+				if err := writePluginConfigAtomic(plan.path, plan.writeData, 0o600); err != nil {
+					s.rollbackConfigRestore(id, appliedPlans, stateBefore)
+					return PluginConfigRestoreResult{}, fmt.Errorf("恢复配置文件 %s 失败：%w", plan.display, err)
+				}
+			}
+		} else if plan.restoredOriginal {
 			if err := writePluginConfigAtomic(plan.path, plan.original, 0o600); err != nil {
 				s.rollbackConfigRestore(id, appliedPlans, stateBefore)
 				return PluginConfigRestoreResult{}, fmt.Errorf("恢复配置文件 %s 失败：%w", plan.display, err)

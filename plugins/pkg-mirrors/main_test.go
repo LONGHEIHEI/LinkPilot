@@ -132,6 +132,18 @@ func TestBuildRulesDefaultsAndFilters(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildRules: %v", err)
 	}
+	if len(output.Rules) != 0 {
+		t.Fatalf("routing must default to disabled, got %+v", output.Rules)
+	}
+
+	enabled := defaultConfig()
+	enabled.IncludeRouting = true
+	enabled.IncludePythonRouting = true
+	enabled.IncludeRustRouting = true
+	output, err = buildRules(enabled)
+	if err != nil {
+		t.Fatalf("buildRules enabled: %v", err)
+	}
 	seen := map[string]bool{}
 	for _, item := range output.Rules {
 		if item.MatchType != "domain" {
@@ -150,6 +162,7 @@ func TestBuildRulesDefaultsAndFilters(t *testing.T) {
 	cfg := defaultConfig()
 	cfg.PythonMirror = "official"
 	cfg.RustMirror = "official"
+	cfg.IncludeRouting = true
 	cfg.IncludePythonRouting = true
 	cfg.IncludeRustRouting = false
 	cfg.ExtraDomains = []string{"Extra.Example.COM.", "extra.example.com"}
@@ -180,6 +193,7 @@ func TestBuildRulesDefaultsAndFilters(t *testing.T) {
 
 func TestBuildRulesRejectsInvalidExtraDomain(t *testing.T) {
 	cfg := defaultConfig()
+	cfg.IncludeRouting = true
 	cfg.ExtraDomains = []string{"https://bad.example/path"}
 	if _, err := buildRules(cfg); err == nil {
 		t.Fatal("expected invalid extra domain error")

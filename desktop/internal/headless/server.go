@@ -228,6 +228,7 @@ func (s *Server) SupportedMethods() []string {
 		"plugins.logs",
 		"plugins.previewConfig",
 		"plugins.previewRules",
+		"plugins.previewUrlRewrite",
 		"plugins.restoreConfig",
 		"plugins.trustKey",
 		"plugins.trustedKeys",

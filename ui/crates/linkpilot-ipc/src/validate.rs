@@ -922,6 +922,56 @@ pub fn validate_plugin_config_target(target: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Validates the input URL for `plugins.previewUrlRewrite`, mirroring the
+/// headless validation: absolute http(s), no credentials, fragment, unsafe
+/// characters or `.`/`..` path segments, within the shared URL length limit.
+pub fn validate_plugin_url_rewrite_input(url: &str) -> Result<(), String> {
+    if url.chars().any(char::is_control) {
+        return Err("url contains control characters".into());
+    }
+    validate_url(url)?;
+    let trimmed = url.trim();
+    if trimmed
+        .chars()
+        .any(|c| matches!(c, '"' | '\'' | '<' | '>' | '\\' | '`'))
+    {
+        return Err("url contains invalid characters".into());
+    }
+    if trimmed.contains('#') {
+        return Err("url must not include a fragment".into());
+    }
+    let scheme_len = if trimmed
+        .get(..8)
+        .map(|prefix| prefix.eq_ignore_ascii_case("https://"))
+        .unwrap_or(false)
+    {
+        8
+    } else if trimmed
+        .get(..7)
+        .map(|prefix| prefix.eq_ignore_ascii_case("http://"))
+        .unwrap_or(false)
+    {
+        7
+    } else {
+        return Err("url must be an http(s) URL".into());
+    };
+    let rest = &trimmed[scheme_len..];
+    let path = rest
+        .split('?')
+        .next()
+        .unwrap_or(rest)
+        .split_once('/')
+        .map(|(_, path)| path)
+        .unwrap_or("");
+    if path
+        .split('/')
+        .any(|segment| segment == "." || segment == "..")
+    {
+        return Err("url path must not contain . or .. segments".into());
+    }
+    Ok(())
+}
+
 /// Validates a base64-encoded raw 32-byte Ed25519 public key.
 pub fn validate_plugin_public_key(encoded: &str) -> Result<(), String> {
     let trimmed = encoded.trim();
@@ -1117,6 +1167,7 @@ mod tests {
         assert!(validate_plugin_config_target("cargo_config").is_ok());
         assert!(validate_plugin_config_target("pip_conf").is_ok());
         assert!(validate_plugin_config_target("uv_toml").is_ok());
+        assert!(validate_plugin_config_target("git_config").is_ok());
         assert!(validate_plugin_config_target("a").is_err());
         assert!(validate_plugin_config_target("Bad").is_err());
         assert!(validate_plugin_config_target("../npmrc").is_err());
@@ -1126,6 +1177,28 @@ mod tests {
         assert!(validate_plugin_config(&serde_json::json!("text")).is_err());
         let oversized = serde_json::json!({"blob": "x".repeat(PLUGIN_CONFIG_MAX_BYTES)});
         assert!(validate_plugin_config(&oversized).is_err());
+
+        assert!(
+            validate_plugin_url_rewrite_input("https://github.com/o/r/archive/main.zip").is_ok()
+        );
+        assert!(validate_plugin_url_rewrite_input("  http://example.com/file?token=abc  ").is_ok());
+        assert!(validate_plugin_url_rewrite_input("https://example.com").is_ok());
+        assert!(validate_plugin_url_rewrite_input("").is_err());
+        assert!(validate_plugin_url_rewrite_input("ftp://example.com/file").is_err());
+        assert!(validate_plugin_url_rewrite_input("https:///path").is_err());
+        assert!(validate_plugin_url_rewrite_input("https://user:pw@example.com/file").is_err());
+        assert!(validate_plugin_url_rewrite_input("https://example.com/file#frag").is_err());
+        assert!(validate_plugin_url_rewrite_input("https://example.com/file#").is_err());
+        assert!(validate_plugin_url_rewrite_input("https://example.com/a/../b").is_err());
+        assert!(validate_plugin_url_rewrite_input("https://example.com/a/./b").is_err());
+        assert!(validate_plugin_url_rewrite_input("https://example.com/a b").is_err());
+        assert!(validate_plugin_url_rewrite_input("https://example.com/a\"b").is_err());
+        assert!(validate_plugin_url_rewrite_input("https://example.com/path\n").is_err());
+        assert!(validate_plugin_url_rewrite_input(&format!(
+            "https://example.com/{}",
+            "a".repeat(MAX_URL_LEN)
+        ))
+        .is_err());
     }
 
     #[test]

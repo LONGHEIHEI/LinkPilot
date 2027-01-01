@@ -86,11 +86,20 @@ func TestBuildRulesDefaultsAndCustom(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildRules: %v", err)
 	}
-	if len(output.Rules) != 1 || output.Rules[0].Value != "registry.npmmirror.com" || output.Rules[0].MatchType != "domain" {
-		t.Fatalf("unexpected default rules: %+v", output.Rules)
+	if len(output.Rules) != 0 {
+		t.Fatalf("routing must default to disabled, got %+v", output.Rules)
 	}
 
 	cfg := defaultConfig()
+	cfg.IncludeRouting = true
+	output, err = buildRules(cfg)
+	if err != nil {
+		t.Fatalf("buildRules enabled: %v", err)
+	}
+	if len(output.Rules) != 1 || output.Rules[0].Value != "registry.npmmirror.com" || output.Rules[0].MatchType != "domain" {
+		t.Fatalf("unexpected enabled rules: %+v", output.Rules)
+	}
+
 	cfg.Registry = "npmjs"
 	cfg.ScopedRegistries = []string{"@corp=https://npm.corp.example/registry"}
 	cfg.ExtraDomains = []string{"registry.example.com", "registry.example.com"}
@@ -119,6 +128,7 @@ func TestBuildRulesDefaultsAndCustom(t *testing.T) {
 
 func TestBuildRulesRejectsInvalidExtraDomain(t *testing.T) {
 	cfg := defaultConfig()
+	cfg.IncludeRouting = true
 	cfg.ExtraDomains = []string{"https://bad.example/path"}
 	if _, err := buildRules(cfg); err == nil {
 		t.Fatal("expected invalid extra domain error")
