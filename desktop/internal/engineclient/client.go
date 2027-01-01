@@ -567,10 +567,23 @@ func (s *coreSession) closeTransport() error {
 }
 
 func ResolveExecutable() (string, error) {
-	candidates := make([]string, 0, 16)
-	if configured := envcompat.Getenv("ENGINE_PATH"); configured != "" {
-		candidates = append(candidates, os.ExpandEnv(configured))
+	// An explicit override is authoritative: never silently fall back to a
+	// different engine binary (for example for isolated test profiles).
+	if configured, ok := envcompat.Lookup("ENGINE_PATH"); ok {
+		configured = os.ExpandEnv(configured)
+		if configured == "" {
+			return "", errors.New("LINKPILOT_ENGINE_PATH 已设置但没有指向 linkpilot-engine.exe")
+		}
+		absolute, err := filepath.Abs(configured)
+		if err != nil {
+			return "", fmt.Errorf("解析 LINKPILOT_ENGINE_PATH 失败: %w", err)
+		}
+		if info, err := os.Stat(absolute); err == nil && !info.IsDir() {
+			return absolute, nil
+		}
+		return "", errors.New("LINKPILOT_ENGINE_PATH 指向的 linkpilot-engine.exe 不存在或不是文件")
 	}
+	candidates := make([]string, 0, 16)
 	if executable, err := os.Executable(); err == nil {
 		root := filepath.Dir(executable)
 		candidates = append(candidates,

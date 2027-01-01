@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/plugins"
 	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/services"
@@ -424,7 +425,10 @@ func TestPluginsHandlersLifecycleRoutingAndKeys(t *testing.T) {
 		}
 	}
 	if !sawRoutingEvent {
-		t.Fatalf("applyRules should emit routing.changed, got %d events", len(events))
+		// The background event pump may claim the routing key between the
+		// settings mutation and the handler's inline emission, so the event can
+		// arrive just after the response.
+		session.waitEvent("routing.changed", 2*time.Second)
 	}
 
 	var afterApply services.RoutingSnapshot
