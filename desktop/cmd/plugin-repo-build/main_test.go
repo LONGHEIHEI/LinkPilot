@@ -309,6 +309,60 @@ func TestBuildPluginRepositorySignedAndDeterministic(t *testing.T) {
 	}
 }
 
+func TestBuildPluginRepositoryWithAbsolutePackageBaseURL(t *testing.T) {
+	root := t.TempDir()
+	pluginsDir := filepath.Join(root, "plugins")
+	writeTestPlugin(t, pluginsDir, "alpha", "linkpilot.alpha", "Alpha Plugin", "1.0.0", "alpha-tool")
+	outputDir := filepath.Join(root, "out")
+	result, err := buildPluginRepository(repositoryBuildOptions{
+		PluginsDir:     pluginsDir,
+		OutputDir:      outputDir,
+		Targets:        []buildTarget{{OS: "windows", Arch: "amd64"}},
+		RepoID:         "official",
+		RepoName:       "Official",
+		RepoMaintainer: "LinkPilot",
+		UpdatedAt:      "2026-01-02T03:04:05Z",
+		KeyID:          "unused",
+		PackageBaseURL: "https://github.com/example/LinkPilot/releases/download/v9.9.9/",
+		BuildPlugin:    stubBuilder,
+	})
+	if err != nil {
+		t.Fatalf("buildPluginRepository: %v", err)
+	}
+	raw, err := os.ReadFile(result.IndexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRaw := `"url": "https://github.com/example/LinkPilot/releases/download/v9.9.9/linkpilot-plugin-linkpilot.alpha-1.0.0-windows-amd64.zip"`
+	if !bytes.Contains(raw, []byte(wantRaw)) {
+		t.Fatalf("index should store absolute package URLs, got:\n%s", raw)
+	}
+	// Absolute URLs must remain unchanged even when the index URL redirects to
+	// a different host/path.
+	index, err := plugins.ParseRepositoryIndex(raw,
+		"https://release-assets.example.test/github-production-release-asset/123/index.json")
+	if err != nil {
+		t.Fatalf("ParseRepositoryIndex: %v", err)
+	}
+	wantURL := "https://github.com/example/LinkPilot/releases/download/v9.9.9/linkpilot-plugin-linkpilot.alpha-1.0.0-windows-amd64.zip"
+	if got := index.Plugins[0].Versions[0].Packages[0].URL; got != wantURL {
+		t.Fatalf("package URL = %q, want %q", got, wantURL)
+	}
+	if _, err := buildPluginRepository(repositoryBuildOptions{
+		PluginsDir:     pluginsDir,
+		OutputDir:      outputDir,
+		Targets:        []buildTarget{{OS: "windows", Arch: "amd64"}},
+		RepoID:         "official",
+		RepoName:       "Official",
+		RepoMaintainer: "LinkPilot",
+		KeyID:          "unused",
+		PackageBaseURL: "http://example.com/base/",
+		BuildPlugin:    stubBuilder,
+	}); err == nil {
+		t.Fatal("expected non-loopback http package base URL rejection")
+	}
+}
+
 func TestBuildPluginRepositoryRejectsInvalidInputs(t *testing.T) {
 	root := t.TempDir()
 	pluginsDir := filepath.Join(root, "plugins")

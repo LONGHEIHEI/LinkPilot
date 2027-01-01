@@ -99,6 +99,10 @@ type repositoryBuildOptions struct {
 	PrivateKey      ed25519.PrivateKey
 	BuildPlugin     pluginBuilder
 	Now             func() time.Time
+	// PackageBaseURL optionally prefixes package file names with an absolute
+	// URL directory. Release-hosted indexes need absolute package URLs because
+	// clients resolve relative URLs against the post-redirect index URL.
+	PackageBaseURL string
 }
 
 type repositoryBuildResult struct {
@@ -119,18 +123,19 @@ type pluginBuild struct {
 
 func main() {
 	var (
-		pluginsDir = flag.String("plugins-dir", "plugins", "directory containing plugin source directories with plugin.json")
-		outputDir  = flag.String("output", "", "output directory for package zips and linkpilot-plugin-repository.json")
-		targetsRaw = flag.String("targets", runtime.GOOS+"/"+runtime.GOARCH, "comma-separated os/arch package targets")
-		repoID     = flag.String("repo-id", plugins.OfficialRepositoryID, "repository metadata id")
-		repoName   = flag.String("repo-name", "LinkPilot Official Plugins", "repository metadata name")
-		repoDesc   = flag.String("repo-description", "Official LinkPilot plugin packages.", "repository metadata description")
-		repoHome   = flag.String("repo-homepage", "https://github.com/LONGHEIHEI/LinkPilot", "repository metadata homepage")
-		repoMaint  = flag.String("repo-maintainer", "LinkPilot", "repository metadata maintainer")
-		updatedAt  = flag.String("updated-at", "", "repository updated_at in RFC3339 (defaults to now UTC)")
-		published  = flag.String("published-at", "", "version published_at in RFC3339 (defaults to updated_at)")
-		changelog  = flag.String("changelog", "", "optional changelog text attached to built versions")
-		keyID      = flag.String("key-id", "linkpilot-release", "Ed25519 signing key id used when the signing key is configured")
+		pluginsDir     = flag.String("plugins-dir", "plugins", "directory containing plugin source directories with plugin.json")
+		outputDir      = flag.String("output", "", "output directory for package zips and linkpilot-plugin-repository.json")
+		targetsRaw     = flag.String("targets", runtime.GOOS+"/"+runtime.GOARCH, "comma-separated os/arch package targets")
+		repoID         = flag.String("repo-id", plugins.OfficialRepositoryID, "repository metadata id")
+		repoName       = flag.String("repo-name", "LinkPilot Official Plugins", "repository metadata name")
+		repoDesc       = flag.String("repo-description", "Official LinkPilot plugin packages.", "repository metadata description")
+		repoHome       = flag.String("repo-homepage", "https://github.com/LONGHEIHEI/LinkPilot", "repository metadata homepage")
+		repoMaint      = flag.String("repo-maintainer", "LinkPilot", "repository metadata maintainer")
+		updatedAt      = flag.String("updated-at", "", "repository updated_at in RFC3339 (defaults to now UTC)")
+		published      = flag.String("published-at", "", "version published_at in RFC3339 (defaults to updated_at)")
+		changelog      = flag.String("changelog", "", "optional changelog text attached to built versions")
+		keyID          = flag.String("key-id", "linkpilot-release", "Ed25519 signing key id used when the signing key is configured")
+		packageBaseURL = flag.String("package-base-url", "", "optional absolute URL directory used to emit absolute package URLs in the index")
 	)
 	flag.Parse()
 	if strings.TrimSpace(*outputDir) == "" {
@@ -167,6 +172,7 @@ func main() {
 		PrivateKey:      privateKey,
 		BuildPlugin:     buildPluginExecutable,
 		Now:             time.Now,
+		PackageBaseURL:  *packageBaseURL,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "plugin-repo-build:", err)
@@ -252,6 +258,20 @@ func buildPluginRepository(options repositoryBuildOptions) (repositoryBuildResul
 	}
 	if options.Now == nil {
 		options.Now = time.Now
+	}
+	packageBaseURL := strings.TrimSpace(options.PackageBaseURL)
+	if packageBaseURL != "" {
+		if strings.ContainsAny(packageBaseURL, "?#") {
+			return repositoryBuildResult{}, errors.New("package-base-url 不能包含查询或片段")
+		}
+		if !strings.HasSuffix(packageBaseURL, "/") {
+			packageBaseURL += "/"
+		}
+		normalized, err := plugins.ValidateRepositoryURL(packageBaseURL)
+		if err != nil {
+			return repositoryBuildResult{}, fmt.Errorf("package-base-url 无效：%w", err)
+		}
+		packageBaseURL = strings.TrimRight(normalized, "/") + "/"
 	}
 	updatedAt := strings.TrimSpace(options.UpdatedAt)
 	if updatedAt == "" {
@@ -384,10 +404,14 @@ func buildPluginRepository(options repositoryBuildOptions) (repositoryBuildResul
 					Signature: base64.StdEncoding.EncodeToString(detached),
 				}
 			}
+			packageURL := packageName
+			if packageBaseURL != "" {
+				packageURL = packageBaseURL + packageName
+			}
 			versionBuild.version.Packages = append(versionBuild.version.Packages, plugins.RepositoryPackage{
 				OS:        target.OS,
 				Arch:      target.Arch,
-				URL:       packageName,
+				URL:       packageURL,
 				SHA256:    checksum,
 				SizeBytes: size,
 				Signature: packageSignature,

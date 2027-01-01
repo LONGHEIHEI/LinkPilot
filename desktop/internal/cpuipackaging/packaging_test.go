@@ -573,6 +573,7 @@ func TestCPUIReleaseWorkflowStaticContract(t *testing.T) {
 		"go -C desktop run ./cmd/release-version -tag $env:RELEASE_TAG -write",
 		`go -C desktop run ./cmd/release-version -tag "${RELEASE_TAG}" -github-output "${GITHUB_OUTPUT}"`,
 		"go -C desktop run ./cmd/update-manifest-sign",
+		"-package-base-url",
 		"UPDATE_MANIFEST_ED25519_PRIVATE_KEY",
 		`UPDATE_MANIFEST_ED25519_PRIVATE_KEY: ${{ secrets.LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.HYPOMUX_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.UPDATE_MANIFEST_ED25519_PRIVATE_KEY }}`,
 		`LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY: ${{ secrets.LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.HYPOMUX_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.UPDATE_MANIFEST_ED25519_PRIVATE_KEY }}`,
