@@ -1,12 +1,12 @@
 {
 	"fixed": {
-		"file_version": "0.1.25.65535",
-		"product_version": "0.1.25.65535"
+		"file_version": "0.1.26.65535",
+		"product_version": "0.1.26.65535"
 	},
 	"info": {
 		"0000": {
-			"FileVersion": "0.1.25",
-			"ProductVersion": "0.1.25",
+			"FileVersion": "0.1.26",
+			"ProductVersion": "0.1.26",
 			"CompanyName": "LinkPilot",
 			"FileDescription": "LinkPilot",
 			"LegalCopyright": "Copyright 2026 LinkPilot contributors",
@@ -14,8 +14,8 @@
 			"Comments": "LinkPilot Wails v3 desktop client"
 		},
 		"0409": {
-			"FileVersion": "0.1.25",
-			"ProductVersion": "0.1.25",
+			"FileVersion": "0.1.26",
+			"ProductVersion": "0.1.26",
 			"CompanyName": "LinkPilot",
 			"FileDescription": "LinkPilot",
 			"LegalCopyright": "Copyright 2026 LinkPilot contributors",
