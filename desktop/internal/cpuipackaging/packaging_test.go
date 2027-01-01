@@ -668,7 +668,9 @@ func TestCPUIReleaseWorkflowStaticContract(t *testing.T) {
 	} {
 		block := workflowStepBlock(t, workflow, step.name, step.nextStep)
 		requireContainsAll(t, "cpui-release.yml step "+step.name, block,
-			`for name in "${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "linkpilot-package-manifest.json" "SHA256SUMS.txt"; do`,
+			`release_assets=("${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "linkpilot-package-manifest.json" "SHA256SUMS.txt")`,
+			`done < artifacts/plugin-assets.list`,
+			`for name in "${release_assets[@]}"; do`,
 		)
 	}
 }
