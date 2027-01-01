@@ -35,6 +35,8 @@ func TestPrepareLocalDoHCertDirectoryForCleanupOnTempDirectory(t *testing.T) {
 	if err := prepareLocalDoHCertDirectoryForCleanup(certDir, originalOwnerSID); err != nil {
 		t.Fatalf("prepare temp local_doh directory ACL: %v", err)
 	}
+	currentSDDLToken := canonicalSDDLSIDToken(t, currentSID)
+	originalOwnerSDDLToken := canonicalSDDLSIDToken(t, originalOwnerSID)
 	verify := func(path string, isDir bool) {
 		t.Helper()
 		sd, err := windows.GetNamedSecurityInfo(
@@ -62,8 +64,8 @@ func TestPrepareLocalDoHCertDirectoryForCleanupOnTempDirectory(t *testing.T) {
 		}
 		for _, want := range []string{
 			acePrefix + "SY)",
-			acePrefix + strings.ToUpper(currentSID) + ")",
-			acePrefix + strings.ToUpper(originalOwnerSID) + ")",
+			acePrefix + currentSDDLToken + ")",
+			acePrefix + originalOwnerSDDLToken + ")",
 		} {
 			if !strings.Contains(sddl, want) {
 				t.Fatalf("ACL for %s missing %s: %s", path, want, sddl)
@@ -81,6 +83,30 @@ func TestPrepareLocalDoHCertDirectoryForCleanupOnTempDirectory(t *testing.T) {
 	if _, err := os.Stat(certDir); !os.IsNotExist(err) {
 		t.Fatalf("prepared cert directory remained: %v", err)
 	}
+}
+
+// canonicalSDDLSIDToken returns the SDDL spelling Windows writes for a SID.
+// Well-known principals are stored as two-letter aliases (the built-in
+// Administrator RID 500 becomes "LA"), so raw SID string matching fails for
+// those accounts even though the ACE grants the same SID.
+func canonicalSDDLSIDToken(t *testing.T, sid string) string {
+	t.Helper()
+	descriptor, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;" + sid + ")")
+	if err != nil {
+		t.Fatalf("build SDDL token probe for %s: %v", sid, err)
+	}
+	sddl := descriptor.String()
+	const acePrefix = "(A;;FA;;;"
+	start := strings.Index(sddl, acePrefix)
+	if start < 0 {
+		t.Fatalf("SDDL token probe for %s missing ACE: %s", sid, sddl)
+	}
+	start += len(acePrefix)
+	end := strings.Index(sddl[start:], ")")
+	if end < 0 {
+		t.Fatalf("SDDL token probe for %s is malformed: %s", sid, sddl)
+	}
+	return strings.ToUpper(sddl[start : start+end])
 }
 
 func TestPrepareLocalDoHCertDirectoryForCleanupRejectsNonLocalDoHPath(t *testing.T) {
