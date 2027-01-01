@@ -2,6 +2,7 @@ package tun
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -200,6 +201,35 @@ func TestSupervisorConcurrentStopIsIdempotent(t *testing.T) {
 	}
 	if supervisor.Status().State != StateStopped {
 		t.Fatalf("final status = %#v", supervisor.Status())
+	}
+}
+
+func TestSupervisorStopCleansStaleStateWithoutActiveRun(t *testing.T) {
+	supervisor, cleanupCalls, _ := testSupervisor(t, "stable")
+	status, err := supervisor.Stop(context.Background())
+	if err != nil {
+		t.Fatalf("idle Stop() failed: %v", err)
+	}
+	if status.State != StateStopped || cleanupCalls.Load() != 1 {
+		t.Fatalf("idle Stop() status=%#v cleanup=%d, want stopped/1", status, cleanupCalls.Load())
+	}
+}
+
+func TestSupervisorStopReportsIdleCleanupFailureAndRetries(t *testing.T) {
+	supervisor, cleanupCalls, _ := testSupervisor(t, "stable")
+	supervisor.cleanup = func(context.Context) error {
+		cleanupCalls.Add(1)
+		return errors.New("stale LinkPilot-Tun device still exists: SWD\\WINTUN\\123")
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		status, err := supervisor.Stop(context.Background())
+		if err == nil || status.State != StateFailed ||
+			!strings.Contains(err.Error(), "stale LinkPilot-Tun device still exists") {
+			t.Fatalf("idle Stop() attempt %d: status=%#v err=%v", attempt, status, err)
+		}
+		if cleanupCalls.Load() != int32(attempt) {
+			t.Fatalf("attempt %d cleanup calls = %d", attempt, cleanupCalls.Load())
+		}
 	}
 }
 

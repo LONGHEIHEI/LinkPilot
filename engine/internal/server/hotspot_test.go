@@ -13,7 +13,7 @@ import (
 )
 
 func TestHotspotInspectionRequiresElevatedCore(t *testing.T) {
-	s := New(strings.NewReader(""), io.Discard, Metadata{})
+	s := newTestServer(strings.NewReader(""), io.Discard, Metadata{})
 	s.identity.Elevated = false
 	response, shutdown := s.handle(context.Background(), []byte(`{"protocol":1,"id":"inspect","method":"hotspot.inspect"}`))
 	if shutdown || response.Error == nil || response.Error.Code != "elevation_required" {
@@ -27,7 +27,7 @@ func TestHotspotInspectionRequiresElevatedCore(t *testing.T) {
 func TestSlowHotspotInspectionDoesNotBlockOtherRequests(t *testing.T) {
 	input, feed := io.Pipe()
 	output := &lockedBuffer{}
-	s := New(input, output, Metadata{})
+	s := newTestServer(input, output, Metadata{})
 	s.identity.Elevated = true
 	release := make(chan struct{})
 	s.inspectSharing = func(ctx context.Context) (platform.SharingSnapshot, error) {

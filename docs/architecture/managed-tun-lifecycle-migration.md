@@ -61,26 +61,46 @@ TUN resources, stops the sole outbound pool, and moves the engine to `failed`.
 
 ## Scoped network cleanup
 
-Cleanup is intentionally narrower than a generic VPN sweep:
+Cleanup is intentionally narrower than a generic VPN sweep. It first reads a
+read-only inventory, selects owned targets in Go, and only then removes those
+exact targets:
 
-- only default routes whose interface alias is exactly `LinkPilot-Tun`;
-- both `0.0.0.0/0` and `::/0`;
-- only network devices whose friendly name is exactly `LinkPilot-Tun` and whose
-  instance ID identifies Wintun.
+- owned adapters require the exact Windows adapter name `LinkPilot-Tun` plus a
+  Wintun PnP instance (`SWD\WINTUN\...`); both the current `sing-tun Tunnel`
+  interface description and the legacy `LinkPilot-Tun` identity are supported,
+  while a non-Wintun adapter with the same name is ignored;
+- owned PnP devices are the adapter instance, Wintun devices whose friendly
+  name is the legacy `LinkPilot-Tun`, and Wintun instances associated with the
+  `LinkPilot-Tun` connection in the network registry; unrelated Wintun/VPN
+  adapters and unassociated `sing-tun Tunnel` devices are never touched;
+- every active and persistent IPv4/IPv6 route on an owned `LinkPilot-Tun`
+  interface is removed, not only default routes; routes whose alias is
+  `LinkPilot-Tun` but whose interface index no longer belongs to an adapter are
+  treated as stale LinkPilot routes, while routes on an unowned adapter with
+  that name are excluded.
 
-The command does not remove other VPN adapters and does not perform an
-image-name process kill.
+Cleanup removes routes before disabling owned adapters, then disables and
+removes owned PnP devices. It re-inventories and verifies that no owned adapter,
+device, or route remains, retries bounded cleanup once, and reports an error
+containing `stale LinkPilot-Tun device still exists` if state remains. Success
+is reported only after verification confirms owned state is absent. The
+command does not remove other VPN adapters and does not perform an image-name
+process kill.
 
 Configuration validation precedes startup cleanup. Cleanup runs before
 activation, after every process exit, during `tun.deactivate`, during
-`engine.stop`, and when the host input pipe closes.
+`engine.stop` (including idle stops with no active sidecar), and when the host
+input pipe closes. Recovery (`linkpilot-engine recover`) uses the same
+ownership selection.
 
 ## Stop and rollback order
 
 The Go host always stops resources in this order:
 
 1. close the Job/terminate the owned sing-box process tree;
-2. remove the exact LinkPilot TUN default routes and Wintun device;
+2. remove all owned `LinkPilot-Tun` active and persistent routes, disable the
+   owned adapter, and disable/remove owned Wintun PnP devices, verifying they
+   are absent;
 3. close all Go TUN TCP/UDP listeners and flows;
 4. transition the engine to `stopped`, or `failed` if cleanup could not be
    completed.

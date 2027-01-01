@@ -38,7 +38,7 @@ func (f *serverFakePolicyRegistry) UserHiveExists(sid string) bool { return f.hi
 func runChromePolicyServerRequests(t *testing.T, elevated bool, callerSID string, registry chromepolicy.Registry, lines []string) []map[string]any {
 	t.Helper()
 	var output bytes.Buffer
-	engineServer := New(strings.NewReader(strings.Join(lines, "\n")), &output, Metadata{CallerUserSID: callerSID})
+	engineServer := newTestServer(strings.NewReader(strings.Join(lines, "\n")), &output, Metadata{CallerUserSID: callerSID})
 	engineServer.identity.Elevated = elevated
 	if registry != nil {
 		engineServer.chromePolicy = chromepolicy.NewManager(registry)

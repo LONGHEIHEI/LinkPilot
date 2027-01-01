@@ -19,7 +19,7 @@ func TestMTURejectsUnprivilegedRunningAndInvalidRequests(t *testing.T) {
 		{"invalid", true, false, "invalid_params"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			s := New(strings.NewReader(""), io.Discard, Metadata{})
+			s := newTestServer(strings.NewReader(""), io.Discard, Metadata{})
 			s.identity.Elevated = test.elevated
 			if test.running {
 				if _, err := s.runtime.Transition(engineRuntime.StateStarting, "test"); err != nil {

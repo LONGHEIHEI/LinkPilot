@@ -19,7 +19,7 @@ func TestServerDNSConfigureHotUpdatesWhileRunningAndRejectsInvalid(t *testing.T)
 		`{"protocol":1,"id":"shutdown-1","method":"host.shutdown"}`,
 	}, "\n")
 	var output bytes.Buffer
-	if err := New(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
+	if err := newTestServer(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
 		t.Fatalf("Run() failed: %v", err)
 	}
 	byID := map[string]map[string]any{}

@@ -13,7 +13,7 @@ import (
 )
 
 func TestDomainQuarantineUpdateWithoutEngineIsNoOp(t *testing.T) {
-	s := New(bytes.NewReader(nil), io.Discard, Metadata{Name: "test"})
+	s := newTestServer(bytes.NewReader(nil), io.Discard, Metadata{Name: "test"})
 	response, _ := s.handle(context.Background(), []byte(`{"protocol":1,"id":"dq","method":"domain_quarantine.update","params":{"expiry":false,"clear":true}}`))
 	if response.Error != nil {
 		t.Fatal(response.Error)
@@ -37,7 +37,7 @@ func TestDomainQuarantineUpdateChangesRunningEngine(t *testing.T) {
 		`{"protocol":1,"id":"shutdown","method":"host.shutdown"}`,
 	}, "\n")
 	var output bytes.Buffer
-	if err := New(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
+	if err := newTestServer(strings.NewReader(input), &output, Metadata{}).Run(context.Background()); err != nil {
 		t.Fatalf("Run() failed: %v", err)
 	}
 	results := make(map[string]map[string]any)
@@ -87,7 +87,7 @@ func TestDomainQuarantineUpdateChangesRunningEngine(t *testing.T) {
 }
 
 func TestDomainQuarantineUpdateRejectsInvalidParams(t *testing.T) {
-	s := New(bytes.NewReader(nil), io.Discard, Metadata{Name: "test"})
+	s := newTestServer(bytes.NewReader(nil), io.Discard, Metadata{Name: "test"})
 	for _, params := range []string{
 		`"not an object"`,
 		`{"remove":[{"adapter":" ","domain":"example.com"}]}`,
