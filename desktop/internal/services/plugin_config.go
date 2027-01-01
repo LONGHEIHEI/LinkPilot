@@ -694,6 +694,135 @@ type configRestorePlan struct {
 	write            bool
 	writeData        []byte
 	deleteFile       bool
+	managedBlock     bool
+	// conflict explains why a preview target cannot be restored without force.
+	conflict string
+}
+
+func clonePluginConfigState(state pluginConfigState) pluginConfigState {
+	clone := pluginConfigState{
+		Version: state.Version,
+		Targets: make(map[string]pluginConfigManaged, len(state.Targets)),
+	}
+	for name, record := range state.Targets {
+		clone.Targets[name] = record
+	}
+	return clone
+}
+
+// resolveConfigRestorePlan builds the restore plan for one target without
+// writing anything. It is shared by RestoreConfig, uninstall preview and the
+// per-target uninstall restore path so all three keep identical drift, backup
+// and gitconfig managed-block semantics.
+func (s *PluginService) resolveConfigRestorePlan(id, name string, state pluginConfigState, force bool) (configRestorePlan, bool, error) {
+	path, display, err := resolvePluginConfigTargetPath(name, s.configRoot)
+	if err != nil {
+		return configRestorePlan{}, false, err
+	}
+	record, managed := state.Targets[name]
+	if !managed {
+		return configRestorePlan{target: name, display: display, path: path}, false, nil
+	}
+	current, exists, err := readPluginConfigCurrent(path, display)
+	if err != nil {
+		return configRestorePlan{}, true, err
+	}
+	var original []byte
+	if record.OriginalExisted {
+		backup, err := os.ReadFile(s.configBackupPath(id, name))
+		if err != nil {
+			return configRestorePlan{}, true, fmt.Errorf("读取配置文件 %s 的原始备份失败：%w", display, err)
+		}
+		if len(backup) > pluginConfigFileMaxBytes {
+			return configRestorePlan{}, true, fmt.Errorf("配置文件 %s 的原始备份超过大小上限", display)
+		}
+		original = backup
+	}
+	plan := configRestorePlan{
+		target:           name,
+		display:          display,
+		path:             path,
+		record:           record,
+		current:          current,
+		exists:           exists,
+		original:         original,
+		restoredOriginal: record.OriginalExisted,
+		removedFile:      !record.OriginalExisted && exists,
+	}
+	if exists && pluginConfigDigest(current) != record.AppliedDigest && !force {
+		alreadyOriginal := record.OriginalExisted && pluginConfigDigest(current) == pluginConfigDigest(original)
+		if !alreadyOriginal {
+			plan.conflict = fmt.Sprintf("配置文件 %s 在插件应用后已被修改；如需覆盖请显式使用强制恢复", display)
+			return plan, true, nil
+		}
+	}
+	if name == pluginConfigTargetGitConfig {
+		plan.gitConfig = true
+		plan.restoredOriginal = false
+		plan.removedFile = false
+		if exists {
+			resultData, found, err := removeGitConfigManagedBlock(current, id, record.InsertedSeparator)
+			if err != nil {
+				return configRestorePlan{}, true, fmt.Errorf("配置文件 %s 中的 LinkPilot 托管块无效：%w", display, err)
+			}
+			plan.managedBlock = found
+			if found {
+				if record.OriginalExisted {
+					plan.write = true
+					plan.writeData = resultData
+					plan.restoredOriginal = true
+				} else if len(resultData) == 0 {
+					plan.deleteFile = true
+					plan.removedFile = true
+				} else {
+					plan.write = true
+					plan.writeData = resultData
+				}
+			} else if record.OriginalExisted {
+				plan.write = true
+				plan.writeData = original
+				plan.restoredOriginal = true
+			} else {
+				plan.deleteFile = true
+				plan.removedFile = true
+			}
+		} else if record.OriginalExisted {
+			plan.write = true
+			plan.writeData = original
+			plan.restoredOriginal = true
+		}
+	}
+	return plan, true, nil
+}
+
+func applyConfigRestorePlan(plan *configRestorePlan) error {
+	if plan.conflict != "" {
+		return errors.New(plan.conflict)
+	}
+	if plan.gitConfig {
+		if plan.deleteFile {
+			if err := os.Remove(plan.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("移除插件生成的配置文件 %s 失败：%w", plan.display, err)
+			}
+		} else if plan.write {
+			if err := writePluginConfigAtomic(plan.path, plan.writeData, 0o600); err != nil {
+				return fmt.Errorf("恢复配置文件 %s 失败：%w", plan.display, err)
+			}
+		}
+		return nil
+	}
+	if plan.restoredOriginal {
+		if err := writePluginConfigAtomic(plan.path, plan.original, 0o600); err != nil {
+			return fmt.Errorf("恢复配置文件 %s 失败：%w", plan.display, err)
+		}
+		return nil
+	}
+	if plan.exists {
+		if err := os.Remove(plan.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("移除插件生成的配置文件 %s 失败：%w", plan.display, err)
+		}
+	}
+	return nil
 }
 
 // RestoreConfig restores the original user config files backed up by
@@ -728,122 +857,32 @@ func (s *PluginService) RestoreConfig(ctx context.Context, id, target string, fo
 	result := PluginConfigRestoreResult{PluginID: id, Files: make([]PluginConfigRestoreFile, 0, len(targets))}
 	plans := make([]configRestorePlan, 0, len(targets))
 	for _, name := range targets {
-		path, display, err := resolvePluginConfigTargetPath(name, s.configRoot)
+		plan, managed, err := s.resolveConfigRestorePlan(id, name, state, force)
 		if err != nil {
 			return PluginConfigRestoreResult{}, err
 		}
-		record, managed := state.Targets[name]
 		if !managed {
 			result.Files = append(result.Files, PluginConfigRestoreFile{
 				Target:      name,
-				DisplayPath: display,
+				DisplayPath: plan.display,
 				Restored:    false,
 			})
 			continue
 		}
-		current, exists, err := readPluginConfigCurrent(path, display)
-		if err != nil {
-			return PluginConfigRestoreResult{}, err
-		}
-		var original []byte
-		if record.OriginalExisted {
-			backup, err := os.ReadFile(s.configBackupPath(id, name))
-			if err != nil {
-				return PluginConfigRestoreResult{}, fmt.Errorf("读取配置文件 %s 的原始备份失败：%w", display, err)
-			}
-			if len(backup) > pluginConfigFileMaxBytes {
-				return PluginConfigRestoreResult{}, fmt.Errorf("配置文件 %s 的原始备份超过大小上限", display)
-			}
-			original = backup
-		}
-		if exists && pluginConfigDigest(current) != record.AppliedDigest && !force {
-			alreadyOriginal := record.OriginalExisted && pluginConfigDigest(current) == pluginConfigDigest(original)
-			if !alreadyOriginal {
-				return PluginConfigRestoreResult{}, fmt.Errorf("配置文件 %s 在插件应用后已被修改；如需覆盖请显式使用强制恢复", display)
-			}
-		}
-		plan := configRestorePlan{
-			target:           name,
-			display:          display,
-			path:             path,
-			record:           record,
-			current:          current,
-			exists:           exists,
-			original:         original,
-			restoredOriginal: record.OriginalExisted,
-			removedFile:      !record.OriginalExisted && exists,
-		}
-		if name == pluginConfigTargetGitConfig {
-			plan.gitConfig = true
-			plan.restoredOriginal = false
-			plan.removedFile = false
-			if exists {
-				resultData, found, err := removeGitConfigManagedBlock(current, id, record.InsertedSeparator)
-				if err != nil {
-					return PluginConfigRestoreResult{}, fmt.Errorf("配置文件 %s 中的 LinkPilot 托管块无效：%w", display, err)
-				}
-				if found {
-					if record.OriginalExisted {
-						plan.write = true
-						plan.writeData = resultData
-						plan.restoredOriginal = true
-					} else if len(resultData) == 0 {
-						plan.deleteFile = true
-						plan.removedFile = true
-					} else {
-						plan.write = true
-						plan.writeData = resultData
-					}
-				} else if record.OriginalExisted {
-					plan.write = true
-					plan.writeData = original
-					plan.restoredOriginal = true
-				} else {
-					plan.deleteFile = true
-					plan.removedFile = true
-				}
-			} else if record.OriginalExisted {
-				plan.write = true
-				plan.writeData = original
-				plan.restoredOriginal = true
-			}
+		if plan.conflict != "" {
+			return PluginConfigRestoreResult{}, errors.New(plan.conflict)
 		}
 		plans = append(plans, plan)
 	}
 
-	stateBefore := pluginConfigState{
-		Version: state.Version,
-		Targets: make(map[string]pluginConfigManaged, len(state.Targets)),
-	}
-	for name, record := range state.Targets {
-		stateBefore.Targets[name] = record
-	}
+	stateBefore := clonePluginConfigState(state)
 	appliedPlans := make([]configRestorePlan, 0, len(plans))
 	backupsToRemove := make([]string, 0, len(plans))
 	for index := range plans {
 		plan := &plans[index]
-		if plan.gitConfig {
-			if plan.deleteFile {
-				if err := os.Remove(plan.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-					s.rollbackConfigRestore(id, appliedPlans, stateBefore)
-					return PluginConfigRestoreResult{}, fmt.Errorf("移除插件生成的配置文件 %s 失败：%w", plan.display, err)
-				}
-			} else if plan.write {
-				if err := writePluginConfigAtomic(plan.path, plan.writeData, 0o600); err != nil {
-					s.rollbackConfigRestore(id, appliedPlans, stateBefore)
-					return PluginConfigRestoreResult{}, fmt.Errorf("恢复配置文件 %s 失败：%w", plan.display, err)
-				}
-			}
-		} else if plan.restoredOriginal {
-			if err := writePluginConfigAtomic(plan.path, plan.original, 0o600); err != nil {
-				s.rollbackConfigRestore(id, appliedPlans, stateBefore)
-				return PluginConfigRestoreResult{}, fmt.Errorf("恢复配置文件 %s 失败：%w", plan.display, err)
-			}
-		} else if plan.exists {
-			if err := os.Remove(plan.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-				s.rollbackConfigRestore(id, appliedPlans, stateBefore)
-				return PluginConfigRestoreResult{}, fmt.Errorf("移除插件生成的配置文件 %s 失败：%w", plan.display, err)
-			}
+		if err := applyConfigRestorePlan(plan); err != nil {
+			s.rollbackConfigRestore(id, appliedPlans, stateBefore)
+			return PluginConfigRestoreResult{}, err
 		}
 		delete(state.Targets, plan.target)
 		backupsToRemove = append(backupsToRemove, s.configBackupPath(id, plan.target))
@@ -867,6 +906,40 @@ func (s *PluginService) RestoreConfig(ctx context.Context, id, target string, fo
 		}
 	}
 	return result, nil
+}
+
+// restoreConfigTargetLocked restores one managed target while the caller holds
+// configMu. It leaves records and backups untouched when planning or writing
+// fails so uninstall can report the failure and retry later.
+func (s *PluginService) restoreConfigTargetLocked(id, name string, force bool) (PluginConfigRestoreFile, error) {
+	state, err := s.loadConfigState(id)
+	if err != nil {
+		return PluginConfigRestoreFile{}, err
+	}
+	plan, managed, err := s.resolveConfigRestorePlan(id, name, state, force)
+	if err != nil {
+		return PluginConfigRestoreFile{Target: name}, err
+	}
+	if !managed {
+		return PluginConfigRestoreFile{Target: name, DisplayPath: plan.display, Restored: false}, nil
+	}
+	if err := applyConfigRestorePlan(&plan); err != nil {
+		return PluginConfigRestoreFile{Target: name, DisplayPath: plan.display}, err
+	}
+	stateBefore := clonePluginConfigState(state)
+	delete(state.Targets, name)
+	if err := s.saveConfigState(id, state); err != nil {
+		s.rollbackConfigRestore(id, []configRestorePlan{plan}, stateBefore)
+		return PluginConfigRestoreFile{Target: name, DisplayPath: plan.display}, err
+	}
+	_ = os.Remove(s.configBackupPath(id, name))
+	return PluginConfigRestoreFile{
+		Target:           plan.target,
+		DisplayPath:      plan.display,
+		Restored:         true,
+		RestoredOriginal: plan.restoredOriginal,
+		RemovedFile:      plan.removedFile,
+	}, nil
 }
 
 func (s *PluginService) rollbackConfigRestore(id string, applied []configRestorePlan, stateBefore pluginConfigState) {

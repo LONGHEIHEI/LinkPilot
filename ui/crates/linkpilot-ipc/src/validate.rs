@@ -1040,6 +1040,200 @@ pub fn validate_traffic_export(format: &str, count: usize) -> Result<(), String>
     Ok(())
 }
 
+/// Validates a repository ID: 1-64 chars matching Go's repository pattern,
+/// with no `..` path sequence.
+pub fn validate_plugin_repository_id(id: &str) -> Result<(), String> {
+    let id = id.trim();
+    if id.is_empty() || id.len() > 64 {
+        return Err("repository id must be 1-64 characters".into());
+    }
+    let bytes = id.as_bytes();
+    let alnum = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    if !alnum(bytes[0]) || !alnum(bytes[bytes.len() - 1]) {
+        return Err("repository id must start and end with a lowercase letter or digit".into());
+    }
+    if !bytes
+        .iter()
+        .all(|b| alnum(*b) || matches!(*b, b'.' | b'-' | b'_'))
+    {
+        return Err(
+            "repository id may only contain lowercase letters, digits, '.', '-' and '_'".into(),
+        );
+    }
+    if id.contains("..") {
+        return Err("repository id must not contain '..'".into());
+    }
+    Ok(())
+}
+
+/// Validates a display name for a repository: at most 120 bytes and no NUL,
+/// CR or LF characters (empty names let the index metadata provide one).
+pub fn validate_plugin_repository_name(name: &str) -> Result<(), String> {
+    let name = name.trim();
+    if name.len() > 120 {
+        return Err("repository name is too long".into());
+    }
+    if name.contains(['\0', '\r', '\n']) {
+        return Err("repository name contains invalid characters".into());
+    }
+    Ok(())
+}
+
+fn is_loopback_repository_host(host: &str) -> bool {
+    let host = host
+        .trim_matches(|c| c == '[' || c == ']')
+        .to_ascii_lowercase();
+    if host == "localhost" {
+        return true;
+    }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return ip.is_loopback();
+    }
+    false
+}
+
+/// Validates a repository index URL, mirroring the Go policy: absolute http(s)
+/// URL, https required except for loopback hosts, no embedded credentials,
+/// fragments, whitespace, backslashes or `..` path segments.
+pub fn validate_plugin_repository_url(raw: &str) -> Result<(), String> {
+    let value = raw.trim();
+    if value.is_empty() || value.len() > MAX_URL_LEN {
+        return Err("repository url must be 1-2048 characters".into());
+    }
+    if value
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+    {
+        return Err("repository url contains whitespace or invalid characters".into());
+    }
+    if value.contains('#') {
+        return Err("repository url must not include a fragment".into());
+    }
+    let lower = value.to_ascii_lowercase();
+    let (scheme, rest) = if let Some(rest) = lower.strip_prefix("https://") {
+        ("https", &value[value.len() - rest.len()..])
+    } else if let Some(rest) = lower.strip_prefix("http://") {
+        ("http", &value[value.len() - rest.len()..])
+    } else {
+        return Err("repository url must be an http(s) URL".into());
+    };
+    if rest.is_empty() {
+        return Err("repository url must include a host".into());
+    }
+    let authority = rest.split(['/', '?']).next().unwrap_or("");
+    if authority.is_empty() {
+        return Err("repository url must include a host".into());
+    }
+    if authority.contains('@') {
+        return Err("repository url must not include credentials".into());
+    }
+    let (host, port) = if let Some(stripped) = authority.strip_prefix('[') {
+        let Some((host, tail)) = stripped.split_once(']') else {
+            return Err("repository url host is invalid".into());
+        };
+        let port = if let Some(port) = tail.strip_prefix(':') {
+            if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+                return Err("repository url port is invalid".into());
+            }
+            Some(port)
+        } else if tail.is_empty() {
+            None
+        } else {
+            return Err("repository url host is invalid".into());
+        };
+        (host, port)
+    } else {
+        match authority.rsplit_once(':') {
+            Some((host, port)) => {
+                if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err("repository url port is invalid".into());
+                }
+                (host, Some(port))
+            }
+            None => (authority, None),
+        }
+    };
+    if host.is_empty() {
+        return Err("repository url must include a host".into());
+    }
+    let _ = port;
+    let path_and_query = &rest[authority.len()..];
+    let path = path_and_query.split('?').next().unwrap_or(path_and_query);
+    if path.split('/').any(|segment| segment == "..") {
+        return Err("repository url path must not contain '..'".into());
+    }
+    if scheme == "http" && !is_loopback_repository_host(host) {
+        return Err("repository url must use https for non-loopback hosts".into());
+    }
+    Ok(())
+}
+
+fn valid_semver_identifiers(value: &str, reject_leading_zero: bool) -> bool {
+    if value.is_empty() {
+        return false;
+    }
+    for part in value.split('.') {
+        if part.is_empty() {
+            return false;
+        }
+        let mut numeric = true;
+        for b in part.bytes() {
+            match b {
+                b'0'..=b'9' => {}
+                b'a'..=b'z' | b'A'..=b'Z' | b'-' => numeric = false,
+                _ => return false,
+            }
+        }
+        if reject_leading_zero && numeric && part.len() > 1 && part.starts_with('0') {
+            return false;
+        }
+    }
+    true
+}
+
+/// Validates a strict semantic version (major.minor.patch with optional
+/// prerelease/build metadata), matching `plugins.ParseVersion`.
+pub fn validate_plugin_version(version: &str) -> Result<(), String> {
+    let value = version.trim();
+    if value.is_empty() || value.len() > 64 {
+        return Err("version must be a non-empty semantic version".into());
+    }
+    if value.starts_with(['v', 'V']) {
+        return Err("version must not use a v prefix".into());
+    }
+    let mut core = value;
+    if let Some(index) = core.find('+') {
+        let build = &core[index + 1..];
+        core = &core[..index];
+        if !valid_semver_identifiers(build, false) {
+            return Err("version build metadata is invalid".into());
+        }
+    }
+    if let Some(index) = core.find('-') {
+        let pre = &core[index + 1..];
+        core = &core[..index];
+        if !valid_semver_identifiers(pre, true) {
+            return Err("version prerelease identifiers are invalid".into());
+        }
+    }
+    let parts: Vec<&str> = core.split('.').collect();
+    if parts.len() != 3 {
+        return Err("version must be major.minor.patch".into());
+    }
+    for part in parts {
+        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("version numeric segment is invalid".into());
+        }
+        if part.len() > 1 && part.starts_with('0') {
+            return Err("version numeric segment must not have leading zeros".into());
+        }
+        if part.parse::<u64>().is_err() {
+            return Err("version numeric segment is out of range".into());
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1431,5 +1625,40 @@ mod tests {
             outbound: "direct".into(),
         }]);
         assert!(validate_routing_diff_input(Some(&before), &bad_after).is_err());
+    }
+
+    #[test]
+    fn repository_url_id_name_and_version_follow_policy() {
+        assert!(validate_plugin_repository_id("official").is_ok());
+        assert!(validate_plugin_repository_id("team-beta_1").is_ok());
+        assert!(validate_plugin_repository_id("bad/id").is_err());
+        assert!(validate_plugin_repository_id("a..b").is_err());
+        assert!(validate_plugin_repository_id("").is_err());
+        assert!(validate_plugin_repository_id(&"a".repeat(65)).is_err());
+
+        assert!(validate_plugin_repository_name("").is_ok());
+        assert!(validate_plugin_repository_name("Team Repo").is_ok());
+        assert!(validate_plugin_repository_name("bad\nname").is_err());
+        assert!(validate_plugin_repository_name(&"n".repeat(121)).is_err());
+
+        assert!(validate_plugin_repository_url("https://example.com/index.json").is_ok());
+        assert!(validate_plugin_repository_url("http://127.0.0.1:8080/index.json").is_ok());
+        assert!(validate_plugin_repository_url("http://localhost:9000/repo/").is_ok());
+        assert!(validate_plugin_repository_url("http://[::1]:9000/index.json").is_ok());
+        assert!(validate_plugin_repository_url("http://example.com/index.json").is_err());
+        assert!(validate_plugin_repository_url("ftp://example.com/index.json").is_err());
+        assert!(validate_plugin_repository_url("https://user@example.com/i.json").is_err());
+        assert!(validate_plugin_repository_url("https://example.com/i.json#frag").is_err());
+        assert!(validate_plugin_repository_url("https://example.com/../i.json").is_err());
+        assert!(validate_plugin_repository_url("https://example.com/a b").is_err());
+        assert!(validate_plugin_repository_url("").is_err());
+
+        assert!(validate_plugin_version("1.2.3").is_ok());
+        assert!(validate_plugin_version("1.2.3-beta.1+build.5").is_ok());
+        assert!(validate_plugin_version("v1.2.3").is_err());
+        assert!(validate_plugin_version("1.2").is_err());
+        assert!(validate_plugin_version("01.2.3").is_err());
+        assert!(validate_plugin_version("1.2.3-01").is_err());
+        assert!(validate_plugin_version("").is_err());
     }
 }

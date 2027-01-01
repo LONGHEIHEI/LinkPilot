@@ -122,6 +122,15 @@ var phase1Handlers = map[string]func(*Server, context.Context, json.RawMessage) 
 	"plugins.trustedKeys":            (*Server).handlePluginsTrustedKeys,
 	"plugins.trustKey":               (*Server).handlePluginsTrustKey,
 	"plugins.untrustKey":             (*Server).handlePluginsUntrustKey,
+	"plugins.repositories":           (*Server).handlePluginsRepositories,
+	"plugins.repositoryAdd":          (*Server).handlePluginsRepositoryAdd,
+	"plugins.repositoryRemove":       (*Server).handlePluginsRepositoryRemove,
+	"plugins.refreshRepositories":    (*Server).handlePluginsRefreshRepositories,
+	"plugins.catalog":                (*Server).handlePluginsCatalog,
+	"plugins.installFromRepository":  (*Server).handlePluginsInstallFromRepository,
+	"plugins.upgradeFromRepository":  (*Server).handlePluginsUpgradeFromRepository,
+	"plugins.checkUpdates":           (*Server).handlePluginsCheckUpdates,
+	"plugins.previewUninstall":       (*Server).handlePluginsPreviewUninstall,
 }
 
 type opResult[T any] struct {

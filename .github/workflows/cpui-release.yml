@@ -151,6 +151,75 @@ jobs:
             throw "LinkPilot SHA256SUMS.txt is missing."
           }
 
+      - name: Build LinkPilot plugin repository
+        shell: pwsh
+        env:
+          # The plugin repository reuses the update manifest Ed25519 key. An
+          # empty secret keeps signing disabled and publishes an unsigned index.
+          LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY: ${{ secrets.LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.HYPOMUX_UPDATE_MANIFEST_ED25519_PRIVATE_KEY || secrets.UPDATE_MANIFEST_ED25519_PRIVATE_KEY }}
+          PLUGIN_KEY_ID: ${{ vars.LINKPILOT_PLUGIN_SIGNING_KEY_ID || 'linkpilot-release' }}
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'cpui-release\plugin-repo'
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          $signed = -not [string]::IsNullOrWhiteSpace($env:LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY)
+          if ($signed) {
+            Write-Host "Building signed plugin repository packages with key id '$env:PLUGIN_KEY_ID'."
+          } else {
+            Write-Host "Plugin signing key is not configured; building an unsigned plugin repository index and packages."
+          }
+          & go -C desktop run ./cmd/plugin-repo-build `
+            -plugins-dir ../plugins `
+            -output $root `
+            -targets 'windows/amd64' `
+            -repo-id official `
+            -repo-name 'LinkPilot Official Plugins' `
+            -repo-description 'Official LinkPilot plugin packages.' `
+            -repo-homepage 'https://github.com/LONGHEIHEI/LinkPilot' `
+            -repo-maintainer 'LinkPilot' `
+            -key-id $env:PLUGIN_KEY_ID
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $indexPath = Join-Path $root 'linkpilot-plugin-repository.json'
+          $index = Get-Content -LiteralPath $indexPath -Raw | ConvertFrom-Json
+          if ($index.schema_version -ne 1 -or $index.schema -ne 'linkpilot-plugin-repository-v1') {
+            throw "Generated plugin repository index has an unexpected schema."
+          }
+          $packageCount = 0
+          foreach ($plugin in $index.plugins) {
+            foreach ($version in $plugin.versions) {
+              foreach ($pkg in $version.packages) {
+                $packageCount++
+                $url = [string]$pkg.url
+                if ([string]::IsNullOrWhiteSpace($url) -or $url -match '^[A-Za-z][A-Za-z0-9+.-]*://' -or $url -match '[/\\]') {
+                  throw "Plugin package URL must be a relative file name: $url"
+                }
+                $packagePath = Join-Path $root $url
+                if (-not (Test-Path -LiteralPath $packagePath -PathType Leaf)) {
+                  throw "Plugin package referenced by the index is missing: $url"
+                }
+                $item = Get-Item -LiteralPath $packagePath
+                if ($item.Length -ne [int64]$pkg.size_bytes) {
+                  throw "Plugin package size does not match the index: $url"
+                }
+                $actual = (Get-FileHash -LiteralPath $packagePath -Algorithm SHA256).Hash.ToLowerInvariant()
+                if ($actual -ne ([string]$pkg.sha256).ToLowerInvariant()) {
+                  throw "Plugin package SHA-256 does not match the index: $url"
+                }
+                if ($signed) {
+                  if ($null -eq $pkg.signature -or
+                      $pkg.signature.algorithm -ne 'ed25519' -or
+                      $pkg.signature.key_id -ne $env:PLUGIN_KEY_ID -or
+                      [string]::IsNullOrWhiteSpace([string]$pkg.signature.signature)) {
+                    throw "Plugin package is missing the expected detached signature: $url"
+                  }
+                }
+              }
+            }
+          }
+          if ($packageCount -le 0) {
+            throw "Generated plugin repository index contains no packages."
+          }
+          Write-Host "Verified $packageCount plugin package(s) in the repository index (signed=$signed)."
+
       - name: Resolve build artifact name
         id: artifact_name
         shell: pwsh
@@ -167,6 +236,8 @@ jobs:
             ${{ runner.temp }}/cpui-release/LinkPilot-Setup-*.exe.sha256
             ${{ runner.temp }}/cpui-release/linkpilot-package-manifest.json
             ${{ runner.temp }}/cpui-release/SHA256SUMS.txt
+            ${{ runner.temp }}/cpui-release/plugin-repo/linkpilot-plugin-repository.json
+            ${{ runner.temp }}/cpui-release/plugin-repo/linkpilot-plugin-*.zip
           if-no-files-found: error
 
   publish:
@@ -197,6 +268,43 @@ jobs:
         with:
           name: ${{ needs.build.outputs.artifact_name }}
           path: artifacts
+
+      - name: Stage LinkPilot plugin repository assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          found=()
+          while IFS= read -r -d '' file; do
+            found+=("${file}")
+          done < <(find artifacts -type f \( -name 'linkpilot-plugin-repository.json' -o -name 'linkpilot-plugin-*.zip' \) -print0 | sort -z)
+          if [[ ${#found[@]} -eq 0 ]]; then
+            echo "LinkPilot plugin repository artifacts are missing from the build artifact."
+            exit 1
+          fi
+          : > artifacts/plugin-assets.list
+          declare -A seen=()
+          for file in "${found[@]}"; do
+            name="$(basename "${file}")"
+            if [[ -n "${seen[${name}]:-}" ]]; then
+              cmp --silent "${seen[${name}]}" "${file}" || {
+                echo "Conflicting plugin repository assets named ${name}."
+                exit 1
+              }
+              continue
+            fi
+            seen["${name}"]="${file}"
+            if [[ "${file}" != "artifacts/${name}" ]]; then
+              cp -f "${file}" "artifacts/${name}"
+            fi
+            printf '%s\n' "${name}" >> artifacts/plugin-assets.list
+          done
+          grep -qx 'linkpilot-plugin-repository.json' artifacts/plugin-assets.list || {
+            echo "LinkPilot plugin repository index is missing from the build artifact."
+            exit 1
+          }
+          sort -o artifacts/plugin-assets.list artifacts/plugin-assets.list
+          echo "Staged LinkPilot plugin repository assets:"
+          cat artifacts/plugin-assets.list
 
       - name: Detect optional publishing capabilities
         id: capabilities
@@ -474,7 +582,13 @@ jobs:
             --argjson expected '${{ steps.version.outputs.prerelease }}' \
             '(.name // "") == $name and (.prerelease // false) == $expected' <<<"${release_json}" >/dev/null
           mkdir -p artifacts/cnb-existing
-          for name in "${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "linkpilot-package-manifest.json" "SHA256SUMS.txt"; do
+          release_assets=("${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "linkpilot-package-manifest.json" "SHA256SUMS.txt")
+          while IFS= read -r name; do
+            if [[ -n "${name}" ]]; then
+              release_assets+=("${name}")
+            fi
+          done < artifacts/plugin-assets.list
+          for name in "${release_assets[@]}"; do
             file="artifacts/${name}"
             asset_url="https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/${tag}/${name}"
             existing="artifacts/cnb-existing/${name}"
@@ -542,6 +656,7 @@ jobs:
             artifacts/${{ steps.stage_release.outputs.installer_name }}.sha256
             artifacts/linkpilot-package-manifest.json
             artifacts/SHA256SUMS.txt
+            artifacts/linkpilot-plugin-*
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -556,7 +671,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts/github-existing
-          for name in "${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "linkpilot-package-manifest.json" "SHA256SUMS.txt"; do
+          release_assets=("${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "linkpilot-package-manifest.json" "SHA256SUMS.txt")
+          while IFS= read -r name; do
+            if [[ -n "${name}" ]]; then
+              release_assets+=("${name}")
+            fi
+          done < artifacts/plugin-assets.list
+          for name in "${release_assets[@]}"; do
             file="artifacts/${name}"
             release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}")"
             if jq -e --arg name "${name}" 'any(.assets[]; .name == $name)' <<< "${release_json}" >/dev/null; then
@@ -601,7 +722,13 @@ jobs:
             echo "${label} did not become available or was not byte-identical."
             return 1
           }
-          for name in "${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "linkpilot-package-manifest.json" "SHA256SUMS.txt"; do
+          release_assets=("${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "linkpilot-package-manifest.json" "SHA256SUMS.txt")
+          while IFS= read -r name; do
+            if [[ -n "${name}" ]]; then
+              release_assets+=("${name}")
+            fi
+          done < artifacts/plugin-assets.list
+          for name in "${release_assets[@]}"; do
             verify_download "GitHub ${name}" "${name}" \
               "artifacts/${name}" "artifacts/verify-github/${name}"
           done
@@ -679,7 +806,13 @@ jobs:
             echo "${label} did not become available or was not byte-identical."
             return 1
           }
-          for name in "${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "linkpilot-package-manifest.json" "SHA256SUMS.txt"; do
+          release_assets=("${INSTALLER_NAME}" "${INSTALLER_NAME}.sha256" "linkpilot-package-manifest.json" "SHA256SUMS.txt")
+          while IFS= read -r name; do
+            if [[ -n "${name}" ]]; then
+              release_assets+=("${name}")
+            fi
+          done < artifacts/plugin-assets.list
+          for name in "${release_assets[@]}"; do
             verify_download "CNB ${name}" \
               "https://cnb.cool/LONGHEIHEI/LinkPilot/-/releases/download/${RELEASE_TAG}/${name}" \
               "artifacts/${name}" "artifacts/verify-cnb/${name}"

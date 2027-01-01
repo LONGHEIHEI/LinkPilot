@@ -1,9 +1,16 @@
 package headless
 
 import (
+	"archive/zip"
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +21,43 @@ import (
 	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/plugins"
 	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/services"
 )
+
+func zipHeadlessPackage(t *testing.T, directory string) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	err := filepath.WalkDir(directory, func(current string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		relative, err := filepath.Rel(directory, current)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(current)
+		if err != nil {
+			return err
+		}
+		header := &zip.FileHeader{Name: filepath.ToSlash(relative), Method: zip.Deflate}
+		header.SetMode(0o755)
+		part, err := writer.CreateHeader(header)
+		if err != nil {
+			return err
+		}
+		_, err = part.Write(data)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("zip headless package: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close headless zip: %v", err)
+	}
+	return buffer.Bytes()
+}
 
 const testReferencePluginID = "linkpilot.docker-registry-rules"
 
@@ -244,6 +288,9 @@ func TestPluginsHandlersAdvertisedAndValidateParams(t *testing.T) {
 		"plugins.previewUrlRewrite", "plugins.applyConfig", "plugins.restoreConfig",
 		"plugins.logs",
 		"plugins.trustedKeys", "plugins.trustKey", "plugins.untrustKey",
+		"plugins.repositories", "plugins.repositoryAdd", "plugins.repositoryRemove",
+		"plugins.refreshRepositories", "plugins.catalog", "plugins.installFromRepository",
+		"plugins.upgradeFromRepository", "plugins.checkUpdates", "plugins.previewUninstall",
 	} {
 		if !containsString(hs.Methods, method) {
 			t.Fatalf("handshake methods missing %s", method)
@@ -280,6 +327,17 @@ func TestPluginsHandlersAdvertisedAndValidateParams(t *testing.T) {
 		{"plugins.trustKey", map[string]any{"key_id": "", "public_key": "AAAA"}},
 		{"plugins.trustKey", map[string]any{"key_id": "release-key", "public_key": "not-base64"}},
 		{"plugins.untrustKey", map[string]any{"key_id": "bad key"}},
+		{"plugins.repositoryAdd", map[string]any{"url": "ftp://example.com/index.json"}},
+		{"plugins.repositoryAdd", map[string]any{"url": "http://example.com/index.json"}},
+		{"plugins.repositoryAdd", map[string]any{"url": "https://example.com/index.json", "id": "Bad_ID"}},
+		{"plugins.repositoryAdd", map[string]any{"url": "https://example.com/index.json", "name": "bad\nname"}},
+		{"plugins.repositoryRemove", map[string]any{}},
+		{"plugins.repositoryRemove", map[string]any{"id": "Bad_ID"}},
+		{"plugins.refreshRepositories", map[string]any{"id": "Bad_ID"}},
+		{"plugins.installFromRepository", map[string]any{"id": "ab"}},
+		{"plugins.installFromRepository", map[string]any{"id": testReferencePluginID, "version": "not-semver"}},
+		{"plugins.upgradeFromRepository", map[string]any{"id": "ab"}},
+		{"plugins.previewUninstall", map[string]any{}},
 	}
 	for index, call := range invalidCalls {
 		msg := session.call(100+index, call.method, call.params, 0)
@@ -304,11 +362,157 @@ func TestPluginsHandlersAdvertisedAndValidateParams(t *testing.T) {
 		t.Fatalf("expected empty trusted key list, got %+v", keys)
 	}
 
+	// Repository/catalog/update wrappers are stable arrays, not null.
+	var repositories struct {
+		Repositories []services.PluginRepositoryInfo `json:"repositories"`
+	}
+	decodeResult(t, session.call(203, "plugins.repositories", nil, 0), &repositories)
+	if repositories.Repositories == nil || len(repositories.Repositories) != 1 || repositories.Repositories[0].ID != "official" {
+		t.Fatalf("unexpected repositories: %+v", repositories)
+	}
+	var catalog services.PluginCatalog
+	decodeResult(t, session.call(204, "plugins.catalog", map[string]any{"refresh": false}, 0), &catalog)
+	if catalog.Repositories == nil || catalog.Plugins == nil || catalog.Warnings == nil {
+		t.Fatalf("catalog arrays must be non-nil: %+v", catalog)
+	}
+	var updates struct {
+		Updates []services.PluginUpdateInfo `json:"updates"`
+	}
+	decodeResult(t, session.call(205, "plugins.checkUpdates", nil, 0), &updates)
+	if updates.Updates == nil || len(updates.Updates) != 0 {
+		t.Fatalf("unexpected updates: %+v", updates)
+	}
+	var preview services.PluginUninstallPreview
+	decodeResult(t, session.call(206, "plugins.previewUninstall", map[string]any{"id": "not.installed"}, 0), &preview)
+	if preview.Targets == nil || len(preview.Targets) != 0 {
+		t.Fatalf("unexpected preview: %+v", preview)
+	}
+
 	// Uninstalling an unknown valid id is idempotent success.
 	var uninstalled map[string]any
 	decodeResult(t, session.call(202, "plugins.uninstall", map[string]any{"id": "not.installed"}, 0), &uninstalled)
 	if uninstalled["uninstalled"] != true || uninstalled["id"] != "not.installed" {
 		t.Fatalf("unexpected uninstall result: %+v", uninstalled)
+	}
+	if restored, ok := uninstalled["restored_targets"].([]any); !ok || len(restored) != 0 {
+		t.Fatalf("uninstall restored_targets must be an empty array: %+v", uninstalled)
+	}
+	if failed, ok := uninstalled["failed_targets"].([]any); !ok || len(failed) != 0 {
+		t.Fatalf("uninstall failed_targets must be an empty array: %+v", uninstalled)
+	}
+}
+
+func TestPluginsHandlersRepositoryInstallAndRestoreUninstall(t *testing.T) {
+	const id = "linkpilot.npm-registry"
+	packageDir := buildHeadlessPluginPackage(t, "npm-registry", "npm-registry")
+	payload := zipHeadlessPackage(t, packageDir)
+	sum := sha256.Sum256(payload)
+	digest := hex.EncodeToString(sum[:])
+	index := map[string]any{
+		"schema_version": 1,
+		"schema":         plugins.RepositorySchema,
+		"metadata": map[string]any{
+			"id":          "official",
+			"name":        "Test Official",
+			"description": "test",
+			"maintainer":  "tests",
+			"updated_at":  "2026-01-02T03:04:05Z",
+		},
+		"plugins": []any{map[string]any{
+			"id":          id,
+			"name":        "NPM Registry",
+			"description": "npm registry",
+			"versions": []any{map[string]any{
+				"version":  "1.1.0",
+				"host_api": ">=1.1.0 <2.0.0",
+				"packages": []any{map[string]any{
+					"os":         runtime.GOOS,
+					"arch":       runtime.GOARCH,
+					"url":        "pkg.zip",
+					"sha256":     digest,
+					"size_bytes": len(payload),
+				}},
+			}},
+		}},
+	}
+	indexBytes, err := json.Marshal(index)
+	if err != nil {
+		t.Fatalf("marshal index: %v", err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/index.json":
+			writer.Header().Set("ETag", `"v1"`)
+			_, _ = writer.Write(indexBytes)
+		case "/pkg.zip":
+			_, _ = writer.Write(payload)
+		default:
+			writer.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	srv, _ := newTestServices(t)
+	configRoot := filepath.Join(t.TempDir(), "config-root")
+	if err := os.MkdirAll(configRoot, 0o755); err != nil {
+		t.Fatalf("mkdir config root: %v", err)
+	}
+	custom, err := services.NewPluginServiceWithOptions(srv.Settings, srv.Routing, services.PluginServiceOptions{
+		Root:                  filepath.Join(t.TempDir(), "plugins"),
+		ConfigRoot:            configRoot,
+		OfficialRepositoryURL: server.URL + "/index.json",
+	})
+	if err != nil {
+		t.Fatalf("NewPluginServiceWithOptions: %v", err)
+	}
+	srv.Plugins.Close()
+	srv.Plugins = custom
+	session := startSession(t, NewServer(srv, nil))
+	session.handshake()
+
+	var refreshed services.PluginRepositoryRefreshResult
+	decodeResult(t, session.call(1, "plugins.refreshRepositories", map[string]any{}, 0), &refreshed)
+	if len(refreshed.Repositories) != 1 || !refreshed.Repositories[0].Cached || refreshed.Repositories[0].PluginCount != 1 || len(refreshed.Warnings) != 0 {
+		t.Fatalf("unexpected refresh: %+v", refreshed)
+	}
+	var catalog services.PluginCatalog
+	decodeResult(t, session.call(2, "plugins.catalog", map[string]any{"refresh": false}, 0), &catalog)
+	if len(catalog.Plugins) != 1 || catalog.Plugins[0].ID != id || !catalog.Plugins[0].Versions[0].Available {
+		t.Fatalf("unexpected catalog: %+v", catalog)
+	}
+	var installed services.PluginRepositoryInstallResult
+	decodeResult(t, session.call(3, "plugins.installFromRepository", map[string]any{"id": id}, 0), &installed)
+	if installed.Plugin.Manifest.ID != id || installed.Plugin.Enabled || installed.Version != "1.1.0" {
+		t.Fatalf("unexpected repository install: %+v", installed)
+	}
+	decodeResult(t, session.call(4, "plugins.enable", map[string]any{"id": id}, 0), &installed.Plugin)
+	npmrcPath := filepath.Join(configRoot, ".npmrc")
+	original := []byte("registry=https://original.example/\n")
+	if err := os.WriteFile(npmrcPath, original, 0o600); err != nil {
+		t.Fatalf("seed npmrc: %v", err)
+	}
+	var applied services.PluginConfigApplyResult
+	decodeResult(t, session.call(5, "plugins.applyConfig", map[string]any{"id": id}, 0), &applied)
+	if len(applied.Files) != 1 {
+		t.Fatalf("unexpected applied: %+v", applied)
+	}
+	var preview services.PluginUninstallPreview
+	decodeResult(t, session.call(6, "plugins.previewUninstall", map[string]any{"id": id}, 0), &preview)
+	if !preview.Restorable || len(preview.Targets) != 1 || preview.Targets[0].Target != "npmrc" || !preview.Targets[0].BackupAvailable {
+		t.Fatalf("unexpected uninstall preview: %+v", preview)
+	}
+	var uninstalled struct {
+		ID              string                             `json:"id"`
+		Uninstalled     bool                               `json:"uninstalled"`
+		RestoredTargets []services.PluginConfigRestoreFile `json:"restored_targets"`
+		FailedTargets   []services.PluginUninstallFailure  `json:"failed_targets"`
+	}
+	decodeResult(t, session.call(7, "plugins.uninstall", map[string]any{"id": id, "restore_config": true}, 0), &uninstalled)
+	if !uninstalled.Uninstalled || len(uninstalled.RestoredTargets) != 1 || len(uninstalled.FailedTargets) != 0 {
+		t.Fatalf("unexpected restore uninstall: %+v", uninstalled)
+	}
+	if current, err := os.ReadFile(npmrcPath); err != nil || string(current) != string(original) {
+		t.Fatalf("npmrc not restored: %q %v", current, err)
 	}
 }
 

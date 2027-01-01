@@ -559,6 +559,8 @@ impl UiApp {
             },
             LoadKind::Plugins => self.plugins_apply_list(result),
             LoadKind::PluginTrustedKeys => self.plugins_apply_keys(result),
+            LoadKind::PluginRepositories => self.plugins_apply_repositories(result),
+            LoadKind::PluginCatalog => self.plugins_apply_catalog(result),
         }
     }
 

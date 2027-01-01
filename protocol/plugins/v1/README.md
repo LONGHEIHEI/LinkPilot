@@ -330,3 +330,158 @@ and otherwise ignored in v1. Unknown host methods return `-32601`.
 - Breaking changes require a new major `HostAPIVersion` (and a new protocol
   identifier if the framing/wire contract changes) plus updated protocol
   fixtures, Go host, Go and Rust SDKs, CLI/UI surfaces and contract tests.
+
+## Plugin repositories (`linkpilot-plugin-repository-v1`)
+
+Out of scope of the plugin executable transport, but part of the v1 product
+contract, the host can consume static JSON plugin repositories. This section is
+the language-independent contract for repository indexes and the uninstall
+restore RPC payloads.
+
+### Repository index schema
+
+The index is a single UTF-8 JSON object no larger than 2 MiB; unknown fields are
+rejected at every level. Example:
+
+```json
+{
+  "schema_version": 1,
+  "schema": "linkpilot-plugin-repository-v1",
+  "metadata": {
+    "id": "official",
+    "name": "LinkPilot Official Plugins",
+    "description": "Official LinkPilot plugin packages.",
+    "homepage": "https://github.com/LONGHEIHEI/LinkPilot",
+    "maintainer": "LinkPilot",
+    "updated_at": "2027-01-01T00:00:00Z"
+  },
+  "plugins": [
+    {
+      "id": "linkpilot.pkg-mirrors",
+      "name": "Package Mirrors",
+      "description": "pip/uv/cargo mirror configuration suggestions.",
+      "homepage": "https://github.com/LONGHEIHEI/LinkPilot",
+      "versions": [
+        {
+          "version": "1.1.0",
+          "host_api": ">=1.1.0 <2.0.0",
+          "published_at": "2027-01-01T00:00:00Z",
+          "changelog": "Optional release notes.",
+          "yanked": false,
+          "packages": [
+            {
+              "os": "windows",
+              "arch": "amd64",
+              "url": "linkpilot-plugin-linkpilot.pkg-mirrors-1.1.0-windows-amd64.zip",
+              "sha256": "<64 lowercase hex>",
+              "size_bytes": 123456,
+              "signature": {
+                "key_id": "linkpilot-release",
+                "algorithm": "ed25519",
+                "signature": "<standard/raw base64 or hex of 64-byte Ed25519 signature>"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+Validation and limits:
+
+- `schema_version` must be `1` and `schema` must be
+  `linkpilot-plugin-repository-v1`.
+- `metadata.id`: 3–64 chars matching
+  `^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$` and no `..`; `name` and
+  `maintainer` required (<=120 bytes); `description` <=1000 bytes; optional
+  `homepage` must be an absolute http(s) URL; `updated_at` required RFC3339.
+  Text fields must be valid UTF-8 without control characters.
+- At most 256 plugins per index; plugin IDs follow the host plugin ID rule
+  (`^[a-z0-9]([a-z0-9._-]{1,62}[a-z0-9])?$`, 3–64 chars, no `..`), unique
+  within an index; plugin `name` required (<=120 bytes), `description` <=1000
+  bytes, optional `homepage`.
+- Each plugin has 1–64 versions; `version` is strict SemVer and unique within
+  the plugin; `host_api` is a valid SemVer constraint; optional `published_at`
+  is RFC3339; optional `changelog` <=4096 bytes; optional `yanked` defaults to
+  false. Parsed versions are sorted newest-first and plugins by ID ascending.
+- Each version has 1–16 platform packages. `os` allows `windows`, `linux`,
+  `darwin`, `any`; `arch` allows `amd64`, `arm64`, `386`, `arm`, `any`; an
+  `os/arch` pair must be unique within the version. `sha256` is 64 lowercase
+  hex chars; `size_bytes` is 1..134217728 (128 MiB). `url` is resolved against
+  the index URL (after redirects) and then follows the repository URL policy.
+  Optional `signature` requires `algorithm: "ed25519"`, a valid `key_id`, and
+  a non-empty signature encoded as standard base64, raw base64, or hex of 64
+  Ed25519 bytes.
+
+### URL and network policy
+
+- Repository and package URLs must be absolute `http`/`https` URLs up to 2048
+  bytes. `http` is allowed only for loopback hosts (`localhost`, `127.0.0.1`,
+  `::1`, other loopback IPs); all other hosts require `https`. Embedded
+  credentials, fragments, scheme-relative URLs, whitespace/backslashes and
+  `.`/`..` path segments are rejected.
+- Index fetches use a 30-second timeout with conditional GET
+  (`If-None-Match` / `If-Modified-Since`; `304` reuses the cached index and
+  updates metadata). Package downloads use a 5-minute timeout. Redirects are
+  limited to 5 hops; every hop is validated and an `https` to non-loopback
+  `http` downgrade is rejected. Failures never replace the last good cache;
+  refreshing is explicit and there is no background polling.
+
+### Package verification and install/upgrade
+
+- A repository package `packages[].signature` is a detached Ed25519 signature
+  over the exact bytes `"linkpilot-plugin-package-v1\n" + <lowercase zip
+  SHA-256 hex>`. The signer `key_id` must exist in the host trust store;
+  unknown signers always fail. The package's embedded `signature.json` (if
+  present) keeps its existing `linkpilot-plugin-v1\n<content digest>`
+  semantics (see the package signature section above).
+- The host downloads to an isolated temporary file under the plugin data root,
+  enforces the declared size limit, verifies exact byte size and SHA-256, then
+  verifies the detached signature when present (or requires one when
+  `LINKPILOT_PLUGIN_REQUIRE_SIGNATURE` is enabled). The unpacked
+  `plugin.json` must match the catalog plugin ID, version and `host_api`
+  constraint. Existing zip-slip, entry count, uncompressed-size and permission
+  checks still apply; any failure cleans up temporary state and rolls back a
+  started upgrade.
+- `plugins.installFromRepository` selects the newest non-yanked version with a
+  compatible `host_api` and a package for the current platform unless a
+  version is specified. New installs remain disabled unless explicitly enabled;
+  no config or rules are applied automatically.
+- `plugins.checkUpdates` / `plugins.upgradeFromRepository` never auto-downgrade.
+  A candidate must be strictly newer SemVer, compatible with the running host
+  API, non-yanked, and have a current-platform package; otherwise the update
+  entry reports `upgradeable: false` with one of `no_catalog_entry`,
+  `no_newer_version`, `yanked`, `host_api_incompatible`,
+  `platform_unavailable`, or `invalid_installed_version`. Upgrading an enabled
+  plugin starts and verifies the new version before committing, preserves
+  config/state/data/managed-block records, and rolls back to the previous
+  version and running state on failure. Disabled plugins remain disabled.
+  Local-zip-installed plugins upgrade by matching plugin ID.
+
+### Uninstall preview and config restore contract
+
+- `plugins.previewUninstall` (`{ "id" }`) returns
+  `{ "plugin_id", "targets": [ { "target", "display_path", "applied", "status",
+  "backup_available", "restorable", "managed_block", "reason"? } ],
+  "restorable" }` and is read-only.
+- `plugins.uninstall` accepts `{ "id", "restore_config"?, "restoreConfig"? }`
+  (`restore_config` defaults to `false`; `restoreConfig` is a legacy boolean
+  alias). It always returns `{ "id", "uninstalled", "restored_targets":
+  [PluginConfigRestoreFile...], "failed_targets": [ { "target",
+  "display_path"?, "reason" }... ] }` with non-null arrays.
+- With `restore_config: false` the plugin is uninstalled directly and arrays
+  are empty. With `restore_config: true` every managed config target (the same
+  whitelist as `plugins.restoreConfig`, including `git_config` managed blocks)
+  is restored before uninstall using the shared restore implementation. If any
+  target fails, the plugin remains installed, records and backups are kept for
+  retry, and the response has `uninstalled: false` with failure details while
+  still reporting any targets that were restored.
+- Repository management RPCs (`plugins.repositories`, `plugins.repositoryAdd`,
+  `plugins.repositoryRemove`, `plugins.refreshRepositories`,
+  `plugins.catalog`, `plugins.installFromRepository`,
+  `plugins.upgradeFromRepository`, `plugins.checkUpdates`) are documented with
+  their request/response fields in `docs/plugins.md` §11.1 and §12. The
+  official repository ID `official` is reserved and always listed first;
+  merged catalogs resolve conflicts official-first, then in user-added order.

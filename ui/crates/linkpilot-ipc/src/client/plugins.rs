@@ -61,6 +61,140 @@ impl BackendClient {
         Ok(())
     }
 
+    /// Uninstalls a plugin and optionally restores applied config targets.
+    /// A restore failure is reported with `uninstalled = false` and
+    /// `failed_targets` rather than as an RPC error.
+    pub fn plugins_uninstall_with_restore(
+        &self,
+        id: &str,
+        restore_config: bool,
+    ) -> Result<PluginUninstallResult, IpcError> {
+        let id = id.trim();
+        validate_plugin_id(id).map_err(IpcError::Validation)?;
+        self.phase1(
+            "plugins.uninstall",
+            json!({"id": id, "restore_config": restore_config}),
+            Some(Duration::from_secs(60)),
+        )
+    }
+
+    pub fn plugins_repositories(&self) -> Result<Vec<PluginRepositoryInfo>, IpcError> {
+        let result: PluginRepositoriesResult =
+            self.phase1("plugins.repositories", json!({}), None)?;
+        Ok(result.repositories)
+    }
+
+    pub fn plugins_repository_add(
+        &self,
+        url: &str,
+        id: &str,
+        name: &str,
+    ) -> Result<Vec<PluginRepositoryInfo>, IpcError> {
+        validate_plugin_repository_url(url).map_err(IpcError::Validation)?;
+        let id = id.trim();
+        if !id.is_empty() {
+            validate_plugin_repository_id(id).map_err(IpcError::Validation)?;
+        }
+        validate_plugin_repository_name(name).map_err(IpcError::Validation)?;
+        let result: PluginRepositoriesResult = self.phase1(
+            "plugins.repositoryAdd",
+            json!({
+                "url": url.trim(),
+                "id": id,
+                "name": name.trim(),
+            }),
+            Some(Duration::from_secs(60)),
+        )?;
+        Ok(result.repositories)
+    }
+
+    pub fn plugins_repository_remove(
+        &self,
+        id: &str,
+    ) -> Result<Vec<PluginRepositoryInfo>, IpcError> {
+        let id = id.trim();
+        validate_plugin_repository_id(id).map_err(IpcError::Validation)?;
+        let result: PluginRepositoriesResult = self.phase1(
+            "plugins.repositoryRemove",
+            json!({"id": id}),
+            Some(Duration::from_secs(20)),
+        )?;
+        Ok(result.repositories)
+    }
+
+    pub fn plugins_refresh_repositories(
+        &self,
+        id: Option<&str>,
+    ) -> Result<PluginRepositoryRefreshResult, IpcError> {
+        let id = id.unwrap_or("").trim();
+        if !id.is_empty() {
+            validate_plugin_repository_id(id).map_err(IpcError::Validation)?;
+        }
+        self.phase1(
+            "plugins.refreshRepositories",
+            json!({"id": id}),
+            Some(Duration::from_secs(120)),
+        )
+    }
+
+    pub fn plugins_catalog(&self, refresh: bool) -> Result<PluginCatalog, IpcError> {
+        self.phase1(
+            "plugins.catalog",
+            json!({"refresh": refresh}),
+            Some(Duration::from_secs(120)),
+        )
+    }
+
+    pub fn plugins_install_from_repository(
+        &self,
+        id: &str,
+        version: Option<&str>,
+    ) -> Result<PluginRepositoryInstallResult, IpcError> {
+        let id = id.trim();
+        validate_plugin_id(id).map_err(IpcError::Validation)?;
+        let version = version.unwrap_or("").trim();
+        if !version.is_empty() {
+            validate_plugin_version(version).map_err(IpcError::Validation)?;
+        }
+        self.phase1(
+            "plugins.installFromRepository",
+            json!({"id": id, "version": version}),
+            Some(Duration::from_secs(120)),
+        )
+    }
+
+    pub fn plugins_upgrade_from_repository(
+        &self,
+        id: &str,
+    ) -> Result<PluginRepositoryInstallResult, IpcError> {
+        let id = id.trim();
+        validate_plugin_id(id).map_err(IpcError::Validation)?;
+        self.phase1(
+            "plugins.upgradeFromRepository",
+            json!({"id": id}),
+            Some(Duration::from_secs(120)),
+        )
+    }
+
+    pub fn plugins_check_updates(&self) -> Result<Vec<PluginUpdateInfo>, IpcError> {
+        let result: PluginUpdatesResult = self.phase1(
+            "plugins.checkUpdates",
+            json!({}),
+            Some(Duration::from_secs(60)),
+        )?;
+        Ok(result.updates)
+    }
+
+    pub fn plugins_preview_uninstall(&self, id: &str) -> Result<PluginUninstallPreview, IpcError> {
+        let id = id.trim();
+        validate_plugin_id(id).map_err(IpcError::Validation)?;
+        self.phase1(
+            "plugins.previewUninstall",
+            json!({"id": id}),
+            Some(Duration::from_secs(20)),
+        )
+    }
+
     pub fn plugins_preview_rules(
         &self,
         id: &str,

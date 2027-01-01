@@ -2,13 +2,14 @@
 
 LinkPilot 的插件平台把扩展能力限制在**独立进程 + 显式声明 + 宿主校验**的边界内。插件以独立可执行文件运行，只通过标准输入/输出上的 JSONL（每行一个 JSON-RPC 2.0 消息）与宿主通信；插件不能直接调用 LinkPilot 内核、修改路由、启动 TUN 或绕过 IPC 写入设置。所有跨边界输出都由宿主按规范解析、校验并决定是否采用。
 
-本文档对应实现：`desktop/internal/plugins`（平台核心）、`desktop/internal/services/plugin_service.go`、`desktop/internal/services/plugin_config.go`、`desktop/internal/services/plugin_gitconfig.go`（`config.files` 与 Git 托管块生命周期接入）与 `desktop/internal/services/plugin_url_rewrite.go`（`url.rewrites` 链接重写接入）、`desktop/internal/headless/plugin_handlers.go`（headless JSONL IPC）、`desktop/cmd/linkpilot-plugins`（命令行产品入口）、`ui/crates/linkpilot-ipc` 与 `ui/crates/linkpilot-ui`（Rust IPC 客户端与 CPUI 插件管理页）、`plugins/sdk/go`（Go 插件 SDK）、`plugins/sdk/rust`（Rust 插件 SDK）、`plugins/docker-registry-rules` 与 `plugins/examples/rust-routing-rules`（参考/示例插件）以及 `plugins/github-download`、`plugins/git-clone`、`plugins/npm-registry`、`plugins/pkg-mirrors`（内置功能插件）。协议独立文档见 [`protocol/plugins/v1/README.md`](../protocol/plugins/v1/README.md)。
+本文档对应实现：`desktop/internal/plugins`（平台核心；`repository.go` / `repository_store.go` 为插件仓库索引格式、URL/签名策略、缓存与下载校验）、`desktop/internal/services/plugin_service.go`、`desktop/internal/services/plugin_config.go`、`desktop/internal/services/plugin_gitconfig.go`（`config.files` 与 Git 托管块生命周期接入）、`desktop/internal/services/plugin_url_rewrite.go`（`url.rewrites` 链接重写接入）、`desktop/internal/services/plugin_repository.go` / `plugin_repository_install.go` / `plugin_uninstall.go`（仓库目录、仓库安装/升级与卸载配置恢复）、`desktop/internal/headless/plugin_handlers.go`（headless JSONL IPC）、`desktop/cmd/linkpilot-plugins`（命令行产品入口）、`desktop/cmd/plugin-repo-build`（官方仓库包与索引构建工具）、`ui/crates/linkpilot-ipc` 与 `ui/crates/linkpilot-ui`（Rust IPC 客户端与 CPUI 插件管理页）、`plugins/sdk/go`（Go 插件 SDK）、`plugins/sdk/rust`（Rust 插件 SDK）、`plugins/docker-registry-rules` 与 `plugins/examples/rust-routing-rules`（参考/示例插件）以及 `plugins/github-download`、`plugins/git-clone`、`plugins/npm-registry`、`plugins/pkg-mirrors`（内置功能插件）。协议独立文档见 [`protocol/plugins/v1/README.md`](../protocol/plugins/v1/README.md)。
 
 ## 1. 当前交付范围与已知边界
 
 v1 交付并验证了以下路径：
 
 - 严格插件包与 `plugin.json` 清单校验、包摘要、可选 Ed25519 签名与信任库。
+- 静态插件仓库格式 v1：内置官方仓库与用户添加的第三方仓库、索引缓存/条件请求/离线回退、目录合并优先级（官方优先、其后按添加顺序）、一键安装/升级与带配置恢复的卸载（见第 12 节）。
 - 插件生命周期管理：发现、安装/升级、启用、停用、配置（含运行中重启与回滚）、卸载、幂等语义、日志、私有存储。
 - 独立进程运行时：JSONL JSON-RPC、超时、消息大小上限、协议违规隔离、崩溃隔离与重启预算、干净退出。
 - 最小权限模型：插件默认只能被创建和调用，显式权限为 `storage`（插件私有存储）与 `config_files`（声明 `config.files` 钩子时必需）；插件不能自行指定或直接写入用户文件，也没有网络或系统调用代理权限。
@@ -21,12 +22,12 @@ v1 交付并验证了以下路径：
   - **Git Clone Accelerator**（`linkpilot.git-clone`）：通过 `config.files` 目标 `git_config` 在 `~/.gitconfig` 写入宿主托管块：`insteadOf` 让所选 Git 主机的 HTTPS clone/fetch 走加速前缀，默认 `protect_push` 生成 `pushInsteadOf` 让 push 直连原主机（关闭后 push 也走前缀并显式告警）；可选域名分流默认为关闭。
   - **NPM Registry**（`linkpilot.npm-registry`）：生成 `.npmrc` 镜像地址配置建议（“镜像地址切换”）；可选 registry 域名路由默认关闭（需 host API `>=1.1.0`）。
   - **Package Mirrors**（`linkpilot.pkg-mirrors`）：生成 pip/uv/cargo 镜像地址配置建议（“镜像地址切换”）；可选包镜像域名路由默认关闭（需 host API `>=1.1.0`）。
-- 管理入口：`desktop/cmd/linkpilot-plugins` CLI（`list`、`inspect`、`install`、`enable`、`disable`、`configure`、`uninstall`、`preview-rules`、`apply-rules`、`preview-config`、`apply-config`、`restore-config`、`rewrite-url`、`logs`、`trust-key`、`trust-list`、`untrust-key`）、headless JSONL IPC（`plugins.*`，见第 11 节）与 Rust CPUI「插件管理」页。
-- Rust CPUI 插件管理页与 headless JSONL IPC 已接入同一 `PluginService`：支持本地目录/zip 安装、启停、按 `config_schema` 生成配置表单、只读预览与显式确认应用分流规则、配置文件建议的只读预览/显式应用/确认恢复、通用“加速链接转换”只读预览（粘贴链接 → 调用已启用插件的 `url.rewrites` → 复制结果）、日志查看、签名信任密钥管理；页面不直接执行网络或系统变更。`PluginService` 挂载在 `desktop/internal/headless` 的 `Services.Plugins`，关闭时会停止所有插件进程。
+- 管理入口：`desktop/cmd/linkpilot-plugins` CLI（`list`、`inspect`、`install`、`enable`、`disable`、`configure`、`uninstall`、`preview-uninstall`、`repo-add`、`repo-remove`、`repo-list`、`repo-refresh`、`catalog`、`repo-install`、`repo-upgrade`、`updates`、`preview-rules`、`apply-rules`、`preview-config`、`apply-config`、`restore-config`、`rewrite-url`、`logs`、`trust-key`、`trust-list`、`untrust-key`）、headless JSONL IPC（`plugins.*`，见第 11 节）与 Rust CPUI「插件管理」页。
+- Rust CPUI 插件管理页与 headless JSONL IPC 已接入同一 `PluginService`：支持本地目录/zip 安装、仓库管理/刷新、合并目录查看、从仓库一键安装/升级、更新检查、带配置恢复预览与报告的卸载、启停、按 `config_schema` 生成配置表单、只读预览与显式确认应用分流规则、配置文件建议的只读预览/显式应用/确认恢复、通用“加速链接转换”只读预览（粘贴链接 → 调用已启用插件的 `url.rewrites` → 复制结果）、日志查看、签名信任密钥管理；页面不直接执行网络或系统变更。`PluginService` 挂载在 `desktop/internal/headless` 的 `Services.Plugins`，关闭时会停止所有插件进程。
 
 尚未接入的部分（明确不在本次范围，避免误解）：
 
-- v1 只支持 `routing.rules`、`config.files`、`url.rewrites` 三个钩子与 `storage`、`config_files` 两个权限；`config.files` 只允许 5 个白名单目标（`npmrc`、`pip_conf`、`uv_toml`、`cargo_config`、`git_config`），不接受插件提供的任意路径、任意命令执行或任意系统文件修改；没有自动下载或自动更新插件的市场通道。IPC/CPUI 安装只接受本地目录或 zip 路径，不接受 URL。
+- v1 只支持 `routing.rules`、`config.files`、`url.rewrites` 三个钩子与 `storage`、`config_files` 两个权限；`config.files` 只允许 5 个白名单目标（`npmrc`、`pip_conf`、`uv_toml`、`cargo_config`、`git_config`），不接受插件提供的任意路径、任意命令执行或任意系统文件修改。仓库下载只接受显式配置/刷新的静态 JSON 仓库及其索引声明的包 URL，不接受用户直接提交任意插件 URL，也没有后台轮询或自动安装；`plugins.install` 仍只接受本地目录或 zip 路径。所有安装/升级/启用/应用配置/应用规则均为显式操作，从仓库安装不会自动启用或应用配置/规则。
 - **链接加速的边界**：`url.rewrites` 与 CPUI“加速链接转换”仅按用户粘贴的链接生成可复制的加速地址；LinkPilot **不会**自动改写浏览器网页导航、系统浏览器下载请求，也不会改写应用内更新器（updater）的下载 URL。要改变网页/系统下载流量，仍需配合代理/TUN 路由或浏览器扩展；Git 主机加速通过用户显式应用的 `~/.gitconfig` 托管块生效：默认 clone/fetch 经 `insteadOf` 走加速前缀，push 经 `pushInsteadOf` 直连原主机（push 凭据仍发往原主机；fetch 默认无认证，但 URL 内嵌凭据会随 `insteadOf` 发往前缀，仅使用可信前缀；关闭 `protect_push` 后 push 也走前缀；显式 `remote.<name>.pushurl` 仍会被 `insteadOf` 重写，详见 9.6）；GitHub 下载加速仅在链接加速工具或调用 `plugins.previewUrlRewrite`/`rewrite-url` 的入口生效。
 - 宿主 API `1.2.0` 在 `linkpilot-plugin-v1` 内向前兼容：既有 `1.0.0` 插件（仅 `routing.rules`）与 `1.1.0` 插件（`config.files`）无需修改即可继续使用；`url.rewrites` 与 `git_config` 是 `1.2.0` 新增能力，依赖它们的插件必须在 `host_api` 中声明兼容范围（如 `>=1.2.0 <2.0.0`）。
 - 插件是普通操作系统可执行文件，以当前用户权限运行；平台提供的是**进程隔离、协议校验与最小宿主能力**，不是操作系统级沙箱。对不可信插件请结合签名、来源审查与系统权限控制。
@@ -518,7 +519,16 @@ cargo build --manifest-path plugins/examples/rust-routing-rules/Cargo.toml --rel
 | `plugins.enable` | `{"id"}` | `PluginInfo` |
 | `plugins.disable` | `{"id"}` | `PluginInfo` |
 | `plugins.configure` | `{"id", "config"}` | `PluginInfo`；`config` 为严格 JSON 对象 |
-| `plugins.uninstall` | `{"id"}` | `{"id", "uninstalled": true}` |
+| `plugins.uninstall` | `{"id", "restore_config"?}`（兼容 `restoreConfig` 布尔别名） | `{"id", "uninstalled", "restored_targets": [PluginConfigRestoreFile...], "failed_targets": [PluginUninstallFailure...]}`；`restore_config` 默认 `false` |
+| `plugins.previewUninstall` | `{"id"}` | `PluginUninstallPreview`：`{"plugin_id", "targets": [PluginUninstallTarget...], "restorable"}` |
+| `plugins.repositories` | `{}` | `{"repositories": [PluginRepositoryInfo...]}`（官方仓库始终第一） |
+| `plugins.repositoryAdd` | `{"url", "id"?, "name"?}` | `{"repositories": [PluginRepositoryInfo...]}` |
+| `plugins.repositoryRemove` | `{"id"}` | `{"repositories": [PluginRepositoryInfo...]}`（不能移除 `official`） |
+| `plugins.refreshRepositories` | `{"id"?}` | `{"repositories": [PluginRepositoryInfo...], "warnings": [...]}`；空 `id` 刷新全部 |
+| `plugins.catalog` | `{"refresh"?}` | `PluginCatalog`（`repositories`、`plugins`、`warnings`） |
+| `plugins.installFromRepository` | `{"id", "version"?}` | `PluginRepositoryInstallResult`（`plugin`、`repository_id`、`repository_name`、`version`、`sha256`、`key_id`、`upgraded`、`previous_version`） |
+| `plugins.upgradeFromRepository` | `{"id"}` | `PluginRepositoryInstallResult` |
+| `plugins.checkUpdates` | `{}` | `{"updates": [PluginUpdateInfo...]}` |
 | `plugins.previewRules` | `{"id", "outbound"}` | `PluginRoutingPreview`（只读，不落盘） |
 | `plugins.applyRules` | `{"id", "outbound"}` | `PluginRoutingApplyResult`（新增/重复/冲突数量、规则与最新 `RoutingSnapshot`） |
 | `plugins.previewConfig` | `{"id"}` | `PluginConfigPreview`（只读；`files` 含目标、显示路径、建议内容、状态 `pending`/`applied`/`drifted`、是否与现文件不同、是否有备份；`git_config` 内容为宿主包装后的托管块） |
@@ -532,12 +542,13 @@ cargo build --manifest-path plugins/examples/rust-routing-rules/Cargo.toml --rel
 
 约束与错误语义：
 
-- 请求校验失败返回 `CodeInvalidParams`（`data.kind = "invalid_params"`）：插件 ID 需匹配 `^[a-z0-9]([a-z0-9._-]{1,62}[a-z0-9])?$`、长度 3–64 且不含 `..`；`key_id` 需匹配 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`；`source` 必须是非空本地路径（无 NUL，最长 4096）；`outbound` 非空、最长 128 且不含控制字符；`config` 必须是单个 JSON 对象且不超过 1 MiB（数字保留精度）；`tail_bytes` 默认 64 KiB，范围 1–4194304；签名公钥必须为 32 字节 Ed25519 公钥的标准 Base64；`plugins.previewUrlRewrite` 的 `url` 必须通过 `ValidatePluginURLRewriteInput`（`http`/`https`、无凭据/片段/空白/控制字符/引号/`.`/`..` 路径片段，≤2048 字节），否则 `invalid_params`。
+- 请求校验失败返回 `CodeInvalidParams`（`data.kind = "invalid_params"`）：插件 ID 需匹配 `^[a-z0-9]([a-z0-9._-]{1,62}[a-z0-9])?$`、长度 3–64 且不含 `..`；`key_id` 需匹配 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`；`source` 必须是非空本地路径（无 NUL，最长 4096）；`outbound` 非空、最长 128 且不含控制字符；`config` 必须是单个 JSON 对象且不超过 1 MiB（数字保留精度）；`tail_bytes` 默认 64 KiB，范围 1–4194304；签名公钥必须为 32 字节 Ed25519 公钥的标准 Base64；`plugins.previewUrlRewrite` 的 `url` 必须通过 `ValidatePluginURLRewriteInput`（`http`/`https`、无凭据/片段/空白/控制字符/引号/`.`/`..` 路径片段，≤2048 字节），否则 `invalid_params`；`plugins.uninstall.restore_config` 必须是布尔值；仓库 URL 与仓库 ID 遵循第 12 节规则（`id`/`name` 可省略；`official` 为保留 ID）；`plugins.installFromRepository.version` 省略或空串表示自动选择最新兼容非撤回版本。
 - 领域错误经 `serviceError` 映射为 `CodeServiceError`，保持路径脱敏与面向用户的错误信息；不会吞掉服务错误或返回原始敏感路径。
 - `plugins.previewRules` 只读且不改变任何设置或路由；`plugins.applyRules` 只在显式调用时合并规则，且仅当 `added > 0` 时补发 `routing.changed` 与 `settings.changed` 事件。现有规则始终优先，重复/冲突不会覆盖用户规则；不存在任何隐式路由变更。
 - `plugins.previewConfig` 只读；`plugins.applyConfig` 与 `plugins.restoreConfig` 只在显式调用时写入/恢复白名单用户配置文件；`force` 是严格布尔值；`target` 需匹配 `^[a-z][a-z0-9_]{1,31}$`，非白名单目标由服务返回 `CodeServiceError`（不会读写任意路径）。配置写入/恢复失败（如漂移冲突、符号链接、备份失败）通过 `serviceError` 保持可读错误信息并脱敏路径。
 - `plugins.previewUrlRewrite` 只读：不写入任何文件、不访问网络、不修改浏览器或系统代理/路由；插件输出经 `ValidatePluginURLRewriteOutput` 严格校验；未启用或未声明 `url.rewrites` 的插件不参与；无匹配时 `rewrites` 为 `[]`。
-- `plugins.install` 仅走本地路径校验与 `PluginService.Install`，不发起网络请求、不下载 URL，安装后的插件默认停用。
+- `plugins.install` 仅走本地路径校验与 `PluginService.Install`，不发起网络请求、不下载 URL，安装后的插件默认停用。`plugins.previewUninstall` 只读；`plugins.uninstall` 的 `restore_config` 默认 `false`，仅当显式为 `true` 时在卸载前恢复已应用配置/托管块并返回 `restored_targets` 与 `failed_targets`；任一恢复目标失败时保留插件安装状态、配置记录和备份并返回 `uninstalled: false` 与失败详情，便于重试。`plugins.installFromRepository` / `plugins.upgradeFromRepository` 安装成功后新装插件仍默认停用，升级保持既有启停状态，且不会自动应用配置或规则。
+- 仓库相关方法（`plugins.repositories`、`plugins.repositoryAdd`、`plugins.repositoryRemove`、`plugins.refreshRepositories`、`plugins.catalog`、`plugins.installFromRepository`、`plugins.upgradeFromRepository`、`plugins.checkUpdates`）只在显式调用时访问网络；没有后台轮询。刷新失败保留上次成功缓存并通过 `warnings` 报告；让出在线仓库后离线仍可基于缓存查看目录/检查更新，下载时仍需可达的包地址。
 
 ### 11.2 Rust IPC 与 CPUI
 
@@ -549,7 +560,129 @@ cargo build --manifest-path plugins/examples/rust-routing-rules/Cargo.toml --rel
   - 分流规则区提供出口输入、只读预览与新增/重复/冲突统计差异；只有用户在确认弹窗中显式确认后才调用 `plugins.applyRules`。若路由页存在未保存本地编辑，应用后提示刷新核对而不是覆盖本地草稿。
   - 当插件声明 `config.files` 时显示「系统配置文件」区：手动触发只读预览，展示目标显示路径、状态（待应用/已应用/已修改）、建议内容与标签、每目标恢复按钮及全部预览/应用/恢复操作；应用与恢复均需确认弹窗，并可在弹窗中勾选强制覆盖已修改文件；成功后刷新预览并保留结果提示，切换插件/刷新/保存配置/卸载时失效旧预览与状态。
   - 通用「加速链接转换」区（与具体插件无关，仅消费 `plugins.previewUrlRewrite`）：粘贴链接 → 只读预览已启用插件返回的加速链接建议（插件名、标签、说明、可选中单行地址、复制按钮）→ 复制到剪贴板；覆盖本地校验失败错误、空结果提示、加载中与请求竞态失效（旧回复被忽略）状态；附双语边界说明（仅按粘贴链接生成可复制地址，不改写浏览器导航或更新器下载）。
+  - 仓库区列出官方与第三方仓库（官方/缓存标签、元数据、插件数量），支持添加第三方仓库（URL 与可选 ID/名称，本地校验与后端一致）、移除第三方仓库、刷新并显示缓存/离线警告；目录区展示合并后的插件列表、已安装/可更新标签、可用且兼容的非撤回版本选择以及一键安装/升级；更新区检查已安装插件更新并展示升级可用性或原因。
+  - 卸载确认弹窗打开时只读调用 `plugins.previewUninstall`，展示可恢复的配置/托管块目标、状态、备份可用性与可恢复标记；用户可勾选卸载前恢复配置（默认关闭），卸载结果区分已恢复目标与失败目标，恢复失败时保留插件并展示可重试原因。
   - 日志区按需读取尾部日志；签名信任密钥区支持新增、列出与确认取消信任。
   - 所有可见文案使用 `tr(lang, zh, en)` 双语；页面仅通过 IPC 请求后端操作，不在 UI 进程执行网络或系统变更。
 
 新增钩子或权限时必须同步更新：协议文档（`protocol/plugins/v1/README.md`）、`desktop/internal/plugins` 的清单/运行时常量与输出校验、`desktop/internal/services` 的领域接入（如 `plugin_config.go` / `plugin_gitconfig.go` 的 `config.files` 生命周期与 `plugin_url_rewrite.go` 的 `url.rewrites` 接入）、`protocol/plugins/v1` 契约示例、`plugins/sdk/go` 与 `plugins/sdk/rust` 支持、CLI/UI/headless IPC（若产品面需要）与相应测试；禁止在 UI 或 desktop 另写一套规则匹配/DNS 策略/配置路径映射近似逻辑。`config.files` 目标白名单与路径映射的唯一事实来源是 `desktop/internal/services/plugin_config.go`，`url.rewrites` 输入/输出校验的唯一事实来源是 `desktop/internal/services/plugin_url_rewrite.go`；Rust IPC/CPUI 只消费后端返回的 `display_path`、状态、内容与加速链接，不自行解析用户目录或重写链接。
+
+## 12. 静态插件仓库、一键安装/升级与卸载恢复
+
+### 12.1 拓扑与存储
+
+- 内置**官方仓库**：ID 固定为 `official`（保留 ID，用户不能添加或移除），默认索引地址 `https://github.com/LONGHEIHEI/LinkPilot/releases/latest/download/linkpilot-plugin-repository.json`，由发布工作流随安装包上传到 GitHub Release 与 CNB。官方仓库永远排在首位。
+- **第三方仓库**：由用户显式添加（URL、可选 ID/名称），按添加顺序存储并参与目录合并。不能移除官方仓库；重复 ID 或重复 URL（规范化后）被拒绝；ID 省略时由 URL 主机派生。合并冲突优先级固定为**官方仓库优先，其后按用户添加顺序**，先出现的条目生效（结果确定且与刷新顺序无关）；被遮蔽的条目不会作为第二个版本来源。
+- 仓库配置、缓存与下载临时文件都位于插件数据根下的 `repositories/`：`config.json` 保存第三方仓库列表（版本化 JSON，原子替换，严格权限 `0600`），`cache/<repo-id>/index.json` 与 `cache/<repo-id>/meta.json` 保存上次成功索引与 ETag/Last-Modified 元数据，`downloads/` 存放下载中的隔离临时 zip。缓存写入前必须先通过索引校验，写入失败或索引非法时保留旧缓存。
+- 刷新仅在显式调用 `repo-refresh` / `plugins.refreshRepositories` / `plugins.catalog(refresh=true)` 等操作时发生，**没有后台轮询**；刷新或下载失败不改变已有缓存。离线时可继续读取缓存查看目录/更新检查，但安装/升级仍需能下载对应包。
+
+### 12.2 仓库 URL 与网络策略
+
+- 仓库 URL 与包 URL 必须为绝对 `http`/`https` URL，最长 2048 字节；仅本机回环（`localhost`、`127.0.0.1`、`::1` 等回环 IP）允许 `http://`，其余必须是 `https://`。拒绝内嵌凭据（如 `user:password@`）、片段（`#`）、协议相对路径、空白/反斜杠、非 http(s) 协议以及路径中的 `.`/`..` 穿越片段。
+- 索引中的包 URL 可为绝对 URL，也可相对索引 URL（含重定向后的最终 URL）解析；解析后仍执行同一 URL 策略，因此不能通过相对路径逃逸到非 https 外域或回环 http 降级之外的目标。
+- HTTP 客户端按用途设置独立超时：索引拉取 30 秒、包下载 5 分钟（上下文可提前取消）；连接/响应头/TLS 均有独立超时。重定向最多 5 跳，每跳都校验 `http`/`https` 及上述 URL 策略，禁止从 `https` 降级到非回环 `http`。
+- 索引支持条件 GET：缓存有 ETag/Last-Modified 时发送 `If-None-Match`/`If-Modified-Since`，`304 Not Modified` 复用缓存并更新元数据；仅当 200 响应体通过完整校验后才原子替换缓存。
+- 大小上限：索引最大 2 MiB；插件包最大 128 MiB（同时受目录声明的 `size_bytes` 约束）。下载使用有界读取，超限立即失败并清理临时文件。
+
+### 12.3 仓库索引格式（`linkpilot-plugin-repository-v1`）
+
+顶层 JSON 对象（未知字段一律拒绝，只允许单个对象，UTF-8）：
+
+```json
+{
+  "schema_version": 1,
+  "schema": "linkpilot-plugin-repository-v1",
+  "metadata": {
+    "id": "official",
+    "name": "LinkPilot Official Plugins",
+    "description": "Official LinkPilot plugin packages.",
+    "homepage": "https://github.com/LONGHEIHEI/LinkPilot",
+    "maintainer": "LinkPilot",
+    "updated_at": "2027-01-01T00:00:00Z"
+  },
+  "plugins": [
+    {
+      "id": "linkpilot.pkg-mirrors",
+      "name": "Package Mirrors",
+      "description": "pip/uv/cargo mirror configuration suggestions.",
+      "homepage": "https://github.com/LONGHEIHEI/LinkPilot",
+      "versions": [
+        {
+          "version": "1.1.0",
+          "host_api": ">=1.1.0 <2.0.0",
+          "published_at": "2027-01-01T00:00:00Z",
+          "changelog": "Optional release notes.",
+          "yanked": false,
+          "packages": [
+            {
+              "os": "windows",
+              "arch": "amd64",
+              "url": "linkpilot-plugin-linkpilot.pkg-mirrors-1.1.0-windows-amd64.zip",
+              "sha256": "<64 lowercase hex>",
+              "size_bytes": 123456,
+              "signature": {
+                "key_id": "linkpilot-release",
+                "algorithm": "ed25519",
+                "signature": "<base64 or hex 64-byte Ed25519 signature>"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+- `schema_version` 必须为 `1`，`schema` 必须为 `linkpilot-plugin-repository-v1`。索引为严格 JSON：任何未知字段、缺失必填字段、重复键/重复 ID/重复版本/重复平台条目、非 UTF-8 或非单个 JSON 对象都会被拒绝；解析后 `plugins` 按 `id` 升序、每个插件的 `versions` 按 SemVer 降序规范化，便于稳定展示。
+- `metadata`：`id` 3–64 字符且匹配 `^[a-z0-9]([a-z0-9._-]{0,62}[a-z0-9])?$`（不含 `..`）；`name`/`maintainer` 必填且 ≤120 字节；`description` ≤1000 字节；`homepage` 可选但若提供必须为合法 http(s) URL；`updated_at` 必填 RFC3339 时间。文本字段不得含控制字符。
+- 插件条目：最多 256 个插件；`id` 必须匹配插件 ID 规则（3–64、`^[a-z0-9]([a-z0-9._-]{1,62}[a-z0-9])?$`、不含 `..`，防止路径穿越）；`name` 必填 ≤120 字节，`description` ≤1000 字节，`homepage` 规则同上；版本列表 1–64 个。
+- 版本条目：`version` 必须为合法 SemVer（无首尾空白，同插件内不能重复）；`host_api` 必须为合法 SemVer 约束；`published_at` 可选 RFC3339；`changelog` 可选 ≤4096 字节；`yanked` 可选布尔（默认 `false`，被撤回版本不参与自动选版与升级提示）；`packages` 为 1–16 个平台包。
+- 平台包：`os` 只允许 `windows`、`linux`、`darwin`、`any`；`arch` 只允许 `amd64`、`arm64`、`386`、`arm`、`any`；同一版本内 `os/arch` 不能重复；`sha256` 必须为 64 位小写十六进制；`size_bytes` 为 1–134217728（128 MiB）；`url` 按 12.2 节解析并规范化；`signature` 可选，提供时 `algorithm` 必须为 `ed25519`，`key_id` 遵循信任库 key id 规则，`signature` 为 64 字节 Ed25519 签名的标准 Base64、Raw Base64 或十六进制编码。
+- 未知字段处理：顶层、metadata、插件、版本、包与签名对象一律**严格拒绝未知字段**，为后续扩展保留显式 schema 版本升级路径。
+- 索引中不包含任何可执行脚本或宿主可执行语义；包内 `plugin.json` 与可执行文件仍须经过既有插件包校验、摘要计算与签名信任链。
+
+### 12.4 签名语义（两种独立摘要）
+
+- **目录内联签名**（包内 `signature.json`）：沿用既有格式 `{"version":1,"algorithm":"ed25519","key_id":"...","signature":"<base64>"}`，签名字节为 `linkpilot-plugin-v1\n<package content digest>`，其中内容摘要由既有 `ComputePackageDigest` 对包内文件按排序后的名称与内容计算；用于既有本地包安装与信任库校验。
+- **目录分离签名**（仓库索引 `packages[].signature`）：用于在下载和解包前验证 zip 文件本身，签名字节为 `"linkpilot-plugin-package-v1\n" + <zip 文件 SHA-256 小写十六进制>`（`PackageFileSignatureMessage`）。`key_id` 必须在已配置信任库中存在且公钥验证通过；未知 signer 一律拒绝（不会自动信任）。摘要不匹配、大小不匹配、签名无效或解包后 `plugin.json` 的 `id`/`version`/`host_api` 与目录条目不一致时安装/升级失败。
+- 签名策略：索引条目携带签名时始终验证；环境变量 `LINKPILOT_PLUGIN_REQUIRE_SIGNATURE=1`/`true` 时无签名的包也会被拒绝。签名密钥为空时构建工具生成未签名索引与包（工作流明确记录并继续发布），配置密钥后生成内联 `signature.json` 与索引分离签名。
+- 下载校验顺序：先完成 URL 策略与重定向检查，再按 `size_bytes` 有界读取到 `downloads/` 临时文件，核对精确字节数与 SHA-256，执行分离签名验证，然后交给既有 `Manager` 解包/清单校验/安装流水线（继续复用 zip-slip、包大小/文件数与权限校验），最后才提交版本目录；任何一步失败都会清理临时文件并回滚已启动的新版本。
+
+### 12.5 安装、升级与回滚
+
+- `plugins.installFromRepository` / CLI `repo-install`：从合并目录按插件 ID 解析目标版本（省略版本时选择最新兼容当前 host API、当前平台包可用且未撤回的版本）；下载并校验后走既有 `Manager.InstallWithOptions` 期望 ID/版本/host_api 校验。新安装默认停用，不自动启用，也不应用配置/规则。
+- 升级判定（`plugins.checkUpdates` / CLI `updates`）：仅当目录存在严格更高的 SemVer、存在当前平台包且 `host_api` 兼容当前宿主时标记可升级；`yanked` 版本不参与自动升级，若当前候选因撤回或 `host_api` 不兼容/平台缺失被排除则返回明确原因（`no_catalog_entry`、`no_newer_version`、`yanked`、`host_api_incompatible`、`platform_unavailable`、`invalid_installed_version`）。不会自动降级；本地 zip 安装的插件按相同 ID 参与升级匹配。
+- 升级行为：对已启用插件，先在候选版本上启动并验证，成功后才原子替换版本目录并重启到新版本；保留配置、私有状态、数据与配置托管块记录，保持“停用仍停用、启用仍启用”。若新版本启动/校验失败则回滚到旧版本与旧运行状态（启用插件回到旧版本运行），并返回错误。升级成功后若插件原先停用，不启动；不自动应用配置/规则。
+- 卸载恢复（`plugins.previewUninstall` / `plugins.uninstall` 的 `restore_config`）：预览列出该插件所有托管配置目标（`npmrc`/`pip_conf`/`uv_toml`/`cargo_config`/`git_config` 中的已应用目标），包含显示路径、状态、备份是否可用、是否可恢复及原因。默认 `restore_config=false` 行为不变，直接卸载插件，不恢复配置；显式 `restore_config=true` 时复用 `plugin_config.go` 的恢复逻辑（含 `git_config` 托管块移除/还原）在卸载前恢复所有已管理目标，并返回 `restored_targets` 与 `failed_targets`。
+- 恢复失败处理：任一目标恢复失败（如漂移、权限、符号链接、备份不可用）时 `uninstalled=false`，保留插件安装、配置记录与备份并列出所有 `failed_targets`（含 `target`、`display_path` 与可读原因），已成功的恢复目标记录在 `restored_targets`；用户可修正冲突后重试。若全部成功才真正卸载插件并清理其数据；CLI `uninstall --restore-config` 与 CPUI 卸载弹窗均显示该报告。
+
+### 12.6 构建工具与发布工作流
+
+- `desktop/cmd/plugin-repo-build` 从 `plugins/`（或指定 `-plugins-dir`）发现插件目录（含 `plugin.json`，跳过 `.git`/`target`/`vendor`/`node_modules`/`bin`/`obj` 且不继续下钻已发现插件目录），按 `-targets` 构建二进制（默认宿主 `GOOS/GOARCH`；Go 插件用 `go build -trimpath -buildvcs=false -ldflags=-s -w -buildid= -trimpath` 且 `CGO_ENABLED=0`，Rust 插件用 `cargo build --release --offline`），可叠加插件目录下 `package/` 的额外文件（拒绝符号链接/路径冲突并限制 256 文件、32 MiB 总量、16 MiB 单文件）。
+- 输出确定性 zip：文件名 `linkpilot-plugin-<plugin-id>-<version>-<os>-<arch>.zip`，固定时间戳与排序条目，可执行文件权限 `0755`、其他文件 `0644`，根目录包含 `plugin.json`、对应平台二进制与可选资源。索引 `linkpilot-plugin-repository.json` 使用相对包文件名作为 `url`，计算每个 zip 的 `size_bytes` 与 `sha256`，并调用 `plugins.ParseRepositoryIndex` 自检生成结果。
+- 签名：`-plugins-dir` 非空时读取环境变量 `LINKPILOT_UPDATE_MANIFEST_ED25519_PRIVATE_KEY`（经 envcompat 兼容 `HYPOMUX_*`/无前缀旧名；空值表示禁用签名）。签名时同时生成包内 `signature.json`（既有内容摘要语义，供既有 `Manager` 校验）与索引中每个包的分离签名（`PackageFileSignatureMessage`，`key_id` 由 `-key-id` 指定，默认 `linkpilot-release`）；未设置密钥时不生成签名且退出码成功。
+- 其他参数：`-output`（必填）、`-repo-id`（默认 `official`）、`-repo-name`、`-repo-description`、`-repo-homepage`、`-repo-maintainer`、`-updated-at`、`-published-at`、`-changelog`。生成包与索引先写临时文件再原子重命名；失败不留下不完整产物。
+- 发布工作流（`.github/workflows/cpui-release.yml`，仅由 `main` 上 `v*` tag 触发）：构建安装包并验证后，运行 `go -C desktop run ./cmd/plugin-repo-build -plugins-dir ../plugins -output <runner temp>/cpui-release/plugin-repo -targets windows/amd64 -repo-id official ... -key-id $PLUGIN_KEY_ID`；工作流 PowerShell 校验索引 schema、相对包 URL、文件存在、精确大小与 SHA-256，配置签名密钥时额外校验每个包的 `key_id`/`algorithm`/非空签名与签名存在的约束（密钥缺省时按未签名构建并继续）。插件索引与 `linkpilot-plugin-*.zip` 与安装器一起作为构建产物上传，并在发布 job 中与安装器、包清单、`SHA256SUMS.txt` 一并上传到 GitHub Release 与 CNB 并回读校验。工作流不会在本地或测试中被触发，也不做任何真实发布操作。
+- 本地仓库管理示例（全部使用隔离数据目录）：
+
+```powershell
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile repo-list
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile repo-add http://127.0.0.1:8080/linkpilot-plugin-repository.json --id local-test --name "Local Test"
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile repo-refresh local-test
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile catalog
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile repo-install linkpilot.pkg-mirrors
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile updates
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile repo-upgrade linkpilot.pkg-mirrors
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile preview-uninstall linkpilot.pkg-mirrors
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile --config-root C:\temp\lp-configroot uninstall linkpilot.pkg-mirrors --restore-config
+desktop\bin\linkpilot-plugins.exe --data-dir C:\temp\lp-profile repo-remove local-test
+```
+
+- 定向测试（隔离临时目录与本地 `httptest` 服务器，不访问真实网络/用户数据）：
+
+```powershell
+cd desktop
+go test ./internal/plugins ./internal/services ./internal/headless -run 'Test.*(Plugin|Repository)' -count=1
+go test ./cmd/plugin-repo-build ./cmd/linkpilot-plugins -count=1
+```

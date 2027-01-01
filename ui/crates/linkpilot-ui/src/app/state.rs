@@ -35,6 +35,8 @@ pub(crate) enum LoadKind {
     Appearance,
     Plugins,
     PluginTrustedKeys,
+    PluginRepositories,
+    PluginCatalog,
 }
 
 /// Requests shared by every page when connecting or pressing Refresh.
@@ -128,6 +130,8 @@ impl LoadKind {
             LoadKind::Appearance => "appearance",
             LoadKind::Plugins => "plugins",
             LoadKind::PluginTrustedKeys => "plugin-trusted-keys",
+            LoadKind::PluginRepositories => "plugin-repositories",
+            LoadKind::PluginCatalog => "plugin-catalog",
         }
     }
 }
@@ -495,6 +499,37 @@ pub(crate) struct PluginsUi {
     pub url_preview_loading: bool,
     pub url_preview_error: String,
     pub url_preview_request: u64,
+    pub repositories: Vec<PluginRepositoryInfo>,
+    pub repos_loading: bool,
+    pub repos_loaded_once: bool,
+    pub repos_error: String,
+    pub repo_url_draft: String,
+    pub repo_id_draft: String,
+    pub repo_name_draft: String,
+    pub repo_error: String,
+    pub repo_busy: bool,
+    pub repo_removing_id: String,
+    pub repo_refreshing: bool,
+    pub repos_warnings: Vec<String>,
+    pub catalog_plugins: Vec<PluginCatalogPlugin>,
+    pub catalog_warnings: Vec<String>,
+    pub catalog_loading: bool,
+    pub catalog_loaded_once: bool,
+    pub catalog_error: String,
+    pub catalog_refreshing: bool,
+    pub catalog_versions: HashMap<String, String>,
+    pub repo_install_busy_id: String,
+    pub repo_install_error: String,
+    pub updates: Vec<PluginUpdateInfo>,
+    pub updates_loading: bool,
+    pub updates_loaded_once: bool,
+    pub updates_error: String,
+    pub uninstall_preview: Option<PluginUninstallPreview>,
+    pub uninstall_preview_for_id: String,
+    pub uninstall_preview_loading: bool,
+    pub uninstall_preview_error: String,
+    pub uninstall_restore_config: bool,
+    pub uninstall_result: Option<PluginUninstallResult>,
 }
 
 /// Confirmation dialog target for `config.files` apply/restore. An empty
@@ -573,6 +608,37 @@ impl Default for PluginsUi {
             url_preview_loading: false,
             url_preview_error: String::new(),
             url_preview_request: 0,
+            repositories: Vec::new(),
+            repos_loading: true,
+            repos_loaded_once: false,
+            repos_error: String::new(),
+            repo_url_draft: String::new(),
+            repo_id_draft: String::new(),
+            repo_name_draft: String::new(),
+            repo_error: String::new(),
+            repo_busy: false,
+            repo_removing_id: String::new(),
+            repo_refreshing: false,
+            repos_warnings: Vec::new(),
+            catalog_plugins: Vec::new(),
+            catalog_warnings: Vec::new(),
+            catalog_loading: true,
+            catalog_loaded_once: false,
+            catalog_error: String::new(),
+            catalog_refreshing: false,
+            catalog_versions: HashMap::new(),
+            repo_install_busy_id: String::new(),
+            repo_install_error: String::new(),
+            updates: Vec::new(),
+            updates_loading: false,
+            updates_loaded_once: false,
+            updates_error: String::new(),
+            uninstall_preview: None,
+            uninstall_preview_for_id: String::new(),
+            uninstall_preview_loading: false,
+            uninstall_preview_error: String::new(),
+            uninstall_restore_config: false,
+            uninstall_result: None,
         }
     }
 }
@@ -1163,6 +1229,35 @@ pub(crate) enum OpTag {
     PluginUntrustKey {
         key_id: String,
     },
+    PluginRepositoryAdd {
+        url: String,
+        id: String,
+        name: String,
+    },
+    PluginRepositoryRemove {
+        id: String,
+    },
+    PluginRefreshRepositories {
+        id: Option<String>,
+    },
+    PluginCatalog {
+        refresh: bool,
+        request: u64,
+    },
+    PluginInstallFromRepository {
+        id: String,
+        version: Option<String>,
+    },
+    PluginUpgradeFromRepository {
+        id: String,
+    },
+    PluginCheckUpdates,
+    PluginPreviewUninstall {
+        id: String,
+    },
+    PluginUninstallRestore {
+        id: String,
+    },
 }
 
 impl OpTag {
@@ -1256,6 +1351,15 @@ impl OpTag {
             OpTag::PluginLogs { .. } => "plugins.logs",
             OpTag::PluginTrustKey { .. } => "plugins.trustKey",
             OpTag::PluginUntrustKey { .. } => "plugins.untrustKey",
+            OpTag::PluginRepositoryAdd { .. } => "plugins.repositoryAdd",
+            OpTag::PluginRepositoryRemove { .. } => "plugins.repositoryRemove",
+            OpTag::PluginRefreshRepositories { .. } => "plugins.refreshRepositories",
+            OpTag::PluginCatalog { .. } => "plugins.catalog",
+            OpTag::PluginInstallFromRepository { .. } => "plugins.installFromRepository",
+            OpTag::PluginUpgradeFromRepository { .. } => "plugins.upgradeFromRepository",
+            OpTag::PluginCheckUpdates => "plugins.checkUpdates",
+            OpTag::PluginPreviewUninstall { .. } => "plugins.previewUninstall",
+            OpTag::PluginUninstallRestore { .. } => "plugins.uninstall",
         }
     }
 }

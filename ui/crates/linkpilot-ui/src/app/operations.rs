@@ -729,6 +729,25 @@ impl UiApp {
             OpTag::PluginLogs { id, request, .. } => self.plugins_handle_logs(&id, request, result),
             OpTag::PluginTrustKey { .. } => self.plugins_handle_trust(result),
             OpTag::PluginUntrustKey { key_id } => self.plugins_handle_untrust(&key_id, result),
+            OpTag::PluginRepositoryAdd { .. } => self.plugins_handle_repository_add(result),
+            OpTag::PluginRepositoryRemove { id } => {
+                self.plugins_handle_repository_remove(&id, result)
+            }
+            OpTag::PluginRefreshRepositories { .. } => {
+                self.plugins_handle_refresh_repositories(result)
+            }
+            OpTag::PluginCatalog { request, .. } => self.plugins_handle_catalog(request, result),
+            OpTag::PluginInstallFromRepository { id, .. } => {
+                self.plugins_handle_install_from_repository(&id, result)
+            }
+            OpTag::PluginUpgradeFromRepository { id } => {
+                self.plugins_handle_upgrade_from_repository(&id, result)
+            }
+            OpTag::PluginCheckUpdates => self.plugins_handle_check_updates(result),
+            OpTag::PluginPreviewUninstall { id } => {
+                self.plugins_handle_preview_uninstall(&id, result)
+            }
+            OpTag::PluginUninstallRestore { id } => self.plugins_handle_uninstall(&id, result),
         }
     }
 }

@@ -2539,3 +2539,155 @@ fn mock_plugin_lifecycle_round_trips_typed_results() {
     }
     client.shutdown();
 }
+
+#[test]
+fn mock_plugin_repository_catalog_upgrade_and_restore_uninstall() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+    assert!(client.handshake().supports("plugins.catalog"));
+
+    let repositories = client.plugins_repositories().expect("repositories");
+    assert_eq!(repositories.len(), 1);
+    assert_eq!(repositories[0].id, "official");
+    assert!(repositories[0].official);
+
+    let repositories = client
+        .plugins_repository_add(
+            "https://plugins.example.com/index.json",
+            "community",
+            "Community",
+        )
+        .expect("repositoryAdd");
+    assert_eq!(repositories.len(), 2);
+    assert_eq!(repositories[1].id, "community");
+    assert_eq!(repositories[1].name, "Community");
+
+    let duplicate = client
+        .plugins_repository_add("https://plugins.example.com/index.json", "", "")
+        .expect_err("duplicate repository URL must fail");
+    assert_eq!(duplicate.kind(), Some("service_error"));
+    let reserved = client
+        .plugins_repository_add("https://other.example.com/index.json", "official", "")
+        .expect_err("official id is reserved");
+    assert_eq!(reserved.kind_label(), "service_error");
+    let invalid_id = client
+        .plugins_repository_add("https://other.example.com/invalid.json", "Bad/Id", "")
+        .expect_err("invalid repository id must fail validation");
+    assert_eq!(invalid_id.kind_label(), "validation_error");
+
+    let offline = client
+        .plugins_repository_add(
+            "https://offline.example.com/index.json",
+            "offline",
+            "Offline",
+        )
+        .expect("add offline repo");
+    assert_eq!(offline.len(), 3);
+    let refreshed = client
+        .plugins_refresh_repositories(Some("offline"))
+        .expect("refreshRepositories");
+    assert_eq!(refreshed.repositories.len(), 3);
+    assert_eq!(refreshed.warnings.len(), 1);
+    assert!(refreshed.warnings[0].contains("offline"));
+
+    let catalog = client.plugins_catalog(true).expect("catalog");
+    assert_eq!(catalog.repositories.len(), 3);
+    assert_eq!(catalog.plugins.len(), 1);
+    let entry = &catalog.plugins[0];
+    assert_eq!(entry.id, "linkpilot.mock-plugin");
+    assert!(!entry.installed);
+    assert_eq!(entry.latest_version, "1.1.0");
+    assert_eq!(entry.versions.len(), 2);
+    assert!(entry.versions[0].packages[0].signed);
+
+    let installed = client
+        .plugins_install_from_repository("linkpilot.mock-plugin", Some("1.0.0"))
+        .expect("installFromRepository");
+    assert!(!installed.upgraded);
+    assert_eq!(installed.version, "1.0.0");
+    assert_eq!(installed.plugin.manifest.version, "1.0.0");
+    assert!(!installed.plugin.enabled);
+
+    let enabled = client
+        .plugins_enable("linkpilot.mock-plugin")
+        .expect("enable");
+    assert!(enabled.enabled);
+
+    let updates = client.plugins_check_updates().expect("checkUpdates");
+    assert_eq!(updates.len(), 1);
+    assert!(updates[0].upgradeable);
+    assert_eq!(updates[0].installed_version, "1.0.0");
+    assert_eq!(updates[0].upgrade_version, "1.1.0");
+    assert_eq!(updates[0].repository_id, "official");
+
+    let upgraded = client
+        .plugins_upgrade_from_repository("linkpilot.mock-plugin")
+        .expect("upgradeFromRepository");
+    assert!(upgraded.upgraded);
+    assert_eq!(upgraded.previous_version, "1.0.0");
+    assert_eq!(upgraded.plugin.manifest.version, "1.1.0");
+    assert!(upgraded.plugin.enabled);
+    assert_eq!(upgraded.plugin.status, "running");
+
+    let updates = client.plugins_check_updates().expect("checkUpdates");
+    assert!(!updates[0].upgradeable);
+    assert_eq!(updates[0].reason, "no_newer_version");
+
+    let empty_preview = client
+        .plugins_preview_uninstall("linkpilot.mock-plugin")
+        .expect("previewUninstall");
+    assert!(!empty_preview.restorable);
+    assert!(empty_preview.targets.is_empty());
+
+    client
+        .plugins_apply_config("linkpilot.mock-plugin", false)
+        .expect("applyConfig");
+    let preview = client
+        .plugins_preview_uninstall("linkpilot.mock-plugin")
+        .expect("previewUninstall applied");
+    assert!(preview.restorable);
+    assert_eq!(preview.targets.len(), 1);
+    assert_eq!(preview.targets[0].target, "npmrc");
+    assert!(preview.targets[0].restorable);
+    assert!(!preview.targets[0].managed_block);
+
+    let result = client
+        .plugins_uninstall_with_restore("linkpilot.mock-plugin", true)
+        .expect("uninstall with restore");
+    assert!(result.uninstalled);
+    assert_eq!(result.id, "linkpilot.mock-plugin");
+    assert_eq!(result.restored_targets.len(), 1);
+    assert_eq!(result.restored_targets[0].target, "npmrc");
+    assert!(result.restored_targets[0].removed_file);
+    assert!(result.failed_targets.is_empty());
+
+    let repositories = client
+        .plugins_repository_remove("offline")
+        .expect("repositoryRemove");
+    assert_eq!(repositories.len(), 2);
+    let remove_official = client
+        .plugins_repository_remove("official")
+        .expect_err("official repo cannot be removed");
+    assert_eq!(remove_official.kind(), Some("service_error"));
+
+    for bad_repo in [
+        "http://example.com/index.json",
+        "https://user@example.com/index.json",
+        "https://example.com/index.json#frag",
+        "file:///tmp/index.json",
+    ] {
+        let err = client
+            .plugins_repository_add(bad_repo, "", "")
+            .expect_err("invalid repository URL must be rejected");
+        assert_eq!(err.kind_label(), "validation_error");
+    }
+    let bad_version = client
+        .plugins_install_from_repository("linkpilot.mock-plugin", Some("v1.0.0"))
+        .expect_err("invalid version must be rejected");
+    assert_eq!(bad_version.kind_label(), "validation_error");
+    let bad_repo_id = client
+        .plugins_repository_remove("../official")
+        .expect_err("invalid repo id must be rejected");
+    assert_eq!(bad_repo_id.kind_label(), "validation_error");
+
+    client.shutdown();
+}

@@ -191,6 +191,40 @@ fn plugin_outbound_valid(outbound: &str) -> bool {
     validate_plugin_outbound(outbound).is_ok()
 }
 
+fn plugin_update_reason_label(lang: Lang, reason: &str) -> String {
+    match reason {
+        "no_catalog_entry" => {
+            tr(lang, "仓库中未找到该插件", "Not found in any repository").to_string()
+        }
+        "no_newer_version" => tr(lang, "已是最新版本", "Already on the latest version").to_string(),
+        "yanked" => tr(lang, "最新版本已撤回", "Latest version was yanked").to_string(),
+        "host_api_incompatible" => tr(
+            lang,
+            "与当前宿主 API 不兼容",
+            "Incompatible with this host API",
+        )
+        .to_string(),
+        "platform_unavailable" => {
+            tr(lang, "当前平台无可用安装包", "No package for this platform").to_string()
+        }
+        "invalid_installed_version" => {
+            tr(lang, "已安装版本无效", "Installed version is invalid").to_string()
+        }
+        "" => tr(lang, "不可升级", "Not upgradeable").to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn plugin_uninstall_target_status_label(lang: Lang, status: &str) -> String {
+    match status {
+        "applied" => tr(lang, "已应用", "Applied").to_string(),
+        "missing" => tr(lang, "缺失", "Missing").to_string(),
+        "drifted" => tr(lang, "已修改", "Modified").to_string(),
+        "invalid" => tr(lang, "无效", "Invalid").to_string(),
+        other => other.to_string(),
+    }
+}
+
 impl UiApp {
     pub(crate) fn page_plugins(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
@@ -265,6 +299,38 @@ impl UiApp {
         let url_preview_error = self.plugins_ui.url_preview_error.clone();
         let mut rewrite_start = false;
         let mut url_copied = false;
+        let repositories = self.plugins_ui.repositories.clone();
+        let repos_loading = self.plugins_ui.repos_loading;
+        let repos_loaded_once = self.plugins_ui.repos_loaded_once;
+        let repos_error = self.plugins_ui.repos_error.clone();
+        let mut repo_url_draft = self.plugins_ui.repo_url_draft.clone();
+        let mut repo_id_draft = self.plugins_ui.repo_id_draft.clone();
+        let mut repo_name_draft = self.plugins_ui.repo_name_draft.clone();
+        let repo_error = self.plugins_ui.repo_error.clone();
+        let repo_busy = self.plugins_ui.repo_busy;
+        let repo_removing_id = self.plugins_ui.repo_removing_id.clone();
+        let repo_refreshing = self.plugins_ui.repo_refreshing;
+        let repos_warnings = self.plugins_ui.repos_warnings.clone();
+        let catalog_plugins = self.plugins_ui.catalog_plugins.clone();
+        let catalog_warnings = self.plugins_ui.catalog_warnings.clone();
+        let catalog_loading = self.plugins_ui.catalog_loading;
+        let catalog_loaded_once = self.plugins_ui.catalog_loaded_once;
+        let catalog_error = self.plugins_ui.catalog_error.clone();
+        let catalog_refreshing = self.plugins_ui.catalog_refreshing;
+        let mut catalog_versions = self.plugins_ui.catalog_versions.clone();
+        let repo_install_busy_id = self.plugins_ui.repo_install_busy_id.clone();
+        let repo_install_error = self.plugins_ui.repo_install_error.clone();
+        let updates = self.plugins_ui.updates.clone();
+        let updates_loading = self.plugins_ui.updates_loading;
+        let updates_loaded_once = self.plugins_ui.updates_loaded_once;
+        let updates_error = self.plugins_ui.updates_error.clone();
+        let mut repo_add = false;
+        let mut repo_remove_id: Option<String> = None;
+        let mut repo_refresh = false;
+        let mut catalog_refresh = false;
+        let mut repo_install: Option<(String, Option<String>)> = None;
+        let mut repo_upgrade: Option<String> = None;
+        let mut check_updates = false;
 
         let mut select_id: Option<String> = None;
         let mut enable_id: Option<String> = None;
@@ -374,6 +440,637 @@ impl UiApp {
                     &excerpt(&install_error, SUMMARY_MAX_CHARS),
                     &install_error,
                 );
+            }
+        });
+
+        // Repository management: add/remove/refresh static JSON repositories.
+        section_header(ui, tr(lang, "插件仓库", "Plugin repositories"));
+        group_surface(ui, |ui| {
+            if !repos_error.is_empty() {
+                notice_with_detail(
+                    ui,
+                    lang,
+                    Tone::Danger,
+                    Some(tr(lang, "仓库列表读取失败", "Repositories failed")),
+                    &excerpt(&repos_error, SUMMARY_MAX_CHARS),
+                    &repos_error,
+                );
+            }
+            if !repo_error.is_empty() {
+                notice_with_detail(
+                    ui,
+                    lang,
+                    Tone::Danger,
+                    Some(tr(lang, "仓库操作失败", "Repository action failed")),
+                    &excerpt(&repo_error, SUMMARY_MAX_CHARS),
+                    &repo_error,
+                );
+            }
+            for warning in &repos_warnings {
+                notice(ui, Tone::Warning, None, warning);
+            }
+            if repos_loading && repositories.is_empty() {
+                loading_row(ui, lang, self.animations_enabled());
+            } else if repositories.is_empty() {
+                if repos_loaded_once {
+                    ui.text(tr(
+                        lang,
+                        "尚未配置插件仓库。",
+                        "No plugin repositories configured.",
+                    ))
+                    .text_sm()
+                    .muted()
+                    .selectable();
+                }
+            } else {
+                for (index, repo) in repositories.iter().enumerate() {
+                    if index > 0 {
+                        ui.separator();
+                    }
+                    ui.row()
+                        .w_fill()
+                        .items_start()
+                        .gap(10)
+                        .flex_wrap()
+                        .children(|ui| {
+                            ui.column().w_fill().min_w(220.0).gap(2).children(|ui| {
+                                ui.row().items_center().gap(6).flex_wrap().children(|ui| {
+                                    ui.text(if repo.name.trim().is_empty() {
+                                        repo.id.clone()
+                                    } else {
+                                        repo.name.clone()
+                                    })
+                                    .font_semibold()
+                                    .selectable();
+                                    if repo.official {
+                                        tag_selectable(
+                                            ui,
+                                            tr(lang, "官方", "Official"),
+                                            Tone::Success,
+                                        );
+                                    }
+                                    if repo.cached {
+                                        tag_selectable(
+                                            ui,
+                                            tr(lang, "已缓存", "Cached"),
+                                            Tone::Neutral,
+                                        );
+                                    }
+                                });
+                                ui.row().items_center().gap(8).flex_wrap().children(|ui| {
+                                    ui.text(repo.id.clone())
+                                        .text_sm()
+                                        .mono()
+                                        .muted()
+                                        .selectable();
+                                    ui.text(repo.url.clone())
+                                        .text_sm()
+                                        .mono()
+                                        .muted()
+                                        .truncate()
+                                        .tooltip(repo.url.clone())
+                                        .selectable();
+                                });
+                                let mut meta: Vec<String> = vec![if lang == Lang::Zh {
+                                    format!("{} 个插件", repo.plugin_count)
+                                } else {
+                                    format!("{} plugins", repo.plugin_count)
+                                }];
+                                if !repo.fetched_at.trim().is_empty() {
+                                    meta.push(if lang == Lang::Zh {
+                                        format!("抓取于 {}", repo.fetched_at)
+                                    } else {
+                                        format!("Fetched {}", repo.fetched_at)
+                                    });
+                                }
+                                if !repo.updated_at.trim().is_empty() {
+                                    meta.push(if lang == Lang::Zh {
+                                        format!("更新于 {}", repo.updated_at)
+                                    } else {
+                                        format!("Updated {}", repo.updated_at)
+                                    });
+                                }
+                                ui.text(meta.join(" · ")).text_sm().muted().selectable();
+                            });
+                            if !repo.official {
+                                button_group(ui, |ui| {
+                                    let busy = !repo_removing_id.is_empty();
+                                    if ui
+                                        .button(tr(lang, "移除", "Remove"))
+                                        .outline()
+                                        .icon(IconName::Trash)
+                                        .loading(repo_removing_id == repo.id)
+                                        .disabled(busy || !connected)
+                                        .clicked()
+                                    {
+                                        repo_remove_id = Some(repo.id.clone());
+                                    }
+                                });
+                            }
+                        });
+                }
+            }
+            ui.separator();
+            form_row(ui, |ui| {
+                ui.column().gap(6).w_fill().min_w(240.0).children(|ui| {
+                    field_label(ui, tr(lang, "仓库地址", "Repository URL"));
+                    ui.text_input(&mut repo_url_draft)
+                        .placeholder("https://example.com/linkpilot-plugins/index.json")
+                        .aria_label(tr(lang, "仓库地址", "Repository URL"))
+                        .mono()
+                        .clearable()
+                        .w_fill();
+                });
+                ui.column().gap(6).w(170.0).children(|ui| {
+                    field_label(ui, tr(lang, "仓库 ID（可选）", "Repository ID (optional)"));
+                    ui.text_input(&mut repo_id_draft)
+                        .aria_label(tr(lang, "仓库 ID（可选）", "Repository ID (optional)"))
+                        .mono()
+                        .clearable()
+                        .w_fill();
+                });
+                ui.column().gap(6).w(180.0).children(|ui| {
+                    field_label(ui, tr(lang, "名称（可选）", "Name (optional)"));
+                    ui.text_input(&mut repo_name_draft)
+                        .aria_label(tr(lang, "名称（可选）", "Name (optional)"))
+                        .clearable()
+                        .w_fill();
+                });
+                button_group(ui, |ui| {
+                    let can_add = connected && !repo_busy && !repo_url_draft.trim().is_empty();
+                    if can_add {
+                        if ui
+                            .button(tr(lang, "添加仓库", "Add repository"))
+                            .primary()
+                            .icon(IconName::Plus)
+                            .loading(repo_busy)
+                            .clicked()
+                        {
+                            repo_add = true;
+                        }
+                    } else if ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                        ui.button(tr(lang, "添加仓库", "Add repository"))
+                            .primary()
+                            .icon(IconName::Plus)
+                            .loading(repo_busy)
+                            .disabled(true)
+                            .clicked()
+                    }) {
+                    }
+                });
+            });
+            ui.row().w_fill().items_center().gap(8).flex_wrap().children(|ui| {
+                ui.text(tr(
+                    lang,
+                    "仅接受 https 仓库地址（本机回环地址可用 http）。刷新失败时保留上次有效缓存。",
+                    "Only https repository URLs are accepted (http is allowed for loopback). Failed refreshes keep the last valid cache.",
+                ))
+                .text_sm()
+                .muted()
+                .selectable();
+                ui.spacer();
+                button_group(ui, |ui| {
+                    let busy = repo_refreshing || catalog_refreshing;
+                    let can_refresh = connected && !busy && !repositories.is_empty();
+                    if can_refresh {
+                        if ui
+                            .button(tr(lang, "刷新仓库", "Refresh repositories"))
+                            .outline()
+                            .icon(IconName::Refresh)
+                            .loading(repo_refreshing)
+                            .clicked()
+                        {
+                            repo_refresh = true;
+                        }
+                    } else if ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                        ui.button(tr(lang, "刷新仓库", "Refresh repositories"))
+                            .outline()
+                            .icon(IconName::Refresh)
+                            .loading(repo_refreshing)
+                            .disabled(true)
+                            .clicked()
+                    }) {
+                    }
+                });
+            });
+        });
+
+        // Merged catalog from cached repository indexes.
+        section_header(ui, tr(lang, "插件目录", "Plugin catalog"));
+        group_surface(ui, |ui| {
+            ui.row().w_fill().items_center().gap(8).flex_wrap().children(|ui| {
+                ui.text(tr(
+                    lang,
+                    "来自已添加仓库的可用插件；安装后默认停用，不会自动应用配置或规则。",
+                    "Plugins from added repositories; installed plugins start disabled and never apply config or rules automatically.",
+                ))
+                .text_sm()
+                .muted()
+                .selectable();
+                ui.spacer();
+                button_group(ui, |ui| {
+                    let busy = catalog_loading || catalog_refreshing || repo_refreshing;
+                    let can_refresh = connected && !busy;
+                    if can_refresh {
+                        if ui
+                            .button(tr(lang, "刷新目录", "Refresh catalog"))
+                            .outline()
+                            .icon(IconName::Refresh)
+                            .loading(catalog_refreshing)
+                            .clicked()
+                        {
+                            catalog_refresh = true;
+                        }
+                    } else if ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                        ui.button(tr(lang, "刷新目录", "Refresh catalog"))
+                            .outline()
+                            .icon(IconName::Refresh)
+                            .loading(catalog_refreshing)
+                            .disabled(true)
+                            .clicked()
+                    }) {
+                    }
+                });
+            });
+            if !catalog_error.is_empty() {
+                notice_with_detail(
+                    ui,
+                    lang,
+                    Tone::Danger,
+                    Some(tr(lang, "插件目录读取失败", "Plugin catalog failed")),
+                    &excerpt(&catalog_error, SUMMARY_MAX_CHARS),
+                    &catalog_error,
+                );
+            }
+            if !repo_install_error.is_empty() {
+                notice_with_detail(
+                    ui,
+                    lang,
+                    Tone::Danger,
+                    Some(tr(
+                        lang,
+                        "仓库插件操作失败",
+                        "Repository plugin action failed",
+                    )),
+                    &excerpt(&repo_install_error, SUMMARY_MAX_CHARS),
+                    &repo_install_error,
+                );
+            }
+            for warning in &catalog_warnings {
+                notice(ui, Tone::Warning, None, warning);
+            }
+            if catalog_loading && catalog_plugins.is_empty() {
+                loading_row(ui, lang, self.animations_enabled());
+            } else if catalog_plugins.is_empty() && catalog_loaded_once {
+                ui.text(tr(
+                    lang,
+                    "目录中暂无插件。",
+                    "No plugins in the catalog yet.",
+                ))
+                .text_sm()
+                .muted()
+                .selectable();
+            } else {
+                for (index, plugin) in catalog_plugins.iter().enumerate() {
+                    if index > 0 {
+                        ui.separator();
+                    }
+                    let previous_version = catalog_versions
+                        .get(&plugin.id)
+                        .cloned()
+                        .unwrap_or_else(|| plugin.latest_version.clone());
+                    let mut version_choice = previous_version.clone();
+                    let choices: Vec<(String, String)> = plugin
+                        .versions
+                        .iter()
+                        .filter(|version| {
+                            !version.yanked && version.compatible && version.available
+                        })
+                        .map(|version| {
+                            let label = if version.signed {
+                                if lang == Lang::Zh {
+                                    format!("{}（已签名）", version.version)
+                                } else {
+                                    format!("{} (signed)", version.version)
+                                }
+                            } else {
+                                version.version.clone()
+                            };
+                            (version.version.clone(), label)
+                        })
+                        .collect();
+                    if !choices.is_empty()
+                        && !choices.iter().any(|(value, _)| value == &version_choice)
+                    {
+                        version_choice = choices[0].0.clone();
+                    }
+                    let mut run_install = false;
+                    let mut run_upgrade = false;
+                    ui.row()
+                        .w_fill()
+                        .items_start()
+                        .gap(10)
+                        .flex_wrap()
+                        .children(|ui| {
+                            ui.column().w_fill().min_w(220.0).gap(2).children(|ui| {
+                                ui.row().items_center().gap(6).flex_wrap().children(|ui| {
+                                    ui.text(if plugin.name.trim().is_empty() {
+                                        plugin.id.clone()
+                                    } else {
+                                        plugin.name.clone()
+                                    })
+                                    .font_semibold()
+                                    .selectable();
+                                    if !plugin.latest_version.trim().is_empty() {
+                                        ui.text(format!("v{}", plugin.latest_version))
+                                            .text_sm()
+                                            .mono()
+                                            .muted()
+                                            .selectable();
+                                    }
+                                    if plugin.installed {
+                                        let label = if plugin.installed_version.trim().is_empty() {
+                                            tr(lang, "已安装", "Installed").to_string()
+                                        } else if lang == Lang::Zh {
+                                            format!("已安装 v{}", plugin.installed_version)
+                                        } else {
+                                            format!("Installed v{}", plugin.installed_version)
+                                        };
+                                        tag_selectable(ui, &label, Tone::Neutral);
+                                    }
+                                    if plugin.upgrade_available {
+                                        tag_selectable(
+                                            ui,
+                                            tr(lang, "可升级", "Update available"),
+                                            Tone::Warning,
+                                        );
+                                    }
+                                });
+                                ui.row().items_center().gap(8).flex_wrap().children(|ui| {
+                                    ui.text(plugin.id.clone())
+                                        .text_sm()
+                                        .mono()
+                                        .muted()
+                                        .selectable();
+                                    if !plugin.repository_name.trim().is_empty() {
+                                        ui.text(if lang == Lang::Zh {
+                                            format!("来自仓库 {}", plugin.repository_name)
+                                        } else {
+                                            format!("From {}", plugin.repository_name)
+                                        })
+                                        .text_sm()
+                                        .muted()
+                                        .selectable();
+                                    }
+                                });
+                                if !plugin.description.trim().is_empty() {
+                                    ui.text(plugin.description.clone())
+                                        .text_sm()
+                                        .muted()
+                                        .selectable();
+                                }
+                                if plugin.installed && !plugin.upgrade_available {
+                                    let reason =
+                                        plugin_update_reason_label(lang, &plugin.upgrade_reason);
+                                    if !reason.trim().is_empty() {
+                                        ui.text(reason).text_sm().muted().selectable();
+                                    }
+                                }
+                            });
+                            if !plugin.installed && !choices.is_empty() {
+                                ui.column().gap(6).w(190.0).children(|ui| {
+                                    field_label(ui, tr(lang, "版本", "Version"));
+                                    ui.select(&mut version_choice, &choices)
+                                        .aria_label(tr(lang, "版本", "Version"))
+                                        .disabled(!repo_install_busy_id.is_empty() || !connected)
+                                        .w_fill();
+                                });
+                            }
+                            button_group(ui, |ui| {
+                                let busy = !repo_install_busy_id.is_empty();
+                                if plugin.installed {
+                                    if plugin.upgrade_available {
+                                        let can_upgrade = connected && !busy;
+                                        if can_upgrade {
+                                            if ui
+                                                .button(tr(lang, "升级", "Upgrade"))
+                                                .primary()
+                                                .icon(IconName::Refresh)
+                                                .loading(repo_install_busy_id == plugin.id)
+                                                .clicked()
+                                            {
+                                                run_upgrade = true;
+                                            }
+                                        } else if ui.with_theme(
+                                            disabled_button_theme(&ui.theme()),
+                                            |ui| {
+                                                ui.button(tr(lang, "升级", "Upgrade"))
+                                                    .primary()
+                                                    .icon(IconName::Refresh)
+                                                    .loading(repo_install_busy_id == plugin.id)
+                                                    .disabled(true)
+                                                    .clicked()
+                                            },
+                                        ) {
+                                        }
+                                    } else if ui.with_theme(
+                                        disabled_button_theme(&ui.theme()),
+                                        |ui| {
+                                            ui.button(tr(lang, "升级", "Upgrade"))
+                                                .outline()
+                                                .icon(IconName::Refresh)
+                                                .disabled(true)
+                                                .clicked()
+                                        },
+                                    ) {
+                                    }
+                                } else {
+                                    let can_install = connected && !busy && !choices.is_empty();
+                                    if can_install {
+                                        if ui
+                                            .button(tr(lang, "安装", "Install"))
+                                            .primary()
+                                            .icon(IconName::Plus)
+                                            .loading(repo_install_busy_id == plugin.id)
+                                            .clicked()
+                                        {
+                                            run_install = true;
+                                        }
+                                    } else if ui.with_theme(
+                                        disabled_button_theme(&ui.theme()),
+                                        |ui| {
+                                            ui.button(tr(lang, "安装", "Install"))
+                                                .primary()
+                                                .icon(IconName::Plus)
+                                                .loading(repo_install_busy_id == plugin.id)
+                                                .disabled(true)
+                                                .clicked()
+                                        },
+                                    ) {
+                                    }
+                                }
+                            });
+                        });
+                    if run_upgrade {
+                        repo_upgrade = Some(plugin.id.clone());
+                    } else if run_install {
+                        let version = version_choice.trim();
+                        repo_install = Some((
+                            plugin.id.clone(),
+                            if version.is_empty() {
+                                None
+                            } else {
+                                Some(version.to_string())
+                            },
+                        ));
+                    }
+                    if version_choice != previous_version {
+                        catalog_versions.insert(plugin.id.clone(), version_choice);
+                    }
+                }
+            }
+        });
+
+        // Update check and one-click upgrade.
+        section_header(ui, tr(lang, "插件更新", "Plugin updates"));
+        group_surface(ui, |ui| {
+            ui.row().w_fill().items_center().gap(8).flex_wrap().children(|ui| {
+                ui.text(tr(
+                    lang,
+                    "检查已安装插件在仓库中的可用更新；升级不会自动应用配置或规则。",
+                    "Check installed plugins for repository updates; upgrading never applies config or rules automatically.",
+                ))
+                .text_sm()
+                .muted()
+                .selectable();
+                ui.spacer();
+                button_group(ui, |ui| {
+                    let can_check = connected && !updates_loading;
+                    if can_check {
+                        if ui
+                            .button(tr(lang, "检查更新", "Check updates"))
+                            .outline()
+                            .icon(IconName::Refresh)
+                            .loading(updates_loading)
+                            .clicked()
+                        {
+                            check_updates = true;
+                        }
+                    } else if ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                        ui.button(tr(lang, "检查更新", "Check updates"))
+                            .outline()
+                            .icon(IconName::Refresh)
+                            .loading(updates_loading)
+                            .disabled(true)
+                            .clicked()
+                    }) {
+                    }
+                });
+            });
+            if !updates_error.is_empty() {
+                notice_with_detail(
+                    ui,
+                    lang,
+                    Tone::Danger,
+                    Some(tr(lang, "检查更新失败", "Update check failed")),
+                    &excerpt(&updates_error, SUMMARY_MAX_CHARS),
+                    &updates_error,
+                );
+            }
+            if updates_loading && updates.is_empty() {
+                loading_row(ui, lang, self.animations_enabled());
+            } else if updates.is_empty() {
+                if updates_loaded_once {
+                    ui.text(tr(lang, "暂无更新信息。", "No update information yet."))
+                        .text_sm()
+                        .muted()
+                        .selectable();
+                }
+            } else {
+                for (index, update) in updates.iter().enumerate() {
+                    if index > 0 {
+                        ui.separator();
+                    }
+                    ui.row()
+                        .w_fill()
+                        .items_start()
+                        .gap(10)
+                        .flex_wrap()
+                        .children(|ui| {
+                            ui.column().w_fill().min_w(220.0).gap(2).children(|ui| {
+                                ui.row().items_center().gap(6).flex_wrap().children(|ui| {
+                                    ui.text(if update.name.trim().is_empty() {
+                                        update.plugin_id.clone()
+                                    } else {
+                                        update.name.clone()
+                                    })
+                                    .font_semibold()
+                                    .selectable();
+                                    ui.text(update.plugin_id.clone())
+                                        .text_sm()
+                                        .mono()
+                                        .muted()
+                                        .selectable();
+                                    if update.upgradeable {
+                                        tag_selectable(
+                                            ui,
+                                            tr(lang, "可升级", "Update available"),
+                                            Tone::Warning,
+                                        );
+                                    }
+                                });
+                                let installed = if update.installed_version.trim().is_empty() {
+                                    "?"
+                                } else {
+                                    update.installed_version.as_str()
+                                };
+                                let target = if update.upgrade_version.trim().is_empty() {
+                                    if update.latest_version.trim().is_empty() {
+                                        "?"
+                                    } else {
+                                        update.latest_version.as_str()
+                                    }
+                                } else {
+                                    update.upgrade_version.as_str()
+                                };
+                                ui.text(if lang == Lang::Zh {
+                                    format!("已安装 v{} → 可用 v{}", installed, target)
+                                } else {
+                                    format!("Installed v{} → available v{}", installed, target)
+                                })
+                                .text_sm()
+                                .selectable();
+                                if !update.upgradeable {
+                                    let reason = plugin_update_reason_label(lang, &update.reason);
+                                    if !reason.trim().is_empty() {
+                                        ui.text(reason).text_sm().muted().selectable();
+                                    }
+                                }
+                            });
+                            button_group(ui, |ui| {
+                                let busy = !repo_install_busy_id.is_empty();
+                                if update.upgradeable && connected && !busy {
+                                    if ui
+                                        .button(tr(lang, "升级", "Upgrade"))
+                                        .primary()
+                                        .icon(IconName::Refresh)
+                                        .loading(repo_install_busy_id == update.plugin_id)
+                                        .clicked()
+                                    {
+                                        repo_upgrade = Some(update.plugin_id.clone());
+                                    }
+                                } else if ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                                    ui.button(tr(lang, "升级", "Upgrade"))
+                                        .outline()
+                                        .icon(IconName::Refresh)
+                                        .loading(repo_install_busy_id == update.plugin_id)
+                                        .disabled(true)
+                                        .clicked()
+                                }) {
+                                }
+                            });
+                        });
+                }
             }
         });
 
@@ -1666,6 +2363,10 @@ impl UiApp {
         self.plugins_ui.config_draft = config_draft;
         self.plugins_ui.outbound = outbound;
         self.plugins_ui.url_input = url_input;
+        self.plugins_ui.repo_url_draft = repo_url_draft;
+        self.plugins_ui.repo_id_draft = repo_id_draft;
+        self.plugins_ui.repo_name_draft = repo_name_draft;
+        self.plugins_ui.catalog_versions = catalog_versions;
         if rewrite_start {
             self.plugins_start_preview_url_rewrite();
         }
@@ -1711,8 +2412,30 @@ impl UiApp {
         if let Some(source) = install_start {
             self.plugins_install_start(source);
         }
+        if repo_add {
+            self.plugins_repository_add_start();
+        }
+        if let Some(id) = repo_remove_id {
+            self.plugins_repository_remove_start(id);
+        }
+        if repo_refresh {
+            self.plugins_refresh_repositories_start();
+        }
+        if catalog_refresh {
+            self.plugins_request_catalog(true);
+        }
+        if let Some((id, version)) = repo_install {
+            self.plugins_install_from_repository_start(id, version);
+        }
+        if let Some(id) = repo_upgrade {
+            self.plugins_upgrade_from_repository_start(id);
+        }
+        if check_updates {
+            self.plugins_check_updates_start();
+        }
         if let Some((id, name)) = uninstall_open {
             self.plugins_ui.uninstall_error.clear();
+            self.plugins_start_preview_uninstall(id.clone());
             self.plugins_ui.uninstall_target = Some((id, name));
             ui.open_dialog(DIALOG_UNINSTALL);
         }
@@ -1761,12 +2484,20 @@ impl UiApp {
 
     fn plugin_uninstall_dialog(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
+        let animate = self.animations_enabled();
         let Some(target) = self.plugins_ui.uninstall_target.clone() else {
             ui.close_dialog(DIALOG_UNINSTALL);
             return;
         };
         let busy = !self.plugins_ui.busy_id.is_empty();
         let error = self.plugins_ui.uninstall_error.clone();
+        let preview_loading = self.plugins_ui.uninstall_preview_loading;
+        let preview_error = self.plugins_ui.uninstall_preview_error.clone();
+        let preview = self.plugins_ui.uninstall_preview.clone().filter(|preview| {
+            self.plugins_ui.uninstall_preview_for_id == target.0 && preview.plugin_id == target.0
+        });
+        let result = self.plugins_ui.uninstall_result.clone();
+        let mut restore = self.plugins_ui.uninstall_restore_config;
         let mut cancel = false;
         let mut confirm = false;
         ui.open_dialog(DIALOG_UNINSTALL);
@@ -1786,6 +2517,132 @@ impl UiApp {
                 .title(tr(lang, "卸载插件？", "Uninstall plugin?"))
                 .children(|ui| {
                     ui.text(body).text_sm().selectable();
+                    if preview_loading {
+                        ui.row().items_center().gap(8).children(|ui| {
+                            loading_spinner(ui, animate);
+                            ui.text(tr(
+                                lang,
+                                "正在检查可恢复的配置...",
+                                "Checking restorable configuration...",
+                            ))
+                            .text_sm()
+                            .muted()
+                            .selectable();
+                        });
+                    }
+                    if !preview_error.is_empty() {
+                        notice_with_detail(
+                            ui,
+                            lang,
+                            Tone::Warning,
+                            Some(tr(
+                                lang,
+                                "卸载配置预览失败",
+                                "Uninstall config preview failed",
+                            )),
+                            &excerpt(&preview_error, SUMMARY_MAX_CHARS),
+                            &preview_error,
+                        );
+                    }
+                    if let Some(preview) = preview.as_ref() {
+                        if !preview.targets.is_empty() {
+                            ui.column().w_fill().gap(4).children(|ui| {
+                                for item in &preview.targets {
+                                    ui.row()
+                                        .w_fill()
+                                        .items_center()
+                                        .gap(8)
+                                        .flex_wrap()
+                                        .children(|ui| {
+                                            ui.text(if item.display_path.trim().is_empty() {
+                                                item.target.clone()
+                                            } else {
+                                                item.display_path.clone()
+                                            })
+                                            .text_sm()
+                                            .mono()
+                                            .selectable();
+                                            let status = plugin_uninstall_target_status_label(
+                                                lang, &item.status,
+                                            );
+                                            let tone = if item.restorable {
+                                                Tone::Success
+                                            } else if item.applied {
+                                                Tone::Warning
+                                            } else {
+                                                Tone::Neutral
+                                            };
+                                            tag(ui, &status, tone);
+                                            if item.restorable {
+                                                tag(
+                                                    ui,
+                                                    tr(lang, "可恢复", "Restorable"),
+                                                    Tone::Neutral,
+                                                );
+                                            }
+                                            if item.managed_block {
+                                                tag(
+                                                    ui,
+                                                    tr(lang, "托管配置块", "Managed block"),
+                                                    Tone::Neutral,
+                                                );
+                                            }
+                                        });
+                                    if !item.reason.trim().is_empty() {
+                                        ui.text(item.reason.clone())
+                                            .text_sm()
+                                            .muted()
+                                            .selectable();
+                                    }
+                                }
+                            });
+                        }
+                        if preview.restorable {
+                            ui.checkbox(
+                                &mut restore,
+                                tr(
+                                    lang,
+                                    "卸载前恢复此插件应用过的配置（包含托管配置块与备份）",
+                                    "Restore configuration applied by this plugin before uninstalling (including managed blocks and backups)",
+                                ),
+                            )
+                            .disabled(busy || preview_loading);
+                        } else if !preview.targets.is_empty() {
+                            ui.text(tr(
+                                lang,
+                                "没有可自动恢复的配置目标。",
+                                "No automatically restorable config targets.",
+                            ))
+                            .text_sm()
+                            .muted()
+                            .selectable();
+                        }
+                    }
+                    if let Some(result) = result.as_ref().filter(|result| !result.uninstalled) {
+                        if !result.failed_targets.is_empty() {
+                            notice(
+                                ui,
+                                Tone::Danger,
+                                Some(tr(lang, "配置恢复失败", "Config restore failed")),
+                                tr(
+                                    lang,
+                                    "插件保持安装状态；备份与记录已保留，修复后可重试。",
+                                    "The plugin stays installed; backups and records are kept so you can retry.",
+                                ),
+                            );
+                            for failure in &result.failed_targets {
+                                let line = if failure.display_path.trim().is_empty() {
+                                    format!("{}: {}", failure.target, failure.reason)
+                                } else {
+                                    format!(
+                                        "{} ({}): {}",
+                                        failure.target, failure.display_path, failure.reason
+                                    )
+                                };
+                                ui.text(line).text_sm().muted().selectable();
+                            }
+                        }
+                    }
                     if !error.is_empty() {
                         notice_with_detail(
                             ui,
@@ -1809,7 +2666,7 @@ impl UiApp {
                             .button(tr(lang, "确认卸载", "Uninstall"))
                             .danger()
                             .loading(busy)
-                            .disabled(busy)
+                            .disabled(busy || preview_loading)
                             .clicked()
                         {
                             confirm = true;
@@ -1817,19 +2674,30 @@ impl UiApp {
                     });
                 });
         });
+        self.plugins_ui.uninstall_restore_config = restore;
         if ui.dialog_dismissed(DIALOG_UNINSTALL) {
             if !busy {
-                self.plugins_ui.uninstall_target = None;
-                self.plugins_ui.uninstall_error.clear();
+                self.plugins_clear_uninstall_dialog();
             }
             return;
         }
         if cancel {
-            self.plugins_ui.uninstall_target = None;
-            self.plugins_ui.uninstall_error.clear();
+            self.plugins_clear_uninstall_dialog();
         } else if confirm {
             self.plugins_uninstall_start(target.0);
         }
+    }
+
+    fn plugins_clear_uninstall_dialog(&mut self) {
+        let ui = &mut self.plugins_ui;
+        ui.uninstall_target = None;
+        ui.uninstall_error.clear();
+        ui.uninstall_preview = None;
+        ui.uninstall_preview_for_id.clear();
+        ui.uninstall_preview_loading = false;
+        ui.uninstall_preview_error.clear();
+        ui.uninstall_restore_config = false;
+        ui.uninstall_result = None;
     }
 
     fn plugin_apply_dialog(&mut self, ui: &mut Ui<'_>) {
