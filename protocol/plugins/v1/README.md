@@ -33,7 +33,7 @@ Request params:
 ```json
 {
   "protocol": "linkpilot-plugin-v1",
-  "host_api": "1.1.0",
+  "host_api": "1.2.0",
   "plugin": {
     "id": "linkpilot.docker-registry-rules",
     "version": "1.0.0",
@@ -58,12 +58,13 @@ stdin EOF as a shutdown signal as well.
 ## Hooks
 
 Declared in `plugin.json` under `capabilities` with `kind: "hook"`, a known
-hook `name`, and the fixed method name. Known hooks in host API `1.1.0` are
-`routing.rules` (`hooks/routing.rules`) and `config.files`
-(`hooks/config.files`). Declaring `config.files` also requires the
-`config_files` permission in `plugin.json`; validation fails otherwise. The
-hook timeout comes from `timeout_ms` (100–30000, default 5000); on timeout the
-host kills the process and reports a timeout error.
+hook `name`, and the fixed method name. Known hooks in host API `1.2.0` are
+`routing.rules` (`hooks/routing.rules`), `config.files`
+(`hooks/config.files`), and `url.rewrites` (`hooks/url.rewrites`). Declaring
+`config.files` also requires the `config_files` permission in `plugin.json`;
+validation fails otherwise. The hook timeout comes from `timeout_ms`
+(100–30000, default 5000); on timeout the host kills the process and reports a
+timeout error.
 
 ### `routing.rules` → method `hooks/routing.rules`
 
@@ -152,11 +153,31 @@ Rules:
 - `target` must be unique within the response, match
   `^[a-z][a-z0-9_]{1,31}$`, and be one of the host allowlist:
   `npmrc` (`~/.npmrc`), `pip_conf` (pip config file), `uv_toml` (uv config
-  file), `cargo_config` (`~/.cargo/config.toml`). Exact platform paths and the
-  isolated `--config-root` mapping are host-owned (see `docs/plugins.md` §9.4).
+  file), `cargo_config` (`~/.cargo/config.toml`), and `git_config`
+  (`~/.gitconfig`, host API `1.2.0`+). Exact platform paths and the isolated
+  `--config-root` mapping are host-owned (see `docs/plugins.md` §9.4).
 - `content` must be non-empty valid UTF-8 text of at most 64 KiB. Control
   characters are rejected except `\n`, `\r`, and `\t`. At most 16 files and
   128 KiB of raw result JSON are accepted.
+- For `git_config`, `content` is the plugin-owned block body only, never the
+  whole file. The host wraps it in markers keyed by plugin ID:
+
+  ```text
+  # >>> LinkPilot managed block: <plugin-id> >>>
+  # Do not edit this block manually; LinkPilot may replace or remove it.
+  <plugin content>
+  # <<< LinkPilot managed block: <plugin-id> <<<
+  ```
+
+  Bodies containing lines starting with `# >>> LinkPilot managed block: ` or
+  `# <<< LinkPilot managed block: ` are rejected. On preview the host returns
+  only the wrapped block; on apply it inserts or replaces only that plugin's
+  block inside `~/.gitconfig`, preserving all surrounding user bytes; on
+  restore it removes only that block (and deletes the file if it was created
+  by the plugin and becomes empty). Malformed, nested, unterminated, orphaned,
+  mismatched or duplicated managed markers fail the operation. A plugin such as
+  `linkpilot.git-clone` uses this to propose `[url "<prefix>"]` `insteadOf`
+  entries. See `docs/plugins.md` §9.4 for exact merge/restore semantics.
 - Output is only a proposal. The host never writes user files from
   `plugin.initialize`, `hooks/config.files` itself, or `plugin.configure`;
   users explicitly invoke preview, then apply or restore. The host performs
@@ -169,6 +190,77 @@ Rules:
 ```json
 {"jsonrpc":"2.0","id":4,"method":"hooks/config.files","params":{"config":{"registry":"npmmirror","manage_npmrc":true},"context":{}}}
 {"jsonrpc":"2.0","id":4,"result":{"files":[{"target":"npmrc","content":"registry=https://registry.npmmirror.com/\n"}]}}
+```
+
+### `url.rewrites` → method `hooks/url.rewrites`
+
+Requires host API `1.2.0` or later, capability `url.rewrites`, and no
+permission. Request params carry the user-supplied URL in `context`:
+
+```json
+{
+  "config": { "acceleration_prefix": "https://proxy.example/", "accelerate_archives": true },
+  "context": { "url": "https://github.com/owner/repo/archive/main.zip" }
+}
+```
+
+Response result (strict schema; unknown fields, missing `rewrites`, trailing
+content and raw result JSON over 64 KiB are rejected by the host):
+
+```json
+{
+  "rewrites": [
+    {
+      "id": "github-archive",
+      "category": "archives",
+      "label": "GitHub archive download",
+      "description": "Download the archive via the trusted acceleration prefix.",
+      "accelerated_url": "https://proxy.example/https://github.com/owner/repo/archive/main.zip"
+    }
+  ]
+}
+```
+
+Rules:
+
+- `rewrites` must be present and an array; an empty array is valid and means
+  the plugin does not rewrite this URL.
+- At most 16 rewrites per hook call. Each item has exactly `id`, `category`,
+  `label`, `description`, `accelerated_url`:
+  - `id`: `^[a-z0-9][a-z0-9._-]{0,63}$`, unique within the response.
+  - `category`: `^[a-z][a-z0-9._-]{0,31}$`.
+  - `label`: non-empty valid UTF-8, at most 120 bytes, no control characters.
+  - `description`: valid UTF-8, at most 300 bytes, no control characters.
+  - `accelerated_url`: valid UTF-8, at most 4096 bytes, no whitespace,
+    control characters, quotes (`"`, `'`, `<`, `>`, `\`, `` ` ``) or fragment
+    (`#`); must differ from the input URL (case-insensitively too).
+- Input URL validation (host-owned, performed before any plugin is called):
+  maximum 2048 bytes; `http` or `https` with a hostname; no userinfo, no `#`
+  fragment, no whitespace/control characters/quotes, and no `.` or `..` path
+  segments.
+- `accelerated_url` must be either:
+  1. Prefix rewrite: `<prefix><input URL>`, where `<prefix>` is at most 1024
+     bytes, `http`/`https` with a hostname, starts with a scheme and authority,
+     ends with `/`, contains no `?`, `#`, userinfo, whitespace, control
+     characters, quotes or `.`/`..` path segments; or
+  2. Host swap: an `http`/`https` URL whose `EscapedPath`, query and
+     force-query match the input exactly (typically only the host changes),
+     with no userinfo, fragment or `.`/`..` path segments.
+- The host calls every enabled plugin that declares `url.rewrites` in plugin-ID
+  order, fills `plugin_id` and `plugin_name`, de-duplicates results by
+  `accelerated_url`, and returns a read-only preview (`PluginURLRewritePreview`).
+  Any hook error or invalid output fails the whole preview with a user-facing
+  error naming the plugin.
+- `url.rewrites` is strictly read-only. The host never navigates a browser,
+  changes system proxy/routing state or rewrites application updater downloads
+  from this hook; consumers are the CLI (`rewrite-url`), headless IPC
+  (`plugins.previewUrlRewrite`) and the CPUI accelerated-link tool. See
+  `docs/plugins.md` §9.9.
+- Example transcript fragment:
+
+```json
+{"jsonrpc":"2.0","id":5,"method":"hooks/url.rewrites","params":{"config":{"acceleration_prefix":"https://proxy.example/"},"context":{"url":"https://github.com/owner/repo/archive/main.zip"}}}
+{"jsonrpc":"2.0","id":5,"result":{"rewrites":[{"id":"github-archive","category":"archives","label":"GitHub archive download","description":"Download the archive via the trusted acceleration prefix.","accelerated_url":"https://proxy.example/https://github.com/owner/repo/archive/main.zip"}]}}
 ```
 
 ## Host reverse methods
@@ -214,7 +306,7 @@ and otherwise ignored in v1. Unknown host methods return `-32601`.
 
 - `protocol` is `linkpilot-plugin-v1`. `host_api` uses SemVer 2.0 constraints
   (`>=`, `<=`, `>`, `<`, `=`, whitespace/comma separated). The current host
-  implements `1.1.0`.
+  implements `1.2.0`.
 - Host API version history (additive within `linkpilot-plugin-v1`):
   - `1.0.0`: `routing.rules` hook (`routing.rules` capability) and `storage`
     permission with `host/storage.get` / `host/storage.set`; `host/log`.
@@ -223,6 +315,11 @@ and otherwise ignored in v1. Unknown host methods return `-32601`.
     declared. Existing `1.0.0` plugins remain compatible and need no changes
     unless they use the new hook; plugins that require the new hook should
     declare e.g. `host_api: ">=1.1.0 <2.0.0"`.
+  - `1.2.0`: adds `url.rewrites` hook (`url.rewrites` capability, no new
+    permission) and the host-managed `git_config` target to `config.files`
+    (uses the existing `config_files` permission). Existing `1.0.0` and
+    `1.1.0` plugins remain compatible; plugins that require either addition
+    should declare e.g. `host_api: ">=1.2.0 <2.0.0"`.
 - Within `linkpilot-plugin-v1`, existing methods, required fields and semantics
   are not removed or changed. New optional fields/hooks/permissions may be
   added in a minor host API release; plugins declare compatibility via
