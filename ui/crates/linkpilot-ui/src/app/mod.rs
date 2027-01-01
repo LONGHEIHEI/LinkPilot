@@ -44,10 +44,10 @@ use linkpilot_ipc::{
     DNSTestResolveResult, EngineSnapshot, EventNotification, HandshakeResult, IpcError,
     LogEntryEvent, Outbound, PluginConfigApplyResult, PluginConfigPreview,
     PluginConfigRestoreResult, PluginInfo, PluginRoutingApplyResult, PluginRoutingPreview,
-    PluginTrustedKey, RoutingAnalyzeResult, RoutingConfigInput, RoutingDiffConfigInput,
-    RoutingDiffResult, RoutingDiffRule, RoutingRule, RoutingSimulateResult, RoutingSnapshot,
-    RoutingTestMatchResult, SettingsSnapshot, SystemAbout, TrafficClosedConnection,
-    TrafficStatsSnapshot, UpdateDownloadOptions, WriteQueue,
+    PluginTrustedKey, PluginURLRewritePreview, RoutingAnalyzeResult, RoutingConfigInput,
+    RoutingDiffConfigInput, RoutingDiffResult, RoutingDiffRule, RoutingRule, RoutingSimulateResult,
+    RoutingSnapshot, RoutingTestMatchResult, SettingsSnapshot, SystemAbout,
+    TrafficClosedConnection, TrafficStatsSnapshot, UpdateDownloadOptions, WriteQueue,
 };
 use serde::Serialize;
 use serde_json::{json, Value};

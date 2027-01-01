@@ -1377,6 +1377,7 @@ pub const PHASE1_METHODS: &[&str] = &[
     "plugins.previewRules",
     "plugins.applyRules",
     "plugins.previewConfig",
+    "plugins.previewUrlRewrite",
     "plugins.applyConfig",
     "plugins.restoreConfig",
     "plugins.logs",
@@ -1881,6 +1882,28 @@ pub struct PluginConfigRestoreResult {
     pub plugin_id: String,
     #[serde(default, deserialize_with = "null_as_default")]
     pub files: Vec<PluginConfigRestoreFile>,
+}
+
+/// One validated accelerated URL produced by a plugin's `url.rewrites` hook.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct PluginURLRewrite {
+    pub plugin_id: String,
+    pub plugin_name: String,
+    pub id: String,
+    pub category: String,
+    pub label: String,
+    pub description: String,
+    pub accelerated_url: String,
+}
+
+/// `plugins.previewUrlRewrite` result: read-only accelerated URL suggestions.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PluginURLRewritePreview {
+    pub url: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub rewrites: Vec<PluginURLRewrite>,
 }
 
 /// `plugins.logs` result.

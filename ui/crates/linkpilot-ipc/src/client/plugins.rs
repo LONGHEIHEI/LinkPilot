@@ -101,6 +101,18 @@ impl BackendClient {
         )
     }
 
+    pub fn plugins_preview_url_rewrite(
+        &self,
+        url: &str,
+    ) -> Result<PluginURLRewritePreview, IpcError> {
+        validate_plugin_url_rewrite_input(url).map_err(IpcError::Validation)?;
+        self.phase1(
+            "plugins.previewUrlRewrite",
+            json!({"url": url.trim()}),
+            Some(Duration::from_secs(30)),
+        )
+    }
+
     pub fn plugins_apply_config(
         &self,
         id: &str,

@@ -259,6 +259,12 @@ impl UiApp {
         let files_action_error = self.plugins_ui.files_action_error.clone();
         let files_applying = self.plugins_ui.files_applying;
         let files_restoring = self.plugins_ui.files_restoring;
+        let mut url_input = self.plugins_ui.url_input.clone();
+        let url_preview = self.plugins_ui.url_preview.clone();
+        let url_preview_loading = self.plugins_ui.url_preview_loading;
+        let url_preview_error = self.plugins_ui.url_preview_error.clone();
+        let mut rewrite_start = false;
+        let mut url_copied = false;
 
         let mut select_id: Option<String> = None;
         let mut enable_id: Option<String> = None;
@@ -1334,6 +1340,156 @@ impl UiApp {
             });
         }
 
+        // Accelerated URL rewriter for enabled plugins declaring url.rewrites.
+        section_header(ui, tr(lang, "加速链接转换", "Accelerated URL rewriter"));
+        group_surface(ui, |ui| {
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(6)
+                .flex_wrap()
+                .children(|ui| {
+                    ui.text(tr(lang, "链接加速预览", "Accelerated link preview"))
+                        .text_size(14.0)
+                        .font_semibold()
+                        .selectable();
+                    info_tip(
+                        ui,
+                        tr(lang, "链接转换说明", "URL rewrite info"),
+                        tr(
+                            lang,
+                            "调用已启用插件的链接重写能力，预演粘贴链接的加速地址；不会自动修改浏览器、系统下载或应用更新。",
+                            "Runs enabled plugins' URL rewrite hooks to preview accelerated URLs for a pasted link; it never modifies the browser, system downloads or app updates automatically.",
+                        ),
+                    );
+                });
+            form_row(ui, |ui| {
+                ui.column().gap(6).w_fill().min_w(240.0).children(|ui| {
+                    field_label(ui, tr(lang, "原始链接", "Original URL"));
+                    ui.text_input(&mut url_input)
+                        .placeholder("https://github.com/owner/repo/archive/main.zip")
+                        .aria_label(tr(lang, "原始链接", "Original URL"))
+                        .mono()
+                        .clearable()
+                        .disabled(!connected)
+                        .w_fill();
+                });
+                button_group(ui, |ui| {
+                    let can_rewrite = connected
+                        && !url_preview_loading
+                        && !loading
+                        && !url_input.trim().is_empty();
+                    if can_rewrite {
+                        if ui
+                            .button(tr(lang, "转换链接", "Rewrite link"))
+                            .primary()
+                            .loading(url_preview_loading)
+                            .clicked()
+                        {
+                            rewrite_start = true;
+                        }
+                    } else if ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {
+                        ui.button(tr(lang, "转换链接", "Rewrite link"))
+                            .primary()
+                            .loading(url_preview_loading)
+                            .disabled(true)
+                            .clicked()
+                    }) {
+                    }
+                });
+            });
+            if !url_preview_error.is_empty() {
+                notice_with_detail(
+                    ui,
+                    lang,
+                    Tone::Danger,
+                    Some(tr(lang, "链接转换失败", "URL rewrite failed")),
+                    &excerpt(&url_preview_error, SUMMARY_MAX_CHARS),
+                    &url_preview_error,
+                );
+            }
+            if url_preview_loading {
+                ui.row().items_center().gap(8).children(|ui| {
+                    loading_spinner(ui, self.animations_enabled());
+                    ui.text(tr(lang, "正在转换链接...", "Rewriting link..."))
+                        .text_sm()
+                        .muted()
+                        .selectable();
+                });
+            } else if let Some(preview) = url_preview.as_ref() {
+                if preview.rewrites.is_empty() {
+                    ui.text(tr(
+                        lang,
+                        "没有已启用插件为该链接提供加速地址。",
+                        "No enabled plugin offers an accelerated URL for this link.",
+                    ))
+                    .text_sm()
+                    .muted()
+                    .selectable();
+                } else {
+                    for (index, rewrite) in preview.rewrites.iter().enumerate() {
+                        if index > 0 {
+                            ui.separator();
+                        }
+                        ui.row()
+                            .w_fill()
+                            .items_start()
+                            .gap(10)
+                            .flex_wrap()
+                            .children(|ui| {
+                                ui.column().w_fill().min_w(220.0).gap(2).children(|ui| {
+                                    ui.row().items_center().gap(6).flex_wrap().children(|ui| {
+                                        ui.text(rewrite.label.clone()).font_semibold().selectable();
+                                        ui.text(rewrite.plugin_name.clone())
+                                            .text_sm()
+                                            .muted()
+                                            .selectable();
+                                    });
+                                    if !rewrite.description.trim().is_empty() {
+                                        ui.text(rewrite.description.clone())
+                                            .text_sm()
+                                            .muted()
+                                            .selectable();
+                                    }
+                                    ui.text(rewrite.accelerated_url.clone())
+                                        .text_sm()
+                                        .mono()
+                                        .selectable();
+                                });
+                                button_group(ui, |ui| {
+                                    if ui
+                                        .button(tr(lang, "复制", "Copy"))
+                                        .outline()
+                                        .icon(IconName::Copy)
+                                        .clicked()
+                                    {
+                                        ui.copy_text(rewrite.accelerated_url.clone());
+                                        url_copied = true;
+                                    }
+                                });
+                            });
+                    }
+                }
+            } else {
+                ui.text(tr(
+                    lang,
+                    "粘贴链接后点击“转换链接”预览加速地址。",
+                    "Paste a link and click “Rewrite link” to preview accelerated URLs.",
+                ))
+                .text_sm()
+                .muted()
+                .selectable();
+            }
+            ui.text(tr(
+                lang,
+                "加速地址会把请求交给对应的第三方前缀服务，请只使用可信前缀；本工具不会改写浏览器网页导航、系统下载或应用更新请求。",
+                "Accelerated URLs send requests through the third-party prefix service; use only trusted prefixes. This tool does not rewrite browser page navigation, system downloads or app update requests.",
+            ))
+            .text_sm()
+            .muted()
+            .selectable();
+        });
+
         // Trusted signing keys.
         section_header(ui, tr(lang, "签名信任密钥", "Trusted signing keys"));
         if !keys_error.is_empty() {
@@ -1509,6 +1665,13 @@ impl UiApp {
         self.plugins_ui.install_path = install_path;
         self.plugins_ui.config_draft = config_draft;
         self.plugins_ui.outbound = outbound;
+        self.plugins_ui.url_input = url_input;
+        if rewrite_start {
+            self.plugins_start_preview_url_rewrite();
+        }
+        if url_copied {
+            self.ok_toast("已复制加速链接", "Accelerated URL copied");
+        }
         self.plugins_ui.key_id_draft = key_id_draft;
         self.plugins_ui.public_key_draft = public_key_draft;
         self.plugins_ui.key_comment_draft = key_comment_draft;

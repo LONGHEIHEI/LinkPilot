@@ -719,6 +719,9 @@ impl UiApp {
             OpTag::PluginPreviewConfig { id, request } => {
                 self.plugins_handle_preview_config(&id, request, result)
             }
+            OpTag::PluginPreviewURLRewrite { request, .. } => {
+                self.plugins_handle_preview_url_rewrite(request, result)
+            }
             OpTag::PluginApplyConfig { id, .. } => self.plugins_handle_apply_config(&id, result),
             OpTag::PluginRestoreConfig { id, .. } => {
                 self.plugins_handle_restore_config(&id, result)

@@ -443,6 +443,16 @@ pub(crate) fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcEr
         OpTag::PluginPreviewConfig { id, .. } => {
             enc("plugins.previewConfig", client.plugins_preview_config(id))
         }
+        OpTag::PluginPreviewURLRewrite { url, request } => {
+            let preview = client.plugins_preview_url_rewrite(url)?;
+            let mut value = serde_json::to_value(preview).map_err(|error| {
+                IpcError::Protocol(format!("serialize plugins.previewUrlRewrite: {error}"))
+            })?;
+            if let Some(map) = value.as_object_mut() {
+                map.insert("request".into(), json!(request));
+            }
+            Ok(value)
+        }
         OpTag::PluginApplyConfig { id, force } => enc(
             "plugins.applyConfig",
             client.plugins_apply_config(id, *force),

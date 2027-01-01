@@ -1014,6 +1014,89 @@ fn plugin_config_preview_apply_restore_handlers_update_state() {
 }
 
 #[test]
+fn plugin_url_rewrite_preview_tracks_loading_result_and_stale_replies() {
+    let mut app = loaded_app();
+    app.plugins_ui.url_preview_request = 3;
+    app.plugins_ui.url_preview_loading = true;
+    app.plugins_handle_preview_url_rewrite(
+        2,
+        Ok(json!({"url": "https://github.com/o/r/archive/main.zip", "rewrites": []})),
+    );
+    assert!(app.plugins_ui.url_preview_loading);
+    assert!(app.plugins_ui.url_preview.is_none());
+
+    let tag = OpTag::PluginPreviewURLRewrite {
+        url: "https://github.com/o/r/archive/main.zip".into(),
+        request: 3,
+    };
+    assert_eq!(tag.label(), "plugins.previewUrlRewrite");
+    app.handle_done(
+        tag,
+        Ok(json!({
+            "url": "https://github.com/o/r/archive/main.zip",
+            "rewrites": [{
+                "plugin_id": "linkpilot.beta",
+                "plugin_name": "Beta",
+                "id": "github-archive",
+                "category": "archives",
+                "label": "GitHub archive",
+                "description": "via trusted prefix",
+                "accelerated_url": "https://proxy.example/https://github.com/o/r/archive/main.zip"
+            }],
+            "request": 3
+        })),
+    );
+    assert!(!app.plugins_ui.url_preview_loading);
+    let preview = app
+        .plugins_ui
+        .url_preview
+        .as_ref()
+        .expect("url rewrite preview");
+    assert_eq!(preview.url, "https://github.com/o/r/archive/main.zip");
+    assert_eq!(preview.rewrites.len(), 1);
+    assert_eq!(preview.rewrites[0].plugin_name, "Beta");
+    assert_eq!(
+        preview.rewrites[0].accelerated_url,
+        "https://proxy.example/https://github.com/o/r/archive/main.zip"
+    );
+    assert!(app.plugins_ui.url_preview_error.is_empty());
+
+    // Malformed replies clear stale results and surface the decode error.
+    app.plugins_ui.url_preview_request = 4;
+    app.plugins_ui.url_preview_loading = true;
+    app.handle_done(
+        OpTag::PluginPreviewURLRewrite {
+            url: "https://example.com/a".into(),
+            request: 4,
+        },
+        Ok(json!({"url": "https://example.com/a", "rewrites": "bad"})),
+    );
+    assert!(!app.plugins_ui.url_preview_loading);
+    assert!(app.plugins_ui.url_preview.is_none());
+    assert!(!app.plugins_ui.url_preview_error.is_empty());
+
+    // Backend errors are reported without leaving stale results.
+    app.plugins_ui.url_preview_request = 5;
+    app.plugins_ui.url_preview_loading = true;
+    app.handle_done(
+        OpTag::PluginPreviewURLRewrite {
+            url: "https://example.com/a".into(),
+            request: 5,
+        },
+        Err(IpcError::Protocol("rewrite boom".into())),
+    );
+    assert!(!app.plugins_ui.url_preview_loading);
+    assert!(app.plugins_ui.url_preview.is_none());
+    assert!(app.plugins_ui.url_preview_error.contains("rewrite boom"));
+
+    let mut disconnected = UiApp::new(None, None);
+    disconnected.plugins_ui.url_input = "https://github.com/o/r/archive/main.zip".into();
+    disconnected.plugins_start_preview_url_rewrite();
+    assert!(!disconnected.plugins_ui.url_preview_loading);
+    assert!(!disconnected.toasts.is_empty());
+}
+
+#[test]
 fn plugin_config_file_helper_recognizes_config_files_capability() {
     let mut plugin = plugin_json("linkpilot.files", "Files", true, "running");
     plugin["manifest"]["capabilities"] = json!([
