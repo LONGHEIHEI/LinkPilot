@@ -674,9 +674,10 @@ fn mock_dns_status() -> Result<Value, (i32, &'static str, &'static str)> {
     }
 }
 
-const MOCK_ROUTING_BAD: (i32, &'static str, &'static str) =
-    (-32602, "invalid_params", "invalid params");
-type MockRoutingResult = Result<Value, (i32, &'static str, &'static str)>;
+type MockRoutingError = (i32, &'static str, &'static str);
+const MOCK_ROUTING_BAD: MockRoutingError = (-32602, "invalid_params", "invalid params");
+type MockRoutingResult = Result<Value, MockRoutingError>;
+type MockRoutingConfig<'a> = Result<Option<&'a serde_json::Map<String, Value>>, MockRoutingError>;
 
 fn mock_routing_rule(value: &Value) -> MockRoutingResult {
     let obj = value.as_object().ok_or(MOCK_ROUTING_BAD)?;
@@ -783,13 +784,11 @@ fn mock_canonical_match_type(value: &str) -> Option<&'static str> {
 fn mock_routing_conflicts(rules: &[Value]) -> Vec<Value> {
     let mut conflicts = Vec::new();
     let mut next_id = 1usize;
-    for later_index in 0..rules.len() {
-        let later = &rules[later_index];
+    for (later_index, later) in rules.iter().enumerate() {
         if mock_rule_disabled(later) {
             continue;
         }
-        for earlier_index in 0..later_index {
-            let earlier = &rules[earlier_index];
+        for (earlier_index, earlier) in rules.iter().enumerate().take(later_index) {
             if mock_rule_disabled(earlier) {
                 continue;
             }
@@ -908,9 +907,7 @@ fn mock_routing_conflict_counts(conflicts: &[Value]) -> Value {
     })
 }
 
-fn mock_routing_config(
-    cfg: Option<&Value>,
-) -> Result<Option<&serde_json::Map<String, Value>>, (i32, &'static str, &'static str)> {
+fn mock_routing_config(cfg: Option<&Value>) -> MockRoutingConfig<'_> {
     match cfg {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Object(map)) => Ok(Some(map)),
@@ -1400,7 +1397,7 @@ fn mock_diff_side(cfg: Option<&Value>) -> Result<MockDiffSide, (i32, &'static st
         Some(Value::Object(map)) => Some(map),
         Some(_) => return Err(MOCK_ROUTING_BAD),
     };
-    let explicit = map.map_or(false, |map| {
+    let explicit = map.is_some_and(|map| {
         map.contains_key("rules")
             || map.contains_key("match_order")
             || map.contains_key("default_outbound")
@@ -1501,9 +1498,7 @@ fn mock_diff_keyed_rules(rules: &[Value]) -> Vec<(String, usize, Value)> {
 
 fn mock_rule_changes(before: &Value, after: &Value) -> Vec<&'static str> {
     let mut changes = Vec::new();
-    if mock_rule_match_type(before).to_ascii_lowercase()
-        != mock_rule_match_type(after).to_ascii_lowercase()
-    {
+    if !mock_rule_match_type(before).eq_ignore_ascii_case(mock_rule_match_type(after)) {
         changes.push("match_type");
     }
     if mock_rule_text(before) != mock_rule_text(after) {
@@ -2551,25 +2546,25 @@ fn phase1_result(
             Ok(json!({"ok": true}))
         }
         "plugins.list" => mock_plugins_list(state),
-        "plugins.inspect" => mock_plugins_inspect(state, &params),
-        "plugins.install" => mock_plugins_install(state, &params),
-        "plugins.enable" => mock_plugins_set_enabled(state, &params, true),
-        "plugins.disable" => mock_plugins_set_enabled(state, &params, false),
-        "plugins.configure" => mock_plugins_configure(state, &params),
-        "plugins.uninstall" => mock_plugins_uninstall(state, &params),
-        "plugins.previewRules" => mock_plugins_preview(state, &params),
-        "plugins.applyRules" => mock_plugins_apply(state, &params),
-        "plugins.previewConfig" => mock_plugins_preview_config(state, &params),
-        "plugins.previewUrlRewrite" => mock_plugins_preview_url_rewrite(state, &params),
-        "plugins.applyConfig" => mock_plugins_apply_config(state, &params),
-        "plugins.restoreConfig" => mock_plugins_restore_config(state, &params),
-        "plugins.logs" => mock_plugins_logs(state, &params),
+        "plugins.inspect" => mock_plugins_inspect(state, params),
+        "plugins.install" => mock_plugins_install(state, params),
+        "plugins.enable" => mock_plugins_set_enabled(state, params, true),
+        "plugins.disable" => mock_plugins_set_enabled(state, params, false),
+        "plugins.configure" => mock_plugins_configure(state, params),
+        "plugins.uninstall" => mock_plugins_uninstall(state, params),
+        "plugins.previewRules" => mock_plugins_preview(state, params),
+        "plugins.applyRules" => mock_plugins_apply(state, params),
+        "plugins.previewConfig" => mock_plugins_preview_config(state, params),
+        "plugins.previewUrlRewrite" => mock_plugins_preview_url_rewrite(state, params),
+        "plugins.applyConfig" => mock_plugins_apply_config(state, params),
+        "plugins.restoreConfig" => mock_plugins_restore_config(state, params),
+        "plugins.logs" => mock_plugins_logs(state, params),
         "plugins.trustedKeys" => {
             let plugins = state.plugins.lock().unwrap();
             Ok(json!({"keys": plugins.keys.clone()}))
         }
-        "plugins.trustKey" => mock_plugins_trust_key(state, &params),
-        "plugins.untrustKey" => mock_plugins_untrust_key(state, &params),
+        "plugins.trustKey" => mock_plugins_trust_key(state, params),
+        "plugins.untrustKey" => mock_plugins_untrust_key(state, params),
         _ => Err((-32601, "method_not_found", "unknown method")),
     }
 }

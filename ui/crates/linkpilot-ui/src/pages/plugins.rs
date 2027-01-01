@@ -292,8 +292,8 @@ impl UiApp {
                 &action_error,
             );
         }
-        if !load_error.is_empty() {
-            if alert_error_action(
+        if !load_error.is_empty()
+            && alert_error_action(
                 ui,
                 lang,
                 "插件列表读取失败",
@@ -301,9 +301,9 @@ impl UiApp {
                 &load_error,
                 tr(lang, "重试", "Retry"),
                 loading,
-            ) {
-                refresh_clicked = true;
-            }
+            )
+        {
+            refresh_clicked = true;
         }
 
         // Install from local directory or zip.

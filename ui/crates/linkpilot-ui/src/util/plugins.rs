@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use linkpilot_ipc::{
     validate_plugin_config, PluginInfo, PluginRoutingRule, RoutingRule, PLUGIN_CONFIG_MAX_BYTES,
 };
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 
 use super::tr;
 use super::Lang;
@@ -591,6 +591,7 @@ pub fn plugin_config_base(config: &HashMap<String, Value>) -> HashMap<String, Va
 }
 
 /// Encodes a JSON value as text for tests/inspection.
+#[cfg(test)]
 pub fn plugin_config_json_text(config: &Value) -> String {
-    serde_json::to_string(config).unwrap_or_else(|_| json!({}).to_string())
+    serde_json::to_string(config).unwrap_or_else(|_| serde_json::json!({}).to_string())
 }

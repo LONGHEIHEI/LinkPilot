@@ -383,6 +383,7 @@ pub fn routing_rule_set_status_label(lang: Lang, status: &str) -> String {
 }
 
 /// Localized label for a routing simulation step kind.
+#[cfg(test)]
 pub fn routing_simulation_step_kind_label(lang: Lang, kind: &str) -> String {
     match kind {
         "rule_set" => tr(lang, "规则集", "Rule set").to_string(),
