@@ -262,7 +262,7 @@ func TestPluginConfigGitCloneManagedBlockLifecycle(t *testing.T) {
 	if file.Target != "git_config" || file.DisplayPath != "~/.gitconfig" || file.Status != "pending" || !file.Exists || !file.DiffersFromCurrent || file.Applied || file.BackupAvailable {
 		t.Fatalf("unexpected preview file: %+v", file)
 	}
-	wantBlock := wrapGitConfigManagedBlock(id, "[url \"https://proxy.example/mirror/\"]\n\tinsteadOf = https://github.com/\n")
+	wantBlock := wrapGitConfigManagedBlock(id, "[url \"https://proxy.example/mirror/\"]\n\tinsteadOf = https://github.com/\n\n[url \"https://github.com/\"]\n\tpushInsteadOf = https://github.com/\n")
 	if file.Content != wantBlock {
 		t.Fatalf("preview content must be only the managed block:\nwant %q\ngot  %q", wantBlock, file.Content)
 	}
@@ -329,7 +329,18 @@ func TestPluginConfigGitCloneManagedBlockLifecycle(t *testing.T) {
 	if err != nil || !updated.Files[0].Changed || updated.Files[0].BackupCreated {
 		t.Fatalf("updated ApplyConfig: result=%+v err=%v", updated, err)
 	}
-	wantUpdatedBlock := wrapGitConfigManagedBlock(id, "[url \"https://new-proxy.example/\"]\n\tinsteadOf = https://github.com/\n\tinsteadOf = https://gitlab.com/\n")
+	wantUpdatedBlock := wrapGitConfigManagedBlock(id, strings.Join([]string{
+		`[url "https://new-proxy.example/"]`,
+		"\tinsteadOf = https://github.com/",
+		"\tinsteadOf = https://gitlab.com/",
+		``,
+		`[url "https://github.com/"]`,
+		"\tpushInsteadOf = https://github.com/",
+		``,
+		`[url "https://gitlab.com/"]`,
+		"\tpushInsteadOf = https://gitlab.com/",
+		"",
+	}, "\n"))
 	current, _ := os.ReadFile(gitconfigPath)
 	if string(current) != string(original)+"\n"+wantUpdatedBlock {
 		t.Fatalf("unexpected updated gitconfig:\nwant %q\ngot  %q", string(original)+"\n"+wantUpdatedBlock, current)
@@ -351,6 +362,60 @@ func TestPluginConfigGitCloneManagedBlockLifecycle(t *testing.T) {
 	}
 	if _, err := os.Stat(service.configBackupPath(id, "git_config")); !os.IsNotExist(err) {
 		t.Fatalf("backup should be removed after restore: %v", err)
+	}
+}
+
+func TestPluginConfigGitCloneProtectPushDisabledWarnsAndMatchesLegacyBlock(t *testing.T) {
+	service, configRoot := newPluginConfigTestService(t)
+	packageDir := buildPluginPackage(t, "git-clone", "git-clone")
+	const id = "linkpilot.git-clone"
+	if _, err := service.Install(packageDir); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	if _, err := service.Enable(id); err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+	if _, err := service.Configure(id, map[string]any{
+		"acceleration_prefix": "https://proxy.example/",
+		"protect_push":        false,
+	}); err != nil {
+		t.Fatalf("Configure: %v", err)
+	}
+	preview, err := service.PreviewConfig(context.Background(), id)
+	if err != nil {
+		t.Fatalf("PreviewConfig: %v", err)
+	}
+	if len(preview.Files) != 1 {
+		t.Fatalf("expected 1 preview file, got %+v", preview.Files)
+	}
+	wantBody := "# Warning: protect_push is disabled; pushes and HTTPS auth traffic also go through the acceleration prefix.\n\n[url \"https://proxy.example/\"]\n\tinsteadOf = https://github.com/\n"
+	wantBlock := wrapGitConfigManagedBlock(id, wantBody)
+	if preview.Files[0].Content != wantBlock {
+		t.Fatalf("unexpected protect_push=false preview block:\nwant %q\ngot  %q", wantBlock, preview.Files[0].Content)
+	}
+	if strings.Contains(preview.Files[0].Content, "pushInsteadOf") {
+		t.Fatalf("protect_push=false must not emit pushInsteadOf: %q", preview.Files[0].Content)
+	}
+	if _, err := service.ApplyConfig(context.Background(), id, false); err != nil {
+		t.Fatalf("ApplyConfig: %v", err)
+	}
+	gitconfigPath := filepath.Join(configRoot, ".gitconfig")
+	applied, err := os.ReadFile(gitconfigPath)
+	if err != nil {
+		t.Fatalf("read applied gitconfig: %v", err)
+	}
+	if string(applied) != wantBlock {
+		t.Fatalf("unexpected applied protect_push=false gitconfig:\nwant %q\ngot  %q", wantBlock, applied)
+	}
+	restored, err := service.RestoreConfig(context.Background(), id, "", false)
+	if err != nil {
+		t.Fatalf("RestoreConfig: %v", err)
+	}
+	if len(restored.Files) != 1 || !restored.Files[0].Restored || !restored.Files[0].RemovedFile {
+		t.Fatalf("unexpected restore result: %+v", restored)
+	}
+	if _, err := os.Stat(gitconfigPath); !os.IsNotExist(err) {
+		t.Fatalf("expected created gitconfig to be removed: %v", err)
 	}
 }
 

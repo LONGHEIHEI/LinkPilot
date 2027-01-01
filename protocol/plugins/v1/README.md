@@ -177,7 +177,9 @@ Rules:
   by the plugin and becomes empty). Malformed, nested, unterminated, orphaned,
   mismatched or duplicated managed markers fail the operation. A plugin such as
   `linkpilot.git-clone` uses this to propose `[url "<prefix>"]` `insteadOf`
-  entries. See `docs/plugins.md` §9.4 for exact merge/restore semantics.
+  entries for clone/fetch and `[url "https://<host>/"]` `pushInsteadOf`
+  entries that keep pushes direct. See `docs/plugins.md` §9.4 for exact
+  merge/restore semantics.
 - Output is only a proposal. The host never writes user files from
   `plugin.initialize`, `hooks/config.files` itself, or `plugin.configure`;
   users explicitly invoke preview, then apply or restore. The host performs

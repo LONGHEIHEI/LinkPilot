@@ -1,8 +1,10 @@
 // Command git-clone is a LinkPilot plugin for accelerating Git HTTPS traffic.
 // Its primary behavior proposes a host-managed ~/.gitconfig block containing
-// url "<prefix>".insteadOf entries for selected Git hosts. Optional routing
-// domain suggestions remain available and are disabled by default. The plugin
-// is side-effect free: the host owns preview, backup, apply and restore.
+// url "<prefix>".insteadOf entries for clone/fetch and, by default,
+// url "https://<host>/".pushInsteadOf entries that keep pushes direct to the
+// original host. Optional routing domain suggestions remain available and are
+// disabled by default. The plugin is side-effect free: the host owns preview,
+// backup, apply and restore.
 package main
 
 import (
@@ -24,6 +26,8 @@ const (
 	maxHostPrefixes  = 16
 	maxCustomHosts   = 32
 	maxPrefixLen     = 512
+
+	protectPushDisabledWarning = "# Warning: protect_push is disabled; pushes and HTTPS auth traffic also go through the acceleration prefix."
 )
 
 var (
@@ -60,6 +64,7 @@ type config struct {
 	AccelerateOtherHosts bool     `json:"accelerate_other_hosts"`
 	CustomHosts          []string `json:"custom_hosts"`
 	ManageGitConfig      bool     `json:"manage_git_config"`
+	ProtectPush          bool     `json:"protect_push"`
 	IncludeRouting       bool     `json:"include_routing"`
 	IncludeGitHub        bool     `json:"include_github"`
 	IncludeGitLab        bool     `json:"include_gitlab"`
@@ -80,6 +85,7 @@ func defaultConfig() config {
 		AccelerateOtherHosts: false,
 		CustomHosts:          []string{},
 		ManageGitConfig:      true,
+		ProtectPush:          true,
 		IncludeRouting:       false,
 		IncludeGitHub:        true,
 		IncludeGitLab:        true,
@@ -223,9 +229,17 @@ func parseHostPrefixes(entries []string) (map[string]string, error) {
 	return result, nil
 }
 
-// buildFiles builds the plugin-owned gitconfig block body grouping selected
-// hosts by acceleration prefix. The host wraps the body with its managed block
-// markers and preserves all other user gitconfig content.
+type gitConfigSection struct {
+	base  string
+	lines []string
+}
+
+// buildFiles builds the plugin-owned gitconfig block body: selected hosts are
+// grouped by acceleration prefix for fetch/clone (insteadOf), and by default
+// each accelerated host gets a pushInsteadOf self-rewrite so pushes go directly
+// to the original host instead of the acceleration prefix. The host wraps the
+// body with its managed block markers and preserves all other user gitconfig
+// content.
 func buildFiles(cfg config) (filesOutput, error) {
 	files := filesOutput{Files: []configFile{}}
 	if !cfg.ManageGitConfig {
@@ -279,6 +293,7 @@ func buildFiles(cfg config) (filesOutput, error) {
 	}
 
 	grouped := map[string][]string{}
+	acceleratedHosts := make([]string, 0, len(hosts))
 	for host := range hosts {
 		prefix := globalPrefix
 		if override, ok := hostPrefixes[host]; ok {
@@ -288,6 +303,7 @@ func buildFiles(cfg config) (filesOutput, error) {
 			continue
 		}
 		grouped[prefix] = append(grouped[prefix], host)
+		acceleratedHosts = append(acceleratedHosts, host)
 	}
 	if len(grouped) == 0 {
 		return files, nil
@@ -297,20 +313,50 @@ func buildFiles(cfg config) (filesOutput, error) {
 		prefixes = append(prefixes, prefix)
 	}
 	sort.Strings(prefixes)
+	sort.Strings(acceleratedHosts)
+
+	sections := make([]gitConfigSection, 0, len(prefixes)+len(acceleratedHosts))
+	sectionIndex := map[string]int{}
+	ensureSection := func(base string) int {
+		if index, exists := sectionIndex[base]; exists {
+			return index
+		}
+		index := len(sections)
+		sections = append(sections, gitConfigSection{base: base})
+		sectionIndex[base] = index
+		return index
+	}
+	for _, prefix := range prefixes {
+		hostList := grouped[prefix]
+		sort.Strings(hostList)
+		index := ensureSection(prefix)
+		for _, host := range hostList {
+			sections[index].lines = append(sections[index].lines, "\tinsteadOf = https://"+host+"/")
+		}
+	}
+	if cfg.ProtectPush {
+		for _, host := range acceleratedHosts {
+			base := "https://" + host + "/"
+			index := ensureSection(base)
+			sections[index].lines = append(sections[index].lines, "\tpushInsteadOf = "+base)
+		}
+	}
+
 	var builder strings.Builder
-	for index, prefix := range prefixes {
+	if !cfg.ProtectPush {
+		builder.WriteString(protectPushDisabledWarning)
+		builder.WriteString("\n\n")
+	}
+	for index, section := range sections {
 		if index > 0 {
 			builder.WriteString("\n")
 		}
-		hostList := grouped[prefix]
-		sort.Strings(hostList)
 		builder.WriteString("[url \"")
-		builder.WriteString(prefix)
+		builder.WriteString(section.base)
 		builder.WriteString("\"]\n")
-		for _, host := range hostList {
-			builder.WriteString("\tinsteadOf = https://")
-			builder.WriteString(host)
-			builder.WriteString("/\n")
+		for _, line := range section.lines {
+			builder.WriteString(line)
+			builder.WriteString("\n")
 		}
 	}
 	files.Files = append(files.Files, configFile{Target: "git_config", Content: builder.String()})

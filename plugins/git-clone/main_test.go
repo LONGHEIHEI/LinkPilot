@@ -1,8 +1,13 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
+
+	pluginsdk "github.com/LONGHEIHEI/LinkPilot/plugins/sdk/go"
 )
 
 func TestBuildRulesDefaultsToDisabled(t *testing.T) {
@@ -122,7 +127,14 @@ func TestBuildFilesDefaultGitHubPrefixNormalization(t *testing.T) {
 	if files.Files[0].Target != "git_config" {
 		t.Fatalf("unexpected target %q", files.Files[0].Target)
 	}
-	want := "[url \"https://proxy.example/\"]\n\tinsteadOf = https://github.com/\n"
+	want := strings.Join([]string{
+		`[url "https://proxy.example/"]`,
+		"\tinsteadOf = https://github.com/",
+		``,
+		`[url "https://github.com/"]`,
+		"\tpushInsteadOf = https://github.com/",
+		"",
+	}, "\n")
 	if files.Files[0].Content != want {
 		t.Fatalf("unexpected block content:\nwant %q\ngot  %q", want, files.Files[0].Content)
 	}
@@ -164,6 +176,15 @@ func TestBuildFilesMultipleHostsGroupedAndSorted(t *testing.T) {
 		``,
 		`[url "https://global.example/mirror/"]`,
 		"\tinsteadOf = https://bitbucket.org/",
+		``,
+		`[url "https://bitbucket.org/"]`,
+		"\tpushInsteadOf = https://bitbucket.org/",
+		``,
+		`[url "https://github.com/"]`,
+		"\tpushInsteadOf = https://github.com/",
+		``,
+		`[url "https://gitlab.com/"]`,
+		"\tpushInsteadOf = https://gitlab.com/",
 		"",
 	}, "\n")
 	if files.Files[0].Content != want {
@@ -182,7 +203,14 @@ func TestBuildFilesHostPrefixImpliesHostWithoutGlobal(t *testing.T) {
 	if len(files.Files) != 1 {
 		t.Fatalf("expected 1 file, got %+v", files.Files)
 	}
-	want := "[url \"https://gitproxy.example/\"]\n\tinsteadOf = https://git.example.com/\n"
+	want := strings.Join([]string{
+		`[url "https://gitproxy.example/"]`,
+		"\tinsteadOf = https://git.example.com/",
+		``,
+		`[url "https://git.example.com/"]`,
+		"\tpushInsteadOf = https://git.example.com/",
+		"",
+	}, "\n")
 	if files.Files[0].Content != want {
 		t.Fatalf("unexpected content:\nwant %q\ngot  %q", want, files.Files[0].Content)
 	}
@@ -205,13 +233,25 @@ func TestBuildFilesCustomAndOtherHosts(t *testing.T) {
 	if strings.Count(content, "insteadOf =") != 5 {
 		t.Fatalf("expected 5 insteadOf entries, got %q", content)
 	}
+	if strings.Count(content, "pushInsteadOf =") != 5 {
+		t.Fatalf("expected 5 pushInsteadOf entries, got %q", content)
+	}
 	if strings.Count(content, "insteadOf = https://custom.example.com/") != 1 {
 		t.Fatalf("expected deduplicated custom host, got %q", content)
+	}
+	if strings.Count(content, "pushInsteadOf = https://custom.example.com/") != 1 {
+		t.Fatalf("expected deduplicated custom push host, got %q", content)
 	}
 	for _, host := range []string{"codeberg.org", "gitea.com", "git.sr.ht", "sourceforge.net", "custom.example.com"} {
 		if !strings.Contains(content, "insteadOf = https://"+host+"/") {
 			t.Fatalf("missing host %q in %q", host, content)
 		}
+		if !strings.Contains(content, "pushInsteadOf = https://"+host+"/") {
+			t.Fatalf("missing push protection for host %q in %q", host, content)
+		}
+	}
+	if strings.Contains(content, "github.com") {
+		t.Fatalf("unselected github host unexpectedly present in %q", content)
 	}
 }
 
@@ -223,8 +263,158 @@ func TestBuildFilesHostPrefixWithNoHostsSelectedStillHonored(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildFiles: %v", err)
 	}
-	if len(files.Files) != 1 || !strings.Contains(files.Files[0].Content, "insteadOf = https://unknown.example/") {
-		t.Fatalf("expected host override to imply host, got %+v", files.Files)
+	if len(files.Files) != 1 ||
+		!strings.Contains(files.Files[0].Content, "insteadOf = https://unknown.example/") ||
+		!strings.Contains(files.Files[0].Content, "pushInsteadOf = https://unknown.example/") {
+		t.Fatalf("expected host override to imply host and push protection, got %+v", files.Files)
+	}
+}
+
+func TestBuildFilesProtectPushDisabledKeepsLegacyBehavior(t *testing.T) {
+	cfg := defaultConfig()
+	cfg.AccelerationPrefix = "https://proxy.example/"
+	cfg.ProtectPush = false
+	files, err := buildFiles(cfg)
+	if err != nil {
+		t.Fatalf("buildFiles: %v", err)
+	}
+	if len(files.Files) != 1 {
+		t.Fatalf("expected 1 file, got %+v", files.Files)
+	}
+	want := protectPushDisabledWarning + "\n\n[url \"https://proxy.example/\"]\n\tinsteadOf = https://github.com/\n"
+	if files.Files[0].Content != want {
+		t.Fatalf("unexpected disabled protect_push block:\nwant %q\ngot  %q", want, files.Files[0].Content)
+	}
+	if strings.Contains(files.Files[0].Content, "pushInsteadOf") {
+		t.Fatalf("disabled protect_push must not emit pushInsteadOf: %q", files.Files[0].Content)
+	}
+}
+
+func TestBuildFilesProtectPushMergesCollidingSectionDeterministically(t *testing.T) {
+	cfg := defaultConfig()
+	cfg.AccelerationPrefix = "https://github.com/"
+	cfg.AccelerateGitHub = true
+	cfg.AccelerateGitLab = true
+	cfg.CustomHosts = []string{"GitHub.com.", "github.com"}
+	files, err := buildFiles(cfg)
+	if err != nil {
+		t.Fatalf("buildFiles: %v", err)
+	}
+	if len(files.Files) != 1 {
+		t.Fatalf("expected 1 file, got %+v", files.Files)
+	}
+	want := strings.Join([]string{
+		`[url "https://github.com/"]`,
+		"\tinsteadOf = https://github.com/",
+		"\tinsteadOf = https://gitlab.com/",
+		"\tpushInsteadOf = https://github.com/",
+		``,
+		`[url "https://gitlab.com/"]`,
+		"\tpushInsteadOf = https://gitlab.com/",
+		"",
+	}, "\n")
+	if files.Files[0].Content != want {
+		t.Fatalf("unexpected colliding section block:\nwant %q\ngot  %q", want, files.Files[0].Content)
+	}
+	if strings.Count(files.Files[0].Content, `[url "https://github.com/"]`) != 1 {
+		t.Fatalf("expected colliding url section to be merged, got %q", files.Files[0].Content)
+	}
+	if strings.Count(files.Files[0].Content, "pushInsteadOf = https://github.com/") != 1 {
+		t.Fatalf("expected single github pushInsteadOf, got %q", files.Files[0].Content)
+	}
+}
+
+func TestHandleConfigFilesProtectPushDefaultAndDisabled(t *testing.T) {
+	plugin := gitClonePlugin{}
+	enabled, err := plugin.Handle(context.Background(), hookConfigFiles, pluginsdk.HookParams{
+		Config: map[string]any{"acceleration_prefix": "https://proxy.example/"},
+	})
+	if err != nil {
+		t.Fatalf("Handle default: %v", err)
+	}
+	enabledFiles, ok := enabled.(filesOutput)
+	if !ok || len(enabledFiles.Files) != 1 {
+		t.Fatalf("unexpected default files output: %#v", enabled)
+	}
+	if !strings.Contains(enabledFiles.Files[0].Content, "pushInsteadOf = https://github.com/") {
+		t.Fatalf("protect_push must default to enabled: %q", enabledFiles.Files[0].Content)
+	}
+	disabled, err := plugin.Handle(context.Background(), hookConfigFiles, pluginsdk.HookParams{
+		Config: map[string]any{
+			"acceleration_prefix": "https://proxy.example/",
+			"protect_push":        false,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Handle disabled: %v", err)
+	}
+	disabledFiles, ok := disabled.(filesOutput)
+	if !ok || len(disabledFiles.Files) != 1 {
+		t.Fatalf("unexpected disabled files output: %#v", disabled)
+	}
+	if strings.Contains(disabledFiles.Files[0].Content, "pushInsteadOf") {
+		t.Fatalf("disabled protect_push unexpectedly emitted pushInsteadOf: %q", disabledFiles.Files[0].Content)
+	}
+	if !strings.Contains(disabledFiles.Files[0].Content, protectPushDisabledWarning) ||
+		!strings.Contains(disabledFiles.Files[0].Content, "insteadOf = https://github.com/") {
+		t.Fatalf("disabled protect_push missing warning or fetch rule: %q", disabledFiles.Files[0].Content)
+	}
+}
+
+func TestManifestDocumentsPushDirectProtection(t *testing.T) {
+	data, err := os.ReadFile("plugin.json")
+	if err != nil {
+		t.Fatalf("read plugin.json: %v", err)
+	}
+	var manifest struct {
+		Version     string `json:"version"`
+		HostAPI     string `json:"host_api"`
+		Description string `json:"description"`
+		Config      struct {
+			Properties map[string]struct {
+				Type        string          `json:"type"`
+				Default     json.RawMessage `json:"default"`
+				Description string          `json:"description"`
+			} `json:"properties"`
+		} `json:"config_schema"`
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatalf("parse plugin.json: %v", err)
+	}
+	if manifest.Version != "2.1.0" {
+		t.Fatalf("unexpected version %q", manifest.Version)
+	}
+	if manifest.HostAPI != ">=1.2.0 <2.0.0" {
+		t.Fatalf("unexpected host_api %q", manifest.HostAPI)
+	}
+	if len(manifest.Description) > 500 ||
+		!strings.Contains(manifest.Description, "pushInsteadOf") ||
+		!strings.Contains(manifest.Description, "可信") {
+		t.Fatalf("manifest description must document push protection and trusted prefix within limits: %q", manifest.Description)
+	}
+	protectPush, ok := manifest.Config.Properties["protect_push"]
+	if !ok {
+		t.Fatal("config_schema missing protect_push")
+	}
+	if protectPush.Type != "boolean" || strings.TrimSpace(string(protectPush.Default)) != "true" {
+		t.Fatalf("unexpected protect_push schema: %+v", protectPush)
+	}
+	if len(protectPush.Description) > 300 ||
+		!strings.Contains(protectPush.Description, "pushInsteadOf") ||
+		!strings.Contains(protectPush.Description, "警告") {
+		t.Fatalf("protect_push description must document behavior, warning and limits: %q", protectPush.Description)
+	}
+	prefix, ok := manifest.Config.Properties["acceleration_prefix"]
+	if !ok || len(prefix.Description) > 300 ||
+		!strings.Contains(prefix.Description, "clone/fetch") ||
+		!strings.Contains(prefix.Description, "push") ||
+		!strings.Contains(prefix.Description, "可信") {
+		t.Fatalf("acceleration_prefix description must document fetch/push split and trusted prefix: %+v", prefix)
+	}
+	for name, property := range manifest.Config.Properties {
+		if len(property.Description) > 300 {
+			t.Errorf("property %s description exceeds 300 bytes: %d", name, len(property.Description))
+		}
 	}
 }
 

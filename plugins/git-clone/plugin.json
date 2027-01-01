@@ -2,8 +2,8 @@
   "schema_version": 1,
   "id": "linkpilot.git-clone",
   "name": "Git Clone Accelerator",
-  "version": "2.0.0",
-  "description": "通过 ~/.gitconfig 的 url.<加速前缀>.insteadOf 将 GitHub、GitLab 等 Git 主机的 HTTPS clone/fetch/push 重写到指定前缀；仅支持可信 http(s) 前缀，克隆、认证与推送流量都会发往第三方前缀，不保存凭据。配置需显式预览/应用并可恢复；可选域名分流默认关闭。",
+  "version": "2.1.0",
+  "description": "通过 ~/.gitconfig 的 url.<前缀>.insteadOf 将 GitHub、GitLab 等 Git 主机的 HTTPS clone/fetch 重写到加速前缀，并用 pushInsteadOf 让推送直连原主机（protect_push 默认开启，关闭后 push/认证也走前缀）；仅支持可信 http(s) 前缀，fetch 内嵌凭据仍会发往前缀，推送凭据发往原主机，不保存凭据；配置需显式预览/应用并可恢复；可选域名分流默认关闭。",
   "author": "LinkPilot",
   "license": "AGPL-3.0",
   "host_api": ">=1.2.0 <2.0.0",
@@ -36,7 +36,7 @@
         "type": "string",
         "default": "",
         "title": "加速前缀地址",
-        "description": "形如 https://proxy.example/ 的 http(s) 前缀；留空则不生成 Git 配置。会重写 git clone/fetch 以及 push 的 HTTPS 认证流量，仅使用可信前缀。"
+        "description": "形如 https://proxy.example/ 的 http(s) 前缀；留空则不生成 Git 配置。将 clone/fetch 重写到前缀（URL 内嵌凭据也会发往前缀），仅使用可信前缀；push 默认直连原主机（见 protect_push）。"
       },
       "host_prefixes": {
         "type": "array",
@@ -54,31 +54,31 @@
         "type": "boolean",
         "default": true,
         "title": "加速 GitHub",
-        "description": "为 github.com 生成 insteadOf 规则。"
+        "description": "为 github.com 生成 insteadOf 规则；开启 protect_push 时同时生成 pushInsteadOf。"
       },
       "accelerate_gitlab": {
         "type": "boolean",
         "default": false,
         "title": "加速 GitLab",
-        "description": "为 gitlab.com 生成 insteadOf 规则。"
+        "description": "为 gitlab.com 生成 insteadOf 规则；开启 protect_push 时同时生成 pushInsteadOf。"
       },
       "accelerate_gitee": {
         "type": "boolean",
         "default": false,
         "title": "加速 Gitee",
-        "description": "为 gitee.com 生成 insteadOf 规则。"
+        "description": "为 gitee.com 生成 insteadOf 规则；开启 protect_push 时同时生成 pushInsteadOf。"
       },
       "accelerate_bitbucket": {
         "type": "boolean",
         "default": false,
         "title": "加速 Bitbucket",
-        "description": "为 bitbucket.org 生成 insteadOf 规则。"
+        "description": "为 bitbucket.org 生成 insteadOf 规则；开启 protect_push 时同时生成 pushInsteadOf。"
       },
       "accelerate_other_hosts": {
         "type": "boolean",
         "default": false,
         "title": "加速其他常见 Git 主机",
-        "description": "codeberg.org、gitea.com、git.sr.ht 与 sourceforge.net。"
+        "description": "codeberg.org、gitea.com、git.sr.ht 与 sourceforge.net；push 直连由 protect_push 控制。"
       },
       "custom_hosts": {
         "type": "array",
@@ -97,6 +97,12 @@
         "default": true,
         "title": "生成 Git 配置块",
         "description": "在 ~/.gitconfig 中写入仅属于本插件的托管块，保留其他配置；需显式预览并应用，可随时移除恢复。"
+      },
+      "protect_push": {
+        "type": "boolean",
+        "default": true,
+        "title": "推送直连保护",
+        "description": "默认开启：pushInsteadOf 让 push 与认证直连原主机，仅 clone/fetch 经加速前缀；关闭后 push/认证也发往加速前缀，并在配置块中写入警告；仅建议在可信前缀下关闭。"
       },
       "include_routing": {
         "type": "boolean",

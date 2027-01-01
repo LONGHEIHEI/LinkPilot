@@ -8,10 +8,11 @@ import (
 	"strings"
 )
 
-// Managed gitconfig blocks let a plugin propose [url "..."] insteadOf rules
-// without owning the user's ~/.gitconfig. The host wraps the plugin body with
-// markers keyed by plugin ID, merges/replaces only that block, preserves every
-// surrounding byte and removes only that block on restore.
+// Managed gitconfig blocks let a plugin propose [url "..."] insteadOf and
+// pushInsteadOf rules without owning the user's ~/.gitconfig. The host wraps
+// the plugin body with markers keyed by plugin ID, merges/replaces only that
+// block, preserves every surrounding byte and removes only that block on
+// restore.
 const (
 	gitConfigBlockBeginPrefix = "# >>> LinkPilot managed block: "
 	gitConfigBlockEndPrefix   = "# <<< LinkPilot managed block: "
