@@ -236,22 +236,43 @@ func poolDNSAnswer(wire []byte) []byte {
 // poolTestPort returns a loopback port that is bindable for both TCP and UDP.
 // sing-box's direct inbound listens on both protocols, and Windows reserves
 // excluded port ranges per protocol, so a free TCP port can still fail the
-// UDP bind with "access forbidden".
+// UDP bind with "access forbidden" (and vice versa). Trying both allocation
+// orders avoids depending on which protocol's ephemeral range is constrained.
 func poolTestPort(t *testing.T) int {
 	t.Helper()
-	for range 20 {
-		listener, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
+	var lastErr error
+	for attempt := range 100 {
+		var port int
+		if attempt%2 == 0 {
+			listener, err := net.Listen("tcp4", "127.0.0.1:0")
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			port = listener.Addr().(*net.TCPAddr).Port
+			packet, err := net.ListenPacket("udp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+			listener.Close()
+			if err == nil {
+				packet.Close()
+				return port
+			}
+			lastErr = err
+			continue
 		}
-		port := listener.Addr().(*net.TCPAddr).Port
-		packet, err := net.ListenPacket("udp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
-		listener.Close()
+		packet, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		port = packet.LocalAddr().(*net.UDPAddr).Port
+		listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		packet.Close()
 		if err == nil {
-			packet.Close()
+			listener.Close()
 			return port
 		}
+		lastErr = err
 	}
-	t.Fatal("no loopback port is bindable for both TCP and UDP")
+	t.Fatalf("no loopback port is bindable for both TCP and UDP: %v", lastErr)
 	return 0
 }
