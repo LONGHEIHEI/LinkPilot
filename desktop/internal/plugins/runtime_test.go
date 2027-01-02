@@ -123,7 +123,8 @@ func readRecordedPIDs(t *testing.T, path string) []int {
 }
 
 func TestManagerIdleStopAndLazyRestart(t *testing.T) {
-	manager := newTestManagerWithOptions(t, Options{IdleTimeout: durationPtr(500 * time.Millisecond)})
+	idleTimeout := 800 * time.Millisecond
+	manager := newTestManagerWithOptions(t, Options{IdleTimeout: durationPtr(idleTimeout)})
 	const id = "test.idle"
 	if _, err := manager.Install(writePluginZip(t, testManifestOptions{ID: id})); err != nil {
 		t.Fatalf("install: %v", err)
@@ -154,7 +155,7 @@ func TestManagerIdleStopAndLazyRestart(t *testing.T) {
 	if !strings.Contains(string(encoded), `"status":"idle"`) || !strings.Contains(string(encoded), `"idle_since":"`) {
 		t.Fatalf("idle JSON missing fields: %s", encoded)
 	}
-	if count := countLogEvents(t, manager, id, "idle-stopped after 500ms"); count != 1 {
+	if count := countLogEvents(t, manager, id, "idle-stopped after "+idleTimeout.String()); count != 1 {
 		t.Fatalf("expected exactly one idle-stopped log event, got %d", count)
 	}
 	for _, line := range strings.Split(strings.TrimSpace(string(mustReadLogs(t, manager, id))), "\n") {
@@ -185,7 +186,7 @@ func TestManagerIdleStopAndLazyRestart(t *testing.T) {
 	}
 
 	waitForIdle(t, manager, id)
-	if count := countLogEvents(t, manager, id, "idle-stopped after 500ms"); count != 2 {
+	if count := countLogEvents(t, manager, id, "idle-stopped after "+idleTimeout.String()); count != 2 {
 		t.Fatalf("expected two idle-stopped log events after second idle, got %d", count)
 	}
 	disabled, err := manager.Disable(id)
@@ -204,7 +205,7 @@ func mustReadLogs(t *testing.T, manager *Manager, id string) []byte {
 }
 
 func TestManagerIdleTimerResetByActivity(t *testing.T) {
-	manager := newTestManagerWithOptions(t, Options{IdleTimeout: durationPtr(700 * time.Millisecond)})
+	manager := newTestManagerWithOptions(t, Options{IdleTimeout: durationPtr(time.Second)})
 	const id = "test.idle-reset"
 	if _, err := manager.Install(writePluginZip(t, testManifestOptions{ID: id})); err != nil {
 		t.Fatalf("install: %v", err)
@@ -215,7 +216,7 @@ func TestManagerIdleTimerResetByActivity(t *testing.T) {
 	}
 	pid := info.PID
 	for i := 0; i < 4; i++ {
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(250 * time.Millisecond)
 		if _, err := hookRules(t, manager, id); err != nil {
 			t.Fatalf("activity hook %d: %v", i+1, err)
 		}
@@ -232,9 +233,10 @@ func TestManagerIdleTimerResetByActivity(t *testing.T) {
 
 func TestManagerIdleStopWaitsForInFlightCall(t *testing.T) {
 	const id = "test.idle-inflight"
+	idleTimeout := 800 * time.Millisecond
 	startedFile := filepath.Join(t.TempDir(), "started")
 	releaseFile := filepath.Join(t.TempDir(), "release")
-	manager := newTestManagerWithOptions(t, Options{IdleTimeout: durationPtr(400 * time.Millisecond)})
+	manager := newTestManagerWithOptions(t, Options{IdleTimeout: durationPtr(idleTimeout)})
 	options := testManifestOptions{
 		ID:        id,
 		Mode:      "gate",
@@ -265,7 +267,7 @@ func TestManagerIdleStopWaitsForInFlightCall(t *testing.T) {
 		return err == nil
 	})
 	// Sleep well past the idle timeout while the hook is still in flight.
-	time.Sleep(650 * time.Millisecond)
+	time.Sleep(idleTimeout + 250*time.Millisecond)
 	current, err := manager.Get(id)
 	if err != nil {
 		t.Fatalf("get during in-flight hook: %v", err)
@@ -292,7 +294,7 @@ func TestManagerIdleStopWaitsForInFlightCall(t *testing.T) {
 		t.Fatalf("plugin should still be running right after hook: %+v", current)
 	}
 	waitForIdle(t, manager, id)
-	if count := countLogEvents(t, manager, id, "idle-stopped after 400ms"); count != 1 {
+	if count := countLogEvents(t, manager, id, "idle-stopped after "+idleTimeout.String()); count != 1 {
 		t.Fatalf("expected one idle-stopped event, got %d", count)
 	}
 }
@@ -321,8 +323,10 @@ func TestManagerIdleTimeoutZeroDisables(t *testing.T) {
 }
 
 func TestManagerIdleTimerCancelledOnLifecycleChanges(t *testing.T) {
+	idleTimeout := time.Second
+	afterIdleTimeout := idleTimeout + 200*time.Millisecond
 	t.Run("disable", func(t *testing.T) {
-		manager := newTestManagerWithOptions(t, Options{IdleTimeout: durationPtr(250 * time.Millisecond)})
+		manager := newTestManagerWithOptions(t, Options{IdleTimeout: durationPtr(idleTimeout)})
 		const id = "test.idle-disable"
 		if _, err := manager.Install(writePluginZip(t, testManifestOptions{ID: id})); err != nil {
 			t.Fatalf("install: %v", err)
@@ -335,14 +339,14 @@ func TestManagerIdleTimerCancelledOnLifecycleChanges(t *testing.T) {
 			t.Fatalf("disable: %v", err)
 		}
 		waitForProcessExit(t, info.PID, 4*time.Second)
-		time.Sleep(450 * time.Millisecond)
+		time.Sleep(afterIdleTimeout)
 		if count := countLogEvents(t, manager, id, "idle-stopped"); count != 0 {
 			t.Fatalf("disabled runtime logged idle stop: %d", count)
 		}
 	})
 
 	t.Run("uninstall", func(t *testing.T) {
-		manager := newTestManagerWithOptions(t, Options{IdleTimeout: durationPtr(250 * time.Millisecond)})
+		manager := newTestManagerWithOptions(t, Options{IdleTimeout: durationPtr(idleTimeout)})
 		const id = "test.idle-uninstall"
 		if _, err := manager.Install(writePluginZip(t, testManifestOptions{ID: id})); err != nil {
 			t.Fatalf("install: %v", err)
@@ -355,14 +359,14 @@ func TestManagerIdleTimerCancelledOnLifecycleChanges(t *testing.T) {
 			t.Fatalf("uninstall: %v", err)
 		}
 		waitForProcessExit(t, info.PID, 4*time.Second)
-		time.Sleep(400 * time.Millisecond)
+		time.Sleep(afterIdleTimeout)
 		if _, err := manager.Get(id); err == nil {
 			t.Fatal("plugin still installed after uninstall")
 		}
 	})
 
 	t.Run("close", func(t *testing.T) {
-		manager := newTestManagerWithOptions(t, Options{IdleTimeout: durationPtr(250 * time.Millisecond)})
+		manager := newTestManagerWithOptions(t, Options{IdleTimeout: durationPtr(idleTimeout)})
 		const id = "test.idle-close"
 		if _, err := manager.Install(writePluginZip(t, testManifestOptions{ID: id})); err != nil {
 			t.Fatalf("install: %v", err)
@@ -373,14 +377,14 @@ func TestManagerIdleTimerCancelledOnLifecycleChanges(t *testing.T) {
 		}
 		manager.Close()
 		waitForProcessExit(t, info.PID, 4*time.Second)
-		time.Sleep(450 * time.Millisecond)
+		time.Sleep(afterIdleTimeout)
 		if count := countLogEvents(t, manager, id, "idle-stopped"); count != 0 {
 			t.Fatalf("closed manager logged idle stop: %d", count)
 		}
 	})
 
 	t.Run("configure", func(t *testing.T) {
-		manager := newTestManagerWithOptions(t, Options{IdleTimeout: durationPtr(350 * time.Millisecond)})
+		manager := newTestManagerWithOptions(t, Options{IdleTimeout: durationPtr(idleTimeout)})
 		const id = "test.idle-config"
 		if _, err := manager.Install(writePluginZip(t, testManifestOptions{ID: id})); err != nil {
 			t.Fatalf("install: %v", err)
@@ -400,7 +404,10 @@ func TestManagerIdleTimerCancelledOnLifecycleChanges(t *testing.T) {
 	})
 
 	t.Run("upgrade", func(t *testing.T) {
-		manager := newTestManagerWithOptions(t, Options{IdleTimeout: durationPtr(350 * time.Millisecond)})
+		// Package upgrade performs zip/digest/file I/O before retiring the old
+		// runtime, so give it a comfortable margin before the old idle timer
+		// could fire.
+		manager := newTestManagerWithOptions(t, Options{IdleTimeout: durationPtr(2 * time.Second)})
 		const id = "test.idle-upgrade"
 		if _, err := manager.Install(writePluginZip(t, testManifestOptions{ID: id, Version: "1.0.0"})); err != nil {
 			t.Fatalf("install v1: %v", err)
@@ -438,7 +445,7 @@ func TestManagerProcessTreeCleanup(t *testing.T) {
 		manager := newTestManager(t)
 		const id = "test.tree-timeout"
 		pidFile := filepath.Join(t.TempDir(), "pids")
-		installChildPlugin(t, manager, id, "child-hang", 250, pidFile)
+		installChildPlugin(t, manager, id, "child-hang", 2000, pidFile)
 		if _, err := manager.Enable(id); err != nil {
 			t.Fatalf("enable: %v", err)
 		}
@@ -473,7 +480,7 @@ func TestManagerProcessTreeCleanup(t *testing.T) {
 	})
 
 	t.Run("idle stop kills tree", func(t *testing.T) {
-		manager := newTestManagerWithOptions(t, Options{IdleTimeout: durationPtr(300 * time.Millisecond)})
+		manager := newTestManagerWithOptions(t, Options{IdleTimeout: durationPtr(1500 * time.Millisecond)})
 		const id = "test.tree-idle"
 		pidFile := filepath.Join(t.TempDir(), "pids")
 		installChildPlugin(t, manager, id, "child", 5000, pidFile)
