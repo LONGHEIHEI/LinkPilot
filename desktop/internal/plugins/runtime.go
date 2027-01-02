@@ -762,11 +762,13 @@ func (rt *pluginRuntime) handleIdleTimeout(generation uint64) {
 		return
 	}
 	rt.starts = nil
+	// Record the idle-stop log before publishing the idle status so observers
+	// that see the plugin become idle can also observe the corresponding log.
+	rt.manager.appendLog(rt.manifest.ID, fmt.Sprintf("idle-stopped after %s", timeout))
 	rt.snapMu.Lock()
 	rt.idleSince = time.Now().UTC().Format(time.RFC3339)
 	rt.restarts = 0
 	rt.snapMu.Unlock()
-	rt.manager.appendLog(rt.manifest.ID, fmt.Sprintf("idle-stopped after %s", timeout))
 }
 
 func (rt *pluginRuntime) hostMethods() []string {
