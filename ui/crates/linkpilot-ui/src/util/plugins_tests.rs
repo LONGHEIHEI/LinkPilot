@@ -438,6 +438,7 @@ fn status_tone_and_label_cover_runtime_states() {
     assert_eq!(plugin_status_tone("", true, ""), Tone::Success);
     assert_eq!(plugin_status_tone("disabled", true, ""), Tone::Neutral);
     assert_eq!(plugin_status_tone("stopped", true, ""), Tone::Neutral);
+    assert_eq!(plugin_status_tone("idle", true, ""), Tone::Neutral);
     assert_eq!(plugin_status_tone("running", false, ""), Tone::Neutral);
     assert_eq!(plugin_status_tone("starting", true, ""), Tone::Warning);
     assert_eq!(plugin_status_tone("stopping", true, ""), Tone::Warning);
@@ -469,6 +470,7 @@ fn status_tone_and_label_cover_runtime_states() {
         ("degraded", "降级运行", "Degraded"),
         ("disabled", "已停用", "Disabled"),
         ("stopped", "已停用", "Disabled"),
+        ("idle", "空闲", "Idle"),
         ("failed", "出错", "Error"),
         ("error", "出错", "Error"),
     ] {

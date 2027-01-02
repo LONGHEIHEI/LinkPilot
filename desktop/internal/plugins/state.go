@@ -52,6 +52,7 @@ type PluginInfo struct {
 	Status      string         `json:"status"`
 	LastError   string         `json:"last_error,omitempty"`
 	PID         int            `json:"pid,omitempty"`
+	IdleSince   string         `json:"idle_since,omitempty"`
 	Restarts    int            `json:"restarts,omitempty"`
 	Signed      bool           `json:"signed"`
 }

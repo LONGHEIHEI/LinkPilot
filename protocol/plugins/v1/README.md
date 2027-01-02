@@ -52,8 +52,19 @@ process and the plugin remains disabled/not running.
 
 Request params: `{}`. The plugin responds with `result: {}` and should exit.
 The host waits up to 2 seconds for the response, then closes stdin and waits up
-to 3 seconds for process exit before forcing termination. Plugins must treat
-stdin EOF as a shutdown signal as well.
+to 3 seconds for process exit before forcing termination of the whole process
+tree. Plugins must treat stdin EOF as a shutdown signal as well.
+
+### Idle auto-stop
+
+Enabled plugins have an idle auto-stop timer (default 120 seconds, configurable
+by the host; `0` disables it). Protocol activity (hook responses, host reverse
+calls, notifications) resets the timer, and the host never stops a process while
+a hook call or reverse request is in flight. An idle stop uses the same graceful
+`plugin.shutdown` sequence above and is reported as host status `idle` (with an
+optional RFC3339 UTC `idle_since` timestamp), not as a crash or restart: it does
+not increment `restarts` or set `last_error`. The next hook call starts a fresh
+process and sends `plugin.initialize` again.
 
 ## Hooks
 
@@ -326,12 +337,30 @@ and otherwise ignored in v1. Unknown host methods return `-32601`.
   fields, invalid reverse request) kill the plugin process and are recorded in
   the plugin log and `last_error`.
 - Unexpected process exit is isolated. The host restarts the plugin lazily on
-  the next hook call, allowing at most 3 starts in a rolling 60-second window.
-  After that the plugin reports `插件多次异常退出，已暂停自动重启；请禁用后重新启用`
-  until explicitly disabled and re-enabled.
+  the next hook call, allowing at most 3 starts in a rolling 60-second window
+  by default (hosts may override via `MaxRestartsPerWindow` /
+  `RestartWindow` or `LINKPILOT_PLUGIN_MAX_RESTARTS` /
+  `LINKPILOT_PLUGIN_RESTART_WINDOW_SECONDS`). After that the plugin reports
+  `插件多次异常退出，已暂停自动重启；请禁用后重新启用` until explicitly
+  disabled and re-enabled.
+- The host supervises the whole process tree. On Windows each plugin runs in a
+  Job Object with `KILL_ON_JOB_CLOSE`, a per-job and per-process committed
+  memory limit (default 256 MiB, configurable 16–4096 MiB via `MemoryLimitMB` /
+  `LINKPILOT_PLUGIN_MEMORY_LIMIT_MB`) and an active-process limit of 8; the
+  process is created suspended until it is assigned to the job, and
+  assignment failure aborts startup. On non-Windows platforms the plugin runs
+  in its own process group and the group is killed on stop, timeout, crash or
+  manager close; memory and active-process limits are Windows-only, and group
+  cleanup relies on normal host stop/close (a forcibly terminated host process
+  does not reap plugin process groups, whereas Windows kills the job on handle
+  close). The memory limit is a resource guard, not a security sandbox.
+- Idle auto-stop (default 120 seconds, configurable via `IdleTimeout` /
+  `LINKPILOT_PLUGIN_IDLE_TIMEOUT_SECONDS`, `0` disables) stops idle enabled
+  processes with the graceful shutdown sequence above, reports status `idle`
+  with optional `idle_since`, and does not count as a crash or restart.
 - Enabled plugins must be explicitly disabled/uninstalled or stopped via
-  manager shutdown; the host waits and then force-terminates leftover
-  processes so no orphan plugin process remains.
+  manager shutdown; the host waits and then force-terminates leftover process
+  trees so no orphan plugin process remains.
 
 ## Compatibility and evolution
 

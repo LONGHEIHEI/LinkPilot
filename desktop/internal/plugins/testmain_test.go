@@ -240,7 +240,15 @@ func writePluginZip(t *testing.T, options testManifestOptions) string {
 
 func newTestManager(t *testing.T) *Manager {
 	t.Helper()
-	manager, err := NewManager(Options{Root: filepath.Join(t.TempDir(), "plugins")})
+	return newTestManagerWithOptions(t, Options{})
+}
+
+func newTestManagerWithOptions(t *testing.T, options Options) *Manager {
+	t.Helper()
+	if strings.TrimSpace(options.Root) == "" {
+		options.Root = filepath.Join(t.TempDir(), "plugins")
+	}
+	manager, err := NewManager(options)
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}

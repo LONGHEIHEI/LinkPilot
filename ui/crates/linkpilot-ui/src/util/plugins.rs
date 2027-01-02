@@ -529,7 +529,7 @@ pub fn plugin_status_tone(status: &str, enabled: bool, last_error: &str) -> cpui
     let status = status.trim();
     if !last_error.trim().is_empty() || matches!(status, "crashed" | "failed" | "error") {
         cpui::Tone::Danger
-    } else if !enabled || matches!(status, "disabled" | "stopped") {
+    } else if !enabled || matches!(status, "disabled" | "stopped" | "idle") {
         cpui::Tone::Neutral
     } else if matches!(status, "starting" | "stopping" | "restarting" | "degraded") {
         cpui::Tone::Warning
@@ -569,6 +569,7 @@ pub fn plugin_status_label(lang: Lang, info: &PluginInfo) -> String {
         "degraded" => tr(lang, "降级运行", "Degraded").to_string(),
         "crashed" => tr(lang, "已崩溃", "Crashed").to_string(),
         "failed" | "error" => tr(lang, "出错", "Error").to_string(),
+        "idle" => tr(lang, "空闲", "Idle").to_string(),
         "disabled" | "stopped" => tr(lang, "已停用", "Disabled").to_string(),
         "" => {
             if info.enabled {
