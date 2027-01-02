@@ -41,6 +41,37 @@ impl BackendClient {
         Ok(())
     }
 
+    // Network self-check.
+
+    /// Runs the read-only network self-check. `scope` is optional; an empty or
+    /// missing value means `all`, and `local` / `connectivity` narrow the checks.
+    pub fn network_diagnose(&self, scope: Option<&str>) -> Result<NetworkDiagnosis, IpcError> {
+        let scope = validate_network_scope(scope.unwrap_or("")).map_err(IpcError::Validation)?;
+        self.phase1(
+            "network.diagnose",
+            json!({"scope": scope}),
+            Some(Duration::from_secs(30)),
+        )
+    }
+
+    /// Runs allowlisted repair actions (`tun.cleanup_stale`,
+    /// `system_proxy.restore`). Empty `actions` defaults to the full allowlist;
+    /// non-dry-run repairs require `confirm = true`.
+    pub fn network_repair(
+        &self,
+        actions: &[String],
+        confirm: bool,
+        dry_run: bool,
+    ) -> Result<NetworkRepairResult, IpcError> {
+        let actions =
+            validate_network_repair_actions(actions, confirm, dry_run).map_err(IpcError::Validation)?;
+        self.phase1(
+            "network.repair",
+            json!({"actions": actions, "confirm": confirm, "dry_run": dry_run}),
+            Some(Duration::from_secs(120)),
+        )
+    }
+
     // MTU / TUN / WFP.
 
     pub fn mtu_current(&self, adapter_id: &str) -> Result<Value, IpcError> {

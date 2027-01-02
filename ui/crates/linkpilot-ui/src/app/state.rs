@@ -24,6 +24,7 @@ pub(crate) enum LoadKind {
     Routing,
     RuleSets,
     Diagnostics,
+    NetworkCheck,
     Tun,
     Logs,
     About,
@@ -119,6 +120,7 @@ impl LoadKind {
             LoadKind::Routing => "routing",
             LoadKind::RuleSets => "rulesets",
             LoadKind::Diagnostics => "diagnostics",
+            LoadKind::NetworkCheck => "network-check",
             LoadKind::Tun => "tun",
             LoadKind::Logs => "logs",
             LoadKind::About => "about",
@@ -941,6 +943,18 @@ impl DiagnosticsTab {
 pub(crate) struct DiagnosticsUi {
     pub active_tab: DiagnosticsTab,
     pub events_page: usize,
+    pub network_check: NetworkCheckUi,
+}
+
+/// State for the read-only network self-check and the conservative repair flow.
+#[derive(Clone, Default)]
+pub(crate) struct NetworkCheckUi {
+    pub diagnosis: Option<NetworkDiagnosis>,
+    pub error: Option<String>,
+    pub repair_confirm_open: bool,
+    pub repairing: bool,
+    pub repair_result: Option<NetworkRepairResult>,
+    pub repair_error: Option<String>,
 }
 
 static NEXT_UI_ID: AtomicU64 = AtomicU64::new(1);
@@ -1105,6 +1119,9 @@ pub(crate) enum OpTag {
         adapter_ids: Vec<String>,
     },
     WfpRepair,
+    NetworkRepair {
+        actions: Vec<String>,
+    },
     DnsClearCache,
     DnsClearRecords,
     DnsCacheEntries {
@@ -1312,6 +1329,7 @@ impl OpTag {
             OpTag::MtuRestore { .. } => "mtu.restore",
             OpTag::TunPreflight { .. } => "tun.preflight",
             OpTag::WfpRepair => "wfp.repair",
+            OpTag::NetworkRepair { .. } => "network.repair",
             OpTag::DnsClearCache => "dns.clearCache",
             OpTag::DnsCacheEntries { .. } => "dns.cacheEntries",
             OpTag::DnsDeleteCacheEntry { .. } => "dns.deleteCacheEntry",

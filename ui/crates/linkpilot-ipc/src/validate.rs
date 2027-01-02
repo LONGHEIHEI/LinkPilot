@@ -1234,10 +1234,106 @@ pub fn validate_plugin_version(version: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Validates and normalizes `network.diagnose#scope`. An empty scope means
+/// `all`; only `all`, `local` and `connectivity` are accepted.
+pub fn validate_network_scope(scope: &str) -> Result<String, String> {
+    let normalized = scope.trim().to_ascii_lowercase();
+    match normalized.as_str() {
+        "" | "all" => Ok("all".into()),
+        "local" => Ok("local".into()),
+        "connectivity" => Ok("connectivity".into()),
+        _ => Err("scope must be one of: all, local, connectivity".into()),
+    }
+}
+
+/// Validates `network.repair` params and returns the requested actions in
+/// canonical order. Empty actions default to the full allowlist; non-dry-run
+/// repairs require explicit confirmation.
+pub fn validate_network_repair_actions(
+    actions: &[String],
+    confirm: bool,
+    dry_run: bool,
+) -> Result<Vec<String>, String> {
+    let allowlist = crate::types::NETWORK_REPAIR_ACTIONS;
+    let requested: Vec<&str> = if actions.is_empty() {
+        allowlist.to_vec()
+    } else {
+        actions.iter().map(|action| action.trim()).collect()
+    };
+    let mut seen = [false; allowlist.len()];
+    for action in &requested {
+        if action.is_empty() {
+            return Err("repair action must not be empty".into());
+        }
+        let Some(index) = allowlist.iter().position(|candidate| candidate == action) else {
+            return Err(format!("unsupported repair action: {action}"));
+        };
+        if seen[index] {
+            return Err(format!("duplicate repair action: {action}"));
+        }
+        seen[index] = true;
+    }
+    if !dry_run && !confirm {
+        return Err("confirm=true is required to run repair actions".into());
+    }
+    Ok(allowlist
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| seen[*index])
+        .map(|(_, action)| (*action).to_string())
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::types::RoutingDiffRule;
+
+    #[test]
+    fn network_scope_and_repair_actions_validate_allowlist_and_confirmation() {
+        assert_eq!(validate_network_scope("").unwrap(), "all");
+        assert_eq!(validate_network_scope(" ALL ").unwrap(), "all");
+        assert_eq!(validate_network_scope("local").unwrap(), "local");
+        assert_eq!(validate_network_scope("connectivity").unwrap(), "connectivity");
+        assert!(validate_network_scope("tun").is_err());
+
+        let defaults = validate_network_repair_actions(&[], false, true).unwrap();
+        assert_eq!(
+            defaults,
+            vec![
+                "tun.cleanup_stale".to_string(),
+                "system_proxy.restore".to_string()
+            ]
+        );
+        assert!(validate_network_repair_actions(&[], false, false).is_err());
+        let ordered = validate_network_repair_actions(
+            &[
+                " system_proxy.restore ".to_string(),
+                "tun.cleanup_stale".to_string(),
+            ],
+            true,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            ordered,
+            vec![
+                "tun.cleanup_stale".to_string(),
+                "system_proxy.restore".to_string()
+            ]
+        );
+        assert!(validate_network_repair_actions(&["unknown".into()], true, false).is_err());
+        assert!(validate_network_repair_actions(&[" ".into()], true, false).is_err());
+        assert!(validate_network_repair_actions(
+            &[
+                "tun.cleanup_stale".to_string(),
+                "tun.cleanup_stale".to_string()
+            ],
+            true,
+            false
+        )
+        .is_err());
+    }
 
     #[test]
     fn paths_reject_empty_nul_and_oversize() {

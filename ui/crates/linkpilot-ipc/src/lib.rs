@@ -31,6 +31,7 @@ pub use types::{
     DNSRecordsQuery, DNSRecordsSnapshot, DNSResolverStatus, DNSStatusSnapshot,
     DNSTestResolveResult, DnsDomainRule, DnsHost, DnsRewriteRule, EngineSnapshot,
     EventNotification, HandshakeResult, LocalDoHStatus, LogEntryEvent, MCPConnection,
+    NetworkCheck, NetworkDiagnosis, NetworkRepairActionResult, NetworkRepairResult,
     MCPPendingApproval, MCPPendingSnapshot, MCPStatus, Outbound, PingResult, PluginCapability,
     PluginCatalog, PluginCatalogPackage, PluginCatalogPlugin, PluginCatalogVersion,
     PluginConfigApplyFile, PluginConfigApplyResult, PluginConfigPreview, PluginConfigPreviewFile,
@@ -51,11 +52,13 @@ pub use types::{
     UpdateBackupSummary, UpdateDownloadOptions, UpdateDownloadResult, UpdateHealthCheckResult,
     UpdateHealthEndpoint, UpdateHistoryEntry, UpdateHistorySnapshot, UpdatePartialSnapshot,
     UpdatePartialSummary, UpdateProgress, UpdateRecoverySnapshot, UpdateRecoveryState,
-    UpdateRestoreResult, CLIENT_NAME, EVENT_TOPICS, PHASE1_METHODS, PROTOCOL_VERSION,
+    UpdateRestoreResult, CLIENT_NAME, EVENT_TOPICS, NETWORK_REPAIR_ACTIONS, PHASE1_METHODS,
+    PROTOCOL_VERSION,
 };
 pub use validate::{
     validate_directory_path, validate_dns_cache_entry_id, validate_dns_export,
-    validate_dns_records_query, validate_path, validate_plugin_config,
+    validate_dns_records_query, validate_network_repair_actions, validate_network_scope,
+    validate_path, validate_plugin_config,
     validate_plugin_config_target, validate_plugin_id, validate_plugin_key_id,
     validate_plugin_log_tail, validate_plugin_outbound, validate_plugin_public_key,
     validate_plugin_repository_id, validate_plugin_repository_name, validate_plugin_repository_url,

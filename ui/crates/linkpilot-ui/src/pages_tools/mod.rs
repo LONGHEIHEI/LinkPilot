@@ -20,6 +20,7 @@ mod diagnostics;
 mod health;
 mod mcp;
 mod mtu;
+mod network_check;
 
 const DIAGNOSTICS_TABS: [DiagnosticsTab; 3] = [
     DiagnosticsTab::Diagnostics,
@@ -59,6 +60,7 @@ impl UiApp {
                     .clicked()
                 {
                     self.start_load(LoadKind::Diagnostics);
+                    self.run_network_check();
                     self.start_load(LoadKind::Logs);
                     self.start_load(LoadKind::Adapters);
                 }

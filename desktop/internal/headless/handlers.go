@@ -73,6 +73,8 @@ var phase1Handlers = map[string]func(*Server, context.Context, json.RawMessage) 
 	"diagnostics.logs":               (*Server).handleDiagnosticsLogs,
 	"diagnostics.exportLogs":         (*Server).handleDiagnosticsExportLogs,
 	"diagnostics.openLogDirectory":   (*Server).handleDiagnosticsOpenLogDirectory,
+	"network.diagnose":               (*Server).handleNetworkDiagnose,
+	"network.repair":                 (*Server).handleNetworkRepair,
 	"mtu.current":                    (*Server).handleMTUCurrent,
 	"mtu.detect":                     (*Server).handleMTUDetect,
 	"mtu.cancel":                     (*Server).handleMTUCancel,

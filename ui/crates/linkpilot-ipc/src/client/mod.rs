@@ -18,7 +18,8 @@ use crate::error::{timeout_error, IpcError, RpcError};
 use crate::types::*;
 use crate::validate::{
     validate_directory_path, validate_dns_cache_entry_id, validate_dns_export,
-    validate_dns_records_query, validate_path, validate_plugin_config,
+    validate_dns_records_query, validate_network_repair_actions, validate_network_scope,
+    validate_path, validate_plugin_config,
     validate_plugin_config_target, validate_plugin_id, validate_plugin_key_id,
     validate_plugin_log_tail, validate_plugin_outbound, validate_plugin_public_key,
     validate_plugin_repository_id, validate_plugin_repository_name, validate_plugin_repository_url,

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -52,7 +51,7 @@ func enableSystemProxy(httpPort int, socksPort int) error {
 	if err != nil {
 		return fmt.Errorf("读取原系统代理设置失败：%w", err)
 	}
-	serverValue := fmt.Sprintf("http=127.0.0.1:%d;https=127.0.0.1:%d;socks=127.0.0.1:%d", httpPort, httpPort, socksPort)
+	serverValue := linkpilotProxyServer(httpPort, socksPort)
 	snapshot := proxySnapshot{
 		Version: 2, State: "prepared", OwnedServer: serverValue, OwnedOverride: systemProxyBypass,
 		HasProxyEnable: original.HasEnable, ProxyEnable: original.Enable,
@@ -134,8 +133,6 @@ func saveProxySnapshot(snapshot proxySnapshot) error {
 	}
 	return atomicWriteFile(proxyMarkerPath(), data, 0o600)
 }
-
-var linkpilotProxyServerPattern = regexp.MustCompile(`^http=127\.0\.0\.1:[0-9]{1,5};https=127\.0\.0\.1:[0-9]{1,5};socks=127\.0\.0\.1:[0-9]{1,5}$`)
 
 func recoverCorruptProxyMarker(parseErr error) (string, error) {
 	corruptPath := fmt.Sprintf("%s.corrupt-%d", proxyMarkerPath(), time.Now().Unix())

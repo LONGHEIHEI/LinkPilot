@@ -217,6 +217,8 @@ func (s *Server) SupportedMethods() []string {
 		"mtu.current",
 		"mtu.detect",
 		"mtu.restore",
+		"network.diagnose",
+		"network.repair",
 		"plugins.applyConfig",
 		"plugins.applyRules",
 		"plugins.catalog",

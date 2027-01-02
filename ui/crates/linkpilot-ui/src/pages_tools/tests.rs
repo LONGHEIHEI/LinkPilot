@@ -1,6 +1,7 @@
 //! Unit tests for the tools pages and source guards.
 
 use super::*;
+use crate::util::Lang;
 
 #[test]
 fn mtu_target_validation_trims_and_rejects_bad_input() {
@@ -232,4 +233,223 @@ fn diagnostics_recent_events_are_paginated_and_cleared_with_page_reset() {
     );
     let page_size = crate::design::RECENT_EVENTS_PAGE_SIZE;
     assert!(page_size > 0 && page_size <= 25);
+}
+
+#[test]
+fn network_check_labels_tones_and_localized_pairs() {
+    use cpui::Tone;
+    assert!(matches!(
+        network_check::network_status_tone("ok"),
+        Tone::Success
+    ));
+    assert!(matches!(
+        network_check::network_status_tone("completed"),
+        Tone::Success
+    ));
+    assert!(matches!(
+        network_check::network_status_tone("warn"),
+        Tone::Warning
+    ));
+    assert!(matches!(
+        network_check::network_status_tone("planned"),
+        Tone::Warning
+    ));
+    assert!(matches!(
+        network_check::network_status_tone("error"),
+        Tone::Danger
+    ));
+    assert!(matches!(
+        network_check::network_status_tone("failed"),
+        Tone::Danger
+    ));
+    assert!(matches!(
+        network_check::network_status_tone("skipped"),
+        Tone::Neutral
+    ));
+
+    for (status, zh, en) in [
+        ("ok", "正常", "OK"),
+        ("warn", "警告", "Warning"),
+        ("error", "错误", "Error"),
+        ("skipped", "已跳过", "Skipped"),
+        ("planned", "计划执行", "Planned"),
+        ("completed", "已完成", "Completed"),
+        ("failed", "失败", "Failed"),
+        ("", "未知", "Unknown"),
+    ] {
+        assert_eq!(network_check::network_status_label(Lang::Zh, status), zh);
+        assert_eq!(network_check::network_status_label(Lang::En, status), en);
+    }
+    assert_eq!(
+        network_check::network_status_label(Lang::En, "custom"),
+        "custom"
+    );
+    assert_eq!(
+        network_check::network_category_label(Lang::Zh, "runtime"),
+        "运行时"
+    );
+    assert_eq!(
+        network_check::network_category_label(Lang::En, "proxy"),
+        "System proxy"
+    );
+    assert_eq!(network_check::network_category_label(Lang::En, "tun"), "TUN");
+    assert_eq!(network_check::network_category_label(Lang::En, "dns"), "DNS");
+    assert_eq!(
+        network_check::network_category_label(Lang::Zh, "connectivity"),
+        "连通性"
+    );
+    assert_eq!(
+        network_check::network_repair_action_label(Lang::Zh, "tun.cleanup_stale"),
+        "清理残留 LinkPilot TUN 状态"
+    );
+    assert_eq!(
+        network_check::network_repair_action_label(Lang::En, "system_proxy.restore"),
+        "Restore stale LinkPilot system proxy"
+    );
+    assert_eq!(
+        network_check::network_repair_action_label(Lang::Zh, "unknown"),
+        "未知修复动作"
+    );
+    assert_eq!(
+        network_check::localized_pair(Lang::Zh, "", "fallback"),
+        "fallback"
+    );
+    assert_eq!(
+        network_check::localized_pair(Lang::En, "中文", ""),
+        "中文"
+    );
+    assert_eq!(
+        network_check::localized_pair(Lang::En, "中文", "English"),
+        "English"
+    );
+}
+
+#[test]
+fn network_check_panel_renders_grouped_checks_and_gates_repair() {
+    let src = crate::test_sources::pages_tools_source();
+    let diagnostics = src
+        .split("fn diagnostics_view(")
+        .nth(1)
+        .expect("diagnostics_view exists")
+        .split("fn health_view(")
+        .next()
+        .expect("diagnostics body");
+    assert!(diagnostics.contains("self.network_check_panel(ui);"));
+    let panel = src
+        .split("fn network_check_panel(")
+        .nth(1)
+        .expect("network_check_panel exists")
+        .split("fn network_repair_dialog(")
+        .next()
+        .expect("panel body");
+    for marker in [
+        "tr(lang, \"网络自检\", \"Network self-check\")",
+        "tr(lang, \"运行自检\", \"Run self-check\")",
+        "tr(lang, \"检查时间\", \"Checked\")",
+        "format_local_timestamp(&diagnosis.generated_at, lang)",
+        "diagnosis.generated_at.clone()",
+        "loading_row(ui, lang, animate)",
+        "alert_error_action(",
+        "render_diagnosis_checks(ui, lang, diagnosis);",
+        "if diagnosis.repairable && !diagnosis.available_repairs.is_empty() {",
+        "tr(lang, \"修复残留状态\", \"Repair stale state\")",
+        "repair_confirm_open = true;",
+        "self.run_network_check();",
+        "render_repair_result(ui, lang, result);",
+        "alert_error(ui, lang, \"网络修复失败\", \"Network repair failed\", error);",
+        "self.network_repair_dialog(ui);",
+    ] {
+        assert!(panel.contains(marker), "network check panel missing {marker}");
+    }
+    assert!(
+        !panel.contains("check.info") && !panel.contains("proxy_server"),
+        "network check panel must not render raw info or proxy endpoints"
+    );
+}
+
+#[test]
+fn network_check_checks_group_details_and_language_fallbacks() {
+    let src = crate::test_sources::pages_tools_source();
+    let checks = src
+        .split("fn render_diagnosis_checks(")
+        .nth(1)
+        .expect("render_diagnosis_checks exists")
+        .split("fn render_repair_result(")
+        .next()
+        .expect("checks body");
+    for marker in [
+        "tr(lang, \"没有可显示的自检项\", \"No self-check items to show\")",
+        "network_category_label(lang, category)",
+        "network_status_tone(&check.status)",
+        "network_status_label(lang, &check.status)",
+        "status_text_tip(ui, tone, &status_label, &check.status)",
+        "check_title(lang, check)",
+        "tag_selectable(ui, tr(lang, \"可修复\", \"Repairable\"), Tone::Warning);",
+        "format!(\"{} ms\", check.duration_ms)",
+        "check_summary(lang, check)",
+        "ui.collapsible(tr(lang, \"检查详情\", \"Check details\"))",
+        "check_details(lang, check)",
+    ] {
+        assert!(checks.contains(marker), "checks renderer missing {marker}");
+    }
+    let repair = src
+        .split("fn render_repair_result(")
+        .nth(1)
+        .expect("render_repair_result exists");
+    for marker in [
+        "tr(lang, \"修复演练结果\", \"Repair dry-run result\")",
+        "tr(lang, \"修复未全部完成\", \"Repair incomplete\")",
+        "tr(lang, \"已记录审计日志\", \"Audit logged\")",
+        "localized_pair(lang, &result.error, &result.error_en)",
+        "network_status_label(lang, &action_result.status)",
+        "localized_pair(lang, &action_result.title, &action_result.title_en)",
+        "localized_pair(lang, &action_result.message, &action_result.message_en)",
+        "action_result.error.clone()",
+    ] {
+        assert!(repair.contains(marker), "repair result missing {marker}");
+    }
+    assert!(
+        repair.contains(".mono()") && repair.contains("t.text_color(t.danger)"),
+        "repair errors must stay compact and danger-toned"
+    );
+}
+
+#[test]
+fn network_repair_dialog_lists_plan_and_safety_scope_before_confirm() {
+    let src = crate::test_sources::pages_tools_source();
+    let dialog = src
+        .split("fn network_repair_dialog(")
+        .nth(1)
+        .expect("network_repair_dialog exists")
+        .split("fn render_diagnosis_checks(")
+        .next()
+        .expect("dialog body");
+    for marker in [
+        "const REPAIR_DIALOG_KEY: &str = \"confirm-network-repair\";",
+        "state.repair_confirm_open && !state.repairing && !actions.is_empty()",
+        "ui.open_dialog(REPAIR_DIALOG_KEY);",
+        "ui.with_theme(dialog_theme(&ui.theme()), |ui| {",
+        "ui.dialog(REPAIR_DIALOG_KEY)",
+        "tr(lang, \"计划修复动作\", \"Planned actions\")",
+        "network_repair_action_label(lang, action)",
+        "tr(lang, \"安全范围\", \"Safety scope\")",
+        "Runs only while the network engine is stopped and the matching state is inactive.",
+        "Touches only LinkPilot-owned TUN adapters, routes and system proxy endpoints; other software and system DNS settings stay unchanged.",
+        "Local DoH and Chrome policy are check-only; outcomes are written to the local audit log.",
+        "tr(lang, \"确认修复\", \"Repair\")",
+        "danger_button_theme(&ui.theme())",
+        "button_group(ui, |ui| {",
+        "ui.dialog_dismissed(REPAIR_DIALOG_KEY)",
+        "if self.connected() {",
+        "self.diagnostics_ui.network_check.repairing = true;",
+        "self.start_op(OpTag::NetworkRepair { actions });",
+        "self.diagnostics_ui.network_check.repair_error = Some(",
+    ] {
+        assert!(dialog.contains(marker), "repair dialog missing {marker}");
+    }
+    assert!(
+        dialog.find("tr(lang, \"安全范围\", \"Safety scope\")")
+            < dialog.find("self.start_op(OpTag::NetworkRepair { actions });"),
+        "confirmation must present safety scope before dispatching repair"
+    );
 }

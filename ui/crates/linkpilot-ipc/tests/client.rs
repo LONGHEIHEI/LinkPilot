@@ -2691,3 +2691,347 @@ fn mock_plugin_repository_catalog_upgrade_and_restore_uninstall() {
 
     client.shutdown();
 }
+
+// ---- Network self-check and conservative repair -------------------------
+
+#[test]
+fn network_health_diagnose_and_scope_shapes() {
+    let (client, _events) = BackendClient::spawn(mock_config()).expect("spawn mock");
+
+    let all = client.network_diagnose(None).expect("diagnose all");
+    assert_eq!(all.overall, "ok");
+    assert_eq!(all.scope, "all");
+    assert!(!all.repairable);
+    assert!(all.available_repairs.is_empty());
+    assert_eq!(all.checks.len(), 5);
+    let ids: Vec<&str> = all.checks.iter().map(|check| check.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec![
+            "engine.runtime",
+            "tun.ownership",
+            "system_proxy.ownership",
+            "dns.local_doh",
+            "connectivity.loopback",
+        ]
+    );
+    for check in &all.checks {
+        assert_eq!(check.status, "ok");
+        assert!(!check.title.is_empty());
+        assert!(!check.title_en.is_empty());
+        assert!(!check.summary.is_empty());
+        assert!(!check.summary_en.is_empty());
+        assert!(!check.repairable);
+        assert!(check.repair_action.is_empty());
+    }
+    let dns = all
+        .checks
+        .iter()
+        .find(|check| check.id == "dns.local_doh")
+        .expect("dns check");
+    assert!(dns
+        .summary
+        .contains("Chrome")
+        .then_some(true)
+        .unwrap_or_else(|| dns.details.iter().any(|line| line.contains("Chrome")))
+        || dns.details_en.iter().any(|line| line.contains("Chrome")));
+
+    let local = client.network_diagnose(Some("local")).expect("diagnose local");
+    assert_eq!(local.scope, "local");
+    assert_eq!(local.checks.len(), 4);
+    assert!(local.checks.iter().all(|check| check.id != "connectivity.loopback"));
+
+    let connectivity = client
+        .network_diagnose(Some("connectivity"))
+        .expect("diagnose connectivity");
+    assert_eq!(connectivity.scope, "connectivity");
+    assert_eq!(connectivity.checks.len(), 1);
+    assert_eq!(connectivity.checks[0].id, "connectivity.loopback");
+
+    assert_eq!(
+        linkpilot_ipc::NETWORK_REPAIR_ACTIONS,
+        &["tun.cleanup_stale", "system_proxy.restore"]
+    );
+
+    // Client-side validation for scope and allowlist/confirmation parity.
+    for (label, error) in [
+        (
+            "bad scope",
+            client
+                .network_diagnose(Some("tun"))
+                .expect_err("scope must be rejected"),
+        ),
+        (
+            "unknown action",
+            client
+                .network_repair(&["tun.cleanup".into()], true, false)
+                .expect_err("unknown action must be rejected"),
+        ),
+        (
+            "blank action",
+            client
+                .network_repair(&["  ".into()], true, false)
+                .expect_err("blank action must be rejected"),
+        ),
+        (
+            "duplicate action",
+            client
+                .network_repair(
+                    &["tun.cleanup_stale".into(), "tun.cleanup_stale".into()],
+                    true,
+                    false,
+                )
+                .expect_err("duplicate action must be rejected"),
+        ),
+        (
+            "missing confirm",
+            client
+                .network_repair(&["tun.cleanup_stale".into()], false, false)
+                .expect_err("non-dry-run repair requires confirm"),
+        ),
+    ] {
+        assert_eq!(error.kind_label(), "validation_error", "{label}");
+    }
+
+    // Backend-side rejection for raw requests that bypass client validation.
+    for (method, params) in [
+        ("network.diagnose", json!({"scope": "tun"})),
+        ("network.diagnose", json!({"scope": 7})),
+        (
+            "network.repair",
+            json!({"actions": ["unknown"], "confirm": true, "dry_run": true}),
+        ),
+        (
+            "network.repair",
+            json!({"actions": ["tun.cleanup_stale", "tun.cleanup_stale"], "confirm": true, "dry_run": true}),
+        ),
+        (
+            "network.repair",
+            json!({"actions": [123], "confirm": true, "dry_run": true}),
+        ),
+        (
+            "network.repair",
+            json!({"actions": ["tun.cleanup_stale"], "confirm": false, "dry_run": false}),
+        ),
+    ] {
+        let error = client
+            .request(method, params, None)
+            .expect_err("raw network request must be rejected");
+        assert_eq!(error.code(), Some(-32602), "{method}: {error:?}");
+        assert_eq!(error.kind(), Some("invalid_params"), "{method}");
+    }
+
+    // Dry run defaults to the full allowlist and never mutates the mock.
+    let dry = client
+        .network_repair(&[], false, true)
+        .expect("dry run healthy");
+    assert!(dry.ok);
+    assert!(dry.dry_run);
+    assert!(!dry.confirmed);
+    assert!(dry.planned_actions.is_empty());
+    assert_eq!(dry.results.len(), 2);
+    assert!(dry.results.iter().all(|result| result.status == "skipped"));
+    assert_eq!(dry.diagnosis.overall, "ok");
+    assert!(dry.audit_logged);
+
+    // A confirmed repair with nothing stale is a safe no-op.
+    let noop = client
+        .network_repair(&["tun.cleanup_stale".into()], true, false)
+        .expect("repair healthy");
+    assert!(noop.ok);
+    assert!(noop.planned_actions.is_empty());
+    assert_eq!(noop.results[0].status, "skipped");
+    assert_eq!(noop.diagnosis.overall, "ok");
+
+    client.shutdown();
+}
+
+#[test]
+fn network_stale_tun_repair_dry_run_confirm_and_idempotency() {
+    let (client, _events) =
+        BackendClient::spawn(mock_config().env("LINKPILOT_MOCK_NETWORK_SCENARIO", "stale_tun"))
+            .expect("spawn stale_tun mock");
+
+    let diagnosis = client.network_diagnose(None).expect("diagnose stale tun");
+    assert_eq!(diagnosis.overall, "error");
+    assert!(diagnosis.repairable);
+    assert_eq!(diagnosis.available_repairs, vec!["tun.cleanup_stale"]);
+    let tun = diagnosis
+        .checks
+        .iter()
+        .find(|check| check.id == "tun.ownership")
+        .expect("tun check");
+    assert_eq!(tun.status, "error");
+    assert!(tun.repairable);
+    assert_eq!(tun.repair_action, "tun.cleanup_stale");
+    let proxy = diagnosis
+        .checks
+        .iter()
+        .find(|check| check.id == "system_proxy.ownership")
+        .expect("proxy check");
+    assert_eq!(proxy.status, "ok");
+    assert!(!proxy.repairable);
+
+    let dry = client
+        .network_repair(&["tun.cleanup_stale".into()], false, true)
+        .expect("dry run stale tun");
+    assert!(dry.ok);
+    assert!(dry.dry_run);
+    assert!(!dry.confirmed);
+    assert_eq!(dry.planned_actions, vec!["tun.cleanup_stale"]);
+    assert_eq!(dry.results.len(), 1);
+    assert_eq!(dry.results[0].status, "planned");
+    assert_eq!(dry.results[0].id, "tun.cleanup_stale");
+    assert_eq!(dry.diagnosis.overall, "error");
+    assert!(dry.diagnosis.repairable);
+
+    // Dry run must not mutate state: a second diagnosis is still stale.
+    let still_stale = client.network_diagnose(None).expect("diagnose after dry run");
+    assert_eq!(still_stale.overall, "error");
+    assert_eq!(still_stale.available_repairs, vec!["tun.cleanup_stale"]);
+
+    let repaired = client
+        .network_repair(&["tun.cleanup_stale".into()], true, false)
+        .expect("repair stale tun");
+    assert!(repaired.ok);
+    assert!(!repaired.dry_run);
+    assert!(repaired.confirmed);
+    assert_eq!(repaired.planned_actions, vec!["tun.cleanup_stale"]);
+    assert_eq!(repaired.results.len(), 1);
+    assert_eq!(repaired.results[0].status, "completed");
+    assert!(repaired.results[0].error.is_empty());
+    assert_eq!(repaired.diagnosis.overall, "ok");
+    assert!(!repaired.diagnosis.repairable);
+    assert!(repaired.audit_logged);
+    assert!(repaired.error.is_empty());
+    assert!(repaired.error_en.is_empty());
+
+    // Idempotent second repair: nothing planned, safe skip, still healthy.
+    let second = client
+        .network_repair(&["tun.cleanup_stale".into()], true, false)
+        .expect("second repair");
+    assert!(second.ok);
+    assert!(second.planned_actions.is_empty());
+    assert_eq!(second.results[0].status, "skipped");
+    assert_eq!(second.diagnosis.overall, "ok");
+
+    let healthy = client.network_diagnose(None).expect("diagnose healthy");
+    assert_eq!(healthy.overall, "ok");
+    assert!(healthy.available_repairs.is_empty());
+
+    client.shutdown();
+}
+
+#[test]
+fn network_stale_proxy_repair_cleans_owned_endpoint() {
+    let (client, _events) = BackendClient::spawn(
+        mock_config().env("LINKPILOT_MOCK_NETWORK_SCENARIO", "stale_proxy"),
+    )
+    .expect("spawn stale_proxy mock");
+
+    let diagnosis = client.network_diagnose(None).expect("diagnose stale proxy");
+    assert_eq!(diagnosis.overall, "error");
+    assert!(diagnosis.repairable);
+    assert_eq!(diagnosis.available_repairs, vec!["system_proxy.restore"]);
+    let proxy = diagnosis
+        .checks
+        .iter()
+        .find(|check| check.id == "system_proxy.ownership")
+        .expect("proxy check");
+    assert_eq!(proxy.status, "error");
+    assert!(proxy.repairable);
+    assert_eq!(proxy.repair_action, "system_proxy.restore");
+
+    // Requesting only the unrelated action skips it and leaves the proxy stale.
+    let unrelated = client
+        .network_repair(&["tun.cleanup_stale".into()], true, false)
+        .expect("unrelated repair");
+    assert!(unrelated.ok);
+    assert!(unrelated.planned_actions.is_empty());
+    assert_eq!(unrelated.results[0].status, "skipped");
+    assert_eq!(unrelated.diagnosis.overall, "error");
+
+    let repaired = client
+        .network_repair(&["system_proxy.restore".into()], true, false)
+        .expect("restore stale proxy");
+    assert!(repaired.ok);
+    assert_eq!(repaired.planned_actions, vec!["system_proxy.restore"]);
+    assert_eq!(repaired.results.len(), 1);
+    assert_eq!(repaired.results[0].status, "completed");
+    assert_eq!(repaired.diagnosis.overall, "ok");
+    assert!(repaired.diagnosis.available_repairs.is_empty());
+
+    // Full-allowlist repair is idempotent once the proxy is restored.
+    let again = client
+        .network_repair(&[], true, false)
+        .expect("idempotent repair");
+    assert!(again.ok);
+    assert!(again.planned_actions.is_empty());
+    assert!(again.results.iter().all(|result| result.status == "skipped"));
+    assert_eq!(again.diagnosis.overall, "ok");
+
+    client.shutdown();
+}
+
+#[test]
+fn network_repair_partial_failure_continues_and_refreshes_diagnosis() {
+    let (client, _events) =
+        BackendClient::spawn(mock_config().env("LINKPILOT_MOCK_NETWORK_SCENARIO", "failure"))
+            .expect("spawn failure mock");
+
+    let diagnosis = client.network_diagnose(None).expect("diagnose failure");
+    assert_eq!(diagnosis.overall, "error");
+    assert_eq!(
+        diagnosis.available_repairs,
+        vec!["tun.cleanup_stale", "system_proxy.restore"]
+    );
+
+    let result = client
+        .network_repair(&[], true, false)
+        .expect("partial failure repair");
+    assert!(!result.ok);
+    assert_eq!(
+        result.planned_actions,
+        vec!["tun.cleanup_stale", "system_proxy.restore"]
+    );
+    assert_eq!(result.results.len(), 2);
+    assert_eq!(result.results[0].id, "tun.cleanup_stale");
+    assert_eq!(result.results[0].status, "failed");
+    assert!(!result.results[0].error.is_empty());
+    assert_eq!(result.results[1].id, "system_proxy.restore");
+    assert_eq!(result.results[1].status, "completed");
+    assert!(result.error.contains("tun.cleanup_stale"));
+    assert!(result.error_en.contains("tun.cleanup_stale"));
+    assert!(result.audit_logged);
+
+    // The refreshed diagnosis keeps the failed TUN stale but reports the
+    // successful proxy restore.
+    assert_eq!(result.diagnosis.overall, "error");
+    assert_eq!(result.diagnosis.available_repairs, vec!["tun.cleanup_stale"]);
+    let proxy = result
+        .diagnosis
+        .checks
+        .iter()
+        .find(|check| check.id == "system_proxy.ownership")
+        .expect("proxy check");
+    assert_eq!(proxy.status, "ok");
+
+    // Retrying the failing action reports failure again; fixing only the
+    // healthy action is a safe no-op.
+    let retry = client
+        .network_repair(&["tun.cleanup_stale".into()], true, false)
+        .expect("retry failed tun repair");
+    assert!(!retry.ok);
+    assert_eq!(retry.results[0].status, "failed");
+    assert_eq!(retry.diagnosis.overall, "error");
+
+    let proxy_only = client
+        .network_repair(&["system_proxy.restore".into()], true, false)
+        .expect("proxy already restored");
+    assert!(proxy_only.ok);
+    assert!(proxy_only.planned_actions.is_empty());
+    assert_eq!(proxy_only.results[0].status, "skipped");
+    assert_eq!(proxy_only.diagnosis.overall, "error");
+
+    client.shutdown();
+}
