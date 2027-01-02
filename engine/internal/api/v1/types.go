@@ -30,6 +30,8 @@ const (
 	MethodTunActivate            = "tun.activate"
 	MethodTunStatus              = "tun.status"
 	MethodTunDeactivate          = "tun.deactivate"
+	MethodTunInspect             = "tun.inspect"
+	MethodTunRecover             = "tun.recover"
 	MethodDNSResolve             = "dns.resolve"
 	MethodDNSTestResolve         = "dns.testResolve"
 	MethodDNSStatus              = "dns.status"
@@ -68,6 +70,8 @@ var capabilities = []string{
 	MethodTunActivate,
 	MethodTunStatus,
 	MethodTunDeactivate,
+	MethodTunInspect,
+	MethodTunRecover,
 	MethodDNSResolve,
 	MethodDNSTestResolve,
 	MethodDNSStatus,
@@ -317,6 +321,16 @@ type TunLifecycleResult struct {
 	RecoveredStaleAdapter bool       `json:"recovered_stale_adapter,omitempty"`
 	IPv4OnlyFallback      bool       `json:"ipv4_only_fallback,omitempty"`
 	Tun                   tun.Status `json:"tun"`
+}
+
+// TunInspectResult is the read-only ownership snapshot used by desktop
+// network diagnostics.
+type TunInspectResult = tun.InspectResult
+
+// TunRecoverResult reports a verified recovery of stale LinkPilot TUN state.
+type TunRecoverResult struct {
+	Recovered  bool              `json:"recovered"`
+	Inspection tun.InspectResult `json:"inspection"`
 }
 
 type LogRecordData struct {

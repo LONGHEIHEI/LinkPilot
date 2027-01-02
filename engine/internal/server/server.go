@@ -63,6 +63,8 @@ type Server struct {
 	eventSeq            uint64
 	background          sync.WaitGroup
 	inspectSharing      func(context.Context) (platform.SharingSnapshot, error)
+	inspectTun          func(context.Context) (tun.InspectResult, error)
+	recoverTun          func(context.Context) error
 	chromePolicy        *chromepolicy.Manager
 }
 
@@ -88,6 +90,8 @@ func newServer(
 		tun:       tunController,
 
 		inspectSharing: platform.InspectSharing,
+		inspectTun:     tun.Inspect,
+		recoverTun:     tun.Recover,
 		chromePolicy:   chromepolicy.NewManager(chromepolicy.DefaultRegistry()),
 	}
 	server.tun.SetHandlers(server.handleTunLog, server.handleTunUnexpectedExit)
@@ -197,7 +201,10 @@ func isSlowReadOnlyRequest(line []byte) bool {
 	var request struct {
 		Method string `json:"method"`
 	}
-	return json.Unmarshal(line, &request) == nil && request.Method == api.MethodHotspotInspect
+	if json.Unmarshal(line, &request) != nil {
+		return false
+	}
+	return request.Method == api.MethodHotspotInspect || request.Method == api.MethodTunInspect
 }
 
 func (s *Server) handle(ctx context.Context, line []byte) (protocol.Response, bool) {
@@ -247,6 +254,10 @@ func (s *Server) handle(ctx context.Context, line []byte) (protocol.Response, bo
 		return protocol.Result(request.ID, s.tun.Status()), false
 	case api.MethodTunDeactivate:
 		return s.deactivateTun(ctx, request.ID), false
+	case api.MethodTunInspect:
+		return s.inspectTunState(ctx, request.ID), false
+	case api.MethodTunRecover:
+		return s.recoverTunState(ctx, request.ID), false
 	case api.MethodDNSResolve:
 		return s.resolveDNS(ctx, request), false
 	case api.MethodDNSTestResolve:
@@ -1196,6 +1207,63 @@ func (s *Server) deactivateTun(
 	return protocol.Result(requestID, api.TunLifecycleResult{
 		Accepted: statusBefore.State != tun.StateStopped,
 		Tun:      status,
+	})
+}
+
+func (s *Server) inspectTunState(ctx context.Context, requestID string) protocol.Response {
+	result, err := s.inspectTun(ctx)
+	if err != nil {
+		return protocol.Failure(
+			requestID,
+			"tun_inspection_failed",
+			"could not inspect LinkPilot TUN state",
+			map[string]any{"message": err.Error()},
+		)
+	}
+	return protocol.Result(requestID, result)
+}
+
+func (s *Server) recoverTunState(ctx context.Context, requestID string) protocol.Response {
+	if !s.identity.Elevated {
+		return protocol.Failure(
+			requestID,
+			"elevation_required",
+			"清理残留 TUN 需要管理员 Core 服务",
+			nil,
+		)
+	}
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	state := s.runtime.Snapshot().State
+	if state != engineRuntime.StateStopped && state != engineRuntime.StateFailed {
+		return protocol.Failure(requestID, "engine_running", "请先停止网络服务", nil)
+	}
+	if status := s.tun.Status(); status.State != tun.StateStopped {
+		return protocol.Failure(requestID, "tun_running", "请先停止 TUN 会话", nil)
+	}
+	if s.proxy != nil && s.proxy.Running() {
+		return protocol.Failure(requestID, "engine_running", "请先停止代理服务", nil)
+	}
+	if err := s.recoverTun(ctx); err != nil {
+		return protocol.Failure(
+			requestID,
+			"tun_recovery_failed",
+			"could not clean stale LinkPilot TUN state",
+			map[string]any{"message": err.Error()},
+		)
+	}
+	inspection, err := s.inspectTun(ctx)
+	if err != nil {
+		return protocol.Failure(
+			requestID,
+			"tun_inspection_failed",
+			"TUN cleanup ran but verification inspection failed",
+			map[string]any{"message": err.Error()},
+		)
+	}
+	return protocol.Result(requestID, api.TunRecoverResult{
+		Recovered:  true,
+		Inspection: inspection,
 	})
 }
 

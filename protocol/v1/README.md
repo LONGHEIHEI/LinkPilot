@@ -310,3 +310,30 @@ connection no longer ends a confirmed quarantine, so it lasts until `remove` or
 `clear`. `engine.telemetry` reports the current policy as
 `domain_isolation_expiry`. Clients must check the `domain_quarantine.update`
 capability before live updates.
+
+### Read-only TUN inspection and stale-state recovery
+
+`tun.inspect` (advertised in `engine.hello.capabilities`) is a read-only
+request with no parameters. Like `engine.hotspot.inspect`, it is treated as a
+slow read-only request and answered asynchronously out of order so Windows
+adapter/device/route enumeration cannot stall other requests. It returns
+`{supported, owned, adapters, devices, routes, active_route_count,
+persistent_route_count, has_default_route}` where every listed item is selected
+by the same strict ownership logic used by stale TUN cleanup (real PnP identity,
+including legacy `sing-tun Tunnel` / `LinkPilot-Tun`). Unrelated VPN or Wintun
+adapters and routes are never included. On non-Windows platforms it returns
+`{supported:false}` with empty arrays. Inventory failures return
+`tun_inspection_failed` with `{message}`.
+
+`tun.recover` (advertised in the same capability list) removes stale
+LinkPilot TUN state through the existing strict cleanup/recovery path and then
+performs a verification inspection. It requires an elevated Core
+(`elevation_required` otherwise), takes no parameters, and returns
+`{recovered:true, inspection}`. It refuses with `engine_running` unless the
+engine is `stopped` or `failed` and the proxy is not running, and with
+`tun_running` unless the TUN session is stopped. A cleanup failure returns
+`tun_recovery_failed`; a failure of the post-cleanup verification inspection
+returns `tun_inspection_failed`; both carry `{message}`. See
+[network self-check and stale-state repair](../../docs/network-diagnostics.md)
+for the desktop `network.diagnose` / `network.repair` IPC methods and repair
+invariants.

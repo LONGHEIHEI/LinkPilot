@@ -245,6 +245,8 @@ func decodeRequestParams(t *testing.T, request protocol.Request) {
 		MethodEngineStop,
 		MethodTunStatus,
 		MethodTunDeactivate,
+		MethodTunInspect,
+		MethodTunRecover,
 		MethodDNSStatus,
 		MethodDNSClearCache,
 		MethodDNSClearRecords,
@@ -287,6 +289,10 @@ func decodeResult(t *testing.T, method string, payload json.RawMessage) {
 		target = &TunLifecycleResult{}
 	case MethodTunStatus:
 		target = &tun.Status{}
+	case MethodTunInspect:
+		target = &TunInspectResult{}
+	case MethodTunRecover:
+		target = &TunRecoverResult{}
 	case MethodDNSResolve:
 		target = &dns.Result{}
 	case MethodDNSTestResolve:

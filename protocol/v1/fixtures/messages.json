@@ -448,6 +448,89 @@
     }
   },
   {
+    "name": "tun_inspect_request",
+    "kind": "request",
+    "method": "tun.inspect",
+    "message": {
+      "protocol": 1,
+      "id": "fixture-tun-inspect",
+      "method": "tun.inspect"
+    }
+  },
+  {
+    "name": "tun_inspect_response",
+    "kind": "response",
+    "method": "tun.inspect",
+    "message": {
+      "protocol": 1,
+      "id": "fixture-tun-inspect",
+      "result": {
+        "supported": true,
+        "owned": true,
+        "adapters": [
+          {
+            "name": "LinkPilot-Tun",
+            "description": "sing-tun Tunnel",
+            "interface_index": 30,
+            "pnp_device_id": "SWD\\Wintun\\{19C986A0-7E72-14B0-A8E1-1FCCC7EAD2C1}",
+            "interface_guid": "{19C986A0-7E72-14B0-A8E1-1FCCC7EAD2C1}"
+          }
+        ],
+        "devices": [
+          {
+            "instance_id": "SWD\\Wintun\\{19C986A0-7E72-14B0-A8E1-1FCCC7EAD2C1}",
+            "friendly_name": "sing-tun Tunnel"
+          }
+        ],
+        "routes": [
+          {
+            "destination_prefix": "0.0.0.0/0",
+            "address_family": 2,
+            "interface_index": 30,
+            "interface_alias": "LinkPilot-Tun",
+            "next_hop": "0.0.0.0",
+            "policy_store": "ActiveStore"
+          }
+        ],
+        "active_route_count": 1,
+        "persistent_route_count": 0,
+        "has_default_route": true
+      }
+    }
+  },
+  {
+    "name": "tun_recover_request",
+    "kind": "request",
+    "method": "tun.recover",
+    "message": {
+      "protocol": 1,
+      "id": "fixture-tun-recover",
+      "method": "tun.recover"
+    }
+  },
+  {
+    "name": "tun_recover_response",
+    "kind": "response",
+    "method": "tun.recover",
+    "message": {
+      "protocol": 1,
+      "id": "fixture-tun-recover",
+      "result": {
+        "recovered": true,
+        "inspection": {
+          "supported": true,
+          "owned": false,
+          "adapters": [],
+          "devices": [],
+          "routes": [],
+          "active_route_count": 0,
+          "persistent_route_count": 0,
+          "has_default_route": false
+        }
+      }
+    }
+  },
+  {
     "name": "engine_telemetry_request",
     "kind": "request",
     "method": "engine.telemetry",
