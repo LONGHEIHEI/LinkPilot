@@ -2,6 +2,8 @@
 
 本目录包含插件 SDK、参考插件与示例插件。平台规范、安全模型与完整接入说明见 [`docs/plugins.md`](../docs/plugins.md)，线协议见 [`protocol/plugins/v1/README.md`](../protocol/plugins/v1/README.md)。
 
+运行时默认在启用插件空闲 120 秒后自动停止进程（状态 `idle`，下次钩子调用按需重新启动；`IdleTimeout` 或 `LINKPILOT_PLUGIN_IDLE_TIMEOUT_SECONDS=0` 可禁用）。Windows 上每个插件受 Job Object 约束（进程树随关闭终止、默认 256 MiB 提交内存上限可配置 16–4096 MiB、活动进程上限 8）；非 Windows 使用独立进程组清理进程树，不强制执行内存上限。崩溃后默认滚动 60 秒内最多启动 3 次，可通过选项或 `LINKPILOT_PLUGIN_*` 环境变量调整；详见 `docs/plugins.md` 第 5.1 节。
+
 ## 目录
 
 | 路径 | 说明 |
