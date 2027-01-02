@@ -2,7 +2,7 @@
 
 LinkPilot 的插件平台把扩展能力限制在**独立进程 + 显式声明 + 宿主校验**的边界内。插件以独立可执行文件运行，只通过标准输入/输出上的 JSONL（每行一个 JSON-RPC 2.0 消息）与宿主通信；插件不能直接调用 LinkPilot 内核、修改路由、启动 TUN 或绕过 IPC 写入设置。所有跨边界输出都由宿主按规范解析、校验并决定是否采用。
 
-本文档对应实现：`desktop/internal/plugins`（平台核心；`repository.go` / `repository_store.go` 为插件仓库索引格式、URL/签名策略、缓存与下载校验）、`desktop/internal/services/plugin_service.go`、`desktop/internal/services/plugin_config.go`、`desktop/internal/services/plugin_gitconfig.go`（`config.files` 与 Git 托管块生命周期接入）、`desktop/internal/services/plugin_url_rewrite.go`（`url.rewrites` 链接重写接入）、`desktop/internal/services/plugin_repository.go` / `plugin_repository_install.go` / `plugin_uninstall.go`（仓库目录、仓库安装/升级与卸载配置恢复）、`desktop/internal/headless/plugin_handlers.go`（headless JSONL IPC）、`desktop/cmd/linkpilot-plugins`（命令行产品入口）、`desktop/cmd/plugin-repo-build`（官方仓库包与索引构建工具）、`ui/crates/linkpilot-ipc` 与 `ui/crates/linkpilot-ui`（Rust IPC 客户端与 CPUI 插件管理页）、`plugins/sdk/go`（Go 插件 SDK）、`plugins/sdk/rust`（Rust 插件 SDK）、`plugins/docker-registry-rules` 与 `plugins/examples/rust-routing-rules`（参考/示例插件）以及 `plugins/github-download`、`plugins/git-clone`、`plugins/npm-registry`、`plugins/pkg-mirrors`（内置功能插件）。协议独立文档见 [`protocol/plugins/v1/README.md`](../protocol/plugins/v1/README.md)。
+本文档对应实现：`desktop/internal/plugins`（平台核心；`repository.go` / `repository_store.go` 为插件仓库索引格式、URL/签名策略、缓存与下载校验）、`desktop/internal/services/plugin_service.go`、`desktop/internal/services/plugin_config.go`、`desktop/internal/services/plugin_managed_block.go` 与 `plugin_config_formats.go`（`config.files` 托管块与格式合并/冲突）、`desktop/internal/services/plugin_gitconfig.go`（Git 托管块接入）、`desktop/internal/services/plugin_url_rewrite.go`（`url.rewrites` 链接重写接入）、`desktop/internal/services/plugin_repository.go` / `plugin_repository_install.go` / `plugin_uninstall.go`（仓库目录、仓库安装/升级与卸载配置恢复）、`desktop/internal/headless/plugin_handlers.go`（headless JSONL IPC）、`desktop/cmd/linkpilot-plugins`（命令行产品入口）、`desktop/cmd/plugin-repo-build`（官方仓库包与索引构建工具）、`ui/crates/linkpilot-ipc` 与 `ui/crates/linkpilot-ui`（Rust IPC 客户端与 CPUI 插件管理页）、`plugins/sdk/go`（Go 插件 SDK）、`plugins/sdk/rust`（Rust 插件 SDK）、`plugins/docker-registry-rules` 与 `plugins/examples/rust-routing-rules`（参考/示例插件）以及 `plugins/github-download`、`plugins/git-clone`、`plugins/npm-registry`、`plugins/pkg-mirrors`（内置功能插件）。协议独立文档见 [`protocol/plugins/v1/README.md`](../protocol/plugins/v1/README.md)。
 
 ## 1. 当前交付范围与已知边界
 
@@ -15,7 +15,7 @@ v1 交付并验证了以下路径：
 - 最小权限模型：插件默认只能被创建和调用，显式权限为 `storage`（插件私有存储）与 `config_files`（声明 `config.files` 钩子时必需）；插件不能自行指定或直接写入用户文件，也没有网络或系统调用代理权限。
 - 三个声明式钩子：
   - `routing.rules`：由插件产出域名/IP 规则，宿主用规范路由解析器校验，仅经用户显式“预览/合并”后才进入用户分流规则。
-  - `config.files`：由插件产出目标配置建议（仅 `target` + `content`，不含路径），宿主映射到固定白名单用户配置路径；必须经用户显式“预览 → 应用”后才写入，写入前自动备份原文件，并支持冲突检测与恢复。`git_config` 目标使用宿主托管的标记块，只替换/移除属于该插件的块并保留其余 `~/.gitconfig` 字节。
+  - `config.files`：由插件产出目标配置建议（仅 `target` + `content`，不含路径），宿主映射到固定白名单用户配置路径；必须经用户显式“预览 → 应用”后才写入，写入前自动备份原文件，并支持冲突检测与恢复。全部五个目标（`npmrc`/`pip_conf`/`uv_toml`/`cargo_config`/`git_config`）都使用宿主托管的标记块：插件 `content` 是块正文，宿主按格式合并/校验并把块写入现有用户文件，只替换/移除属于该插件的块，保留块外用户字节与其他插件块；非 git 目标还会在预览中报告格式冲突/提示，格式冲突即使强制应用也不会绕过。
   - `url.rewrites`：由插件根据输入链接返回校验后的加速链接建议（前缀重写或同路径主机替换）；严格只读，仅用于链接加速预览/复制，不自动修改浏览器网页导航、系统下载或应用更新。
 - 参考/示例插件 **Docker Registry Rules**（`linkpilot.docker-registry-rules`）、**Rust Routing Rules**（`linkpilot.rust-routing-rules`）与 Go/Rust SDK（验证 v1 线协议与语言无关）；内置功能插件：
   - **GitHub Download Accelerator**（`linkpilot.github-download`）：通过 `url.rewrites` 把受支持的 GitHub Release 附件/归档/原始文件/Gist Raw/Codeload 下载链接重写为用户配置的加速前缀；可选域名分流默认为关闭。
@@ -200,7 +200,7 @@ Rust 示例插件走同一套 CLI，只需把构建出的可执行文件与 `plu
 - 规则仅允许 `domain` 与 `ip`（及别名 `domain_suffix`、`ip_cidr`），禁止插件产出 `process_name`、`outbound`、`disabled`、`priority` 等字段。
 - 值交给引擎/路由服务共用的规范函数 `normalizeRule` 校验与规范化：域名小写、去尾部点、去通配前缀、IDNA 转 ASCII；IP/CIDR 规范为网络地址；非法域名/协议/端口/路径/IP 直接报错。重复规则按规范身份去重并排序。
 - 插件无法直接写入路由：`PreviewRoutingRules` 只读；`ApplyRoutingRules` 在 `routingMutationMu` 下合并现有规则并调用既有 `saveOrderedUnlocked`（内部经 `refreshSingBoxRuleSetsAndCommit` 提交），保持与手动编辑/导入相同的规则集刷新语义。现有规则始终优先：同匹配同出口计为重复，同匹配不同出口计为冲突，均不覆盖用户规则。
-- `config.files` 输出严格解码：未知字段、缺失 `files` 数组、超过 128 KiB 原始输出一律拒绝；最多 16 个文件、目标不可重复、目标必须在白名单内；`content` 必须是非空有效 UTF-8 文本、单个不超过 64 KiB，除 `\n`/`\r`/`\t` 外不允许控制字符；`git_config` 的 `content` 是插件托管块正文，不得包含 LinkPilot 托管块标记行。空 `files` 数组合法（表示当前配置不生成建议）。
+- `config.files` 输出严格解码：未知字段、缺失 `files` 数组、超过 128 KiB 原始输出一律拒绝；最多 16 个文件、目标不可重复、目标必须在白名单内；`content` 必须是非空有效 UTF-8 文本、单个不超过 64 KiB，除 `\n`/`\r`/`\t` 外不允许控制字符；全部目标的 `content` 都是插件托管块正文，不得包含 LinkPilot 托管块标记行。非 git 目标还会校验正文结构：`npmrc` 为 `key=value` 行（允许注释/空行），`pip_conf` 为合法 INI section/option，`uv_toml`/`cargo_config` 为合法 TOML 子集；正文格式错误直接拒绝。空 `files` 数组合法（表示当前配置不生成建议）。
 - `url.rewrites` 输出严格解码：未知字段、缺失 `rewrites` 数组、超过 64 KiB 原始输出一律拒绝；最多 16 条、每条必须含唯一 `id`（`^[a-z0-9][a-z0-9._-]{0,63}$`）、`category`（`^[a-z][a-z0-9._-]{0,31}$`）、非空 `label`（≤120 字节）、可选 `description`（≤300 字节，不含控制字符）与 `accelerated_url`（≤4096 字节）；输入链接限 2048 字节。`accelerated_url` 必须为 `加速前缀 + 原始链接`（前缀为 1–1024 字节、`http`/`https`、以 `/` 结尾、无凭据/查询/片段/`#`/`?`/空白/引号/控制字符/`.`/`..` 路径片段）或仅替换主机的同路径同查询链接；必须与原始链接不同且不得重复。详见 9.9。
 - 已有目标文件若是符号链接、目录或非普通文件会被拒绝；现有文件超过 64 KiB 也拒绝覆盖。写入采用同目录临时文件 + 原子替换，目标文件、备份与状态记录使用 `0o600` 权限（Windows 上由系统 ACL 决定）。
 
@@ -234,7 +234,7 @@ Rust 示例插件走同一套 CLI，只需把构建出的可执行文件与 `plu
   installed/<id>/<version>/  # 已解包插件包（根 plugin.json）
   logs/<id>.log              # 插件日志，512 KiB 轮转到 .log.1
   storage/<id>.json          # 插件私有存储（仅 storage 权限可读写）
-  config/managed/<id>.json   # config.files 已应用目标记录（schema version=1，digest/原始文件是否存在/应用时间）
+  config/managed/<id>.json   # config.files 已应用目标记录（schema version=1，摘要/原始文件是否存在/应用时间；托管块记录另含 managed_block 与 block_digest）
   config/backups/<id>/<target>.bak # config.files 首次应用前的原始文件备份（原始文件存在时）
   .staging/                  # 安装暂存目录，提交/失败后清理
 ```
@@ -249,9 +249,9 @@ Rust 示例插件走同一套 CLI，只需把构建出的可执行文件与 `plu
 | `enable <id>` | 校验安装文件与 `host_api`，重新校验并规范化配置，启动并初始化进程；失败保持禁用并返回错误；对已启用插件幂等返回 |
 | `disable <id>` | 停用运行时（优雅退出→关 stdin→超时强制结束），持久化 `enabled=false`；对已禁用或停用状态幂等；插件进程不会在后台残留 |
 | `configure <id> <json|->` | 按 `config_schema` 严格校验并应用默认值；配置相同则幂等不重启；运行中的插件先停旧进程再以新配置启动，初始化失败保留旧配置与旧进程状态（回滚）；禁用插件仅保存配置 |
-| `preview-config <id>` | 调用 `config.files` 钩子并只读计算目标状态（`pending`/`applied`/`drifted`），不写入任何用户文件，不返回现有用户文件内容（可能含凭据）；`git_config` 预览返回宿主包装后的托管块内容（不含用户其余配置）；插件未启用或未声明钩子时报错 |
-| `apply-config <id> [--force]` | 调用 `config.files` 钩子并在锁内显式应用配置建议：首次应用前备份已存在原文件，原子写入白名单目标；`git_config` 仅合并/替换该插件的托管块并保留其余用户字节；任一目标写入/备份/状态保存失败则回滚本次全部改动；若目标在插件上次应用后（且不是已知原始备份）被修改则拒绝，需 `--force` |
-| `restore-config <id> [--target 目标] [--force]` | 恢复此前应用的目标：有原始备份的还原原内容，插件新建的文件则移除；`git_config` 优先只移除当前文件中的该插件托管块（保留块外用户修改；若块已被破坏/重复则拒绝），原始文件不存在且结果为空时删除文件；目标被修改过且不是原内容时需 `--force`；无记录的目标幂等跳过；全部恢复失败时回滚已处理目标 |
+| `preview-config <id>` | 调用 `config.files` 钩子并只读计算目标状态（`pending`/`applied`/`drifted`），不写入任何用户文件，不返回现有用户文件内容（可能含凭据）；所有目标均返回宿主包装后的托管块内容（不含用户其余配置），非 git 目标并可返回 `conflicts`/`warnings` 诊断；插件未启用或未声明钩子时报错 |
+| `apply-config <id> [--force]` | 调用 `config.files` 钩子并在锁内显式应用配置建议：首次应用前备份已存在原文件，原子写入白名单目标；所有目标仅合并/替换该插件的托管块并保留其余用户字节与其他插件块；非 git 目标先做格式校验与用户内容冲突检测，格式冲突即使 `--force` 也拒绝；任一目标写入/备份/状态保存失败则回滚本次全部改动；非 git 托管块缺失/被改（块摘要不匹配）时需 `--force` 才覆盖，块外用户编辑不算漂移且保留 |
+| `restore-config <id> [--target 目标] [--force]` | 恢复此前应用的目标：所有托管块记录只移除当前文件中的该插件块（保留块外用户修改与其他插件块；块缺失/被改需 `--force`），新建文件仅当剩余内容全为空白时删除，结果等于原始备份时标记 `restored_original`；旧版非 git 整文件记录继续按备份还原/删除整文件；无记录的目标幂等跳过；全部恢复失败时回滚已处理目标 |
 | `rewrite-url <url>` | 调用已启用且声明 `url.rewrites` 的插件的 `hooks/url.rewrites`，只读返回加速链接建议；支持 `--json`；不访问网络、不修改浏览器或系统配置 |
 | `uninstall <id>` | 停止并移除运行时、状态记录、安装目录、日志与私有存储；未安装时幂等成功。**不会自动撤销**已应用到用户目录的 `config.files` 配置（包括 `~/.gitconfig` 托管块），也不会删除 `config/managed` 与 `config/backups` 记录；需要撤销时应在卸载前执行恢复（卸载后仍可通过 `restore-config` 清理已记录的 gitconfig 托管块，该路径不依赖插件进程） |
 | 进程退出 | 非主动退出记录最近错误与日志；下次钩子调用按重启预算自动拉起；启用状态不会因崩溃自动改为禁用 |
@@ -315,15 +315,18 @@ Rust 示例插件走同一套 CLI，只需把构建出的可执行文件与 `plu
 
   `PluginServiceOptions.ConfigRoot` 与 CLI `--config-root DIR` 仅用于测试/隔离：把上述路径改写到 `<DIR>/.npmrc`、`<DIR>/.cargo/config.toml`、`<DIR>/pip/pip.ini`（或 `pip.conf`）、`<DIR>/uv/uv.toml`、`<DIR>/.gitconfig`；生产路径绝不取自插件输出。
 
-- **`git_config` 托管块语义**（`desktop/internal/services/plugin_gitconfig.go`）：
-  - 插件 `content` 只是该插件拥有的块正文；宿主用 `# >>> LinkPilot managed block: <plugin-id> >>>`、`# Do not edit this block manually; LinkPilot may replace or remove it.` 与 `# <<< LinkPilot managed block: <plugin-id> <<<` 包装后合并进 `~/.gitconfig`。块正文不得包含以这些标记前缀开头的行（伪造/嵌套/提前结束标记会被拒绝）。
-  - 宿主只替换/移除属于该插件 ID 的块，`~/.gitconfig` 中块外的用户字节按原样保留；首次插入且原文件末尾无换行时，宿主会补一个换行作为分隔，并在恢复时（块仍在文件末尾时）一并移除。任意标记畸形、嵌套、未闭合、孤立、ID 不匹配或同一 ID 重复均拒绝操作。
-  - 预览返回的 `content` 仅为宿主包装后的托管块（不包含用户其余配置）；`differs_from_current` 按“当前文件 + 合并该块后的结果”比较。
-  - 应用保存合并后完整文件的摘要；应用前若用户已在块外修改文件，漂移检测与强制语义同其他目标。恢复只从当前文件中移除该插件托管块（保留块外用户修改；若块被破坏/重复则拒绝），不整文件回滚；若原文件不存在且移除块后为空则删除该文件。
-- **预览**（`PreviewConfig` / `preview-config` / `plugins.previewConfig`）只读：调用钩子并返回 `{plugin_id, files: [{target, display_path, content, exists, applied, status, differs_from_current, backup_available}]}`。`status` 为 `pending`（从未应用）、`applied`（当前文件摘要等于上次应用摘要）或 `drifted`（应用后当前文件缺失或被修改）。预览不暴露现有用户文件内容（可能含 token/凭据），也不写入任何文件。
-- **应用**（`ApplyConfig` / `apply-config [--force]` / `plugins.applyConfig`）显式写入：重新调用钩子；对每个目标读取现有文件并规划变更；首次应用且原文件存在时，在改动任何目标前把原内容备份到 `<plugins>/config/backups/<id>/<target>.bak`；全部目标校验与备份完成后逐个原子写入，写入失败、备份失败或状态记录失败会回滚本次已写入文件/备份/状态。若某目标此前已应用且当前文件存在、摘要既不同于上次应用摘要也不同于已知原始备份（即应用后被用户修改），默认拒绝并提示需要强制；`force` 才会覆盖。返回 `{plugin_id, files: [{target, display_path, changed, backup_created}]}`。
-- **恢复**（`RestoreConfig` / `restore-config [--target 目标] [--force]` / `plugins.restoreConfig`）显式恢复：`target` 为空时恢复该插件所有已管理目标；有原始备份的还原原内容，插件新建的文件则移除（`git_config` 按上述托管块规则只移除该插件的块）；若当前文件在应用后被修改且不等于原始内容，默认拒绝，需 `force`；对未应用过的目标幂等返回 `restored: false`；部分失败会回滚已处理目标。恢复成功后删除对应备份并清除管理记录。返回 `{plugin_id, files: [{target, display_path, restored, restored_original, removed_file}]}`。
-- 管理状态保存在 `<plugins>/config/managed/<id>.json`（`version: 1`，记录各目标的 `applied_digest`、`original_existed`、`applied_at`，`git_config` 另记录 `inserted_separator`）；该目录不参与插件包完整性校验。所有状态/备份/目标写入使用 `0o600` 临时文件原子替换；符号链接、目录、非普通文件或超过 64 KiB 的现有目标一律拒绝。插件没有任何自动应用路径，`Configure`、`Enable`、`Install` 都不会写入用户配置文件。
+- **共享托管块语义**（`desktop/internal/services/plugin_managed_block.go`、`plugin_config_formats.go`、`plugin_gitconfig.go`）：
+  - 全部五个目标使用同一套宿主标记：`# >>> LinkPilot managed block: <plugin-id> >>>`、`# Do not edit this block manually; LinkPilot may replace or remove it.`、`# <<< LinkPilot managed block: <plugin-id> <<<`。这些标记在 npmrc/INI/TOML 中都是注释行；插件 `content` 只是块正文，不得包含以标记前缀开头的行（所有目标统一拒绝伪造/嵌套/提前结束标记）。宿主只替换/移除属于该插件 ID 的块，文件中的用户字节、其他插件块与行结束风格（CRLF/LF）按原样保留；首次插入且原文件末尾无换行时补一个与文件风格一致的换行作为分隔，恢复时若块仍在文件末尾则一并移除该分隔。块总是以文件换行风格结尾；任意标记畸形、嵌套、未闭合、孤立、ID 不匹配或同一 ID 重复均拒绝操作。
+  - 格式安全合并（写入前结构校验，预览返回 `conflicts`/`warnings`）：
+    - `npmrc`：按行解析 `key=value`；与块外用户行同键不同值记为冲突（消息只含键名，不回显用户值）；同键同值给出提示并保留用户原行；从不改写用户行。
+    - `pip_conf`：按 INI 解析 section/option；插件正文结构非法（重复 `[section]`/option、缺少 section、无效头）拒绝；与现有有效配置存在同名 section 记为冲突；现有文件自身重复 section/option 或头无效按结构错误拒绝。
+    - `uv_toml`/`cargo_config`：按 TOML 子集解析表头、数组表、引号/点分键、字符串/多行字符串、数组/内联表与注释并做结构校验；与现有配置重复普通表 `[a.b]` 或普通键、普通表与数组表互相冲突记为冲突；重复 `[[array]]` 允许（例如多个 `[[index]]`），但同一数组表已有 `default = true` 时再次出现 `default = true` 记为冲突。合并结果在写入前再次完整结构校验。
+    - 格式冲突不可被 `--force` 绕过；`warnings` 不阻止应用。其他插件托管块不参与用户内容冲突判断，并在合并/替换/恢复时保留。
+- **`git_config` 特殊行为**（`desktop/internal/services/plugin_gitconfig.go`）：使用相同的托管块标记与移除规则，但保持原有 Git 语义：预览固定 LF 包装块（不读取现有换行风格），应用保存合并后完整文件摘要并以整文件摘要判断漂移（块外用户修改也会触发漂移，需 `force`），恢复优先只移除该插件块，原始文件不存在且结果为空时删除文件；缺少块时按原有备份/删除回退。
+- **预览**（`PreviewConfig` / `preview-config` / `plugins.previewConfig`）只读：调用钩子并返回 `{plugin_id, files: [{target, display_path, content, exists, applied, status, differs_from_current, backup_available, conflicts?, warnings?}]}`。所有目标的 `content` 仅为宿主包装后的托管块（不包含用户其余配置）；`status` 为 `pending`（从未应用）、`applied`（非 git 托管块摘要匹配且块存在；`git_config`/旧记录为整文件摘要等于上次应用摘要）或 `drifted`（块缺失/被改或整文件摘要变化）；`differs_from_current` 按“当前文件 + 合并该块后的结果”比较。预览不暴露现有用户文件内容（可能含 token/凭据），也不写入任何文件。
+- **应用**（`ApplyConfig` / `apply-config [--force]` / `plugins.applyConfig`）显式写入：重新调用钩子；对每个目标读取现有文件并规划变更；首次应用且原文件存在时，在改动任何目标前把原内容备份到 `<plugins>/config/backups/<id>/<target>.bak`；全部目标校验、冲突检测与备份完成后逐个原子写入，写入失败、备份失败或状态记录失败会回滚本次已写入文件/备份/状态。非 git 目标按上述格式规则把新包装块替换到该插件块位置或追加到文件末尾；若此前托管块缺失或摘要不匹配（块被改/被删），默认拒绝并提示需要强制；块外用户编辑不阻止应用且保留。旧版（无 `managed_block` 字段的）非 git 记录：若当前文件仍等于旧应用摘要，则从原始备份（或原文件不存在）基线迁移合并托管块；否则保留当前文件作为合并基线（可能产生格式冲突，冲突仍不可强制绕过）。`git_config` 保持整文件漂移/强制语义。返回 `{plugin_id, files: [{target, display_path, changed, backup_created}]}`。
+- **恢复**（`RestoreConfig` / `restore-config [--target 目标] [--force]` / `plugins.restoreConfig`）显式恢复：`target` 为空时恢复该插件所有已管理目标；托管块记录优先只从当前文件移除该插件托管块，保留块外用户修改与其他插件块；原文件不存在的插件创建文件仅当移除后剩余全为空白（含空）时删除，否则保留剩余用户内容；原始文件存在且移除后结果与原始备份逐字节相等时 `restored_original=true`；块已被修改或缺失（包括文件被删除）时默认拒绝并需 `force`（`force` 对缺失块回退为恢复原始备份/清理空白文件）；旧版非 git 整文件记录继续按“有备份还原原文件、插件新建则删除整文件”处理，漂移时同样需 `force`；对未应用过的目标幂等返回 `restored: false`；部分失败会回滚已处理目标。恢复成功后删除对应备份并清除管理记录。返回 `{plugin_id, files: [{target, display_path, restored, restored_original, removed_file}]}`。
+- 管理状态保存在 `<plugins>/config/managed/<id>.json`（`version: 1`，记录各目标的 `applied_digest`、`original_existed`、`applied_at`；托管块记录另记 `managed_block: true` 与该包装块的 `block_digest`，`inserted_separator` 记录追加时的分隔换行）；旧记录无新字段时按整文件记录兼容读取。该目录不参与插件包完整性校验。所有状态/备份/目标写入使用 `0o600` 临时文件原子替换；符号链接、目录、非普通文件或超过 64 KiB 的现有目标一律拒绝。插件没有任何自动应用路径，`Configure`、`Enable`、`Install` 都不会写入用户配置文件。
 
 ### 9.5 内置插件：GitHub Download Accelerator
 
@@ -366,7 +369,7 @@ Rust 示例插件走同一套 CLI，只需把构建出的可执行文件与 `plu
   - `registry`（默认 `npmmirror`）：`npmmirror` → `https://registry.npmmirror.com/`，`npmjs` → `https://registry.npmjs.org/`，`custom` 使用 `custom_registry`。
   - `custom_registry`：仅 `custom` 时必填；只允许 `http`/`https`、必须有主机名，拒绝空白/引号、URL 凭据、查询参数与片段，规范化补齐末尾 `/`（避免 token 进入生成文件或规则）。
   - `scoped_registries`（默认 `[]` 最多 32 项）：每项 `@scope=https://registry.example.com/`；scope 需匹配 `^@[a-z0-9][a-z0-9._-]*$`（小写比较去重），URL 使用同一校验，按 scope 排序。
-  - `manage_npmrc`（默认 `true`）：通过 `config.files` 建议目标 `npmrc`，内容为 `registry=<默认 URL>` 加各 `@scope:registry=<URL>` 行。
+  - `manage_npmrc`（默认 `true`）：通过 `config.files` 建议目标 `npmrc` 的托管块正文，内容为 `registry=<默认 URL>` 加各 `@scope:registry=<URL>` 行；宿主合并进现有 `.npmrc`，保留用户其他行，与用户同键不同值冲突（同值仅提示）。
   - `include_routing`（默认 `false`）：仅启用后才通过 `routing.rules` 建议默认 registry 主机名、各 scope registry 主机名与 `extra_domains`（最多 64 项）的域名规则，去重排序，总上限 128 条。
 
 ### 9.8 内置插件：Package Mirrors
@@ -374,7 +377,7 @@ Rust 示例插件走同一套 CLI，只需把构建出的可执行文件与 `plu
 - ID `linkpilot.pkg-mirrors`，命令 `pkg-mirrors`，版本 `1.1.0`，`host_api >=1.1.0 <2.0.0`，声明 `routing.rules` 与 `config.files` 钩子及 `config_files` 权限；插件只生成建议。定位区分：**镜像地址切换**（`config.files` → pip/uv/cargo 配置，主要行为）与**可选域名分流规则**（`routing.rules`，默认关闭）。
 - Python 配置：`python_mirror`（默认 `tuna`）支持 `tuna`（`https://pypi.tuna.tsinghua.edu.cn/simple`；路由 `pypi.tuna.tsinghua.edu.cn`、`mirrors.tuna.tsinghua.edu.cn`）、`aliyun`（`https://mirrors.aliyun.com/pypi/simple/`；`mirrors.aliyun.com`）、`ustc`（`https://pypi.mirrors.ustc.edu.cn/simple/`；`pypi.mirrors.ustc.edu.cn`、`mirrors.ustc.edu.cn`）、`official`（`https://pypi.org/simple`；`pypi.org`、`files.pythonhosted.org`、`pypi.python.org`）、`custom`（`python_custom_index`，仅 http/https，拒绝凭据/查询/片段/空白引号，仅对应主机名参与路由）。
 - Rust 配置：`rust_mirror`（默认 `rsproxy`）支持 `rsproxy`（`sparse+https://rsproxy.cn/index/`）、`ustc`（`sparse+https://mirrors.ustc.edu.cn/crates.io-index/`）、`tuna`（`sparse+https://mirrors.tuna.tsinghua.edu.cn/crates.io-index/`）、`official`（不替换源，仅输出说明注释；路由 `crates.io`、`index.crates.io`、`static.crates.io`）、`custom`（`rust_custom_registry`，可带 `sparse+` 前缀，规范化输出为 `sparse+http(s)://...`，仅主机名参与路由）。
-- 文件生成：`manage_pip`（默认 `true`）生成目标 `pip_conf` 的 `[global]\nindex-url = <index>\n`；`manage_uv`（默认 `true`）生成目标 `uv_toml` 的 `[[index]]\nurl = "<index>"\ndefault = true\n`；`manage_cargo`（默认 `true`）生成目标 `cargo_config` 的 `[source.crates-io]\nreplace-with = "linkpilot-mirror"` 与 `[source.linkpilot-mirror]\nregistry = "..."`（`official` 时仅为说明注释）。
+- 文件生成：`manage_pip`（默认 `true`）生成目标 `pip_conf` 的块正文 `[global]\nindex-url = <index>\n`；`manage_uv`（默认 `true`）生成目标 `uv_toml` 的块正文 `[[index]]\nurl = "<index>"\ndefault = true\n`；`manage_cargo`（默认 `true`）生成目标 `cargo_config` 的块正文 `[source.crates-io]\nreplace-with = "linkpilot-mirror"` 与 `[source.linkpilot-mirror]\nregistry = "..."`（`official` 时仅为说明注释）。宿主按格式合并进现有文件并保留用户内容：pip 同名 section、cargo 重复普通表、uv 重复 `default = true` 等格式冲突会阻止应用且不可强制绕过；重复的 `[[index]]` 数组表本身允许。
 - 可选路由规则：`include_routing`（默认 `false`）为总开关，`include_python_routing` / `include_rust_routing`（默认 `false`）分别控制 Python/Rust 镜像域名，`extra_domains` 最多 64 项；去重排序，总上限 128 条。host 输出校验与 `routing.rules` 常规限制（256 条/256 KiB）同时生效。仅启用 `include_routing` 且相应分组开启时才生成路由建议；否则返回空 `rules`。
 
 ### 9.9 `url.rewrites` 钩子契约与安全语义
@@ -532,7 +535,7 @@ cargo build --manifest-path plugins/examples/rust-routing-rules/Cargo.toml --rel
 | `plugins.checkUpdates` | `{}` | `{"updates": [PluginUpdateInfo...]}` |
 | `plugins.previewRules` | `{"id", "outbound"}` | `PluginRoutingPreview`（只读，不落盘） |
 | `plugins.applyRules` | `{"id", "outbound"}` | `PluginRoutingApplyResult`（新增/重复/冲突数量、规则与最新 `RoutingSnapshot`） |
-| `plugins.previewConfig` | `{"id"}` | `PluginConfigPreview`（只读；`files` 含目标、显示路径、建议内容、状态 `pending`/`applied`/`drifted`、是否与现文件不同、是否有备份；`git_config` 内容为宿主包装后的托管块） |
+| `plugins.previewConfig` | `{"id"}` | `PluginConfigPreview`（只读；`files` 含目标、显示路径、宿主包装后的托管块内容、状态 `pending`/`applied`/`drifted`、是否与现文件不同、是否有备份，以及可选的 `conflicts`/`warnings` 格式诊断数组） |
 | `plugins.previewUrlRewrite` | `{"url"}` | `PluginURLRewritePreview`：`{"url", "rewrites": [PluginURLRewrite...]}`（只读；调用所有已启用 `url.rewrites` 插件，结果按加速链接去重；空结果返回 `[]`） |
 | `plugins.applyConfig` | `{"id", "force"?}` | `PluginConfigApplyResult`（每个目标 `changed`/`backup_created`）；`force` 必须为布尔值，默认 `false` |
 | `plugins.restoreConfig` | `{"id", "target"?, "force"?}` | `PluginConfigRestoreResult`（每个目标 `restored`/`restored_original`/`removed_file`）；`target` 为空表示恢复全部已管理目标，否则必须是白名单目标名；`force` 默认 `false` |
@@ -546,7 +549,7 @@ cargo build --manifest-path plugins/examples/rust-routing-rules/Cargo.toml --rel
 - 请求校验失败返回 `CodeInvalidParams`（`data.kind = "invalid_params"`）：插件 ID 需匹配 `^[a-z0-9]([a-z0-9._-]{1,62}[a-z0-9])?$`、长度 3–64 且不含 `..`；`key_id` 需匹配 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`；`source` 必须是非空本地路径（无 NUL，最长 4096）；`outbound` 非空、最长 128 且不含控制字符；`config` 必须是单个 JSON 对象且不超过 1 MiB（数字保留精度）；`tail_bytes` 默认 64 KiB，范围 1–4194304；签名公钥必须为 32 字节 Ed25519 公钥的标准 Base64；`plugins.previewUrlRewrite` 的 `url` 必须通过 `ValidatePluginURLRewriteInput`（`http`/`https`、无凭据/片段/空白/控制字符/引号/`.`/`..` 路径片段，≤2048 字节），否则 `invalid_params`；`plugins.uninstall.restore_config` 必须是布尔值；仓库 URL 与仓库 ID 遵循第 12 节规则（`id`/`name` 可省略；`official` 为保留 ID）；`plugins.installFromRepository.version` 省略或空串表示自动选择最新兼容非撤回版本。
 - 领域错误经 `serviceError` 映射为 `CodeServiceError`，保持路径脱敏与面向用户的错误信息；不会吞掉服务错误或返回原始敏感路径。
 - `plugins.previewRules` 只读且不改变任何设置或路由；`plugins.applyRules` 只在显式调用时合并规则，且仅当 `added > 0` 时补发 `routing.changed` 与 `settings.changed` 事件。现有规则始终优先，重复/冲突不会覆盖用户规则；不存在任何隐式路由变更。
-- `plugins.previewConfig` 只读；`plugins.applyConfig` 与 `plugins.restoreConfig` 只在显式调用时写入/恢复白名单用户配置文件；`force` 是严格布尔值；`target` 需匹配 `^[a-z][a-z0-9_]{1,31}$`，非白名单目标由服务返回 `CodeServiceError`（不会读写任意路径）。配置写入/恢复失败（如漂移冲突、符号链接、备份失败）通过 `serviceError` 保持可读错误信息并脱敏路径。
+- `plugins.previewConfig` 只读并返回格式 `conflicts`/`warnings`（不泄露用户配置值）；`plugins.applyConfig` 与 `plugins.restoreConfig` 只在显式调用时写入/恢复白名单用户配置文件；`force` 是严格布尔值；`target` 需匹配 `^[a-z][a-z0-9_]{1,31}$`，非白名单目标由服务返回 `CodeServiceError`（不会读写任意路径）。配置格式冲突即使 `force=true` 也拒绝；配置写入/恢复失败（如漂移冲突、格式冲突、符号链接、备份失败）通过 `serviceError` 保持可读错误信息并脱敏路径。
 - `plugins.previewUrlRewrite` 只读：不写入任何文件、不访问网络、不修改浏览器或系统代理/路由；插件输出经 `ValidatePluginURLRewriteOutput` 严格校验；未启用或未声明 `url.rewrites` 的插件不参与；无匹配时 `rewrites` 为 `[]`。
 - `plugins.install` 仅走本地路径校验与 `PluginService.Install`，不发起网络请求、不下载 URL，安装后的插件默认停用。`plugins.previewUninstall` 只读；`plugins.uninstall` 的 `restore_config` 默认 `false`，仅当显式为 `true` 时在卸载前恢复已应用配置/托管块并返回 `restored_targets` 与 `failed_targets`；任一恢复目标失败时保留插件安装状态、配置记录和备份并返回 `uninstalled: false` 与失败详情，便于重试。`plugins.installFromRepository` / `plugins.upgradeFromRepository` 安装成功后新装插件仍默认停用，升级保持既有启停状态，且不会自动应用配置或规则。
 - 仓库相关方法（`plugins.repositories`、`plugins.repositoryAdd`、`plugins.repositoryRemove`、`plugins.refreshRepositories`、`plugins.catalog`、`plugins.installFromRepository`、`plugins.upgradeFromRepository`、`plugins.checkUpdates`）只在显式调用时访问网络；没有后台轮询。刷新失败保留上次成功缓存并通过 `warnings` 报告；让出在线仓库后离线仍可基于缓存查看目录/检查更新，下载时仍需可达的包地址。
@@ -655,7 +658,7 @@ cargo build --manifest-path plugins/examples/rust-routing-rules/Cargo.toml --rel
 - `plugins.installFromRepository` / CLI `repo-install`：从合并目录按插件 ID 解析目标版本（省略版本时选择最新兼容当前 host API、当前平台包可用且未撤回的版本）；下载并校验后走既有 `Manager.InstallWithOptions` 期望 ID/版本/host_api 校验。新安装默认停用，不自动启用，也不应用配置/规则。
 - 升级判定（`plugins.checkUpdates` / CLI `updates`）：仅当目录存在严格更高的 SemVer、存在当前平台包且 `host_api` 兼容当前宿主时标记可升级；`yanked` 版本不参与自动升级，若当前候选因撤回或 `host_api` 不兼容/平台缺失被排除则返回明确原因（`no_catalog_entry`、`no_newer_version`、`yanked`、`host_api_incompatible`、`platform_unavailable`、`invalid_installed_version`）。不会自动降级；本地 zip 安装的插件按相同 ID 参与升级匹配。
 - 升级行为：对已启用插件，先在候选版本上启动并验证，成功后才原子替换版本目录并重启到新版本；保留配置、私有状态、数据与配置托管块记录，保持“停用仍停用、启用仍启用”。若新版本启动/校验失败则回滚到旧版本与旧运行状态（启用插件回到旧版本运行），并返回错误。升级成功后若插件原先停用，不启动；不自动应用配置/规则。
-- 卸载恢复（`plugins.previewUninstall` / `plugins.uninstall` 的 `restore_config`）：预览列出该插件所有托管配置目标（`npmrc`/`pip_conf`/`uv_toml`/`cargo_config`/`git_config` 中的已应用目标），包含显示路径、状态、备份是否可用、是否可恢复及原因。默认 `restore_config=false` 行为不变，直接卸载插件，不恢复配置；显式 `restore_config=true` 时复用 `plugin_config.go` 的恢复逻辑（含 `git_config` 托管块移除/还原）在卸载前恢复所有已管理目标，并返回 `restored_targets` 与 `failed_targets`。
+- 卸载恢复（`plugins.previewUninstall` / `plugins.uninstall` 的 `restore_config`）：预览列出该插件所有托管配置目标（`npmrc`/`pip_conf`/`uv_toml`/`cargo_config`/`git_config` 中的已应用目标），包含显示路径、状态、备份是否可用、是否可恢复、是否托管块及原因；非 git 托管块目标块完好时视为 applied 且可恢复（块外用户编辑不影响可恢复性），块缺失/被改时标记 drifted 且不可无强制恢复。默认 `restore_config=false` 行为不变，直接卸载插件，不恢复配置；显式 `restore_config=true` 时复用 `plugin_config.go` 的恢复逻辑（所有目标的托管块只移除本插件块并保留用户其余内容；旧整文件记录兼容）在卸载前恢复所有已管理目标，并返回 `restored_targets` 与 `failed_targets`。
 - 恢复失败处理：任一目标恢复失败（如漂移、权限、符号链接、备份不可用）时 `uninstalled=false`，保留插件安装、配置记录与备份并列出所有 `failed_targets`（含 `target`、`display_path` 与可读原因），已成功的恢复目标记录在 `restored_targets`；用户可修正冲突后重试。若全部成功才真正卸载插件并清理其数据；CLI `uninstall --restore-config` 与 CPUI 卸载弹窗均显示该报告。
 
 ### 12.6 构建工具与发布工作流

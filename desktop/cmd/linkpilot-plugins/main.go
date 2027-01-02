@@ -400,10 +400,7 @@ func commandUninstall(service *services.PluginService, global globalOptions, arg
 	if len(result.RestoredTargets) > 0 {
 		fmt.Printf("插件 %s 已卸载，并恢复 %d 个配置目标：\n", id, len(result.RestoredTargets))
 		for _, file := range result.RestoredTargets {
-			action := "已移除插件生成的配置文件"
-			if file.RestoredOriginal {
-				action = "已恢复原始配置"
-			}
+			action := restoreConfigAction(file)
 			fmt.Printf("  [%s] %s：%s\n", file.Target, file.DisplayPath, action)
 		}
 		return nil
@@ -793,6 +790,12 @@ func commandPreviewConfig(service *services.PluginService, global globalOptions,
 	for _, file := range preview.Files {
 		fmt.Printf("\n[%s] %s\n状态：%s\t现有文件：%t\t将变更：%t\t可恢复备份：%t\n",
 			file.Target, file.DisplayPath, file.Status, file.Exists, file.DiffersFromCurrent, file.BackupAvailable)
+		for _, conflict := range file.Conflicts {
+			fmt.Printf("冲突：%s\n", conflict)
+		}
+		for _, warning := range file.Warnings {
+			fmt.Printf("提示：%s\n", warning)
+		}
 		fmt.Print(file.Content)
 		if !strings.HasSuffix(file.Content, "\n") {
 			fmt.Println()
@@ -866,13 +869,20 @@ func commandRestoreConfig(service *services.PluginService, global globalOptions,
 			fmt.Printf("  [%s] %s：未应用过该目标，无需恢复\n", file.Target, file.DisplayPath)
 			continue
 		}
-		action := "已移除插件生成的配置文件"
-		if file.RestoredOriginal {
-			action = "已恢复原始配置"
-		}
+		action := restoreConfigAction(file)
 		fmt.Printf("  [%s] %s：%s\n", file.Target, file.DisplayPath, action)
 	}
 	return nil
+}
+
+func restoreConfigAction(file services.PluginConfigRestoreFile) string {
+	if file.RestoredOriginal {
+		return "已恢复原始配置"
+	}
+	if file.RemovedFile {
+		return "已移除插件生成的配置文件"
+	}
+	return "已移除 LinkPilot 托管块并保留其余配置"
 }
 
 func commandRewriteURL(service *services.PluginService, global globalOptions, args []string) error {

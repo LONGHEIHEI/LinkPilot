@@ -57,14 +57,16 @@ type PluginConfigFile struct {
 // PluginConfigPreviewFile describes one proposed config file without exposing
 // the current user file content (which may contain credentials).
 type PluginConfigPreviewFile struct {
-	Target             string `json:"target"`
-	DisplayPath        string `json:"display_path"`
-	Content            string `json:"content"`
-	Exists             bool   `json:"exists"`
-	Applied            bool   `json:"applied"`
-	Status             string `json:"status"`
-	DiffersFromCurrent bool   `json:"differs_from_current"`
-	BackupAvailable    bool   `json:"backup_available"`
+	Target             string   `json:"target"`
+	DisplayPath        string   `json:"display_path"`
+	Content            string   `json:"content"`
+	Exists             bool     `json:"exists"`
+	Applied            bool     `json:"applied"`
+	Status             string   `json:"status"`
+	DiffersFromCurrent bool     `json:"differs_from_current"`
+	BackupAvailable    bool     `json:"backup_available"`
+	Conflicts          []string `json:"conflicts,omitempty"`
+	Warnings           []string `json:"warnings,omitempty"`
 }
 
 // PluginConfigPreview is the read-only result of previewing config.files.
@@ -121,6 +123,10 @@ type pluginConfigManaged struct {
 	OriginalExisted   bool   `json:"original_existed"`
 	AppliedAt         string `json:"applied_at"`
 	InsertedSeparator bool   `json:"inserted_separator,omitempty"`
+	// ManagedBlock distinguishes records whose target is owned as a managed
+	// block from legacy whole-file records written before managed blocks.
+	ManagedBlock bool   `json:"managed_block,omitempty"`
+	BlockDigest  string `json:"block_digest,omitempty"`
 }
 
 // ValidatePluginConfigFilesOutput strictly decodes and validates a
@@ -179,10 +185,11 @@ func ValidatePluginConfigFilesOutput(raw json.RawMessage) ([]PluginConfigFile, e
 				return nil, fmt.Errorf("配置目标 %s 的内容包含不允许的控制字符", item.Target)
 			}
 		}
-		if item.Target == pluginConfigTargetGitConfig {
-			if err := validateGitConfigManagedBody(item.Content); err != nil {
-				return nil, fmt.Errorf("配置目标 %s 无效：%w", item.Target, err)
-			}
+		if err := validateManagedBlockBody(item.Content); err != nil {
+			return nil, fmt.Errorf("配置目标 %s 无效：%w", item.Target, err)
+		}
+		if err := validateManagedConfigBody(item.Target, item.Content); err != nil {
+			return nil, fmt.Errorf("配置目标 %s 无效：%w", item.Target, err)
 		}
 		files = append(files, PluginConfigFile{Target: item.Target, Content: item.Content})
 	}
@@ -435,6 +442,51 @@ func readPluginConfigCurrent(path, display string) ([]byte, bool, error) {
 	return data, true, nil
 }
 
+func (s *PluginService) readConfigOriginalBackup(id, target, display string) ([]byte, error) {
+	backup, err := os.ReadFile(s.configBackupPath(id, target))
+	if err != nil {
+		return nil, fmt.Errorf("读取配置文件 %s 的原始备份失败：%w", display, err)
+	}
+	if len(backup) > pluginConfigFileMaxBytes {
+		return nil, fmt.Errorf("配置文件 %s 的原始备份超过大小上限", display)
+	}
+	return backup, nil
+}
+
+// resolveConfigMergeBase chooses the baseline for a managed-block merge.
+// Legacy whole-file records written by older hosts are migrated only when the
+// current file is still exactly the old applied content; then the user's
+// original baseline is rebuilt from the backup (or absence) before merging the
+// new managed block. Otherwise the current file is kept as the base so user
+// edits are never silently discarded.
+func (s *PluginService) resolveConfigMergeBase(id, target string, record pluginConfigManaged, applied bool, current []byte, exists bool, display string) ([]byte, bool, error) {
+	if !applied || record.ManagedBlock || target == pluginConfigTargetGitConfig {
+		return current, exists, nil
+	}
+	if exists && pluginConfigDigest(current) == record.AppliedDigest {
+		if !record.OriginalExisted {
+			return nil, false, nil
+		}
+		original, err := s.readConfigOriginalBackup(id, target, display)
+		if err != nil {
+			return nil, false, err
+		}
+		return original, true, nil
+	}
+	return current, exists, nil
+}
+
+func isWhitespaceOnly(data []byte) bool {
+	for _, value := range data {
+		switch value {
+		case ' ', '\t', '\r', '\n':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // PreviewConfig runs a plugin's config.files hook and reports the proposed
 // files and their status without writing anything or exposing current file
 // contents.
@@ -462,19 +514,40 @@ func (s *PluginService) PreviewConfig(ctx context.Context, id string) (PluginCon
 		if err != nil {
 			return PluginConfigPreview{}, err
 		}
+		record, applied := state.Targets[file.Target]
 		wrappedContent := file.Content
 		desired := []byte(file.Content)
+		var conflicts, warnings []string
+		var merge managedConfigMerge
 		if file.Target == pluginConfigTargetGitConfig {
 			wrappedContent = wrapGitConfigManagedBlock(id, file.Content)
 			desired, _, _, err = mergeGitConfigManagedBlock(current, exists, id, file.Content)
 			if err != nil {
 				return PluginConfigPreview{}, fmt.Errorf("配置文件 %s 中的 LinkPilot 托管块无效：%w", display, err)
 			}
+		} else {
+			base, baseExists, baseErr := s.resolveConfigMergeBase(id, file.Target, record, applied, current, exists, display)
+			if baseErr != nil {
+				return PluginConfigPreview{}, baseErr
+			}
+			merge, err = mergeManagedConfigTarget(file.Target, display, base, baseExists, id, file.Content)
+			if err != nil {
+				return PluginConfigPreview{}, fmt.Errorf("配置文件 %s 的配置合并无效：%w", display, err)
+			}
+			wrappedContent = string(merge.Block)
+			desired = merge.Desired
+			conflicts = merge.Conflicts
+			warnings = merge.Warnings
 		}
-		record, applied := state.Targets[file.Target]
 		status := "pending"
 		if applied {
-			if exists && pluginConfigDigest(current) == record.AppliedDigest {
+			if file.Target == pluginConfigTargetGitConfig || !record.ManagedBlock {
+				if exists && pluginConfigDigest(current) == record.AppliedDigest {
+					status = "applied"
+				} else {
+					status = "drifted"
+				}
+			} else if exists && merge.CurrentBlockFound && record.BlockDigest != "" && merge.CurrentBlockDigest == record.BlockDigest {
 				status = "applied"
 			} else {
 				status = "drifted"
@@ -495,6 +568,8 @@ func (s *PluginService) PreviewConfig(ctx context.Context, id string) (PluginCon
 			Status:             status,
 			DiffersFromCurrent: !exists || !bytes.Equal(current, desired),
 			BackupAvailable:    backupAvailable,
+			Conflicts:          conflicts,
+			Warnings:           warnings,
 		})
 	}
 	return preview, nil
@@ -517,6 +592,8 @@ type configApplyPlan struct {
 	insertedSeparator bool
 	backupData        []byte
 	appliedWritten    bool
+	managedBlock      bool
+	blockDigest       string
 }
 
 // ApplyConfig explicitly applies a plugin's config.files proposals to the
@@ -547,26 +624,62 @@ func (s *PluginService) ApplyConfig(ctx context.Context, id string, force bool) 
 		if err != nil {
 			return PluginConfigApplyResult{}, err
 		}
+		previous, hadPrevious := state.Targets[file.Target]
 		desired := []byte(file.Content)
 		blockFound := false
 		insertedSeparator := false
+		managedBlock := false
+		blockDigest := ""
 		if file.Target == pluginConfigTargetGitConfig {
 			desired, blockFound, insertedSeparator, err = mergeGitConfigManagedBlock(current, exists, id, file.Content)
 			if err != nil {
 				return PluginConfigApplyResult{}, fmt.Errorf("配置文件 %s 中的 LinkPilot 托管块无效：%w", display, err)
 			}
-		}
-		previous, hadPrevious := state.Targets[file.Target]
-		if hadPrevious && exists && pluginConfigDigest(current) != previous.AppliedDigest && !force {
-			knownOriginal := false
-			if previous.OriginalExisted {
-				if backup, backupErr := os.ReadFile(s.configBackupPath(id, file.Target)); backupErr == nil {
-					knownOriginal = pluginConfigDigest(current) == pluginConfigDigest(backup)
+			if hadPrevious && exists && pluginConfigDigest(current) != previous.AppliedDigest && !force {
+				knownOriginal := false
+				if previous.OriginalExisted {
+					if backup, backupErr := os.ReadFile(s.configBackupPath(id, file.Target)); backupErr == nil {
+						knownOriginal = pluginConfigDigest(current) == pluginConfigDigest(backup)
+					}
+				}
+				if !knownOriginal {
+					return PluginConfigApplyResult{}, fmt.Errorf("配置文件 %s 在插件上次应用后已被修改；如需覆盖请显式使用强制应用", display)
 				}
 			}
-			if !knownOriginal {
-				return PluginConfigApplyResult{}, fmt.Errorf("配置文件 %s 在插件上次应用后已被修改；如需覆盖请显式使用强制应用", display)
+		} else {
+			if hadPrevious && !previous.ManagedBlock && exists && pluginConfigDigest(current) != previous.AppliedDigest && !force {
+				knownOriginal := false
+				if previous.OriginalExisted {
+					if backup, backupErr := os.ReadFile(s.configBackupPath(id, file.Target)); backupErr == nil {
+						knownOriginal = pluginConfigDigest(current) == pluginConfigDigest(backup)
+					}
+				}
+				if !knownOriginal {
+					return PluginConfigApplyResult{}, fmt.Errorf("配置文件 %s 在插件上次应用后已被修改；如需覆盖请显式使用强制应用", display)
+				}
 			}
+			base, baseExists, baseErr := s.resolveConfigMergeBase(id, file.Target, previous, hadPrevious, current, exists, display)
+			if baseErr != nil {
+				return PluginConfigApplyResult{}, baseErr
+			}
+			merge, mergeErr := mergeManagedConfigTarget(file.Target, display, base, baseExists, id, file.Content)
+			if mergeErr != nil {
+				return PluginConfigApplyResult{}, fmt.Errorf("配置文件 %s 的配置合并无效：%w", display, mergeErr)
+			}
+			if hadPrevious && previous.ManagedBlock && !force {
+				intact := exists && merge.CurrentBlockFound && previous.BlockDigest != "" && merge.CurrentBlockDigest == previous.BlockDigest
+				if !intact {
+					return PluginConfigApplyResult{}, fmt.Errorf("配置文件 %s 中的 LinkPilot 托管块缺失或已被修改；如需覆盖请显式使用强制应用", display)
+				}
+			}
+			if len(merge.Conflicts) > 0 {
+				return PluginConfigApplyResult{}, fmt.Errorf("配置文件 %s 存在格式冲突，无法应用：%s", display, strings.Join(merge.Conflicts, "；"))
+			}
+			desired = merge.Desired
+			blockFound = merge.BlockFound
+			insertedSeparator = merge.InsertedSeparator
+			managedBlock = true
+			blockDigest = merge.BlockDigest
 		}
 		plan := configApplyPlan{
 			file:              file,
@@ -581,6 +694,8 @@ func (s *PluginService) ApplyConfig(ctx context.Context, id string, force bool) 
 			desired:           desired,
 			blockFound:        blockFound,
 			insertedSeparator: insertedSeparator,
+			managedBlock:      managedBlock,
+			blockDigest:       blockDigest,
 		}
 		if !hadPrevious {
 			plan.originalExists = exists
@@ -651,20 +766,27 @@ func (s *PluginService) ApplyConfig(ctx context.Context, id string, force bool) 
 		if plan.hadPrevious {
 			originalExisted = plan.previousRecord.OriginalExisted
 		}
-		insertedSeparator := false
-		if plan.file.Target == pluginConfigTargetGitConfig {
-			if plan.blockFound && plan.hadPrevious {
+		record := pluginConfigManaged{
+			AppliedDigest:   plan.desiredDigest,
+			OriginalExisted: originalExisted,
+			AppliedAt:       time.Now().UTC().Format(time.RFC3339),
+		}
+		if plan.managedBlock {
+			insertedSeparator := plan.insertedSeparator
+			if plan.blockFound && plan.hadPrevious && plan.previousRecord.ManagedBlock {
 				insertedSeparator = plan.previousRecord.InsertedSeparator
+			}
+			record.InsertedSeparator = insertedSeparator
+			record.ManagedBlock = true
+			record.BlockDigest = plan.blockDigest
+		} else if plan.file.Target == pluginConfigTargetGitConfig {
+			if plan.blockFound && plan.hadPrevious {
+				record.InsertedSeparator = plan.previousRecord.InsertedSeparator
 			} else {
-				insertedSeparator = plan.insertedSeparator
+				record.InsertedSeparator = plan.insertedSeparator
 			}
 		}
-		state.Targets[plan.file.Target] = pluginConfigManaged{
-			AppliedDigest:     plan.desiredDigest,
-			OriginalExisted:   originalExisted,
-			AppliedAt:         time.Now().UTC().Format(time.RFC3339),
-			InsertedSeparator: insertedSeparator,
-		}
+		state.Targets[plan.file.Target] = record
 		result.Files = append(result.Files, PluginConfigApplyFile{
 			Target:        plan.file.Target,
 			DisplayPath:   plan.display,
@@ -695,6 +817,8 @@ type configRestorePlan struct {
 	writeData        []byte
 	deleteFile       bool
 	managedBlock     bool
+	managedNonGit    bool
+	blockIntact      bool
 	// conflict explains why a preview target cannot be restored without force.
 	conflict string
 }
@@ -749,14 +873,14 @@ func (s *PluginService) resolveConfigRestorePlan(id, name string, state pluginCo
 		restoredOriginal: record.OriginalExisted,
 		removedFile:      !record.OriginalExisted && exists,
 	}
-	if exists && pluginConfigDigest(current) != record.AppliedDigest && !force {
-		alreadyOriginal := record.OriginalExisted && pluginConfigDigest(current) == pluginConfigDigest(original)
-		if !alreadyOriginal {
-			plan.conflict = fmt.Sprintf("配置文件 %s 在插件应用后已被修改；如需覆盖请显式使用强制恢复", display)
-			return plan, true, nil
-		}
-	}
 	if name == pluginConfigTargetGitConfig {
+		if exists && pluginConfigDigest(current) != record.AppliedDigest && !force {
+			alreadyOriginal := record.OriginalExisted && pluginConfigDigest(current) == pluginConfigDigest(original)
+			if !alreadyOriginal {
+				plan.conflict = fmt.Sprintf("配置文件 %s 在插件应用后已被修改；如需覆盖请显式使用强制恢复", display)
+				return plan, true, nil
+			}
+		}
 		plan.gitConfig = true
 		plan.restoredOriginal = false
 		plan.removedFile = false
@@ -791,6 +915,55 @@ func (s *PluginService) resolveConfigRestorePlan(id, name string, state pluginCo
 			plan.writeData = original
 			plan.restoredOriginal = true
 		}
+		return plan, true, nil
+	}
+	if record.ManagedBlock {
+		plan.managedNonGit = true
+		plan.managedBlock = true
+		plan.restoredOriginal = false
+		plan.removedFile = false
+		blocks, parseErr := parseManagedBlocks(current, display)
+		if parseErr != nil {
+			return configRestorePlan{}, true, fmt.Errorf("配置文件 %s 中的 LinkPilot 托管块无效：%w", display, parseErr)
+		}
+		block, found := findManagedBlockIn(blocks, id)
+		if found {
+			plan.blockIntact = record.BlockDigest != "" && pluginConfigDigest(current[block.start:block.end]) == record.BlockDigest
+			if !plan.blockIntact && !force {
+				plan.conflict = fmt.Sprintf("配置文件 %s 中的 LinkPilot 托管块已被修改；如需强制移除请显式使用强制恢复", display)
+				return plan, true, nil
+			}
+			resultData := removeManagedBlockAt(current, block, record.InsertedSeparator)
+			if !record.OriginalExisted && isWhitespaceOnly(resultData) {
+				plan.deleteFile = true
+				plan.removedFile = true
+			} else {
+				plan.write = true
+				plan.writeData = resultData
+				plan.restoredOriginal = record.OriginalExisted && bytes.Equal(resultData, original)
+			}
+			return plan, true, nil
+		}
+		if !force {
+			plan.conflict = fmt.Sprintf("配置文件 %s 中的 LinkPilot 托管块缺失；如需强制恢复请显式使用强制恢复", display)
+			return plan, true, nil
+		}
+		if record.OriginalExisted {
+			plan.write = true
+			plan.writeData = original
+			plan.restoredOriginal = true
+		} else if exists && isWhitespaceOnly(current) {
+			plan.deleteFile = true
+			plan.removedFile = true
+		}
+		return plan, true, nil
+	}
+	if exists && pluginConfigDigest(current) != record.AppliedDigest && !force {
+		alreadyOriginal := record.OriginalExisted && pluginConfigDigest(current) == pluginConfigDigest(original)
+		if !alreadyOriginal {
+			plan.conflict = fmt.Sprintf("配置文件 %s 在插件应用后已被修改；如需覆盖请显式使用强制恢复", display)
+			return plan, true, nil
+		}
 	}
 	return plan, true, nil
 }
@@ -799,7 +972,7 @@ func applyConfigRestorePlan(plan *configRestorePlan) error {
 	if plan.conflict != "" {
 		return errors.New(plan.conflict)
 	}
-	if plan.gitConfig {
+	if plan.gitConfig || plan.managedNonGit {
 		if plan.deleteFile {
 			if err := os.Remove(plan.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return fmt.Errorf("移除插件生成的配置文件 %s 失败：%w", plan.display, err)

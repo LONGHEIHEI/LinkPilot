@@ -352,7 +352,7 @@ func TestPluginRepositoryInstallUpgradeAndConfigPreservation(t *testing.T) {
 		t.Fatalf("Enable: %v", err)
 	}
 	npmrcPath := filepath.Join(configRoot, ".npmrc")
-	original := []byte("registry=https://original.example/\n")
+	original := []byte("legacy-peer-deps=true\n")
 	if err := os.WriteFile(npmrcPath, original, 0o600); err != nil {
 		t.Fatalf("seed npmrc: %v", err)
 	}

@@ -113,7 +113,11 @@ func TestCLIConfigCommands(t *testing.T) {
 		t.Fatalf("enable: %v", err)
 	}
 	npmrcPath := filepath.Join(configRoot, ".npmrc")
-	original := "registry=https://original.example/\n"
+	original := "legacy-peer-deps=true\n"
+	block := "# >>> LinkPilot managed block: linkpilot.npm-registry >>>\n" +
+		"# Do not edit this block manually; LinkPilot may replace or remove it.\n" +
+		"registry=https://registry.npmmirror.com/\n" +
+		"# <<< LinkPilot managed block: linkpilot.npm-registry <<<\n"
 	if err := os.WriteFile(npmrcPath, []byte(original), 0o600); err != nil {
 		t.Fatalf("seed npmrc: %v", err)
 	}
@@ -126,7 +130,7 @@ func TestCLIConfigCommands(t *testing.T) {
 	if err := invoke("apply-config", id); err != nil {
 		t.Fatalf("apply-config: %v", err)
 	}
-	applied := "registry=https://registry.npmmirror.com/\n"
+	applied := original + block
 	if current, _ := os.ReadFile(npmrcPath); string(current) != applied {
 		t.Fatalf("apply-config wrote wrong content: %q", current)
 	}
@@ -146,7 +150,7 @@ func TestCLIConfigCommands(t *testing.T) {
 	if err := invoke("apply-config", id, "--force"); err != nil {
 		t.Fatalf("forced apply-config: %v", err)
 	}
-	if current, _ := os.ReadFile(npmrcPath); string(current) != applied {
+	if current, _ := os.ReadFile(npmrcPath); string(current) != "drifted\n"+block {
 		t.Fatalf("forced apply-config wrote wrong content: %q", current)
 	}
 	if err := os.WriteFile(npmrcPath, []byte("drifted again\n"), 0o600); err != nil {
