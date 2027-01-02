@@ -360,10 +360,14 @@ impl UiApp {
 
 fn render_diagnosis_checks(ui: &mut Ui<'_>, lang: Lang, diagnosis: &NetworkDiagnosis) {
     if diagnosis.checks.is_empty() {
-        ui.text(tr(lang, "没有可显示的自检项", "No self-check items to show"))
-            .text_sm()
-            .muted()
-            .selectable();
+        ui.text(tr(
+            lang,
+            "没有可显示的自检项",
+            "No self-check items to show",
+        ))
+        .text_sm()
+        .muted()
+        .selectable();
         return;
     }
     let mut categories: Vec<&str> = Vec::new();
@@ -422,18 +426,16 @@ fn render_diagnosis_checks(ui: &mut Ui<'_>, lang: Lang, diagnosis: &NetworkDiagn
                     });
                 let summary = check_summary(lang, check);
                 if !summary.is_empty() {
-                    ui.text(summary.to_string())
-                        .text_sm()
-                        .muted()
-                        .selectable();
+                    ui.text(summary.to_string()).text_sm().muted().selectable();
                 }
                 let details = check_details(lang, check);
                 if !details.is_empty() {
-                    ui.collapsible(tr(lang, "检查详情", "Check details")).children(|ui| {
-                        for line in details {
-                            ui.text(line.clone()).text_sm().muted().selectable();
-                        }
-                    });
+                    ui.collapsible(tr(lang, "检查详情", "Check details"))
+                        .children(|ui| {
+                            for line in details {
+                                ui.text(line.clone()).text_sm().muted().selectable();
+                            }
+                        });
                 }
             });
         }
@@ -461,9 +463,7 @@ fn render_repair_result(ui: &mut Ui<'_>, lang: Lang, result: &NetworkRepairResul
         .flex_wrap()
         .children(|ui| {
             status_text(ui, tone, tr(lang, "修复结果", "Repair result"));
-            ui.text(title.to_string())
-                .font_semibold()
-                .selectable();
+            ui.text(title.to_string()).font_semibold().selectable();
             ui.text(format!(
                 "{}: {}",
                 tr(lang, "计划动作", "Planned actions"),
@@ -519,10 +519,7 @@ fn render_repair_result(ui: &mut Ui<'_>, lang: Lang, result: &NetworkRepairResul
                 });
             let message = localized_pair(lang, &action_result.message, &action_result.message_en);
             if !message.is_empty() {
-                ui.text(message.to_string())
-                    .text_sm()
-                    .muted()
-                    .selectable();
+                ui.text(message.to_string()).text_sm().muted().selectable();
             }
             if !action_result.error.is_empty() {
                 let t = ui.theme();

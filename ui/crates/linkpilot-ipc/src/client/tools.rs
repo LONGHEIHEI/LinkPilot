@@ -63,8 +63,8 @@ impl BackendClient {
         confirm: bool,
         dry_run: bool,
     ) -> Result<NetworkRepairResult, IpcError> {
-        let actions =
-            validate_network_repair_actions(actions, confirm, dry_run).map_err(IpcError::Validation)?;
+        let actions = validate_network_repair_actions(actions, confirm, dry_run)
+            .map_err(IpcError::Validation)?;
         self.phase1(
             "network.repair",
             json!({"actions": actions, "confirm": confirm, "dry_run": dry_run}),

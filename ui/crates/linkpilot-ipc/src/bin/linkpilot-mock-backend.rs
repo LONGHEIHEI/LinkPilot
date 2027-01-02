@@ -1729,24 +1729,35 @@ fn mock_routing_diff(params: &Value) -> MockRoutingResult {
 
 const MOCK_NETWORK_ACTIONS: &[&str] = &["tun.cleanup_stale", "system_proxy.restore"];
 
-fn mock_network_check(
-    id: &str,
-    category: &str,
-    status: &str,
-    title: &str,
-    title_en: &str,
-    summary: &str,
-    summary_en: &str,
-    details: Vec<&str>,
-    details_en: Vec<&str>,
-    repairable: bool,
-    repair_action: &str,
-) -> Value {
-    let details = details.into_iter().map(|line| json!(line)).collect::<Vec<_>>();
+struct MockNetworkCheck<'a> {
+    id: &'a str,
+    category: &'a str,
+    status: &'a str,
+    title: (&'a str, &'a str),
+    summary: (&'a str, &'a str),
+    details: (Vec<&'a str>, Vec<&'a str>),
+    repair_action: &'a str,
+}
+
+fn mock_network_check(check: MockNetworkCheck<'_>) -> Value {
+    let MockNetworkCheck {
+        id,
+        category,
+        status,
+        title: (title, title_en),
+        summary: (summary, summary_en),
+        details: (details, details_en),
+        repair_action,
+    } = check;
+    let details = details
+        .into_iter()
+        .map(|line| json!(line))
+        .collect::<Vec<_>>();
     let details_en = details_en
         .into_iter()
         .map(|line| json!(line))
         .collect::<Vec<_>>();
+    let repairable = !repair_action.is_empty();
     let mut check = json!({
         "id": id,
         "category": category,
@@ -1760,7 +1771,7 @@ fn mock_network_check(
         "repairable": repairable,
         "duration_ms": 4,
     });
-    if repairable && !repair_action.is_empty() {
+    if repairable {
         check["repair_action"] = json!(repair_action);
     }
     check
@@ -1771,111 +1782,116 @@ fn mock_network_diagnosis_value(network: &MockNetwork, scope: &str) -> Value {
     let connectivity = scope == "all" || scope == "connectivity";
     let mut checks = Vec::new();
     if local {
-        checks.push(mock_network_check(
-            "engine.runtime",
-            "runtime",
-            "ok",
-            "引擎未运行",
-            "Engine is not running",
-            "引擎未运行，可以检查残留状态",
-            "The engine is inactive; stale state can be inspected",
-            vec!["阶段：stopped"],
-            vec!["Phase: stopped"],
-            false,
-            "",
-        ));
+        checks.push(mock_network_check(MockNetworkCheck {
+            id: "engine.runtime",
+            category: "runtime",
+            status: "ok",
+            title: ("引擎未运行", "Engine is not running"),
+            summary: (
+                "引擎未运行，可以检查残留状态",
+                "The engine is inactive; stale state can be inspected",
+            ),
+            details: (vec!["阶段：stopped"], vec!["Phase: stopped"]),
+            repair_action: "",
+        }));
         if network.stale_tun {
-            checks.push(mock_network_check(
-                "tun.ownership",
-                "tun",
-                "error",
-                "TUN 适配器与路由",
-                "TUN adapter and routes",
-                "检测到残留的 LinkPilot TUN 状态",
-                "Stale LinkPilot TUN state detected",
-                vec!["LinkPilot TUN 适配器：1 个；路由：2 条（活动 1，持久 1）"],
-                vec!["LinkPilot TUN adapters: 1; routes: 2 (active 1, persistent 1)"],
-                true,
-                "tun.cleanup_stale",
-            ));
+            checks.push(mock_network_check(MockNetworkCheck {
+                id: "tun.ownership",
+                category: "tun",
+                status: "error",
+                title: ("TUN 适配器与路由", "TUN adapter and routes"),
+                summary: (
+                    "检测到残留的 LinkPilot TUN 状态",
+                    "Stale LinkPilot TUN state detected",
+                ),
+                details: (
+                    vec!["LinkPilot TUN 适配器：1 个；路由：2 条（活动 1，持久 1）"],
+                    vec!["LinkPilot TUN adapters: 1; routes: 2 (active 1, persistent 1)"],
+                ),
+                repair_action: "tun.cleanup_stale",
+            }));
         } else {
-            checks.push(mock_network_check(
-                "tun.ownership",
-                "tun",
-                "ok",
-                "TUN 适配器与路由",
-                "TUN adapter and routes",
-                "未检测到残留的 LinkPilot TUN 状态",
-                "No stale LinkPilot TUN state detected",
-                vec!["未发现 LinkPilot 所有的 TUN 适配器、设备或路由"],
-                vec!["No LinkPilot-owned TUN adapters, devices, or routes were found"],
-                false,
-                "",
-            ));
+            checks.push(mock_network_check(MockNetworkCheck {
+                id: "tun.ownership",
+                category: "tun",
+                status: "ok",
+                title: ("TUN 适配器与路由", "TUN adapter and routes"),
+                summary: (
+                    "未检测到残留的 LinkPilot TUN 状态",
+                    "No stale LinkPilot TUN state detected",
+                ),
+                details: (
+                    vec!["未发现 LinkPilot 所有的 TUN 适配器、设备或路由"],
+                    vec!["No LinkPilot-owned TUN adapters, devices, or routes were found"],
+                ),
+                repair_action: "",
+            }));
         }
         if network.stale_proxy {
-            checks.push(mock_network_check(
-                "system_proxy.ownership",
-                "proxy",
-                "error",
-                "系统代理归属",
-                "System proxy ownership",
-                "检测到残留的 LinkPilot 系统代理",
-                "Stale LinkPilot system proxy detected",
-                vec!["系统代理指向 LinkPilot 本地端口，但网络服务未运行"],
-                vec!["The system proxy points to a LinkPilot local endpoint while the engine is inactive"],
-                true,
-                "system_proxy.restore",
-            ));
+            checks.push(mock_network_check(MockNetworkCheck {
+                id: "system_proxy.ownership",
+                category: "proxy",
+                status: "error",
+                title: ("系统代理归属", "System proxy ownership"),
+                summary: (
+                    "检测到残留的 LinkPilot 系统代理",
+                    "Stale LinkPilot system proxy detected",
+                ),
+                details: (
+                    vec!["系统代理指向 LinkPilot 本地端口，但网络服务未运行"],
+                    vec!["The system proxy points to a LinkPilot local endpoint while the engine is inactive"],
+                ),
+                repair_action: "system_proxy.restore",
+            }));
         } else {
-            checks.push(mock_network_check(
-                "system_proxy.ownership",
-                "proxy",
-                "ok",
-                "系统代理归属",
-                "System proxy ownership",
-                "系统代理未启用",
-                "System proxy is not enabled",
-                vec!["未检测到 LinkPilot 接管的系统代理设置"],
-                vec!["No LinkPilot-managed system proxy settings were found"],
-                false,
-                "",
-            ));
+            checks.push(mock_network_check(MockNetworkCheck {
+                id: "system_proxy.ownership",
+                category: "proxy",
+                status: "ok",
+                title: ("系统代理归属", "System proxy ownership"),
+                summary: ("系统代理未启用", "System proxy is not enabled"),
+                details: (
+                    vec!["未检测到 LinkPilot 接管的系统代理设置"],
+                    vec!["No LinkPilot-managed system proxy settings were found"],
+                ),
+                repair_action: "",
+            }));
         }
-        checks.push(mock_network_check(
-            "dns.local_doh",
-            "dns",
-            "ok",
-            "本地 DoH 监听",
-            "Local DoH listener",
-            "本地 DoH 未启用",
-            "Local DoH is not enabled",
-            vec![
-                "未配置本地 DoH 监听",
-                "Chrome/系统 DNS 是否使用该本地 DoH 由用户配置决定，不在 LinkPilot 控制范围内",
-            ],
-            vec![
-                "No local DoH listener is configured",
-                "Whether Chrome or the OS uses this local DoH endpoint is configured outside LinkPilot's control",
-            ],
-            false,
-            "",
-        ));
+        checks.push(mock_network_check(MockNetworkCheck {
+            id: "dns.local_doh",
+            category: "dns",
+            status: "ok",
+            title: ("本地 DoH 监听", "Local DoH listener"),
+            summary: ("本地 DoH 未启用", "Local DoH is not enabled"),
+            details: (
+                vec![
+                    "未配置本地 DoH 监听",
+                    "Chrome/系统 DNS 是否使用该本地 DoH 由用户配置决定，不在 LinkPilot 控制范围内",
+                ],
+                vec![
+                    "No local DoH listener is configured",
+                    "Whether Chrome or the OS uses this local DoH endpoint is configured outside LinkPilot's control",
+                ],
+            ),
+            repair_action: "",
+        }));
     }
     if connectivity {
-        checks.push(mock_network_check(
-            "connectivity.loopback",
-            "connectivity",
-            "ok",
-            "本地代理与 DoH 端口",
-            "Local proxy and DoH ports",
-            "网络服务未运行，跳过本地端口探测",
-            "Network service is not running; local port probes skipped",
-            vec!["启动网络服务后可检测本地代理与 DoH 监听端口"],
-            vec!["Start the network service to probe local proxy and DoH listeners"],
-            false,
-            "",
-        ));
+        checks.push(mock_network_check(MockNetworkCheck {
+            id: "connectivity.loopback",
+            category: "connectivity",
+            status: "ok",
+            title: ("本地代理与 DoH 端口", "Local proxy and DoH ports"),
+            summary: (
+                "网络服务未运行，跳过本地端口探测",
+                "Network service is not running; local port probes skipped",
+            ),
+            details: (
+                vec!["启动网络服务后可检测本地代理与 DoH 监听端口"],
+                vec!["Start the network service to probe local proxy and DoH listeners"],
+            ),
+            repair_action: "",
+        }));
     }
     let mut available_repairs = Vec::new();
     if local && network.stale_tun {
@@ -1903,7 +1919,11 @@ fn mock_network_diagnose(
     params: &Value,
 ) -> Result<Value, (i32, &'static str, &'static str)> {
     let bad = (-32602, "invalid_params", "invalid params");
-    let scope = params.get("scope").and_then(Value::as_str).unwrap_or("");
+    let scope = match params.get("scope") {
+        None | Some(Value::Null) => "",
+        Some(Value::String(scope)) => scope.as_str(),
+        Some(_) => return Err(bad),
+    };
     let scope = match scope.trim().to_ascii_lowercase().as_str() {
         "" | "all" => "all",
         "local" => "local",
@@ -1922,7 +1942,10 @@ fn mock_network_repair_action_result(
     error: &str,
 ) -> Value {
     let (title, title_en) = match action {
-        "tun.cleanup_stale" => ("清理残留 LinkPilot TUN 状态", "Clean stale LinkPilot TUN state"),
+        "tun.cleanup_stale" => (
+            "清理残留 LinkPilot TUN 状态",
+            "Clean stale LinkPilot TUN state",
+        ),
         "system_proxy.restore" => (
             "恢复残留的 LinkPilot 系统代理",
             "Restore stale LinkPilot system proxy",
@@ -1968,11 +1991,17 @@ fn mock_network_repair(
         Some(_) => return Err(bad),
     };
     let requested: Vec<String> = if requested_raw.is_empty() {
-        MOCK_NETWORK_ACTIONS.iter().map(|id| (*id).to_string()).collect()
+        MOCK_NETWORK_ACTIONS
+            .iter()
+            .map(|id| (*id).to_string())
+            .collect()
     } else {
         let mut ordered = Vec::new();
         for candidate in MOCK_NETWORK_ACTIONS {
-            let count = requested_raw.iter().filter(|item| item == candidate).count();
+            let count = requested_raw
+                .iter()
+                .filter(|item| item == candidate)
+                .count();
             if count > 1 {
                 return Err(bad);
             }
@@ -2069,7 +2098,10 @@ fn mock_network_repair(
     });
     if !ok {
         value["error"] = json!(format!("修复操作未全部成功：{}", failed.join("、")));
-        value["error_en"] = json!(format!("One or more repair actions failed: {}", failed.join(", ")));
+        value["error_en"] = json!(format!(
+            "One or more repair actions failed: {}",
+            failed.join(", ")
+        ));
     }
     Ok(value)
 }

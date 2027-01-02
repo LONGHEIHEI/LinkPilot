@@ -44,12 +44,11 @@ use linkpilot_ipc::{
     DNSTestResolveResult, EngineSnapshot, EventNotification, HandshakeResult, IpcError,
     LogEntryEvent, NetworkDiagnosis, NetworkRepairResult, Outbound, PluginCatalog,
     PluginCatalogPlugin, PluginConfigApplyResult, PluginConfigPreview, PluginConfigRestoreResult,
-    PluginInfo, PluginRepositoryInfo,
-    PluginRepositoryInstallResult, PluginRepositoryRefreshResult, PluginRoutingApplyResult,
-    PluginRoutingPreview, PluginTrustedKey, PluginURLRewritePreview, PluginUninstallPreview,
-    PluginUninstallResult, PluginUpdateInfo, RoutingAnalyzeResult, RoutingConfigInput,
-    RoutingDiffConfigInput, RoutingDiffResult, RoutingDiffRule, RoutingRule, RoutingSimulateResult,
-    RoutingSnapshot, RoutingTestMatchResult, SettingsSnapshot, SystemAbout,
+    PluginInfo, PluginRepositoryInfo, PluginRepositoryInstallResult, PluginRepositoryRefreshResult,
+    PluginRoutingApplyResult, PluginRoutingPreview, PluginTrustedKey, PluginURLRewritePreview,
+    PluginUninstallPreview, PluginUninstallResult, PluginUpdateInfo, RoutingAnalyzeResult,
+    RoutingConfigInput, RoutingDiffConfigInput, RoutingDiffResult, RoutingDiffRule, RoutingRule,
+    RoutingSimulateResult, RoutingSnapshot, RoutingTestMatchResult, SettingsSnapshot, SystemAbout,
     TrafficClosedConnection, TrafficStatsSnapshot, UpdateDownloadOptions, WriteQueue,
 };
 use serde::Serialize;

@@ -1260,7 +1260,7 @@ pub fn validate_network_repair_actions(
     } else {
         actions.iter().map(|action| action.trim()).collect()
     };
-    let mut seen = [false; allowlist.len()];
+    let mut seen = vec![false; allowlist.len()];
     for action in &requested {
         if action.is_empty() {
             return Err("repair action must not be empty".into());
@@ -1294,7 +1294,10 @@ mod tests {
         assert_eq!(validate_network_scope("").unwrap(), "all");
         assert_eq!(validate_network_scope(" ALL ").unwrap(), "all");
         assert_eq!(validate_network_scope("local").unwrap(), "local");
-        assert_eq!(validate_network_scope("connectivity").unwrap(), "connectivity");
+        assert_eq!(
+            validate_network_scope("connectivity").unwrap(),
+            "connectivity"
+        );
         assert!(validate_network_scope("tun").is_err());
 
         let defaults = validate_network_repair_actions(&[], false, true).unwrap();

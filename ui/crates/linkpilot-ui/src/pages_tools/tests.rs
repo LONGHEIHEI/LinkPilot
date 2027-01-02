@@ -292,8 +292,14 @@ fn network_check_labels_tones_and_localized_pairs() {
         network_check::network_category_label(Lang::En, "proxy"),
         "System proxy"
     );
-    assert_eq!(network_check::network_category_label(Lang::En, "tun"), "TUN");
-    assert_eq!(network_check::network_category_label(Lang::En, "dns"), "DNS");
+    assert_eq!(
+        network_check::network_category_label(Lang::En, "tun"),
+        "TUN"
+    );
+    assert_eq!(
+        network_check::network_category_label(Lang::En, "dns"),
+        "DNS"
+    );
     assert_eq!(
         network_check::network_category_label(Lang::Zh, "connectivity"),
         "连通性"
@@ -314,19 +320,20 @@ fn network_check_labels_tones_and_localized_pairs() {
         network_check::localized_pair(Lang::Zh, "", "fallback"),
         "fallback"
     );
-    assert_eq!(
-        network_check::localized_pair(Lang::En, "中文", ""),
-        "中文"
-    );
+    assert_eq!(network_check::localized_pair(Lang::En, "中文", ""), "中文");
     assert_eq!(
         network_check::localized_pair(Lang::En, "中文", "English"),
         "English"
     );
 }
 
+fn compact_source(source: &str) -> String {
+    source.chars().filter(|ch| !ch.is_whitespace()).collect()
+}
+
 #[test]
 fn network_check_panel_renders_grouped_checks_and_gates_repair() {
-    let src = crate::test_sources::pages_tools_source();
+    let src = compact_source(&crate::test_sources::pages_tools_source());
     let diagnostics = src
         .split("fn diagnostics_view(")
         .nth(1)
@@ -359,7 +366,10 @@ fn network_check_panel_renders_grouped_checks_and_gates_repair() {
         "alert_error(ui, lang, \"网络修复失败\", \"Network repair failed\", error);",
         "self.network_repair_dialog(ui);",
     ] {
-        assert!(panel.contains(marker), "network check panel missing {marker}");
+        assert!(
+            panel.contains(&compact_source(marker)),
+            "network check panel missing {marker}"
+        );
     }
     assert!(
         !panel.contains("check.info") && !panel.contains("proxy_server"),
@@ -369,7 +379,7 @@ fn network_check_panel_renders_grouped_checks_and_gates_repair() {
 
 #[test]
 fn network_check_checks_group_details_and_language_fallbacks() {
-    let src = crate::test_sources::pages_tools_source();
+    let src = compact_source(&crate::test_sources::pages_tools_source());
     let checks = src
         .split("fn render_diagnosis_checks(")
         .nth(1)
@@ -378,7 +388,7 @@ fn network_check_checks_group_details_and_language_fallbacks() {
         .next()
         .expect("checks body");
     for marker in [
-        "tr(lang, \"没有可显示的自检项\", \"No self-check items to show\")",
+        "tr(lang, \"没有可显示的自检项\", \"No self-check items to show\",)",
         "network_category_label(lang, category)",
         "network_status_tone(&check.status)",
         "network_status_label(lang, &check.status)",
@@ -390,7 +400,10 @@ fn network_check_checks_group_details_and_language_fallbacks() {
         "ui.collapsible(tr(lang, \"检查详情\", \"Check details\"))",
         "check_details(lang, check)",
     ] {
-        assert!(checks.contains(marker), "checks renderer missing {marker}");
+        assert!(
+            checks.contains(&compact_source(marker)),
+            "checks renderer missing {marker}"
+        );
     }
     let repair = src
         .split("fn render_repair_result(")
@@ -402,21 +415,30 @@ fn network_check_checks_group_details_and_language_fallbacks() {
         "tr(lang, \"已记录审计日志\", \"Audit logged\")",
         "localized_pair(lang, &result.error, &result.error_en)",
         "network_status_label(lang, &action_result.status)",
-        "localized_pair(lang, &action_result.title, &action_result.title_en)",
+        "localized_pair(lang, &action_result.title, &action_result.title_en,)",
         "localized_pair(lang, &action_result.message, &action_result.message_en)",
         "action_result.error.clone()",
     ] {
-        assert!(repair.contains(marker), "repair result missing {marker}");
+        assert!(
+            repair.contains(&compact_source(marker)),
+            "repair result missing {marker}"
+        );
     }
     assert!(
-        repair.contains(".mono()") && repair.contains("t.text_color(t.danger)"),
+        repair.contains(".mono()") && repair.contains(".text_color(t.danger)"),
         "repair errors must stay compact and danger-toned"
     );
 }
 
 #[test]
 fn network_repair_dialog_lists_plan_and_safety_scope_before_confirm() {
-    let src = crate::test_sources::pages_tools_source();
+    let src = compact_source(&crate::test_sources::pages_tools_source());
+    assert!(
+        src.contains(&compact_source(
+            "const REPAIR_DIALOG_KEY: &str = \"confirm-network-repair\";"
+        )),
+        "repair dialog key must be stable"
+    );
     let dialog = src
         .split("fn network_repair_dialog(")
         .nth(1)
@@ -425,7 +447,6 @@ fn network_repair_dialog_lists_plan_and_safety_scope_before_confirm() {
         .next()
         .expect("dialog body");
     for marker in [
-        "const REPAIR_DIALOG_KEY: &str = \"confirm-network-repair\";",
         "state.repair_confirm_open && !state.repairing && !actions.is_empty()",
         "ui.open_dialog(REPAIR_DIALOG_KEY);",
         "ui.with_theme(dialog_theme(&ui.theme()), |ui| {",
@@ -445,11 +466,16 @@ fn network_repair_dialog_lists_plan_and_safety_scope_before_confirm() {
         "self.start_op(OpTag::NetworkRepair { actions });",
         "self.diagnostics_ui.network_check.repair_error = Some(",
     ] {
-        assert!(dialog.contains(marker), "repair dialog missing {marker}");
+        assert!(
+            dialog.contains(&compact_source(marker)),
+            "repair dialog missing {marker}"
+        );
     }
     assert!(
-        dialog.find("tr(lang, \"安全范围\", \"Safety scope\")")
-            < dialog.find("self.start_op(OpTag::NetworkRepair { actions });"),
+        dialog.find(&compact_source("tr(lang, \"安全范围\", \"Safety scope\")"))
+            < dialog.find(&compact_source(
+                "self.start_op(OpTag::NetworkRepair { actions });"
+            )),
         "confirmation must present safety scope before dispatching repair"
     );
 }

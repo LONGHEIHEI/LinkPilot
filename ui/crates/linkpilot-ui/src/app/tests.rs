@@ -3562,10 +3562,16 @@ fn network_check_reply_preserves_diagnosis_and_error_state() {
     let diagnosis = network.diagnosis.as_ref().expect("diagnosis stored");
     assert_eq!(diagnosis.overall, "error");
     assert!(diagnosis.repairable);
-    assert_eq!(diagnosis.available_repairs, vec!["tun.cleanup_stale".to_string()]);
+    assert_eq!(
+        diagnosis.available_repairs,
+        vec!["tun.cleanup_stale".to_string()]
+    );
     assert_eq!(diagnosis.checks.len(), 1);
     assert_eq!(diagnosis.checks[0].id, "tun.ownership");
-    assert_eq!(diagnosis.checks[0].details_en[0].as_str(), "Only redacted details are shown");
+    assert_eq!(
+        diagnosis.checks[0].details_en[0].as_str(),
+        "Only redacted details are shown"
+    );
 
     app.inflight.insert(LoadKind::NetworkCheck);
     app.handle_reply(
@@ -3585,11 +3591,7 @@ fn network_check_reply_preserves_diagnosis_and_error_state() {
     );
 
     app.inflight.insert(LoadKind::NetworkCheck);
-    app.handle_reply(
-        LoadKind::NetworkCheck,
-        10,
-        Ok(json!({"overall": 5})),
-    );
+    app.handle_reply(LoadKind::NetworkCheck, 10, Ok(json!({"overall": 5})));
     assert!(app.diagnostics_ui.network_check.error.is_some());
 }
 
@@ -3617,9 +3619,8 @@ fn network_repair_done_updates_diagnosis_and_handles_failure_and_reset() {
         "error": "修复操作未全部成功",
         "error_en": "One or more repair actions failed"
     });
-    app.diagnostics_ui.network_check.diagnosis = Some(
-        serde_json::from_value(network_test_diagnosis("warn", false)).unwrap(),
-    );
+    app.diagnostics_ui.network_check.diagnosis =
+        Some(serde_json::from_value(network_test_diagnosis("warn", false)).unwrap());
     app.diagnostics_ui.network_check.error = Some("old".into());
     app.diagnostics_ui.network_check.repair_error = Some("old repair error".into());
     app.diagnostics_ui.network_check.repairing = true;
@@ -3635,17 +3636,26 @@ fn network_repair_done_updates_diagnosis_and_handles_failure_and_reset() {
     assert!(!network.repair_confirm_open);
     assert!(network.repair_error.is_none());
     assert!(network.error.is_none());
-    let result = network.repair_result.as_ref().expect("repair result stored");
+    let result = network
+        .repair_result
+        .as_ref()
+        .expect("repair result stored");
     assert!(!result.ok);
     assert_eq!(result.results.len(), 1);
     assert_eq!(result.results[0].status, "failed");
     assert_eq!(result.results[0].error, "[REDACTED]");
     assert!(result.audit_logged);
     assert_eq!(result.diagnosis.overall, "error");
-    let diagnosis = network.diagnosis.as_ref().expect("refreshed diagnosis stored");
+    let diagnosis = network
+        .diagnosis
+        .as_ref()
+        .expect("refreshed diagnosis stored");
     assert_eq!(diagnosis.overall, "error");
     assert!(diagnosis.repairable);
-    assert_eq!(diagnosis.available_repairs, vec!["tun.cleanup_stale".to_string()]);
+    assert_eq!(
+        diagnosis.available_repairs,
+        vec!["tun.cleanup_stale".to_string()]
+    );
     assert!(!app.toasts.is_empty());
 
     app.diagnostics_ui.network_check.repairing = true;
@@ -3720,7 +3730,10 @@ fn diagnostics_diagnostics_tab_loads_and_refreshes_network_check() {
         "self.run_network_check();",
         "self.start_load(LoadKind::Logs);",
     ] {
-        assert!(refresh_arm.contains(marker), "Diagnostics refresh missing {marker}");
+        assert!(
+            refresh_arm.contains(marker),
+            "Diagnostics refresh missing {marker}"
+        );
     }
     assert!(
         !refresh_arm.contains("self.start_load(LoadKind::NetworkCheck);"),
@@ -3747,7 +3760,10 @@ fn diagnostics_diagnostics_tab_loads_and_refreshes_network_check() {
         "self.start_load(LoadKind::NetworkCheck);",
         "self.start_load(LoadKind::Logs);",
     ] {
-        assert!(tab_arm.contains(marker), "Diagnostics tab entry missing {marker}");
+        assert!(
+            tab_arm.contains(marker),
+            "Diagnostics tab entry missing {marker}"
+        );
     }
 
     let network = pages
@@ -3760,6 +3776,9 @@ fn diagnostics_diagnostics_tab_loads_and_refreshes_network_check() {
         "ui.with_theme(dialog_theme(&ui.theme()), |ui| {",
         "ui.collapsible(tr(lang, \"检查详情\", \"Check details\"))",
     ] {
-        assert!(network.contains(marker), "network check UI bypasses design component: {marker}");
+        assert!(
+            network.contains(marker),
+            "network check UI bypasses design component: {marker}"
+        );
     }
 }

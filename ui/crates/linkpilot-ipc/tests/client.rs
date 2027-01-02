@@ -2729,17 +2729,21 @@ fn network_health_diagnose_and_scope_shapes() {
         .iter()
         .find(|check| check.id == "dns.local_doh")
         .expect("dns check");
-    assert!(dns
-        .summary
-        .contains("Chrome")
-        .then_some(true)
-        .unwrap_or_else(|| dns.details.iter().any(|line| line.contains("Chrome")))
-        || dns.details_en.iter().any(|line| line.contains("Chrome")));
+    assert!(
+        dns.summary.contains("Chrome")
+            || dns.details.iter().any(|line| line.contains("Chrome"))
+            || dns.details_en.iter().any(|line| line.contains("Chrome"))
+    );
 
-    let local = client.network_diagnose(Some("local")).expect("diagnose local");
+    let local = client
+        .network_diagnose(Some("local"))
+        .expect("diagnose local");
     assert_eq!(local.scope, "local");
     assert_eq!(local.checks.len(), 4);
-    assert!(local.checks.iter().all(|check| check.id != "connectivity.loopback"));
+    assert!(local
+        .checks
+        .iter()
+        .all(|check| check.id != "connectivity.loopback"));
 
     let connectivity = client
         .network_diagnose(Some("connectivity"))
@@ -2886,7 +2890,9 @@ fn network_stale_tun_repair_dry_run_confirm_and_idempotency() {
     assert!(dry.diagnosis.repairable);
 
     // Dry run must not mutate state: a second diagnosis is still stale.
-    let still_stale = client.network_diagnose(None).expect("diagnose after dry run");
+    let still_stale = client
+        .network_diagnose(None)
+        .expect("diagnose after dry run");
     assert_eq!(still_stale.overall, "error");
     assert_eq!(still_stale.available_repairs, vec!["tun.cleanup_stale"]);
 
@@ -2924,10 +2930,9 @@ fn network_stale_tun_repair_dry_run_confirm_and_idempotency() {
 
 #[test]
 fn network_stale_proxy_repair_cleans_owned_endpoint() {
-    let (client, _events) = BackendClient::spawn(
-        mock_config().env("LINKPILOT_MOCK_NETWORK_SCENARIO", "stale_proxy"),
-    )
-    .expect("spawn stale_proxy mock");
+    let (client, _events) =
+        BackendClient::spawn(mock_config().env("LINKPILOT_MOCK_NETWORK_SCENARIO", "stale_proxy"))
+            .expect("spawn stale_proxy mock");
 
     let diagnosis = client.network_diagnose(None).expect("diagnose stale proxy");
     assert_eq!(diagnosis.overall, "error");
@@ -2967,7 +2972,10 @@ fn network_stale_proxy_repair_cleans_owned_endpoint() {
         .expect("idempotent repair");
     assert!(again.ok);
     assert!(again.planned_actions.is_empty());
-    assert!(again.results.iter().all(|result| result.status == "skipped"));
+    assert!(again
+        .results
+        .iter()
+        .all(|result| result.status == "skipped"));
     assert_eq!(again.diagnosis.overall, "ok");
 
     client.shutdown();
@@ -3007,7 +3015,10 @@ fn network_repair_partial_failure_continues_and_refreshes_diagnosis() {
     // The refreshed diagnosis keeps the failed TUN stale but reports the
     // successful proxy restore.
     assert_eq!(result.diagnosis.overall, "error");
-    assert_eq!(result.diagnosis.available_repairs, vec!["tun.cleanup_stale"]);
+    assert_eq!(
+        result.diagnosis.available_repairs,
+        vec!["tun.cleanup_stale"]
+    );
     let proxy = result
         .diagnosis
         .checks
