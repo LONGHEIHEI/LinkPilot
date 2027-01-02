@@ -67,16 +67,17 @@ func proxyRestoreValuesMatch(current, from, original proxyRegistryValues) bool {
 		(equal(current.HasOverride, current.Override, from.HasOverride, from.Override) || equal(current.HasOverride, current.Override, original.HasOverride, original.Override))
 }
 
-func restoreProxySnapshot(key proxyRegistryKey, snapshot proxySnapshot, actions proxyRecoveryActions) (string, error) {
-	current, err := readProxyRegistry(key)
-	if err != nil {
-		return "", fmt.Errorf("读取当前系统代理设置失败：%w", err)
-	}
+// proxyRestorePlan derives the ownership check used by both read-only proxy
+// inspection and restoration so the two cannot drift apart.
+func proxyRestorePlan(
+	current proxyRegistryValues,
+	snapshot proxySnapshot,
+) (proxyRegistryValues, proxyRegistryValues, bool, error) {
 	original := proxyOriginalValues(snapshot)
 	from := current
 	if snapshot.State == "restoring" {
 		if snapshot.RestoreFrom == nil {
-			return "", fmt.Errorf("代理恢复点缺少恢复前状态")
+			return from, original, false, errors.New("代理恢复点缺少恢复前状态")
 		}
 		from = *snapshot.RestoreFrom
 	} else if snapshot.Version >= 1 && snapshot.OwnedServer != "" {
@@ -92,6 +93,18 @@ func restoreProxySnapshot(key proxyRegistryKey, snapshot proxySnapshot, actions 
 		// cannot describe our partial restore. Even a user edit back to an
 		// original value (for example disabling the proxy) ends ownership.
 		matches = current == from
+	}
+	return from, original, matches, nil
+}
+
+func restoreProxySnapshot(key proxyRegistryKey, snapshot proxySnapshot, actions proxyRecoveryActions) (string, error) {
+	current, err := readProxyRegistry(key)
+	if err != nil {
+		return "", fmt.Errorf("读取当前系统代理设置失败：%w", err)
+	}
+	_, _, matches, planErr := proxyRestorePlan(current, snapshot)
+	if planErr != nil {
+		return "", planErr
 	}
 	if !matches {
 		if err := actions.remove(); err != nil && !os.IsNotExist(err) {

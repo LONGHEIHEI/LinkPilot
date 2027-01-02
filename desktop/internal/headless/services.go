@@ -21,6 +21,7 @@ type Services struct {
 	BlockedDomains *services.BlockedDomainService
 	Engine         *services.EngineService
 	Diagnostics    *services.DiagnosticsService
+	Network        *services.NetworkCheckService
 	Routing        *services.RoutingRuleService
 	RuleSets       *services.RuleSetService
 	Plugins        *services.PluginService
@@ -74,6 +75,7 @@ func NewServicesWithEdition(edition services.Edition) *Services {
 		BlockedDomains: blockedDomains,
 		Engine:         engine,
 		Diagnostics:    diagnostics,
+		Network:        services.NewNetworkCheckService(engine, settings),
 		Routing:        routing,
 		RuleSets:       ruleSets,
 		Plugins:        pluginService,
