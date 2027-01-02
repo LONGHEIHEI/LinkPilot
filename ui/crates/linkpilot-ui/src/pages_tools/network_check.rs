@@ -83,15 +83,15 @@ pub(super) fn localized_pair<'a>(lang: Lang, zh: &'a str, en: &'a str) -> &'a st
     }
 }
 
-fn check_title<'a>(lang: Lang, check: &'a NetworkCheck) -> &'a str {
+fn check_title(lang: Lang, check: &NetworkCheck) -> &str {
     localized_pair(lang, &check.title, &check.title_en)
 }
 
-fn check_summary<'a>(lang: Lang, check: &'a NetworkCheck) -> &'a str {
+fn check_summary(lang: Lang, check: &NetworkCheck) -> &str {
     localized_pair(lang, &check.summary, &check.summary_en)
 }
 
-fn check_details<'a>(lang: Lang, check: &'a NetworkCheck) -> &'a [String] {
+fn check_details(lang: Lang, check: &NetworkCheck) -> &[String] {
     if lang == Lang::Zh {
         if check.details.is_empty() {
             &check.details_en

@@ -335,18 +335,18 @@ fn compact_source(source: &str) -> String {
 fn network_check_panel_renders_grouped_checks_and_gates_repair() {
     let src = compact_source(&crate::test_sources::pages_tools_source());
     let diagnostics = src
-        .split("fn diagnostics_view(")
+        .split("fndiagnostics_view(")
         .nth(1)
         .expect("diagnostics_view exists")
-        .split("fn health_view(")
+        .split("fnhealth_view(")
         .next()
         .expect("diagnostics body");
     assert!(diagnostics.contains("self.network_check_panel(ui);"));
     let panel = src
-        .split("fn network_check_panel(")
+        .split("fnnetwork_check_panel(")
         .nth(1)
         .expect("network_check_panel exists")
-        .split("fn network_repair_dialog(")
+        .split("fnnetwork_repair_dialog(")
         .next()
         .expect("panel body");
     for marker in [
@@ -381,10 +381,10 @@ fn network_check_panel_renders_grouped_checks_and_gates_repair() {
 fn network_check_checks_group_details_and_language_fallbacks() {
     let src = compact_source(&crate::test_sources::pages_tools_source());
     let checks = src
-        .split("fn render_diagnosis_checks(")
+        .split("fnrender_diagnosis_checks(")
         .nth(1)
         .expect("render_diagnosis_checks exists")
-        .split("fn render_repair_result(")
+        .split("fnrender_repair_result(")
         .next()
         .expect("checks body");
     for marker in [
@@ -406,7 +406,7 @@ fn network_check_checks_group_details_and_language_fallbacks() {
         );
     }
     let repair = src
-        .split("fn render_repair_result(")
+        .split("fnrender_repair_result(")
         .nth(1)
         .expect("render_repair_result exists");
     for marker in [
@@ -440,10 +440,10 @@ fn network_repair_dialog_lists_plan_and_safety_scope_before_confirm() {
         "repair dialog key must be stable"
     );
     let dialog = src
-        .split("fn network_repair_dialog(")
+        .split("fnnetwork_repair_dialog(")
         .nth(1)
         .expect("network_repair_dialog exists")
-        .split("fn render_diagnosis_checks(")
+        .split("fnrender_diagnosis_checks(")
         .next()
         .expect("dialog body");
     for marker in [
