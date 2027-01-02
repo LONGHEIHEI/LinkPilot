@@ -231,8 +231,8 @@ func TestNetworkDiagnoseHealthyStaysReadOnly(t *testing.T) {
 			t.Fatalf("check %q status = %q", id, diagnosis.Checks[index].Status)
 		}
 	}
-	if len(env.probeTargets) != 3 {
-		t.Fatalf("loopback probes = %#v", env.probeTargets)
+	if len(env.probeTargets) != 4 {
+		t.Fatalf("TCP probes (local DoH health plus loopback endpoints) = %#v", env.probeTargets)
 	}
 	if env.inspectTunCalls != 1 || env.recoverCalls != 0 || env.restoreCalls != 0 {
 		t.Fatalf(
