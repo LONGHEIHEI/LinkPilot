@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +36,8 @@ var (
 	config  = map[string]any{}
 	pending = map[string]chan hostResult{}
 	nextID  int
+
+	heldMemory [][]byte
 )
 
 func mode() string {
@@ -97,7 +100,37 @@ func currentDomain() string {
 	return "plugin.example.com"
 }
 
+func configString(key string) string {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	value, _ := config[key].(string)
+	return value
+}
+
+func spawnChild() {
+	self, err := os.Executable()
+	if err != nil {
+		return
+	}
+	cmd := exec.Command(self, "child-sleep")
+	if err := cmd.Start(); err != nil {
+		return
+	}
+	if path := configString("pid_file"); path != "" {
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err == nil {
+			_, _ = fmt.Fprintf(file, "%d\n", cmd.Process.Pid)
+			_ = file.Close()
+		}
+	}
+	go func() { _ = cmd.Wait() }()
+}
+
 func main() {
+	if mode() == "child-sleep" {
+		time.Sleep(time.Hour)
+		return
+	}
 	reader := bufio.NewReaderSize(os.Stdin, 64<<10)
 	for {
 		line, err := reader.ReadBytes('\n')
@@ -163,6 +196,38 @@ func handleHook(message envelope) {
 	switch mode() {
 	case "crash":
 		os.Exit(2)
+	case "child":
+		spawnChild()
+	case "child-crash":
+		spawnChild()
+		os.Exit(2)
+	case "child-hang":
+		spawnChild()
+		time.Sleep(time.Hour)
+		return
+	case "gate":
+		if path := configString("started_file"); path != "" {
+			_ = os.WriteFile(path, []byte("started"), 0o644)
+		}
+		if path := configString("release_file"); path != "" {
+			deadline := time.Now().Add(20 * time.Second)
+			for time.Now().Before(deadline) {
+				if _, err := os.Stat(path); err == nil {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+	case "memory":
+		for i := 0; i < 2048; i++ {
+			chunk := make([]byte, 1<<20)
+			for offset := 0; offset < len(chunk); offset += 4096 {
+				chunk[offset] = byte(offset)
+			}
+			heldMemory = append(heldMemory, chunk)
+		}
+		respond(message.ID, nil, &rpcErr{Code: -32000, Message: "memory allocation survived"})
+		return
 	case "hang":
 		time.Sleep(time.Hour)
 		return

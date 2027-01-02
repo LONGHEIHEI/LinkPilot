@@ -26,9 +26,17 @@ const (
 	shutdownTimeout       = 2 * time.Second
 	stopWaitTimeout       = 3 * time.Second
 	writeTimeout          = 2 * time.Second
-	maxRestartsPerWindow  = 3
-	restartWindow         = 60 * time.Second
 )
+
+// processTree contains a plugin process together with any descendants it
+// spawns. terminate kills the whole tree; close releases platform containers
+// (Windows Job Object handle or Unix process group) after the process exits.
+type processTree interface {
+	configure(cmd *exec.Cmd)
+	attach(cmd *exec.Cmd) error
+	terminate()
+	close()
+}
 
 var (
 	errLineTooLong = errors.New("插件输出单行超过 1 MiB 限制")
@@ -71,6 +79,7 @@ type callResult struct {
 type pluginProcess struct {
 	rt      *pluginRuntime
 	cmd     *exec.Cmd
+	tree    processTree
 	stdin   io.WriteCloser
 	stdout  io.ReadCloser
 	writeCh chan []byte
@@ -123,6 +132,9 @@ func (p *pluginProcess) isAlive() bool {
 
 func (p *pluginProcess) kill() {
 	if p.killed.CompareAndSwap(false, true) {
+		if p.tree != nil {
+			p.tree.terminate()
+		}
 		if p.cmd != nil && p.cmd.Process != nil {
 			_ = p.cmd.Process.Kill()
 		}
@@ -245,6 +257,11 @@ func (p *pluginProcess) run() {
 		p.kill()
 	}
 	waitErr := p.cmd.Wait()
+	if p.tree != nil {
+		// Closing the containment kills any descendant that outlived the
+		// plugin process (Job Object KILL_ON_JOB_CLOSE / process group kill).
+		p.tree.close()
+	}
 	p.reasonMu.Lock()
 	p.exitErr = waitErr
 	p.reasonMu.Unlock()
@@ -322,6 +339,11 @@ func readBoundedLine(reader *bufio.Reader, limit int) ([]byte, error) {
 }
 
 func (p *pluginProcess) handleLine(line []byte) error {
+	// Any protocol traffic (hook responses, host reverse calls, notifications)
+	// counts as plugin activity and restarts the idle countdown. The activity
+	// scope also prevents idle stop while a reverse request is being handled.
+	p.rt.beginProtocolActivity()
+	defer p.rt.endProtocolActivity()
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(line, &object); err != nil || object == nil {
 		return fmt.Errorf("插件协议错误：输出不是有效的 JSON 对象")
@@ -559,6 +581,13 @@ type pluginRuntime struct {
 	starts    []time.Time
 	storageMu sync.Mutex
 
+	// idleMu guards the idle-stop timer independently from rt.mu so protocol
+	// activity can reset the timer without blocking on an in-flight hook.
+	idleMu     sync.Mutex
+	idleTimer  *time.Timer
+	idleGen    uint64
+	idleActive int
+
 	retired atomic.Bool
 
 	snapMu    sync.Mutex
@@ -566,6 +595,15 @@ type pluginRuntime struct {
 	pid       int
 	lastError string
 	restarts  int
+	idleSince string
+}
+
+type runtimeSnapshot struct {
+	running   bool
+	pid       int
+	lastError string
+	restarts  int
+	idleSince string
 }
 
 func newPluginRuntime(manager *Manager, manifest Manifest, entry stateEntry, directory string) *pluginRuntime {
@@ -577,10 +615,16 @@ func newPluginRuntime(manager *Manager, manifest Manifest, entry stateEntry, dir
 	}
 }
 
-func (rt *pluginRuntime) snapshot() (running bool, pid int, lastError string, restarts int) {
+func (rt *pluginRuntime) snapshot() runtimeSnapshot {
 	rt.snapMu.Lock()
 	defer rt.snapMu.Unlock()
-	return rt.running, rt.pid, rt.lastError, rt.restarts
+	return runtimeSnapshot{
+		running:   rt.running,
+		pid:       rt.pid,
+		lastError: rt.lastError,
+		restarts:  rt.restarts,
+		idleSince: rt.idleSince,
+	}
 }
 
 func (rt *pluginRuntime) setSnapshot(running bool, pid int, lastError string) {
@@ -588,15 +632,31 @@ func (rt *pluginRuntime) setSnapshot(running bool, pid int, lastError string) {
 	rt.running = running
 	rt.pid = pid
 	rt.lastError = lastError
+	rt.idleSince = ""
+	rt.snapMu.Unlock()
+}
+
+// setStopped clears the running/pid/idle markers. When clearError is false
+// (timeout, crash cleanup, idle stop) the most recent error is preserved.
+func (rt *pluginRuntime) setStopped(clearError bool) {
+	rt.snapMu.Lock()
+	rt.running = false
+	rt.pid = 0
+	rt.idleSince = ""
+	if clearError {
+		rt.lastError = ""
+	}
 	rt.snapMu.Unlock()
 }
 
 func (rt *pluginRuntime) processExited(p *pluginProcess, failure error) {
 	// Must not lock rt.mu: the caller of a failed hook holds rt.mu while it
 	// waits for p.done. Stale dead process pointers are cleared by startLocked.
+	rt.cancelIdleTimer()
 	rt.snapMu.Lock()
 	rt.running = false
 	rt.pid = 0
+	rt.idleSince = ""
 	if !p.intended.Load() {
 		message := "插件进程意外退出"
 		if failure != nil {
@@ -606,6 +666,107 @@ func (rt *pluginRuntime) processExited(p *pluginProcess, failure error) {
 		rt.manager.appendLog(rt.manifest.ID, message)
 	}
 	rt.snapMu.Unlock()
+}
+
+func (rt *pluginRuntime) idleTimeout() time.Duration {
+	if rt.manager == nil {
+		return 0
+	}
+	return rt.manager.policy.idleTimeout
+}
+
+// cancelIdleTimer stops any pending idle timer and invalidates its generation
+// so a callback that already fired can no longer stop the process.
+func (rt *pluginRuntime) cancelIdleTimer() {
+	rt.idleMu.Lock()
+	rt.idleGen++
+	if rt.idleTimer != nil {
+		rt.idleTimer.Stop()
+		rt.idleTimer = nil
+	}
+	rt.idleMu.Unlock()
+}
+
+// resetIdleTimer records activity and restarts the idle countdown. It only
+// takes idleMu so callers may invoke it while rt.mu is held or from the
+// process read loop.
+func (rt *pluginRuntime) resetIdleTimer() {
+	timeout := rt.idleTimeout()
+	rt.idleMu.Lock()
+	rt.resetIdleTimerLocked(timeout)
+	rt.idleMu.Unlock()
+}
+
+func (rt *pluginRuntime) resetIdleTimerLocked(timeout time.Duration) {
+	rt.idleGen++
+	if rt.idleTimer != nil {
+		rt.idleTimer.Stop()
+		rt.idleTimer = nil
+	}
+	generation := rt.idleGen
+	// Never arm a timer while protocol traffic is mid-handler; end of the
+	// activity scope rearms it.
+	if timeout > 0 && rt.idleActive == 0 && !rt.retired.Load() {
+		rt.idleTimer = time.AfterFunc(timeout, func() {
+			rt.handleIdleTimeout(generation)
+		})
+	}
+}
+
+func (rt *pluginRuntime) beginProtocolActivity() {
+	timeout := rt.idleTimeout()
+	rt.idleMu.Lock()
+	rt.idleActive++
+	rt.resetIdleTimerLocked(timeout)
+	rt.idleMu.Unlock()
+}
+
+func (rt *pluginRuntime) endProtocolActivity() {
+	rt.idleMu.Lock()
+	if rt.idleActive > 0 {
+		rt.idleActive--
+	}
+	active := rt.idleActive
+	if active == 0 {
+		rt.resetIdleTimerLocked(rt.idleTimeout())
+	}
+	rt.idleMu.Unlock()
+}
+
+func (rt *pluginRuntime) handleIdleTimeout(generation uint64) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if rt.retired.Load() {
+		return
+	}
+	timeout := rt.idleTimeout()
+	rt.idleMu.Lock()
+	if rt.idleTimer == nil || rt.idleGen != generation || timeout <= 0 || rt.idleActive > 0 {
+		rt.idleMu.Unlock()
+		return
+	}
+	rt.idleTimer = nil
+	rt.idleGen++
+	rt.idleMu.Unlock()
+	p := rt.proc
+	if p == nil || !p.isAlive() {
+		return
+	}
+	// Holding rt.mu serializes the stop with invoke calls and with a fresh
+	// startLocked call that may be waiting for this idle stop to finish.
+	rt.stopProcessLocked(p, false)
+	rt.cancelIdleTimer()
+	if rt.retired.Load() {
+		// A concurrent disable/uninstall/close won the race; shutdown will
+		// clear the runtime state, so do not record an idle stop.
+		return
+	}
+	rt.starts = nil
+	rt.snapMu.Lock()
+	rt.idleSince = time.Now().UTC().Format(time.RFC3339)
+	rt.restarts = 0
+	rt.snapMu.Unlock()
+	rt.manager.appendLog(rt.manifest.ID, fmt.Sprintf("idle-stopped after %s", timeout))
 }
 
 func (rt *pluginRuntime) hostMethods() []string {
@@ -628,11 +789,20 @@ func (rt *pluginRuntime) spawn() (*pluginProcess, error) {
 	if err != nil {
 		return nil, err
 	}
+	tree, err := newProcessTree(rt.manager.policy)
+	if err != nil {
+		return nil, fmt.Errorf("初始化插件进程隔离失败：%w", err)
+	}
+	attached := false
+	defer func() {
+		if !attached {
+			tree.close()
+		}
+	}()
 	cmd := exec.Command(commandPath, rt.manifest.Runtime.Args...)
 	cmd.Dir = rt.directory
 	cmd.Env = sanitizedEnvironment(rt.manifest)
-	configureProcessAttributes(cmd)
-	cmd.SysProcAttr = processAttributes(cmd.SysProcAttr)
+	tree.configure(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, fmt.Errorf("创建插件标准输入失败：%w", err)
@@ -654,9 +824,22 @@ func (rt *pluginRuntime) spawn() (*pluginProcess, error) {
 		_ = stderr.Close()
 		return nil, fmt.Errorf("启动插件进程失败：%w", err)
 	}
+	if err := tree.attach(cmd); err != nil {
+		// Fail closed: never leave an uncontained plugin process running.
+		_ = stdin.Close()
+		_ = stdout.Close()
+		_ = stderr.Close()
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		_ = cmd.Wait()
+		return nil, fmt.Errorf("绑定插件进程隔离失败：%w", err)
+	}
+	attached = true
 	p := &pluginProcess{
 		rt:      rt,
 		cmd:     cmd,
+		tree:    tree,
 		stdin:   stdin,
 		stdout:  stdout,
 		writeCh: make(chan []byte, 16),
@@ -748,6 +931,7 @@ func (rt *pluginRuntime) initializeParams() map[string]any {
 
 func (rt *pluginRuntime) retire() {
 	rt.retired.Store(true)
+	rt.cancelIdleTimer()
 }
 
 func (rt *pluginRuntime) startLocked() (*pluginProcess, error) {
@@ -755,18 +939,19 @@ func (rt *pluginRuntime) startLocked() (*pluginProcess, error) {
 		return nil, errors.New("插件已停用或卸载")
 	}
 	if rt.proc != nil && rt.proc.isAlive() {
+		rt.resetIdleTimer()
 		return rt.proc, nil
 	}
 	rt.proc = nil
 	now := time.Now()
 	window := rt.starts[:0]
 	for _, started := range rt.starts {
-		if now.Sub(started) < restartWindow {
+		if now.Sub(started) < rt.manager.policy.restartWindow {
 			window = append(window, started)
 		}
 	}
 	rt.starts = window
-	if len(rt.starts) >= maxRestartsPerWindow {
+	if len(rt.starts) >= rt.manager.policy.maxRestartsPerWindow {
 		message := "插件多次异常退出，已暂停自动重启；请禁用后重新启用"
 		rt.setSnapshot(false, 0, message)
 		return nil, errors.New(message)
@@ -803,6 +988,7 @@ func (rt *pluginRuntime) startLocked() (*pluginProcess, error) {
 		return nil, err
 	}
 	rt.setSnapshot(true, p.cmd.Process.Pid, "")
+	rt.resetIdleTimer()
 	return p, nil
 }
 
@@ -810,6 +996,7 @@ func (rt *pluginRuntime) terminateLocked(p *pluginProcess) {
 	if p == nil {
 		return
 	}
+	rt.cancelIdleTimer()
 	p.intended.Store(true)
 	p.kill()
 	select {
@@ -819,18 +1006,16 @@ func (rt *pluginRuntime) terminateLocked(p *pluginProcess) {
 	if rt.proc == p {
 		rt.proc = nil
 	}
-	rt.snapMu.Lock()
-	rt.running = false
-	rt.pid = 0
-	rt.snapMu.Unlock()
+	rt.setStopped(false)
+	// A shutdown response handled during the graceful stop may have re-armed
+	// the idle timer; a stopped process must never keep one pending.
+	rt.cancelIdleTimer()
 }
 
-func (rt *pluginRuntime) stopLocked() {
-	p := rt.proc
-	if p == nil {
-		rt.setSnapshot(false, 0, "")
-		return
-	}
+// stopProcessLocked gracefully stops p (plugin.shutdown, stdin EOF, then forced
+// tree kill) and clears rt.proc. It leaves the idle timer cancelled.
+func (rt *pluginRuntime) stopProcessLocked(p *pluginProcess, clearError bool) {
+	rt.cancelIdleTimer()
 	p.intended.Store(true)
 	if p.isAlive() {
 		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
@@ -852,7 +1037,18 @@ func (rt *pluginRuntime) stopLocked() {
 	if rt.proc == p {
 		rt.proc = nil
 	}
-	rt.setSnapshot(false, 0, "")
+	rt.setStopped(clearError)
+	rt.cancelIdleTimer()
+}
+
+func (rt *pluginRuntime) stopLocked() {
+	p := rt.proc
+	if p == nil {
+		rt.cancelIdleTimer()
+		rt.setSnapshot(false, 0, "")
+		return
+	}
+	rt.stopProcessLocked(p, true)
 	rt.manager.appendLog(rt.manifest.ID, "stopped")
 }
 
@@ -863,6 +1059,9 @@ func (rt *pluginRuntime) invoke(ctx context.Context, method string, params any, 
 	if err != nil {
 		return nil, err
 	}
+	// Runs before rt.mu.Unlock, so a timer that fired during the in-flight call
+	// observes the bumped generation and does not stop the process.
+	defer rt.resetIdleTimer()
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	result, rpcErr, err := p.call(callCtx, method, params)

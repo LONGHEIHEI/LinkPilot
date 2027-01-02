@@ -41,6 +41,21 @@ type Options struct {
 	// store. Both fields must be set together.
 	OfficialSigningKeyID     string
 	OfficialSigningPublicKey ed25519.PublicKey
+	// IdleTimeout stops an idle enabled plugin process after this duration and
+	// restarts it lazily on the next hook call. nil uses the environment or
+	// DefaultIdleTimeout; zero disables idle auto-stop.
+	IdleTimeout *time.Duration
+	// MemoryLimitMB overrides the per-plugin process tree committed-memory
+	// limit (16-4096 MiB, Windows only). Zero uses the environment or
+	// DefaultMemoryLimitMB.
+	MemoryLimitMB int
+	// MaxRestartsPerWindow overrides the crash-restart budget within
+	// RestartWindow (1-100). Zero uses the environment or
+	// DefaultMaxRestartsPerWindow.
+	MaxRestartsPerWindow int
+	// RestartWindow overrides the rolling crash-restart window. Zero uses the
+	// environment or DefaultRestartWindow.
+	RestartWindow time.Duration
 }
 
 // Manager owns plugin packages, state, trust keys and running processes.
@@ -48,6 +63,7 @@ type Manager struct {
 	mu               sync.Mutex
 	root             string
 	requireSignature bool
+	policy           runtimePolicy
 	state            stateFile
 	trusted          map[string]trustedKeyEntry
 	officialKeyID    string
@@ -65,6 +81,10 @@ func NewManager(options Options) (*Manager, error) {
 	absolute, err := filepath.Abs(root)
 	if err != nil {
 		return nil, fmt.Errorf("插件目录无效：%w", err)
+	}
+	policy, err := resolveRuntimePolicy(options)
+	if err != nil {
+		return nil, err
 	}
 	if err := os.MkdirAll(absolute, 0o755); err != nil {
 		return nil, fmt.Errorf("创建插件目录失败：%w", err)
@@ -89,6 +109,7 @@ func NewManager(options Options) (*Manager, error) {
 	manager := &Manager{
 		root:             absolute,
 		requireSignature: requireSignature,
+		policy:           policy,
 		state:            stateFile{Version: stateVersion, Plugins: map[string]*stateEntry{}},
 		trusted:          map[string]trustedKeyEntry{},
 		officialKeyID:    officialKeyID,
@@ -178,14 +199,17 @@ func (m *Manager) infoLocked(id string) (PluginInfo, error) {
 	if entry.Enabled {
 		info.Status = "enabled"
 		if runtime := m.runtimes[id]; runtime != nil {
-			running, pid, lastError, restarts := runtime.snapshot()
-			info.LastError = lastError
-			info.Restarts = restarts
-			if running {
+			snapshot := runtime.snapshot()
+			info.LastError = snapshot.lastError
+			info.Restarts = snapshot.restarts
+			if snapshot.running {
 				info.Status = "running"
-				info.PID = pid
-			} else if lastError != "" {
+				info.PID = snapshot.pid
+			} else if snapshot.lastError != "" {
 				info.Status = "crashed"
+			} else if snapshot.idleSince != "" {
+				info.Status = "idle"
+				info.IdleSince = snapshot.idleSince
 			} else {
 				info.Status = "stopped"
 			}

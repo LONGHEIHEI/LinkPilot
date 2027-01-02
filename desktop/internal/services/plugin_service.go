@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/LONGHEIHEI/LinkPilot/desktop/internal/plugins"
 )
@@ -34,6 +35,13 @@ type PluginServiceOptions struct {
 	// repository index URL. It is intended for tests and isolated mirrors;
 	// production callers leave it empty.
 	OfficialRepositoryURL string
+	// IdleTimeout, MemoryLimitMB, MaxRestartsPerWindow and RestartWindow are
+	// forwarded to plugins.Options; zero/nil values use environment overrides
+	// and the plugin runtime defaults.
+	IdleTimeout          *time.Duration
+	MemoryLimitMB        int
+	MaxRestartsPerWindow int
+	RestartWindow        time.Duration
 }
 
 // PluginService connects the generic plugin manager to LinkPilot's routing
@@ -72,6 +80,10 @@ func NewPluginServiceWithOptions(settings *SettingsService, routing *RoutingRule
 		RequireSignature:         options.RequireSignature,
 		OfficialSigningKeyID:     plugins.OfficialSigningKeyID,
 		OfficialSigningPublicKey: mustUpdateManifestPublicKey(),
+		IdleTimeout:              options.IdleTimeout,
+		MemoryLimitMB:            options.MemoryLimitMB,
+		MaxRestartsPerWindow:     options.MaxRestartsPerWindow,
+		RestartWindow:            options.RestartWindow,
 	})
 	if err != nil {
 		return nil, err

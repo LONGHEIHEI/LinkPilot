@@ -1,14 +1,16 @@
-//go:build !windows
+//go:build !windows && !unix
 
 package plugins
 
-import (
-	"os/exec"
-	"syscall"
-)
+import "os/exec"
 
-func configureProcessAttributes(cmd *exec.Cmd) {}
+type noopProcessTree struct{}
 
-func processAttributes(attributes *syscall.SysProcAttr) *syscall.SysProcAttr {
-	return attributes
+func newProcessTree(runtimePolicy) (processTree, error) {
+	return noopProcessTree{}, nil
 }
+
+func (noopProcessTree) configure(*exec.Cmd)    {}
+func (noopProcessTree) attach(*exec.Cmd) error { return nil }
+func (noopProcessTree) terminate()             {}
+func (noopProcessTree) close()                 {}
