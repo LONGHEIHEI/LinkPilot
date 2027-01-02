@@ -1767,6 +1767,7 @@ pub struct PluginInfo {
     pub status: String,
     pub last_error: String,
     pub pid: i32,
+    pub idle_since: String,
     pub restarts: i32,
     pub signed: bool,
 }
