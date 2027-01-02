@@ -908,13 +908,13 @@ func TestRedactNetworkTextRemovesPathsCredentialsAndBoundsLength(t *testing.T) {
 
 func TestNetworkEngineStatusHelpers(t *testing.T) {
 	cases := []struct {
-		name    string
-		runtime NetworkRuntimeInspection
-		running bool
-		active  bool
+		name     string
+		runtime  NetworkRuntimeInspection
+		running  bool
+		inactive bool
 	}{
-		{name: "stopped", runtime: NetworkRuntimeInspection{Phase: "stopped"}, active: false},
-		{name: "failed", runtime: NetworkRuntimeInspection{Phase: "failed"}, active: false},
+		{name: "stopped", runtime: NetworkRuntimeInspection{Phase: "stopped"}, inactive: true},
+		{name: "failed", runtime: NetworkRuntimeInspection{Phase: "failed"}, inactive: true},
 		{name: "running", runtime: NetworkRuntimeInspection{Phase: "running"}, running: true},
 		{name: "degraded", runtime: NetworkRuntimeInspection{Phase: "degraded"}, running: true},
 		{name: "transitioning", runtime: NetworkRuntimeInspection{Phase: "starting", Transitioning: true}},
@@ -923,8 +923,8 @@ func TestNetworkEngineStatusHelpers(t *testing.T) {
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			if got := networkEngineClearlyInactive(test.runtime); got != test.active {
-				t.Fatalf("inactive = %v, want %v", got, test.active)
+			if got := networkEngineClearlyInactive(test.runtime); got != test.inactive {
+				t.Fatalf("inactive = %v, want %v", got, test.inactive)
 			}
 			if got := networkEngineRunning(test.runtime); got != test.running {
 				t.Fatalf("running = %v, want %v", got, test.running)
