@@ -1718,6 +1718,7 @@ fn startup_loads_defer_page_specific_snapshots() {
         LoadKind::Routing,
         LoadKind::RuleSets,
         LoadKind::Diagnostics,
+        LoadKind::NetworkCheck,
         LoadKind::Logs,
         LoadKind::Updater,
         LoadKind::UpdateHistory,
@@ -3501,4 +3502,264 @@ fn routing_tools_baseline_snapshots_labels_and_op_tags() {
             "ip".to_string()
         ])
     );
+}
+
+fn network_test_diagnosis(overall: &str, repairable: bool) -> serde_json::Value {
+    let status = if repairable { "error" } else { "ok" };
+    let repair_action = if repairable { "tun.cleanup_stale" } else { "" };
+    let available: Vec<&str> = if repairable {
+        vec!["tun.cleanup_stale"]
+    } else {
+        Vec::new()
+    };
+    json!({
+        "overall": overall,
+        "generated_at": "2026-01-02T03:04:05Z",
+        "duration_ms": 12,
+        "scope": "all",
+        "platform": "windows",
+        "repairable": repairable,
+        "available_repairs": available,
+        "checks": [{
+            "id": "tun.ownership",
+            "category": "tun",
+            "status": status,
+            "title": "TUN 归属",
+            "title_en": "TUN ownership",
+            "summary": "检测到残留状态",
+            "summary_en": "Stale state detected",
+            "details": ["仅显示已脱敏详情"],
+            "details_en": ["Only redacted details are shown"],
+            "repairable": repairable,
+            "repair_action": repair_action,
+            "duration_ms": 5
+        }]
+    })
+}
+
+#[test]
+fn network_check_reply_preserves_diagnosis_and_error_state() {
+    let mut app = UiApp::new(None, None);
+    assert_eq!(LoadKind::NetworkCheck.label(), "network-check");
+    assert_eq!(
+        OpTag::NetworkRepair {
+            actions: vec!["tun.cleanup_stale".into()]
+        }
+        .label(),
+        "network.repair"
+    );
+
+    app.inflight.insert(LoadKind::NetworkCheck);
+    app.diagnostics_ui.network_check.error = Some("old error".into());
+    app.handle_reply(
+        LoadKind::NetworkCheck,
+        80,
+        Ok(network_test_diagnosis("error", true)),
+    );
+    let network = &app.diagnostics_ui.network_check;
+    assert!(!app.inflight.contains(&LoadKind::NetworkCheck));
+    assert!(network.error.is_none());
+    let diagnosis = network.diagnosis.as_ref().expect("diagnosis stored");
+    assert_eq!(diagnosis.overall, "error");
+    assert!(diagnosis.repairable);
+    assert_eq!(diagnosis.available_repairs, vec!["tun.cleanup_stale".to_string()]);
+    assert_eq!(diagnosis.checks.len(), 1);
+    assert_eq!(diagnosis.checks[0].id, "tun.ownership");
+    assert_eq!(diagnosis.checks[0].details_en[0].as_str(), "Only redacted details are shown");
+
+    app.inflight.insert(LoadKind::NetworkCheck);
+    app.handle_reply(
+        LoadKind::NetworkCheck,
+        40,
+        Err(IpcError::Protocol("diagnose failed".into())),
+    );
+    let network = &app.diagnostics_ui.network_check;
+    assert!(!app.inflight.contains(&LoadKind::NetworkCheck));
+    assert!(network
+        .error
+        .as_deref()
+        .is_some_and(|error| error.contains("diagnose failed")));
+    assert!(
+        network.diagnosis.is_some(),
+        "previous diagnosis stays visible beside the retryable error"
+    );
+
+    app.inflight.insert(LoadKind::NetworkCheck);
+    app.handle_reply(
+        LoadKind::NetworkCheck,
+        10,
+        Ok(json!({"overall": 5})),
+    );
+    assert!(app.diagnostics_ui.network_check.error.is_some());
+}
+
+#[test]
+fn network_repair_done_updates_diagnosis_and_handles_failure_and_reset() {
+    let mut app = UiApp::new(None, None);
+    let refreshed = network_test_diagnosis("error", true);
+    let repaired = json!({
+        "ok": false,
+        "dry_run": false,
+        "confirmed": true,
+        "planned_actions": ["tun.cleanup_stale"],
+        "results": [{
+            "id": "tun.cleanup_stale",
+            "title": "清理残留 LinkPilot TUN 状态",
+            "title_en": "Clean stale LinkPilot TUN state",
+            "status": "failed",
+            "message": "修复动作失败",
+            "message_en": "Repair action failed",
+            "error": "[REDACTED]",
+            "duration_ms": 4
+        }],
+        "diagnosis": refreshed,
+        "audit_logged": true,
+        "error": "修复操作未全部成功",
+        "error_en": "One or more repair actions failed"
+    });
+    app.diagnostics_ui.network_check.diagnosis = Some(
+        serde_json::from_value(network_test_diagnosis("warn", false)).unwrap(),
+    );
+    app.diagnostics_ui.network_check.error = Some("old".into());
+    app.diagnostics_ui.network_check.repair_error = Some("old repair error".into());
+    app.diagnostics_ui.network_check.repairing = true;
+    app.diagnostics_ui.network_check.repair_confirm_open = true;
+    app.handle_done(
+        OpTag::NetworkRepair {
+            actions: vec!["tun.cleanup_stale".into()],
+        },
+        Ok(repaired),
+    );
+    let network = &app.diagnostics_ui.network_check;
+    assert!(!network.repairing);
+    assert!(!network.repair_confirm_open);
+    assert!(network.repair_error.is_none());
+    assert!(network.error.is_none());
+    let result = network.repair_result.as_ref().expect("repair result stored");
+    assert!(!result.ok);
+    assert_eq!(result.results.len(), 1);
+    assert_eq!(result.results[0].status, "failed");
+    assert_eq!(result.results[0].error, "[REDACTED]");
+    assert!(result.audit_logged);
+    assert_eq!(result.diagnosis.overall, "error");
+    let diagnosis = network.diagnosis.as_ref().expect("refreshed diagnosis stored");
+    assert_eq!(diagnosis.overall, "error");
+    assert!(diagnosis.repairable);
+    assert_eq!(diagnosis.available_repairs, vec!["tun.cleanup_stale".to_string()]);
+    assert!(!app.toasts.is_empty());
+
+    app.diagnostics_ui.network_check.repairing = true;
+    app.handle_done(
+        OpTag::NetworkRepair {
+            actions: vec!["tun.cleanup_stale".into()],
+        },
+        Err(IpcError::Protocol("repair denied".into())),
+    );
+    let network = &app.diagnostics_ui.network_check;
+    assert!(!network.repairing);
+    assert!(!network.repair_confirm_open);
+    assert!(network
+        .repair_error
+        .as_deref()
+        .is_some_and(|error| error.contains("repair denied")));
+    assert!(app
+        .toasts
+        .iter()
+        .any(|(message, kind)| *kind == ToastKind::Error && message.contains("repair denied")));
+
+    app.diagnostics_ui.network_check.repair_confirm_open = true;
+    app.run_network_check();
+    let network = &app.diagnostics_ui.network_check;
+    assert!(network.error.is_none());
+    assert!(network.repair_error.is_none());
+    assert!(network.repair_result.is_none());
+    assert!(!network.repair_confirm_open);
+    assert!(network.diagnosis.is_some());
+    assert!(!app.inflight.contains(&LoadKind::NetworkCheck));
+
+    app.diagnostics_ui.network_check.repairing = true;
+    app.reset_backend_state();
+    let network = &app.diagnostics_ui.network_check;
+    assert!(network.diagnosis.is_none());
+    assert!(network.error.is_none());
+    assert!(!network.repair_confirm_open);
+    assert!(!network.repairing);
+    assert!(network.repair_result.is_none());
+    assert!(network.repair_error.is_none());
+}
+
+#[test]
+fn diagnostics_diagnostics_tab_loads_and_refreshes_network_check() {
+    let pages = normalize_source_newlines(&crate::test_sources::pages_tools_source());
+    let diagnostics_view = pages
+        .split("fn diagnostics_view(")
+        .nth(1)
+        .expect("diagnostics_view exists")
+        .split("fn health_view(")
+        .next()
+        .expect("diagnostics body");
+    assert!(diagnostics_view.contains("self.network_check_panel(ui);"));
+    assert!(diagnostics_view.contains("OpTag::DiagnosticsRun"));
+
+    let diagnostics_page = pages
+        .split("pub(crate) fn page_diagnostics(")
+        .nth(1)
+        .expect("page_diagnostics exists")
+        .split("pub(crate) fn validate_mtu_target(")
+        .next()
+        .expect("page_diagnostics body");
+    let refresh_arm = diagnostics_page
+        .split("DiagnosticsTab::Diagnostics => {")
+        .nth(1)
+        .expect("Diagnostics refresh arm exists")
+        .split("DiagnosticsTab::Health => {")
+        .next()
+        .expect("Diagnostics refresh arm ends");
+    for marker in [
+        "self.start_load(LoadKind::Diagnostics);",
+        "self.run_network_check();",
+        "self.start_load(LoadKind::Logs);",
+    ] {
+        assert!(refresh_arm.contains(marker), "Diagnostics refresh missing {marker}");
+    }
+    assert!(
+        !refresh_arm.contains("self.start_load(LoadKind::NetworkCheck);"),
+        "refresh must clear transient repair state through run_network_check"
+    );
+
+    let runtime = normalize_source_newlines(&crate::test_sources::main_source());
+    let load_tab = runtime
+        .split("pub(crate) fn load_diagnostics_tab")
+        .nth(1)
+        .expect("load_diagnostics_tab exists")
+        .split("pub(crate) fn load_settings_tab")
+        .next()
+        .expect("load_diagnostics_tab ends");
+    let tab_arm = load_tab
+        .split("DiagnosticsTab::Diagnostics => {")
+        .nth(1)
+        .expect("Diagnostics tab arm exists")
+        .split("DiagnosticsTab::Health => {")
+        .next()
+        .expect("Diagnostics tab arm ends");
+    for marker in [
+        "self.start_load(LoadKind::Diagnostics);",
+        "self.start_load(LoadKind::NetworkCheck);",
+        "self.start_load(LoadKind::Logs);",
+    ] {
+        assert!(tab_arm.contains(marker), "Diagnostics tab entry missing {marker}");
+    }
+
+    let network = pages
+        .split("pub(crate) fn network_check_panel(")
+        .nth(1)
+        .expect("network_check_panel exists");
+    for marker in [
+        "ui.with_theme(disabled_button_theme(&ui.theme()), |ui| {",
+        "ui.with_theme(danger_button_theme(&ui.theme()), |ui| {",
+        "ui.with_theme(dialog_theme(&ui.theme()), |ui| {",
+        "ui.collapsible(tr(lang, \"检查详情\", \"Check details\"))",
+    ] {
+        assert!(network.contains(marker), "network check UI bypasses design component: {marker}");
+    }
 }

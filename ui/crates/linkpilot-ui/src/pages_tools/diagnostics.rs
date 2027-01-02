@@ -8,6 +8,8 @@ impl UiApp {
     pub(crate) fn diagnostics_view(&mut self, ui: &mut Ui<'_>) {
         let lang = self.lang;
 
+        self.network_check_panel(ui);
+
         group_surface(ui, |ui| {
             ui.row()
                 .w_fill()

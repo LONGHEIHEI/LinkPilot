@@ -55,6 +55,7 @@ pub(crate) fn fetch(client: &BackendClient, kind: LoadKind) -> Result<Value, Ipc
         LoadKind::Routing => enc("routing.snapshot", client.routing_snapshot()),
         LoadKind::RuleSets => enc("ruleSets.list", client.rulesets_list()),
         LoadKind::Diagnostics => client.diagnostics_latest(),
+        LoadKind::NetworkCheck => enc("network.diagnose", client.network_diagnose(None)),
         LoadKind::Tun => client.tun_latest(),
         LoadKind::Logs => client.diagnostics_logs(),
         LoadKind::About => enc("system.about", client.system_about()),
@@ -323,6 +324,10 @@ pub(crate) fn run_op(client: &BackendClient, tag: &OpTag) -> Result<Value, IpcEr
         OpTag::MtuRestore { adapter_id } => client.mtu_restore(adapter_id),
         OpTag::TunPreflight { adapter_ids } => client.tun_preflight(adapter_ids),
         OpTag::WfpRepair => client.wfp_repair(),
+        OpTag::NetworkRepair { actions } => enc(
+            "network.repair",
+            client.network_repair(actions, true, false),
+        ),
         OpTag::DnsClearCache => client.dns_clear_cache(),
         OpTag::DnsClearRecords => enc("dns.clearRecords", client.dns_clear_records()),
         OpTag::DnsCacheEntries { request } => {

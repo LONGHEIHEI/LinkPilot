@@ -356,6 +356,30 @@ impl UiApp {
                     self.toast_error(error);
                 }
             },
+            OpTag::NetworkRepair { .. } => {
+                let network = &mut self.diagnostics_ui.network_check;
+                network.repairing = false;
+                network.repair_confirm_open = false;
+                match decode_reply::<NetworkRepairResult>(result) {
+                    Ok(repair) => {
+                        let diagnosis = repair.diagnosis.clone();
+                        let ok = repair.ok;
+                        network.repair_result = Some(repair);
+                        network.repair_error = None;
+                        network.diagnosis = Some(diagnosis);
+                        network.error = None;
+                        if ok {
+                            self.ok_toast("网络修复已完成", "Network repair completed");
+                        } else {
+                            self.info_toast("网络修复未全部完成", "Network repair incomplete");
+                        }
+                    }
+                    Err(error) => {
+                        network.repair_error = Some(error.clone());
+                        self.toast_error(error);
+                    }
+                }
+            }
             OpTag::DnsClearCache => {
                 self.dns_cache_busy = false;
                 match decode_reply::<DNSCacheClearResult>(result) {

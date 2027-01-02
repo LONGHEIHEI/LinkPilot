@@ -1277,6 +1277,84 @@ impl Default for DNSTestResolveResult {
     }
 }
 
+/// Canonical allowlisted network repair action ids in backend execution order.
+pub const NETWORK_REPAIR_ACTIONS: &[&str] = &["tun.cleanup_stale", "system_proxy.restore"];
+
+/// One read-only check in a `network.diagnose` result. Mirrors
+/// `services.NetworkCheck`; `details` and `info` are already redacted.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct NetworkCheck {
+    pub id: String,
+    pub category: String,
+    pub status: String,
+    pub title: String,
+    pub title_en: String,
+    pub summary: String,
+    pub summary_en: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub details: Vec<String>,
+    #[serde(deserialize_with = "null_as_default")]
+    pub details_en: Vec<String>,
+    pub repairable: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub repair_action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub info: Option<Value>,
+    pub duration_ms: i64,
+}
+
+/// `network.diagnose` result. Mirrors `services.NetworkDiagnosis`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct NetworkDiagnosis {
+    pub overall: String,
+    pub generated_at: String,
+    pub duration_ms: i64,
+    pub scope: String,
+    pub platform: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub checks: Vec<NetworkCheck>,
+    pub repairable: bool,
+    #[serde(deserialize_with = "null_as_default")]
+    pub available_repairs: Vec<String>,
+}
+
+/// One action outcome in a `network.repair` result.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct NetworkRepairActionResult {
+    pub id: String,
+    pub title: String,
+    pub title_en: String,
+    pub status: String,
+    pub message: String,
+    pub message_en: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub error: String,
+    pub duration_ms: i64,
+}
+
+/// `network.repair` result. Mirrors `services.NetworkRepairResult`; the embedded
+/// `diagnosis` is always refreshed after a real repair attempt.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct NetworkRepairResult {
+    pub ok: bool,
+    pub dry_run: bool,
+    pub confirmed: bool,
+    #[serde(deserialize_with = "null_as_default")]
+    pub planned_actions: Vec<String>,
+    #[serde(deserialize_with = "null_as_default")]
+    pub results: Vec<NetworkRepairActionResult>,
+    pub diagnosis: NetworkDiagnosis,
+    pub audit_logged: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub error: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub error_en: String,
+}
+
 /// Phase 1 method names (additive to the Phase 0 read-only surface).
 /// Kept in sync with `phase1Handlers` in `desktop/internal/headless/handlers.go`.
 pub const PHASE1_METHODS: &[&str] = &[
@@ -1327,6 +1405,8 @@ pub const PHASE1_METHODS: &[&str] = &[
     "diagnostics.logs",
     "diagnostics.exportLogs",
     "diagnostics.openLogDirectory",
+    "network.diagnose",
+    "network.repair",
     "mtu.current",
     "mtu.detect",
     "mtu.cancel",

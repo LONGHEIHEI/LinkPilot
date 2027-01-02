@@ -92,6 +92,7 @@ pub(crate) fn pages_tools_source() -> String {
         include_str!("pages_tools/health.rs"),
         include_str!("pages_tools/mtu.rs"),
         include_str!("pages_tools/mcp.rs"),
+        include_str!("pages_tools/network_check.rs"),
         include_str!("pages_tools/mod.rs"),
     ])
 }

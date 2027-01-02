@@ -474,6 +474,18 @@ impl UiApp {
                     self.diagnostics_err = Some(error);
                 }
             },
+            LoadKind::NetworkCheck => {
+                let network = &mut self.diagnostics_ui.network_check;
+                match decode_reply::<NetworkDiagnosis>(result) {
+                    Ok(diagnosis) => {
+                        network.diagnosis = Some(diagnosis);
+                        network.error = None;
+                    }
+                    Err(error) => {
+                        network.error = Some(error);
+                    }
+                }
+            }
             LoadKind::Tun => match decode_reply::<Option<TunPreflightSnapshot>>(result) {
                 Ok(snapshot) => {
                     self.tun = snapshot;

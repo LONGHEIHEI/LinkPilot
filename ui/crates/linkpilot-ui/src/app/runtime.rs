@@ -100,6 +100,7 @@ impl UiApp {
             diagnostics_ui: DiagnosticsUi {
                 active_tab: diagnostics_tab,
                 events_page: 0,
+                network_check: NetworkCheckUi::default(),
             },
             blocked: None,
             blocked_err: None,
@@ -455,6 +456,7 @@ impl UiApp {
         match tab {
             DiagnosticsTab::Diagnostics => {
                 self.start_load(LoadKind::Diagnostics);
+                self.start_load(LoadKind::NetworkCheck);
                 self.start_load(LoadKind::Logs);
             }
             DiagnosticsTab::Health => {
@@ -633,6 +635,17 @@ impl UiApp {
                 });
                 waker.wake();
             });
+    }
+
+    /// Starts a fresh read-only network self-check, clearing transient repair
+    /// notices so the new diagnosis is shown without stale outcomes.
+    pub(crate) fn run_network_check(&mut self) {
+        let network = &mut self.diagnostics_ui.network_check;
+        network.error = None;
+        network.repair_error = None;
+        network.repair_result = None;
+        network.repair_confirm_open = false;
+        self.start_load(LoadKind::NetworkCheck);
     }
 
     pub(crate) fn sync_texts_from_draft(&mut self) {
