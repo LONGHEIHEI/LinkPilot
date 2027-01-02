@@ -546,6 +546,9 @@ func TestNetworkDiagnoseLocalDoHStates(t *testing.T) {
 			test.settings(&env.settings)
 			env.localDoH = test.status
 			env.runtime = test.runtime
+			if env.runtime.Phase == "" {
+				env.runtime.Phase = "stopped"
+			}
 			if test.probeErr != nil {
 				env.probeTCP = func(context.Context, string) error { return test.probeErr }
 			}

@@ -86,6 +86,8 @@ func TestNetworkRepairRejectsInvalidParamsAndUnavailableService(t *testing.T) {
 		{name: "unknown action", params: `{"actions":["shell.exec"],"confirm":true}`},
 		{name: "empty action", params: `{"actions":[" "],"confirm":true}`},
 		{name: "duplicate action", params: `{"actions":["tun.cleanup_stale"," tun.cleanup_stale "],"confirm":true}`},
+		{name: "empty params", params: ``},
+		{name: "null params", params: `null`},
 		{name: "missing confirm", params: `{"actions":["tun.cleanup_stale"]}`},
 		{name: "confirm false", params: `{"actions":["tun.cleanup_stale"],"confirm":false}`},
 		{name: "confirm wrong type", params: `{"actions":["tun.cleanup_stale"],"confirm":"yes"}`},
@@ -99,8 +101,6 @@ func TestNetworkRepairRejectsInvalidParamsAndUnavailableService(t *testing.T) {
 	}
 
 	for _, params := range []string{
-		``,
-		`null`,
 		`{"confirm":true}`,
 		`{"actions":["tun.cleanup_stale"],"confirm":true}`,
 		`{"actions":[],"dry_run":true}`,
